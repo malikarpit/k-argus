@@ -26,33 +26,14 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | Problem ID | Problem Title & Scope | Primary Deliverables / Invariants | Status | Canonical Specification File |
 | :--- | :--- | :--- | :--- | :--- |
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
-| **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Axiomatic foundation of independence, Dependency Vector $D(E_i, E_j)$, Lineage DAG vs Shared Failure Domains | 🟡 **ACTIVE / NEXT** | `02_Problem_2_Independence_Definition.md` *(In Progress)* |
-| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluation of Noisy-OR vs Max-Coupling vs L2-Norm; sensitivity analysis and attacker threshold evasion | ⚪ *Queued* | `03_Problem_3_Dependency_Metric_Projection.md` |
-| **Problem 4** | **Clustering Algebra for $N_{\text{eff}}$ & Chaining Defense** | Replacement of Single-Linkage clustering with Complete-Linkage / Clique Partitioning to defeat bridge alert attacks | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
-| **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Formal mapping of detector scores to Dirichlet priors; Averaging Belief Fusion (intra) and Cumulative Belief Fusion (inter) | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
+| **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Axiomatic foundation, Redundancy Matrix $R_{ij}$, Continuous Effective Support $N_{\text{eff}} = N^2 / (\mathbf{1}^T R \mathbf{1})$, Invariants `IND-01` to `IND-10` | 🟡 **ACTIVE / FORMULATING** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
+| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluation of Noisy-OR vs Max-Coupling vs Mercer Kernels; PSD enforcement on $R$ | ⚪ *Queued* | `03_Problem_3_Dependency_Metric_Projection.md` |
+| **Problem 4** | **Support Aggregation & Explanatory Graph Views** | Continuous $N_{\text{eff}}$ support vs Visual Lineage DAG / Clique overlays for operators | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
+| **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
-
----
-
-### Problem 1 Granular Status Breakdown (v2.1 Freeze)
-```text
-├── Evidence Ontology (O0 - O6)            🟢 FROZEN
-├── Evidence / Assessment Separation       🟢 FROZEN (INV-E01)
-├── Historical Immutability                🟢 FROZEN (INV-E02)
-├── Evidence Boundary (Zone 1 / Mesh)      🟢 FROZEN
-├── Decoupled Provenance Architecture      🟢 FROZEN (INV-E03, INV-E04)
-├── Lineage vs Causality Separation        🟢 FROZEN (INV-E05)
-├── Scoped Identity Invariant              🟢 FROZEN (INV-E06)
-├── Replay Freshness Invariant             🟢 FROZEN (INV-E07)
-├── Lineage DAG Acyclicity                 🟢 FROZEN (Guardrail G-01)
-├── Bounded Storage Horizon                🟢 FROZEN (Guardrail G-02)
-├── True DSSE Envelope & Payload Digest    🟢 FROZEN
-├── Evidentiary vs Failure-Domain Models   🟢 FROZEN
-└── Exact Wire Serialization (JSON/CBOR)   🟡 INTENTIONALLY DEFERRED
-```
 
 ---
 
@@ -62,9 +43,9 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 Core_Problems/
 ├── README.md                                      <-- (This registry and tracking dashboard)
 ├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
-├── 02_Problem_2_Independence_Definition.md        <-- [ACTIVE] Formal meaning of independence
+├── 02_Problem_2_Independence_Definition.md        <-- [ACTIVE v1.0] Redundancy & Continuous Neff
 ├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [QUEUED] Mapping vector to scalar
-├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Clustering without chaining
+├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Explanatory DAG views
 ├── 05_Problem_5_Subjective_Logic_Fusion.md        <-- [QUEUED] ABF/CBF belief fusion
 ├── 06_Problem_6_State_Graph_Compaction.md         <-- [QUEUED] Graph memory bounds
 ├── 07_Problem_7_Graph_Reachability_Simulation.md  <-- [QUEUED] Topology blast radius
