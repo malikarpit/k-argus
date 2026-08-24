@@ -27,7 +27,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | :--- | :--- | :--- | :--- | :--- |
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
-| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluating candidate projections ($\Phi_{\text{NOR}}$, $\Phi_{\max}$, $\Phi_{\text{calibrated}}$); metric properties; sensitivity analysis | 🟡 **ACTIVE / NEXT** | `03_Problem_3_Dependency_Metric_Projection.md` *(In Progress)* |
+| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(D) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Latent Redundancy $Y_{ij}$, Reliability GDM, Monotone Calibrated ML, Invariants `INV-PROJ-01` to `INV-PROJ-14` | 🟡 **ACTIVE / EVALUATION** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
 | **Problem 4** | **Support Aggregation & Explanatory Graph Views** | Continuous $N_{\text{eff}}$ support vs Visual Lineage DAG / Maximal Clique overlays for operators | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
 | **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
@@ -64,7 +64,7 @@ Core_Problems/
 ├── README.md                                      <-- (This registry and tracking dashboard)
 ├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
 ├── 02_Problem_2_Independence_Definition.md        <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
-├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [ACTIVE] Mapping vector to metric space
+├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [ACTIVE] Tripartite Projection, Latent Redundancy & Monotone ML
 ├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Explanatory DAG views
 ├── 05_Problem_5_Subjective_Logic_Fusion.md        <-- [QUEUED] Fractional belief fusion
 ├── 06_Problem_6_State_Graph_Compaction.md         <-- [QUEUED] Graph memory bounds
