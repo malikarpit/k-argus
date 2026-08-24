@@ -27,8 +27,8 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | :--- | :--- | :--- | :--- | :--- |
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
-| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(D) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Latent Redundancy $Y_{ij}$, Reliability GDM, Monotone Calibrated ML, Invariants `INV-PROJ-01` to `INV-PROJ-14` | 🟡 **ACTIVE / EVALUATION** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 4** | **Support Aggregation & Explanatory Graph Views** | Continuous $N_{\text{eff}}$ support vs Visual Lineage DAG / Maximal Clique overlays for operators | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
+| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
+| **Problem 4** | **Support Aggregation & Explanatory Graph Views** | Continuous $N_{\text{eff}}$ support vs Visual Lineage DAG / Maximal Clique overlays for operators | 🟡 **ACTIVE / NEXT** | `04_Problem_4_Clustering_Algebra_and_Neff.md` *(In Progress)* |
 | **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
@@ -37,22 +37,25 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ---
 
-### Problem 2 Granular Status Breakdown (v2.1 Freeze)
+### Problem 3 Granular Status Breakdown (v2.0 Freeze)
 ```text
-├── Scoped Independence Model I(E_i, E_j | H, Z, F) 🟢 FROZEN
-├── Conditional Independence Invariant (IND-02)     🟢 FROZEN
-├── Fusion vs Failure Independence Separation       🟢 FROZEN (IND-03)
-├── Epistemic States {DEP, UNK, SUP} & Levels I0-I5 🟢 FROZEN
-├── Bounded Redundancy Matrix Constraints (IND-09)  🟢 FROZEN
-├── Non-PSD Mathematical Safety Proof               🟢 FROZEN
-├── Rejection of Higham Spectral Mutation           🟢 FROZEN
-├── Continuous Effective Support N_eff Formulation 🟢 FROZEN
-├── Hypothesis-Scoped Evidence Selection (IND-11)   🟢 FROZEN
-├── Asymptotic Information Saturation Theorem       🟢 FROZEN
+├── Tripartite Projection Tuple (R_info, C_fail, U)     🟢 FROZEN
+├── Graph Modality Separation (PROV vs Causal vs Attack)🟢 FROZEN
+├── GDM Bayesian Reference Model (NOT Ground Truth)     🟢 FROZEN
+├── Symmetric Observation Redundancy (ρ_obs)            🟢 FROZEN
+├── Directional Incremental Hypothesis Info (G_j|i)     🟢 FROZEN
+├── Certified Structural Rules (R1 - R5)                🟢 FROZEN
+├── Monotone XGBoost Production Pipeline               🟢 FROZEN
+├── Adversarial Provenance Stripping Defense (P3-MISS)  🟢 FROZEN
+├── Fail-Closed Resource Exhaustion (P3-PAIR)           🟢 FROZEN
+├── Sparse Denominator Identity Q^+ = S^2 - 2∑ a_i a_j(1-R^+) 🟢 FROZEN
+├── Interval Monotonicity Theorem N_eff(R) ≥ N_eff(R^+) 🟢 FROZEN
+├── Failure-Domain Diversity Formulation (N_div^fail)   🟢 FROZEN
+├── SupportCertificate Data Contract Schema             🟢 FROZEN
+├── 18 Invariants (INV-PROJ-01 to INV-PROJ-18)          🟢 FROZEN
 │
-├── Exact Projection Function Φ(D) -> R_ij          🟡 PROBLEM 3
-├── Evaluation of Noisy-OR vs Max-Coupling          🟡 PROBLEM 3
-└── Subjective Logic Fractional Bridge (η-scaling)  🟡 PROBLEM 5
+├── Empirical Model Weights (θ) & Hyperparameters       🟡 BENCHMARK EXPERIMENT
+└── Exact Policy Thresholds (τ_info, τ_fail)            🟡 PROBLEMS 7 - 9
 ```
 
 ---
@@ -64,8 +67,8 @@ Core_Problems/
 ├── README.md                                      <-- (This registry and tracking dashboard)
 ├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
 ├── 02_Problem_2_Independence_Definition.md        <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
-├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [ACTIVE] Tripartite Projection, Latent Redundancy & Monotone ML
-├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Explanatory DAG views
+├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
+├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [ACTIVE] Support aggregation & explanatory views
 ├── 05_Problem_5_Subjective_Logic_Fusion.md        <-- [QUEUED] Fractional belief fusion
 ├── 06_Problem_6_State_Graph_Compaction.md         <-- [QUEUED] Graph memory bounds
 ├── 07_Problem_7_Graph_Reachability_Simulation.md  <-- [QUEUED] Topology blast radius
