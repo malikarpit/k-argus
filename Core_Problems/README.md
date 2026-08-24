@@ -23,9 +23,9 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ## 2. Master Problem Registry & Granular Status Matrix
 
-| Problem ID | Problem Title & Scope | Primary Deliverables / Invariants | Granular Status | Canonical Specification File |
+| Problem ID | Problem Title & Scope | Primary Deliverables / Invariants | Status | Canonical Specification File |
 | :--- | :--- | :--- | :--- | :--- |
-| **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Multidimensional Provenance Record, Invariants `INV-E01` to `INV-E07` | 🟢 **RECONCILED & FROZEN** (Wire format open) | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
+| **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Axiomatic foundation of independence, Dependency Vector $D(E_i, E_j)$, Lineage DAG vs Shared Failure Domains | 🟡 **ACTIVE / NEXT** | `02_Problem_2_Independence_Definition.md` *(In Progress)* |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluation of Noisy-OR vs Max-Coupling vs L2-Norm; sensitivity analysis and attacker threshold evasion | ⚪ *Queued* | `03_Problem_3_Dependency_Metric_Projection.md` |
 | **Problem 4** | **Clustering Algebra for $N_{\text{eff}}$ & Chaining Defense** | Replacement of Single-Linkage clustering with Complete-Linkage / Clique Partitioning to defeat bridge alert attacks | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
@@ -37,20 +37,21 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ---
 
-### Problem 1 Granular Status Breakdown (v2.0 Reconciliation)
+### Problem 1 Granular Status Breakdown (v2.1 Freeze)
 ```text
-├── Evidence Ontology (O0 - O6)            🟢 FROZEN CONCEPTUALLY
+├── Evidence Ontology (O0 - O6)            🟢 FROZEN
 ├── Evidence / Assessment Separation       🟢 FROZEN (INV-E01)
 ├── Historical Immutability                🟢 FROZEN (INV-E02)
 ├── Evidence Boundary (Zone 1 / Mesh)      🟢 FROZEN
+├── Decoupled Provenance Architecture      🟢 FROZEN (INV-E03, INV-E04)
 ├── Lineage vs Causality Separation        🟢 FROZEN (INV-E05)
-├── Provenance Multidimensional Model      🟢 FROZEN (INV-E03, INV-E04)
-├── Local Identity Scoping Invariant       🟢 FROZEN (INV-E06)
+├── Scoped Identity Invariant              🟢 FROZEN (INV-E06)
 ├── Replay Freshness Invariant             🟢 FROZEN (INV-E07)
-├── DSSE Envelope Architecture             🟢 FROZEN TO DSSE SPEC
-├── Content Digest vs Observation ID       🟢 FROZEN
-├── Dependency Vector Concept              🟢 FROZEN AS VECTOR
-└── Exact Wire Serialization (JSON/CBOR)   🟠 OPEN (Implementation choice)
+├── Lineage DAG Acyclicity                 🟢 FROZEN (Guardrail G-01)
+├── Bounded Storage Horizon                🟢 FROZEN (Guardrail G-02)
+├── True DSSE Envelope & Payload Digest    🟢 FROZEN
+├── Evidentiary vs Failure-Domain Models   🟢 FROZEN
+└── Exact Wire Serialization (JSON/CBOR)   🟡 INTENTIONALLY DEFERRED
 ```
 
 ---
@@ -60,7 +61,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 ```text
 Core_Problems/
 ├── README.md                                      <-- (This registry and tracking dashboard)
-├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.0] The atomic Evidence Object
+├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
 ├── 02_Problem_2_Independence_Definition.md        <-- [ACTIVE] Formal meaning of independence
 ├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [QUEUED] Mapping vector to scalar
 ├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Clustering without chaining
