@@ -26,8 +26,8 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | Problem ID | Problem Title & Scope | Primary Deliverables / Invariants | Status | Canonical Specification File |
 | :--- | :--- | :--- | :--- | :--- |
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
-| **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Scoped Assurance $\mathcal{I}(E_i, E_j \mid H, Z, \mathcal{F})$, Independence Certificate, Assurance Levels $I_0$–$I_5$, Axioms `IND-01` to `IND-12`, Dirichlet Bridge | 🟢 **RESOLVED & FROZEN (v2.0)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
-| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluating candidate projections ($\Phi_{\text{NOR}}$, $\Phi_{\max}$, $\Phi_{\text{kernel}}$); PSD matrix guarantees; sensitivity analysis | 🟡 **ACTIVE / NEXT** | `03_Problem_3_Dependency_Metric_Projection.md` *(In Progress)* |
+| **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
+| **Problem 3** | **Projection of Dependency Vector to Metric Space** | Evaluating candidate projections ($\Phi_{\text{NOR}}$, $\Phi_{\max}$, $\Phi_{\text{calibrated}}$); metric properties; sensitivity analysis | 🟡 **ACTIVE / NEXT** | `03_Problem_3_Dependency_Metric_Projection.md` *(In Progress)* |
 | **Problem 4** | **Support Aggregation & Explanatory Graph Views** | Continuous $N_{\text{eff}}$ support vs Visual Lineage DAG / Maximal Clique overlays for operators | ⚪ *Queued* | `04_Problem_4_Clustering_Algebra_and_Neff.md` |
 | **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
@@ -37,19 +37,22 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ---
 
-### Problem 2 Granular Status Breakdown (v2.0 Freeze)
+### Problem 2 Granular Status Breakdown (v2.1 Freeze)
 ```text
 ├── Scoped Independence Model I(E_i, E_j | H, Z, F) 🟢 FROZEN
 ├── Conditional Independence Invariant (IND-02)     🟢 FROZEN
-├── 4-Way Independence Separation                   🟢 FROZEN (Lineage, Meas, Fail, Trust)
-├── 6-Dimensional Assurance Vector (I_L - I_S)      🟢 FROZEN
-├── Independence Assurance Levels (I0 - I5)         🟢 FROZEN
-├── Independence Certificate Data Contract          🟢 FROZEN
-├── 12 Core Axioms (IND-01 to IND-12)               🟢 FROZEN
-├── Decoupled Offline Population Testing Pipeline   🟢 FROZEN
-├── Continuous Neff Dirichlet Bridge                🟢 FROZEN
-├── Action-Dependent Assurance Policies (E1-E5)     🟢 FROZEN
-└── Matrix Positive Semi-Definite Invariant (IND-11)🟢 FROZEN
+├── Fusion vs Failure Independence Separation       🟢 FROZEN (IND-03)
+├── Epistemic States {DEP, UNK, SUP} & Levels I0-I5 🟢 FROZEN
+├── Bounded Redundancy Matrix Constraints (IND-09)  🟢 FROZEN
+├── Non-PSD Mathematical Safety Proof               🟢 FROZEN
+├── Rejection of Higham Spectral Mutation           🟢 FROZEN
+├── Continuous Effective Support N_eff Formulation 🟢 FROZEN
+├── Hypothesis-Scoped Evidence Selection (IND-11)   🟢 FROZEN
+├── Asymptotic Information Saturation Theorem       🟢 FROZEN
+│
+├── Exact Projection Function Φ(D) -> R_ij          🟡 PROBLEM 3
+├── Evaluation of Noisy-OR vs Max-Coupling          🟡 PROBLEM 3
+└── Subjective Logic Fractional Bridge (η-scaling)  🟡 PROBLEM 5
 ```
 
 ---
@@ -60,7 +63,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 Core_Problems/
 ├── README.md                                      <-- (This registry and tracking dashboard)
 ├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
-├── 02_Problem_2_Independence_Definition.md        <-- [FROZEN v2.0] Scoped Independence Assurance
+├── 02_Problem_2_Independence_Definition.md        <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
 ├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [ACTIVE] Mapping vector to metric space
 ├── 04_Problem_4_Clustering_Algebra_and_Neff.md    <-- [QUEUED] Explanatory DAG views
 ├── 05_Problem_5_Subjective_Logic_Fusion.md        <-- [QUEUED] Fractional belief fusion
