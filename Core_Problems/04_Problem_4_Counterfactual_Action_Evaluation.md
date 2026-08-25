@@ -1,8 +1,8 @@
 # Problem 4: Counterfactual, Dependency-Aware Action Evaluation
 
 **Document ID:** PROB-04  
-**Specification Version:** `1.0.0` (Master Foundation Specification: Causal SCMs, Industrial Systems Synthesis & Safe Control Architecture)  
-**Status:** **ACTIVE / CANONICAL FOUNDATION SPECIFICATION (VERSION 1)**  
+**Specification Version:** `1.1.0` (Master Specification: Causal Foundations [State 2], Dynamic State Modeling [State 3], and Propagation Semantics [State 4])  
+**Status:** **ACTIVE / CANONICAL RESEARCH SPECIFICATION (VERSION 1.1)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -11,8 +11,8 @@
 
 ## 1. Executive Summary & Problem Scoping
 
-Problems 1, 2, and 3 resolved the evidentiary and epistemic foundations of K-ARGUS:
-* **Problem 1:** Defined atomic cryptographic evidence objects ($O_2$), DSSE envelope semantics, and decoupled provenance.
+Problems 1, 2, and 3 established the evidentiary and epistemic foundations of K-ARGUS:
+* **Problem 1:** Defined atomic cryptographic evidence objects ($O_2$), DSSE envelope semantics, and decoupled provenance ($K_0–K_4, S_0–S_4, M_0–M_4, F_0–F_4$).
 * **Problem 2:** Established Scoped Independence Assurance $\mathcal{I}(E_i, E_j \mid H, Z, \mathcal{F})$, proved quadratic safety without PSD, and bounded continuous support $N_{\text{eff}}$.
 * **Problem 3:** Deconstructed dependency projection into the tripartite tuple $\langle R^{\text{info}}_{ij}, C^{\text{fail}}_{ij}, U_{ij} \rangle$, proved the sparse denominator identity $Q^+$, and formalized failure-domain diversity $N_{\text{div}}^{\text{fail}}$.
 
@@ -38,6 +38,20 @@ $$\boxed{\begin{aligned}
 &\textbf{predict the counterfactual consequences of each intervention on security, availability, dependencies,} \\
 &\textbf{and future state, and select a bounded action without causing greater harm than the threat itself?}
 \end{aligned}}$$
+
+### 1.3 Scope Reduction: The Three Operational Modes
+To maintain epistemic honesty and prevent unbounded engineering claims, K-ARGUS formalizes three distinct operational modes:
+* **Mode C0 (Forecast / No-Action):**
+  $$P(S_{\text{future}} \mid S_t, E_{1:t})$$
+  *Question:* What happens to the cluster if K-ARGUS takes no containment action and the suspected adversary continues unchecked?
+* **Mode C1 (Intervention Simulation — Primary Problem 4 Scope):**
+  $$\boxed{P(S_{t+1:T} \mid do(A), S_t, E_{1:t}, Z_t, M_t)}$$
+  *Question:* What is the predicted distribution over future system states if K-ARGUS actively performs surgical intervention $do(A)$ under current context $Z_t$ and causal model $M_t$?
+* **Mode C2 (Counterfactual Reconstruction — Advanced Research Extension):**
+  $$P(S_{t+1:T}^A \mid S_{0:t}^{\text{actual}}, E_{1:t})$$
+  *Question:* Given that action $A'$ was actually executed and an incident occurred, what *would have happened* in this exact trajectory had K-ARGUS chosen alternative action $A$ instead?
+
+$$\boxed{\textbf{Engineering Scoping: K-ARGUS initially standardizes Mode C1 (Interventional Simulation) as its production core, treating Mode C2 as an offline retrospective research capability.}}$$
 
 ---
 
@@ -84,10 +98,9 @@ $$\boxed{\text{Problem 4 is the PLAN stage of a closed-loop controller; it SHALL
 
 ---
 
-## 3. Comparative Industrial Systems Analysis
+## 3. Comparative Industrial Systems Analysis & Academic State of the Art
 
-Mature platforms in industry implement major components of what K-ARGUS synthesizes, but each exhibits specific boundaries that K-ARGUS addresses:
-
+### 3.1 Industrial Systems Analysis Matrix
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                   INDUSTRIAL SYSTEMS ANALYSIS MATRIX                                   │
@@ -118,6 +131,10 @@ Mature platforms in industry implement major components of what K-ARGUS synthesi
 │ & AWS FIS            │ targets + Fault Injection Service with   │ steady-state hypotheses and automated│
 │                      │ automated CloudWatch stop conditions.    │ stop conditions to abort tests.      │
 ├──────────────────────┼──────────────────────────────────────────┼──────────────────────────────────────┤
+│ AWS Systems Manager  │ Automation runbooks executing sequences  │ Operational runbooks link incidents  │
+│ (SSM Automation)     │ of remediation tasks conditioned on state│ to action DAGs; K-ARGUS evaluates    │
+│                      │ dynamic parameters.                      │ which action is optimal beforehand.  │
+├──────────────────────┼──────────────────────────────────────────┼──────────────────────────────────────┤
 │ Gremlin &            │ Automated dependency discovery via DNS/  │ Controlled blast radius: never jump  │
 │ Steadybit            │ sockets + percentage-based targets +     │ from uncertainty to 100% blast       │
 │                      │ continuous health checks and rollback.   │ radius; actions need emergency stops.│
@@ -132,12 +149,7 @@ Mature platforms in industry implement major components of what K-ARGUS synthesi
 └──────────────────────┴──────────────────────────────────────────┴──────────────────────────────────────┘
 ```
 
----
-
-## 4. Academic Research Literature Survey
-
-A deep survey of academic research in distributed systems, causal root-cause analysis (RCA), and automated remediation establishes the state of the art:
-
+### 3.2 Academic Literature Benchmark Matrix
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                                   ACADEMIC LITERATURE BENCHMARK MATRIX                                 │
@@ -149,7 +161,7 @@ A deep survey of academic research in distributed systems, causal root-cause ana
 │                      │ achieve 68% top-3 RCA hit ratio.         │ during cascading incidents.          │
 ├──────────────────────┼──────────────────────────────────────────┼──────────────────────────────────────┤
 │ Groot                │ Real-time event causality graph combining│ Real operational graphs combine      │
-│ (arXiv, 2021)        │ metrics, logs, and SRE domain rules;     │ metrics, logs, and events into causal│
+│ (FSE/arXiv, 2021)    │ metrics, logs, and SRE domain rules;     │ metrics, logs, and events into causal│
 │                      │ 95% top-3 accuracy across 1000s of svcs. │ events, not just raw service edges.  │
 ├──────────────────────┼──────────────────────────────────────────┼──────────────────────────────────────┤
 │ CausalRCA            │ Causal structure learning on microservice│ Moving from simple correlation to    │
@@ -173,194 +185,373 @@ A deep survey of academic research in distributed systems, causal root-cause ana
 │                      │ conditional independence with time lags. │ lose event sequencing.               │
 ├──────────────────────┼──────────────────────────────────────────┼──────────────────────────────────────┤
 │ Systematic Survey    │ Evaluated 9 causal discovery methods and │ NO single causal model dominates;    │
-│ (arXiv, 2024)        │ 21 RCA methods across microservice sets. │ K-ARGUS must maintain a model        │
+│ (arXiv:2408.13729)   │ 21 RCA methods across microservice sets. │ K-ARGUS must maintain a model        │
 │                      │ Proved synthetic sets fail in real life. │ portfolio bounded by hard guards.    │
 └──────────────────────┴──────────────────────────────────────────┴──────────────────────────────────────┘
 ```
 
-### 4.1 Empirical Benchmark Insights & The Model Portfolio Mandate (2024 Microservice Study)
-A 2024 systematic empirical evaluation of causal RCA methods for microservices tested nine causal-discovery algorithms and 21 root-cause localization methods across diverse production-like benchmarks ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)). The findings provide two critical lessons for K-ARGUS:
-1. **No Single Method Dominates:** No individual causal-discovery or RCA technique consistently outperforms others across differing architectures, traffic loads, and fault topologies.
-2. **Synthetic vs. Production Divergence:** Algorithms that achieve high benchmark scores on synthetic datasets often fail under real production telemetry noise, missing links, and metric latency.
+### 3.3 The Model Portfolio Mandate (2024 Microservice Study)
+A 2024 systematic empirical evaluation of causal RCA methods for microservices tested nine causal-discovery algorithms and 21 root-cause localization methods across diverse production benchmarks ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)). The findings establish two non-negotiable principles for K-ARGUS:
+1. **No Single Method Dominates:** No individual causal-discovery or RCA technique consistently outperforms others across differing architectures, traffic volumes, and fault topologies.
+2. **Synthetic vs. Production Divergence:** Algorithms that achieve high benchmark scores on synthetic datasets often fail under real production telemetry noise, missing links, and metric jitter.
 
-$$\boxed{\textbf{Architectural Mandate: Reject the single AI model fallacy. K-ARGUS must maintain a Model Portfolio with conservative baseline fallbacks and hard topological shields.}}$$
+$$\boxed{\textbf{Architectural Mandate: Reject the single AI model fallacy. K-ARGUS maintains a Model Portfolio with conservative baseline fallbacks and hard topological safety shields.}}$$
 
-## 5. What K-ARGUS Does NOT Claim to Invent vs The Real Core Contribution
+---
 
-To ensure scientific and architectural integrity, K-ARGUS explicitly bounds its research novelty:
+## 4. Problem 4 — State 2: Causal Foundations
 
-### What K-ARGUS Does NOT Claim:
-1. We did **not** invent service dependency graphs (Dynatrace, ServiceNow, OpenTelemetry already did).
-2. We did **not** invent AI-driven root-cause analysis (MicroHECL, Groot, CausalRCA already did).
-3. We did **not** invent automated remediation (AWS SSM, Keptn, SOAR already did).
-4. We did **not** invent counterfactual reasoning for distributed systems (CIRCA-SH and causal SRE already did).
+### 4.1 The Epistemic Hierarchy: Pearl's Three Levels of Prediction
+Causal inference literature (Pearl, Bareinboim) formalizes a hierarchy of increasingly expressive operations:
 
-### The Real Core Novelty of K-ARGUS:
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                     PEARL'S THREE PREDICTION LEVELS                                    │
+├──────────────────────────┬──────────────────────────┬──────────────────────────────────────────────────┤
+│ Prediction Level         │ Mathematical Form        │ Operational Meaning in Distributed Systems       │
+├──────────────────────────┼──────────────────────────┼──────────────────────────────────────────────────┤
+│ Level 1: Observational   │ P( Y | X = x )           │ "What usually happens when service X is observed │
+│ (Association / Stats)    │                          │ in degraded or unhealthy state?"                 │
+├──────────────────────────┼──────────────────────────┼──────────────────────────────────────────────────┤
+│ Level 2: Interventional  │ P( Y | do(X = x) )       │ "What happens to the cluster if K-ARGUS actively │
+│ (Action / Graph Surgery) │                          │ intervenes to freeze or isolate service X now?"  │
+├──────────────────────────┼──────────────────────────┼──────────────────────────────────────────────────┤
+│ Level 3: Counterfactual  │ P( Y_x | X = x', E )     │ "Given that the database actually failed under   │
+│ (Retrospective / What-If)│                          │ running state X', would it have stayed healthy   │
+│                          │                          │ had K-ARGUS frozen API X instead?"               │
+└──────────────────────────┴──────────────────────────┴──────────────────────────────────────────────────┘
+```
+
+* **Why Level 1 Fails for Containment:** In historical telemetry, pods that experienced network isolation or termination were typically already failing, crashing, or under severe memory pressure. Observational conditioning $P(Y \mid X)$ hopelessly confounds the *cause of failure* with the *effect of containment*.
+* **Why K-ARGUS Requires Level 2 ($do(A)$):** Containment is an active, external intervention that breaks natural dependency mechanisms. K-ARGUS must evaluate the surgical consequences of $do(A)$, not passive historical correlations.
+
+### 4.2 The Formal Transition Equation
+Legacy architectures represented containment planning using an ambiguous placeholder:
+$$P(S_{\text{next}} \mid S_{\text{curr}}, E, A) \quad \longleftarrow \textbf{REJECTED (Conflates Observation with Intervention)}$$
+
+Problem 4 replaces this with the **Explicit Interventional State Transition Equation**:
+$$\boxed{P\Big( S_{t+1:t+H} \;\Big|\; do(A), \; S_t, \; E_{1:t}, \; Z_t, \; M_t \Big)}$$
+where:
+* $S_t$: Current multi-component system state snapshot.
+* $E_{1:t}$: Cryptographic evidence trajectory from Problems 1–3.
+* $A$: Proposed containment action specifying typed state transition semantics.
+* $Z_t$: Exogenous system context (traffic regime, cluster load, active deployments).
+* $M_t$: Active causal Structural Causal Model.
+* $H$: Finite simulation horizon ($t \to t+H$).
+
+For retrospective counterfactual analysis (Mode C2), the equation conditions on the realized historical trajectory:
+$$\boxed{P\Big( S_{t+1:t+H}^A \;\Big|\; S_{0:t}^{\text{actual}}, \; E_{1:t}, \; M_t \Big)}$$
+
+### 4.3 Structural Causal Models (SCMs) & Why "Delete the Node" is Wrong
+An SCM is formalized as a 4-tuple:
+$$\mathcal{M} = \big\langle \mathbf{U}, \; \mathbf{V}, \; \mathbf{F}, \; P(\mathbf{U}) \big\rangle$$
+* $\mathbf{U} = \{U_v\}$: Exogenous background variables (incoming user traffic, external API latency, hardware jitter).
+* $\mathbf{V} = \{V_v\}$: Endogenous system variables (process state, pod health, socket backlog, p99 latency).
+* $\mathbf{F} = \{f_v\}_{v \in \mathbf{V}}$: Structural deterministic mechanisms: $v = f_v(\text{Parents}(v), U_v)$.
+* $P(\mathbf{U})$: Joint probability distribution over exogenous disturbances.
+
+For example, in a payment cluster:
+$$\begin{aligned}
+\text{API} &= f_{\text{API}}(\text{UserLoad}, \text{Traffic}, U_{\text{API}}) \\
+\text{DB} &= f_{\text{DB}}(\text{API}, \text{CacheState}, U_{\text{DB}})
+\end{aligned}$$
+
+#### The Fallacy of "Delete the Node in BFS":
+Prior naive graph traversal models operated as:
+$$\text{Contain Pod } B \quad\longrightarrow\quad \text{Delete Node } B \text{ from } G \quad\longrightarrow\quad \text{Run BFS} \quad\longrightarrow\quad \text{Blast Radius}$$
+**This structural approximation is fundamentally invalid.** An intervention $do(B = \text{Frozen})$ does **not** mean $B$ ceases to exist:
+1. A frozen container retains all volatile RAM state (preserving in-memory evidence).
+2. It holds existing TCP connections open without responding (triggering client socket timeouts rather than immediate RSTs).
+3. It ceases draining its Kafka queue (creating upstream buffer accumulation).
+4. It remains registered in Kubernetes endpoints until deregistration completes.
+5. It triggers caller retry loops that can saturate downstream network infrastructure.
+
+$$\boxed{\textbf{Principle: Actions specify structural state transitions, not node deletions.}}$$
+
+### 4.4 Causal Confounding & The Backdoor Criterion
+Suppose an external DDoS attack creates simultaneous CPU spikes on an API gateway and an internal Database:
+$$\begin{aligned}
+&\text{Attack Traffic } (Z) \longrightarrow \text{API CPU Spike } (X) \\
+&\text{Attack Traffic } (Z) \longrightarrow \text{DB CPU Spike } (Y)
+\end{aligned}$$
+A purely correlational monitoring system observes $X \leftrightarrow Y$ and concludes that $X$ is failing $Y$, prompting $do(\text{Isolate API})$. Isolating the API does not alleviate the database saturation because $Z$ was the common confounder.
+
+Under Pearl's **Backdoor Adjustment Criterion**, if context variables $Z$ block all spurious backdoor paths between $X$ and $Y$, the interventional effect is identifiable from observational telemetry:
+$$\boxed{P(Y \mid do(X = x)) = \sum_{z \in \mathcal{Z}} P(Y \mid X = x, Z = z) \, P(Z = z)}$$
+In K-ARGUS, the context vector $Z_t$ from Problem 3 carries directly into Problem 4 as the causal conditioning set.
+
+### 4.5 The 4-Tier Data Hierarchy for Problem 4
+K-ARGUS establishes an explicit epistemic hierarchy for how causal knowledge is acquired:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              THE 4-TIER CAUSAL DATA HIERARCHY                          │
+├────────────────────┬──────────────────────┬────────────────────────────────────────────┤
+│ Evidence Tier      │ Mathematical Form    │ Source in Kubernetes Infrastructure        │
+├────────────────────┼──────────────────────┼────────────────────────────────────────────┤
+│ Tier 1: Structural │ G = (V, E)           │ Static manifests, Helm charts, network     │
+│                    │                      │ policies (Structural connectivity only).   │
+├────────────────────┼──────────────────────┼────────────────────────────────────────────┤
+│ Tier 2: Observational P( Y | X )          │ OpenTelemetry traces, Prometheus metrics,  │
+│                    │                      │ audit logs under passive observation.      │
+├────────────────────┼──────────────────────┼────────────────────────────────────────────┤
+│ Tier 3: Interventional P( Y | do(A) )     │ Historical Chaos Engineering experiments   │
+│                    │                      │ (AWS FIS, Gremlin, Chaos Mesh).            │
+├────────────────────┼──────────────────────┼────────────────────────────────────────────┤
+│ Tier 4: Counter-   │ P( Y_x | X = x', E ) │ Formal Twin-Network Abduction over a       │
+│ factual            │                      │ validated Structural Causal Model.         │
+└────────────────────┴──────────────────────┴────────────────────────────────────────────┘
+```
+
+$$\boxed{\textbf{Causal Hierarchy Theorem: More observational telemetry (Tier 2) does NOT automatically yield Tier 3 interventional knowledge.}}$$
+
+### 4.6 Dual-Axis Confidence: Separating Threat from Consequence
+A primary source of containment paralysis in commercial security tools is collapsing threat detection and action consequence into a single scalar confidence score. K-ARGUS enforces two strictly independent confidence axes:
+$$\boxed{Q_{\text{threat}} \quad \neq \quad Q_{\text{effect}}(A)}$$
+* $Q_{\text{threat}} \in [0, 1]$: Confidence that the workload is compromised, backed by the Problem 3 `SupportCertificate` ($N_{\text{eff}}^{\text{low}}$).
+* $Q_{\text{effect}}(A) \in [0, 1]$: Confidence in the causal prediction of what executing action $A$ will do to cluster availability.
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                             THE DUAL-AXIS DECISION MATRIX                              │
+├─────────────────────────┬─────────────────────────┬────────────────────────────────────┤
+│ Threat Confidence       │ Action Causal Confidence│ Rational Autonomous Decision       │
+├─────────────────────────┼─────────────────────────┼────────────────────────────────────┤
+│ High (Q_threat = 0.98)  │ High (Q_effect = 0.95)  │ Full Autonomous Containment        │
+│                         │                         │ (Tier E3 Network Isolation).       │
+├─────────────────────────┼─────────────────────────┼────────────────────────────────────┤
+│ High (Q_threat = 0.98)  │ Low (Q_effect = 0.35)   │ Cautious Reversible Intervention   │
+│                         │                         │ (Tier E1 Throttle or Tier E2 Freeze│
+│                         │                         │ with instant rollback lease).      │
+├─────────────────────────┼─────────────────────────┼────────────────────────────────────┤
+│ Low (Q_threat = 0.30)   │ High (Q_effect = 0.95)  │ Enhanced Passive Observability     │
+│                         │                         │ (Tier E0 eBPF Profiling).          │
+└─────────────────────────┴─────────────────────────┴────────────────────────────────────┘
+```
+
+### 4.7 Action Identifiability Status Ladder ($I_0$ to $I_4$)
+To prevent overconfident containment under model misspecification, every candidate action is assigned an **Identifiability Status**:
+* **$I_0$ (Unidentifiable):** Causal mechanisms completely unknown; only human manual execution permitted.
+* **$I_1$ (Structurally Bounded):** Graph reachability upper bound known; probabilistic impact unknown.
+* **$I_2$ (Observationally Adjusted):** Interventional effect estimated via Backdoor Adjustment over telemetry.
+* **$I_3$ (Interventionally Supported):** Causal effect validated by historical Chaos Engineering experiments.
+* **$I_4$ (Empirically Validated):** Causal effect repeatedly confirmed under live runtime leases with closed-loop telemetry.
+
+$$\boxed{\text{Autonomy Ceiling: Actions with } Identifiability(A) < I_3 \text{ cannot execute irreversible Tier E4/E5 primitives.}}$$
+
+---
+
+## 5. Problem 4 — State 3: Dynamic State and Dependency Modeling
+
+### 5.1 The Four-Way Separation of Powers
+A state graph that simply records `API -> Database` fails because it collapses four fundamentally different concepts:
+1. **Topology ($G_t$):** What entities and network channels physically exist right now?
+2. **State ($X_t$):** What condition are those entities in (CPU, queue depth, health)?
+3. **Causal Structure ($C_t$):** What generative mechanisms govern how entity $A$'s state affects entity $B$?
+4. **Transition Dynamics ($T_t$):** How does the physical state evolve over time under intervention $do(A)$?
+
+$$\boxed{G_{\text{topology}} \quad \neq \quad X_{\text{state}} \quad \neq \quad C_{\text{causal}} \quad \neq \quad T_{\text{transition}}}$$
+
+### 5.2 The 5-Component Formal System State
+Problem 4 defines the authoritative system state as a 5-tuple:
+$$\boxed{S_t = \big\langle G_t, \; X_t, \; C_t, \; \Theta_t, \; \Pi_t \big\rangle}$$
+* $G_t$: **Temporal Property Graph** capturing active topology, entities, and relationships.
+* $X_t$: **Operational State Vector** capturing live metrics, queues, latencies, and health.
+* $C_t$: **Causal Mechanism Graph** specifying structural parent-child equations.
+* $\Theta_t$: **Model Parameter Tensor** capturing failure rates, service times, and queue capacities.
+* $\Pi_t$: **Active Policy & Invariant Envelope** (availability SLOs, blast-radius budgets, autonomy limits).
+
+### 5.3 The Temporal Property Graph ($G_t$)
+Topology is not static; containers churn, replicas scale, and IP addresses cycle. The substrate graph is formalized as:
+$$\boxed{G_t = \big\langle V_t, \; E_t, \; \mathcal{A}_t, \; \mathcal{T}_t \big\rangle}$$
+Every node $v \in V_t$ and edge $e \in E_t$ is annotated with:
+* Attributes $\mathcal{A}_t$: SPIFFE ID, Kubernetes UID, cgroup path, container runtime spec.
+* Temporal Validity $\mathcal{T}_t = [t_{\text{valid\_from}}, t_{\text{valid\_until}}]$.
+* Provenance Ref: Digest of the signed Problem 1 evidence object confirming its creation.
+* Confidence Score: Epistemic certainty of edge existence.
+
+### 5.4 Comparison of Mathematical Modeling Paradigms
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 DYNAMIC MODELING PARADIGMS COMPARISON                                  │
+├──────────────────────┬─────────────────────────────┬──────────────────────────┬────────────────────────┤
+│ Formal Paradigm      │ Primary Mathematical Asset  │ Operational Weakness     │ K-ARGUS Architectural  │
+│                      │                             │                          │ Placement              │
+├──────────────────────┼─────────────────────────────┼──────────────────────────┼────────────────────────┤
+│ Dynamic Bayesian     │ Discrete-time probabilistic │ Fixed Δt discretization  │ Practical baseline for │
+│ Networks (DBNs)      │ transition: P(S_{t+1}|S_t)  │ dilemma; state explosion │ discrete-step rollouts │
+├──────────────────────┼─────────────────────────────┼──────────────────────────┼────────────────────────┤
+│ Continuous-Time BNs  │ Asynchronous event rates:   │ Exponential joint state  │ Localized continuous   │
+│ (CTBNs)              │ λ_{x->x'}(pa(X), A)         │ space K^N on full graph  │ model for async queues │
+├──────────────────────┼─────────────────────────────┼──────────────────────────┼────────────────────────┤
+│ Stochastic Petri     │ Concurrency, workflows,     │ Lacks continuous metrics │ Concurrency & legal    │
+│ Nets                 │ discrete resource tokens    │ and subjective belief    │ action-state semantics │
+├──────────────────────┼─────────────────────────────┼──────────────────────────┼────────────────────────┤
+│ Semi-Markov Models   │ Non-exponential durations,  │ Intractable global exact │ Microservice timeouts, │
+│ / CTBNs with Clocks  │ memory of elapsed time      │ inference                │ TTLs, retry backoffs   │
+├──────────────────────┼─────────────────────────────┼──────────────────────────┼────────────────────────┤
+│ Temporal SCMs        │ Explicit structural surgery │ Harder parameter learning│ Authoritative semantic │
+│                      │ mechanisms: v = f_v(pa, U)  │ from telemetry           │ foundation for do(A)   │
+└──────────────────────┴─────────────────────────────┴──────────────────────────┴────────────────────────┘
+```
+
+### 5.5 The Hybrid Architectural Resolution
+To balance mathematical expressiveness against real-time computational tractability, K-ARGUS establishes an explicit division of responsibilities:
 $$\boxed{\begin{aligned}
-&\textbf{The formal integration of: Evidence Independence (Prob 1–3) } \;+\; \textbf{Security vs Failure Separation} \\
-&\quad+\; \textbf{Dependency-Aware Counterfactual Containment (Prob 4)} \;+\; \textbf{Bounded Autonomous Authority (Prob 7–9)} \\
-&\textbf{operating in real-time under partially untrusted, potentially adversarial evidence.}
+\textbf{World-State Substrate:} &\quad \text{Temporal Property Graph } (G_t) \\
+\textbf{Causal Intervention Semantics:} &\quad \text{Temporal Structural Causal Model } (M_t) \\
+\textbf{Probabilistic Future Predictor:} &\quad \text{Localized Factored Transition DBN } P(S_{t+\Delta} \mid S_t, do(A)) \\
+\textbf{Action \& Workflow Execution:} &\quad \text{Stochastic Petri Net / Action Plan DAG}
 \end{aligned}}$$
 
-In existing AIOps/ITOM systems:
-* An operational incident has already occurred.
-* Telemetry is assumed to be honest (non-Byzantine).
-* Remediation is optimized purely for restoring availability.
+### 5.6 Cyclic Feedback & Mooij's Bipartite Temporal Unrolling
+Microservices are inherently cyclic:
+$$\text{Service } A \longrightarrow \text{Service } B \longrightarrow \text{Retry Loop} \longrightarrow \text{Service } A$$
+Static causal DAGs cannot represent cyclic systems without violating acyclicity axioms. Following Mooij (UAI 2026), K-ARGUS resolves cyclic equilibrium through **Bounded Temporal Unrolling**:
+$$B_t \longrightarrow C_t \longrightarrow A_{t+1}$$
+The feedback loop becomes strictly acyclic across time slices, allowing dynamic Bayesian and SCM machinery to operate without cyclic contradictions.
 
-In K-ARGUS:
-* An active, malicious adversary may be manipulating telemetry to induce false containment.
-* Evidence may be correlated, redundant, or falsified.
-* The intervention itself carries high availability and security blast-radius risks.
-* **Problem 4 is a security-aware, risk-sensitive control problem under adversarial uncertainty.**
-
----
-
-## 6. The 4-Layer Graph Stack for Problem 4
-
-Rather than forcing a single graph to handle topology, causality, and action plans simultaneously, Problem 4 formalizes a **4-Layer Graph Stack**:
+### 5.7 The 8 Typed Dependency Edge Semantics
+Problem 4 formalizes eight mutually exclusive dependency edge classes:
+$$E_{ij}^{\text{type}} \in \big\{ \text{hard}, \; \text{soft}, \; \text{fallback}, \; \text{replica}, \; \text{async}, \; \text{resource}, \; \text{trust}, \; \text{control} \big\}$$
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                              THE 4-LAYER GRAPH ARCHITECTURE                            │
-├───────────────────┬───────────────────────────┬────────────────────────────────────────┤
-│ Layer             │ Formal Mathematical Object│ Content & Semantic Purpose             │
-├───────────────────┼───────────────────────────┼────────────────────────────────────────┤
-│ Layer 1: Topology │ G^topo = (V, E)           │ Structural substrate: pods, cgroups,   │
-│ (The Substrate)   │                           │ processes, sockets, services, mTLS.    │
-├───────────────────┼───────────────────────────┼────────────────────────────────────────┤
-│ Layer 2: Causal / │ G^causal = (V, E, f_v)    │ Structural Causal Model (SCM) & DBN:   │
-│ Transition Model  │                           │ P( S_{t+1} | Parents_t, do(A_t) )      │
-├───────────────────┼───────────────────────────┼────────────────────────────────────────┤
-│ Layer 3: Action   │ G^action = (A, ≺, Guard)  │ Action Plan DAG: serial, parallel, and │
-│ Plan Workflow     │                           │ conditional steps with stop conditions.│
-├───────────────────┼───────────────────────────┼────────────────────────────────────────┤
-│ Layer 4: Context  │ G^context (GraphRAG)      │ Explanatory incident history, runbooks,│
-│ (Non-Authoritative)                           │ operator post-mortems (Zero Core Auth).│
-└───────────────────┴───────────────────────────┴────────────────────────────────────────┘
+│                              TYPED DEPENDENCY EDGE TAXONOMY                            │
+├───────────────────┬────────────────────────────────────────────────────────────────────┤
+│ Edge Type         │ Behavioral Failure & Propagation Semantics                         │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 1. Hard Edge      │ Critical synchronous RPC; failure of target immediately crashes caller│
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 2. Soft Edge      │ Non-critical enrichment; failure degrades UI but preserves core tx │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 3. Fallback Edge  │ Standby pathway; failure of primary activates alternative route    │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 4. Replica Edge   │ Identical worker; failure redistributes load across peer instances │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 5. Async Edge     │ Message queue / event buffer; absorbs outage until buffer capacity │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 6. Resource Edge  │ Shared host resource (CPU, memory, socket pool); creates contention│
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 7. Trust Edge     │ Cryptographic certificate / token relationship; revocation breaks auth│
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 8. Control Edge   │ Orchestrator / kubelet supervisor relationship; governs lifecycle  │
+└───────────────────┴────────────────────────────────────────────────────────────────────┘
 ```
 
-$$\boxed{\text{Topology } (G^{\text{topo}}) \neq \text{Causal Model } (G^{\text{causal}}) \neq \text{Action Plan } (G^{\text{action}})}$$
+### 5.8 The Dependency Semantics Tensor
+Every edge $e_{ij}$ in $G_t$ is characterized by an explicit tensor:
+$$\boxed{D_{ij}(t) = \big\langle \text{type}, \; \text{strength}, \; \text{direction}, \; \Delta t_{\text{valid}}, \; \text{fail\_domain}, \; \text{fallback\_ref}, \; \text{capacity}, \; \text{confidence} \big\rangle}$$
+The graph rejects ambiguous scalar weights ($w_{ij} = 0.85$). Instead, typed probabilities are recorded independently:
+* $p_{\text{comm}}(A, B)$: Probability of network packet exchange.
+* $p_{\text{fail}}(B \mid A)$: Probability of failure transmission.
+* $p_{\text{causal}}(A \to B)$: Causal mechanism confidence.
+* $p_{\text{fallback}}(A, B)$: Fallback engagement reliability.
+
+### 5.9 Controlled Lifecycle State Machine
+Every managed workload entity evolves through a formal 7-state finite state machine:
+$$\text{Healthy} \longleftrightarrow \text{Degraded} \longrightarrow \text{Suspected} \longrightarrow \text{Contained} \longrightarrow \text{Recovering} \longrightarrow \text{Healthy}$$
+$$\text{or } \text{Contained} \longrightarrow \text{Escalated} \longrightarrow \text{Terminated}$$
+
+* **Three-Way Separation:**
+  1. **State Machine:** Dictates *legal* state transitions.
+  2. **Probabilistic Model:** Estimates *likelihood* of transition.
+  3. **Causal Model:** Defines *mechanisms* driving transition under $do(A)$.
+
+### 5.10 Model Validity Windows ($\Delta t_{\text{model}}$)
+A causal model is not universally permanent:
+$$M_t \neq M_{t + \Delta t}$$
+Every causal transition model carries an immutable metadata header:
+$$\big\langle \text{model\_id}, \; \text{topology\_digest}, \; \text{valid\_from}, \; \text{valid\_until}, \; \text{training\_workload\_profile} \big\rangle$$
+When a Kubernetes rolling deployment alters cluster microservice versions, older transition models expire automatically.
 
 ---
 
-## 7. Epistemic Foundations: Pearl's Three Levels of Prediction
+## 6. Problem 4 — State 4: Propagation Semantics
 
-A foundational contribution of Problem 4 is distinguishing three fundamentally different operations that prior security systems conflate:
+### 6.1 Reachability $\neq$ Actual Propagation
+Traditional security tools evaluate blast radius via structural graph reachability:
+$$\mathcal{R}_A = \text{BFS}(G_t, \text{Target}) \quad \longleftarrow \textbf{REJECTED AS SUFFICIENT BLAST RADIUS}$$
+Structural reachability answers only: *Which nodes could theoretically be reached?* It fails to answer: *Which nodes will degrade, by what severity, with what probability, through which physical mechanism, and after what time delay?*
 
+$$\boxed{\mathcal{R}_A = \textbf{Candidate Impact Screening Set} \quad \neq \quad \textbf{Actual Blast Radius}}$$
+
+### 6.2 The Four Propagation Semantics
 ```text
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                              PEARL'S THREE PREDICTION LEVELS                           │
-├──────────────────────────┬──────────────────────┬──────────────────────────────────────┤
-│ Prediction Level         │ Mathematical Form    │ Meaning in Distributed Systems       │
-├──────────────────────────┼──────────────────────┼──────────────────────────────────────┤
-│ 1. Observational         │ P( Y | X )           │ "What usually happens when service X │
-│    (Association)         │                      │ is unhealthy or stopped?"            │
-├──────────────────────────┼──────────────────────┼──────────────────────────────────────┤
-│ 2. Interventional        │ P( Y | do(X = x) )   │ "What happens if we actively freeze  │
-│    (Action / Surgery)    │                      │ service X right now?"                │
-├──────────────────────────┼──────────────────────┼──────────────────────────────────────┤
-│ 3. Counterfactual        │ P( Y_x | X = x' )    │ "Given that latency spiked under X', │
-│    (Retrospective / What-If)                   │ would it have spiked had we set X=x?"│
-└──────────────────────────┴──────────────────────┴──────────────────────────────────────┘
+│                              THE FOUR PROPAGATION TYPES                                │
+├──────────────────────┬─────────────────────────────────────────────────────────────────┤
+│ Propagation Type     │ Operational Meaning in Distributed Systems                      │
+├──────────────────────┼─────────────────────────────────────────────────────────────────┤
+│ 1. Structural        │ Upper-bound topological reachability in G^topo (O(V + E)).       │
+├──────────────────────┼─────────────────────────────────────────────────────────────────┤
+│ 2. State / Flow      │ Physical capacity, request load redistribution, queue depth     │
+│                      │ changes, and thread pool consumption.                           │
+├──────────────────────┼─────────────────────────────────────────────────────────────────┤
+│ 3. Probabilistic     │ Probability of degradation or breach: P(X_i = Degraded | do(A)).│
+├──────────────────────┼─────────────────────────────────────────────────────────────────┤
+│ 4. Causal            │ True counterfactual difference: Y_{do(A)} - Y_{do(no-op)}.      │
+└──────────────────────┴─────────────────────────────────────────────────────────────────┘
 ```
 
-* **Why Level 1 Fails:** In historical telemetry, pods that experience network isolation were usually already failing, crashing, or under heavy load. Observational conditioning confounds the *cause of failure* with the *effect of containment*.
-* **Why K-ARGUS Requires Levels 2 & 3:** Containment is an active, surgical intervention $do(A)$. K-ARGUS must evaluate the causal consequences of graph surgery, not historical observational correlations.
+### 6.3 The Three Coupled Graphs
+Physical failure does not propagate along service call edges alone. Problem 4 formalizes propagation across **Three Coupled Graphs**:
+$$\boxed{G_{\text{effective}} = G_{\text{prop}} \;\cup\; G_{\text{fail}} \;\cup\; G_{\text{resource}}}$$
+1. **$G_{\text{prop}}$ (Service Call / Cascading Graph):** Direct RPC, mTLS, and message invocation paths ($A \to B \to C$).
+2. **$G_{\text{fail}}$ (Failure-Domain / Common-Cause Graph):** Shared physical nodes, availability zones, kernel versions, and cloud switches ($H \to A, B, C$).
+3. **$G_{\text{resource}}$ (Shared Resource Contention Graph):** Workloads sharing underlying node CPU, memory bandwidth, connection pools, and cgroup limits ($A, B \to \text{CPU}$).
+
+#### Resource Contention as an Invisible Propagation Bridge:
+If Workload $A$ consumes excess CPU, Workload $B$ suffers latency degradation even when $A \not\to B$ in the application call graph. Evaluating $G_{\text{prop}}$ alone leaves the system blind to shared-resource collateral damage.
+
+### 6.4 Microservice Dynamics: Fluid Queue Equations & Failure Spirals
+Queues buffer downstream outages, temporarily masking failure. For any queue $q$:
+$$\boxed{\frac{dQ}{dt} = \lambda(t) - \mu(t)}$$
+where $\lambda(t)$ is request arrival rate and $\mu(t)$ is service processing rate.
+* **Transient Phase:** While $Q(t) < Q_{\text{max}}$, upstream callers observe normal operation (delayed failure).
+* **Saturation Phase:** When $Q(t) \ge Q_{\text{max}}$, backpressure triggers timeout cascades and producer failures.
+Following AWS burst architecture findings, queue backlogs exceeding processing capacity trigger nonlinear **queue-induced failure spirals**.
+
+### 6.5 Retry Amplification Cascades & Circuit Breaker Dynamics
+When an intervention terminates or freezes a workload without graceful shedding, upstream callers initiate retries. Under request retry probability $r$:
+$$\mathbb{E}[N_{\text{attempts}}] = 1 + r + r^2 + \dots = \frac{1}{1 - r}$$
+As $r \to 1$, retry attempts explode nonlinearly:
+$$\lambda_{\text{effective}} = \lambda_{\text{base}} + \lambda_{\text{retry}}$$
+Circuit breakers act as dynamic propagation modifiers: when circuit breaker $B_{AB}$ trips to `OPEN`, effective traffic drops to zero ($\lambda_{AB} = 0$), breaking the retry amplification cascade.
+
+### 6.6 Replicas ($k$-of-$n$) vs Failure-Domain Diversity
+Replicating a service across 3 instances does **not** guarantee $3\times$ resilience:
+* **Functional Redundancy:** Replicas absorb load:
+  $$\lambda_{\text{new}} = \lambda_{\text{old}} \cdot \left(\frac{n}{n - 1}\right)$$
+  If $\lambda_{\text{new}} < \text{Capacity}_{\text{max}}$, availability impact is zero.
+* **Common-Cause Vulnerability:** If all 3 replicas reside on the same Kubernetes worker node or share an identical vulnerable kernel version, a common-cause failure invalidates independence:
+  $$\boxed{N_{\text{div}}^{\text{fail}} \quad \text{from Problem 3 gates replica resilience credit.}}$$
+
+### 6.7 The Multi-Dimensional Impact Vector
+K-ARGUS rejects collapsing containment impact into a single scalar score. Every action evaluation computes a 6-dimensional impact vector:
+$$\boxed{\Delta S_A = \big\langle \Delta \text{security}, \; \Delta \text{availability}, \; \Delta \text{integrity}, \; \Delta \text{recovery}, \; \Delta \text{performance}, \; \Delta \text{capacity} \big\rangle}$$
+
+### 6.8 Trajectory Simulation & Temporal Metrics
+Containment actions generate dynamic trajectories:
+$$\tau_A = \big\{ S_t, \; S_{t+1}, \; \dots, \; S_{t+H} \big\}$$
+From $\tau_A$, the engine extracts:
+* $\text{PeakLoad}_i(A) = \max_{t \le H} \text{Load}_i(t)$
+* $\text{TimeToFailure}_i(A) = \inf \{t : X_i(t) = \text{Failed}\}$
+* $\text{RecoveryTime}_A = t_{\text{healthy}} - t_{\text{action}}$
+
+The local entity state vector is tracked as:
+$$X_i(t) = \big[ h_i, \; \ell_i, \; c_i, \; q_i, \; r_i, \; a_i, \; \tau_i \big]$$
+representing health, load, capacity, queue depth, error rate, availability, and trust.
 
 ---
 
-## 8. Mathematical Foundation I: Structural Causal Models (SCMs) & Graph Surgery
+## 7. Concrete Multi-Action Walkthrough: The Payment API Scenario
 
-A Structural Causal Model (SCM) represents the generative mechanisms of the distributed system:
-$$\mathcal{M} = \big\langle \mathbf{U}, \; \mathbf{V}, \; \mathbf{F}, \; P(\mathbf{U}) \big\rangle$$
-* $\mathbf{U}$: Exogenous background variables (incoming traffic volume, attacker actions, hardware jitter, external API availability).
-* $\mathbf{V}$: Endogenous system variables (process state, pod health, network socket state, error rate, p99 latency).
-* $\mathbf{F} = \{f_v\}_{v \in \mathbf{V}}$: Structural causal functions: $v = f_v(\text{Parents}(v), U_v)$.
-* $P(\mathbf{U})$: Probability distribution over exogenous disturbances.
-
-### 8.1 The Surgical Intervention Operator ($do(A)$)
-Applying containment action $A$ (e.g., $A = \text{CgroupFreeze}(\text{Pod } T)$) does not observe $X_T = \text{Frozen}$. It performs **graph surgery**:
-1. All natural incoming structural equations into target variable $X_T$ are deleted:
-   $$X_T = f_T(\text{Parents}(X_T), U_T) \quad\xrightarrow{\quad do(X_T = a)\quad}\quad X_T \equiv a$$
-2. All other structural equations $f_j$ ($j \neq T$) and background disturbance distributions $P(\mathbf{U})$ remain strictly unchanged.
-3. Downstream consequences propagate through the surgically modified model $\mathcal{M}_{do(A)}$:
-   $$P(S_{t+1:t+H} \mid do(A)) = P_{\mathcal{M}_{do(A)}}(S_{t+1:t+H})$$
-
-### 8.2 Counterfactual Twin Networks (Abduction, Action, Prediction)
-To answer retrospective counterfactual queries under active evidence $E_t$:
-1. **Abduction:** Condition on observed state $S_t$ and evidence $E_t$ to compute the posterior distribution over exogenous background disturbances:
-   $$P(\mathbf{U} \mid S_t, E_t)$$
-2. **Action:** Apply surgical modification $do(A)$ to structural equations $\mathbf{F}$, setting target variables to their intervention values.
-3. **Prediction:** Propagate the abduced disturbances $\mathbf{U}$ through the surgically altered model $\mathcal{M}_{do(A)}$ to evaluate the counterfactual state distribution:
-   $$\boxed{P\Big( S_{t+1:t+H}^{\text{CF}} \;\Big|\; do(A), \; S_t, \; E_t, \; \mathcal{M} \Big)}$$
-
----
-
-## 9. Mathematical Foundation II: Temporal Dynamics, DBNs & Petri Nets
-
-A distributed system is inherently dynamic and time-dependent. An action applied at $t_0$ triggers delayed consequences:
-$$\text{Credential Revocation } (t_0) \longrightarrow \text{mTLS Handshake Failures } (t_1) \longrightarrow \text{Client Retries } (t_2) \longrightarrow \text{Database Connection Pool Saturation } (t_3)$$
-
-### 9.1 Dynamic Bayesian Networks (DBNs)
-DBNs extend Bayesian networks across time slices:
-$$P(S_t \mid S_{t-1}, do(A_{t-1})) = \prod_{v \in \mathbf{V}} P(v_t \mid \text{Parents}(v_t), \text{Parents}(v_{t-1}), do(A_{t-1}))$$
-This allows K-ARGUS to model latency propagation, circuit breaker trip timeouts ($\tau_{\text{cool}}$), and cache TTL expiration ($t_{\text{cache}}$).
-
-### 9.2 Stochastic Petri Nets for Concurrent System Transitions
-Microservices exhibit concurrent state transitions (e.g., network isolation occurring simultaneously with a connection retry storm). Stochastic Petri Nets model:
-* Places (system states: `Healthy`, `Frozen`, `Degraded`, `Failed`).
-* Transitions (actions, timeouts, circuit breaker trips).
-* Tokens (active connection pool capacities, request concurrency slots).
-
-*Architectural Role:* The 2026 PN–DBN literature demonstrates that Petri Nets model concurrent physical execution, while embedded DBNs provide probabilistic temporal reasoning.
-
-### 9.3 Temporal Anomaly Ordering & Neural Granger Causality
-Static dependency graphs capture structural connectivity but miss critical temporal sequencing. An incident unfolds as an ordered trajectory:
-$$\text{Credential Mutation } (t_0) \longrightarrow \text{Privileged Process } (t_1) \longrightarrow \text{Outbound Socket } (t_2) \longrightarrow \text{Database Saturation } (t_3)$$
-Recent microservice causal research ([arXiv:2402.01140](https://arxiv.org/abs/2402.01140)) highlights that neural Granger causality explicitly integrates time-lagged telemetry. An anomaly at $t_1$ following $t_0$ indicates directional propagation rather than static undirected correlation.
-
-$$\boxed{G^{\text{causal}} \text{ must incorporate directional temporal lags, ensuring actions intervene on root drivers rather than downstream echoes.}}$$
-
----
-
-## 10. Mathematical Foundation III: Multi-Level Blast Radius & Microservice Resilience
-
-Problem 4 replaces simple reachability with a 3-tier blast radius hierarchy:
-1. **Structural Blast Radius ($BR_{\text{struct}}$):** All topologically reachable nodes in $G^{\text{topo}}$ ($O(V+E)$ upper bound).
-2. **Probabilistic Blast Radius ($BR_{\text{prob}}$):** Nodes with non-trivial degradation probability ($P(\text{impact}) > \epsilon$).
-3. **Counterfactual Blast Radius ($BR_{\text{cf}}$):** The expected affected set under specific surgical intervention $do(A)$, accounting for replica redistribution, circuit breakers, and cached fallbacks.
-
-```text
-┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                        MICROSERVICE RESILIENCE PATTERN PROPAGATION                     │
-├────────────────────┬───────────────────────────────────────────────────────────────────┤
-│ 1. Circuit Breakers│ If upstream A freezes, Envoy/Istio circuit breaker trips to OPEN. │
-│    (Envoy / Istio) │ Callers receive immediate fast fallbacks or cached defaults.      │
-│                    │ Failure propagation is buffered for breaker cooldown τ_cool.      │
-├────────────────────┼───────────────────────────────────────────────────────────────────┤
-│ 2. Replica Capacity│ If 1 of K identical replicas is frozen, traffic load redistributes│
-│    Redistribution  │ to the remaining K - 1 instances:                                 │
-│                    │ λ_new = λ_old · (K / (K - 1))                                     │
-│                    │ If λ_new < Capacity_max: Availability impact = 0.                 │
-│                    │ If λ_new > Capacity_max: Non-linear queuing latency explosion.   │
-├────────────────────┼───────────────────────────────────────────────────────────────────┤
-│ 3. Typed Dependency│ Edge types dictate failure transmission:                          │
-│    Semantics       │ • Hard Edge: Critical synchronous RPC (Downstream fails).         │
-│                    │ • Soft Edge: Optional UI enrichment (Graceful degradation).       │
-│                    │ • Async Queue: Kafka/RabbitMQ buffer absorbs outage for duration t│
-│                    │ • Read-Through Cache: Redis serves stale reads for TTL t_cache.   │
-├────────────────────┼───────────────────────────────────────────────────────────────────┤
-│ 4. Retry Storm     │ Sudden termination triggers exponential retry loops from callers. │
-│    Amplification   │ If callers lack jitter or retry budgets, retries saturate network │
-│                    │ buffers, causing a self-inflicted outage on unrelated services.   │
-└────────────────────┴───────────────────────────────────────────────────────────────────┘
-```
-
-### 10.1 Concrete Multi-Action Walkthrough: The Payment API Scenario
-To demonstrate why naive reachability fails and how counterfactual evaluation operates in practice, consider an active incident:
+To illustrate why naive reachability fails and how counterfactual resilience evaluation selects bounded actions, consider an active security incident:
 $$\text{Internet Ingress} \longrightarrow \text{Frontend} \longrightarrow \text{Auth Service} \longrightarrow \text{Payment API} \longrightarrow \text{Database Cluster}$$
 
-K-ARGUS receives an independently supported certificate ($\mathcal{C}_A$) indicating the `Payment API` container has been compromised. The controller evaluates five candidate containment actions:
+K-ARGUS receives an independently supported certificate ($\mathcal{C}_A$) indicating the `Payment API` container is compromised. The controller generates five candidate containment actions:
 * $A_1 = \text{Observe (Tier E0)}$: Security reduction = Low | Availability impact $\approx 0$ | Reversibility = Instant.
 * $A_2 = \text{Rate Limit (Tier E1)}$: Security reduction = Medium | Availability impact = Low | Reversibility = High.
 * $A_3 = \text{Cgroup Freeze (Tier E2)}$: Security reduction = High | Availability impact = Low/Medium | Reversibility = Instant (preserves forensic memory).
@@ -368,13 +559,13 @@ K-ARGUS receives an independently supported certificate ($\mathcal{C}_A$) indica
 * $A_5 = \text{Kill Pod (Tier E5)}$: Security reduction = Very High | Availability impact = Potentially Catastrophic | Irreversibility = Permanent (destroys memory & evidence).
 
 **The Naive Industry Approach:**
-$$\text{Threat Confidence High} \Longrightarrow \text{Execute } A_5 \text{ (Kill Pod)}$$
-*Result:* Outage across the entire checkout funnel, lost revenue, and destroyed RAM forensics.
+$$\text{Threat Confidence High } (0.98) \Longrightarrow \text{Execute } A_5 \text{ (Kill Pod)}$$
+*Result:* Catastrophic outage across the entire checkout funnel, lost revenue, and destroyed RAM forensics.
 
 **The K-ARGUS Counterfactual Evaluation:**
 The dependency-aware model evaluates downstream consumers:
 $$\text{Payment API} \longrightarrow \{\text{Checkout}, \text{Fraud Detection}, \text{Billing}, \text{Reporting}\}$$
-However, the structural causal model uncovers resilience mechanisms:
+The structural causal model uncovers resilience mechanisms:
 1. `Checkout` has an active fallback path: $\text{Checkout} \xrightarrow{\text{fallback}} \text{Cached Auth / Payment Queue}$.
 2. `Payment API` has 4 healthy peer replicas; freezing 1 pod redistributes load to $4/3 = 1.33\times$ capacity, which remains below the saturation knee ($\lambda < \text{Capacity}_{\text{max}}$).
 3. Therefore, $A_3$ (Cgroup Freeze) achieves **88% security mitigation with near-zero availability degradation**, while preserving full in-memory process forensics for incident responders.
@@ -383,19 +574,7 @@ $$\boxed{\textbf{Crucial Distinction: Graph reachability sees an outage; counter
 
 ---
 
-## 11. Mathematical Foundation IV: The "Decision-Sufficient" Model Principle
-
-### The Digital Twin Trap
-A cloud-native Kubernetes cluster involves autoscaling, dynamic packet routing, OS page caching, garbage collection, and human operator actions. Attempting to build an **exact digital twin** of production is mathematically and computationally intractable.
-
-### The Resolution: Decision-Sufficiency via Localized Causal Subgraphs
-Following Adobe Research & Purdue (NeurIPS causal discovery), K-ARGUS extracts only the **relevant causal neighborhood**:
-$$G_{\text{relevant}}(T, A) \subset G_{\text{system}}$$
-* **The Decision-Sufficient Criterion:** The causal model needs only sufficient fidelity to determine whether candidate action $A$ satisfies or violates the organizational safety envelope. Variables outside the causal reach of $A$ and $T$ are marginalized out.
-
----
-
-## 12. Linux & Kubernetes Action Algebra ($\mathbb{A}$) & Action Plan DAGs
+## 8. Linux & Kubernetes Graduated Action Algebra ($\mathbb{A}$)
 
 Interventions in Linux / Kubernetes are structured as a typed, machine-verifiable algebra:
 $$A = \big\langle \text{id}, \; \text{type}, \; \text{target\_uid}, \; \text{scope}, \; \Delta t_{\text{lease}}, \; \mathcal{R}_{\text{tier}}, \; \text{preconditions}, \; \text{rollback\_fn} \big\rangle$$
@@ -429,13 +608,10 @@ $$A = \big\langle \text{id}, \; \text{type}, \; \text{target\_uid}, \; \text{sco
 └─────────┴──────────────────────┴──────────────────────┴─────────────┴──────────────────────────────────┘
 ```
 
-### 12.1 The Action Plan DAG (Chaos Mesh Workflow Pattern)
-An action is not always a single atomic event. Complex graduated containment executes as an **Action Plan DAG** ($G^{\text{action}}$):
+### 8.1 Action Plan DAGs & AWS FIS-Style Stop Conditions
+An intervention is structured as an **Action Plan DAG** ($G^{\text{action}}$):
 $$\text{Observe (E0)} \longrightarrow \text{Rate Limit (E1)} \xrightarrow{\text{if attack persists}} \text{Cgroup Freeze (E2)} \xrightarrow{\text{after dump}} \text{Network Isolate (E3)}$$
-Where each transition is gated by explicit sensor verification and lease timers.
-
-### 12.2 Principle: Action Guard Conditions & Stop Conditions (AWS FIS Pattern)
-Borrowing from AWS Fault Injection Service and Steadybit, every intervention is bound to **steady-state guard conditions**:
+Borrowing from AWS Fault Injection Service and Steadybit, every intervention is bound to **steady-state stop conditions**:
 $$\text{Guard}(A) = \begin{cases}
 \text{ALLOW} & \text{if all steady-state invariant assertions hold} \\
 \text{ABORT / ROLLBACK} & \text{if critical SLO latency threshold is breached} \\
@@ -444,32 +620,28 @@ $$\text{Guard}(A) = \begin{cases}
 
 ---
 
-## 13. Mathematical Foundation V: Safe Control Theory, Robust MDPs & Minimax Optimization
+## 9. Safe Control Theory: Robust MDPs & Minimax Optimization
 
-The legacy formula $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$ is rejected because scalar weighting allows high security gains to justify catastrophic production blackouts.
+The legacy scalar utility formula $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$ is rejected because scalar weighting allows high security gains to justify catastrophic production outages.
 
-### 13.1 Robust MDP with Transition Uncertainty Sets ($\mathcal{P}_{S,A}$)
-In real cloud systems, the transition model $T(S, A)$ is not known with exact certainty. Following robust Markov Decision Process (Robust MDP) theory, transition probabilities belong to an uncertainty set:
+### 9.1 Robust MDP with Transition Uncertainty Sets ($\mathcal{P}_{S,A}$)
+Transition probabilities belong to an uncertainty set:
 $$P(S' \mid S, A) \in \mathcal{P}_{S,A}$$
 The optimal action is selected via **Minimax Risk Optimization**:
-
-$$\boxed{A^* = \arg\max_{A \in \mathcal{A}} \; \min_{P \in \mathcal{P}_{S,A}} \; \mathbb{E}_P\Big[ \Delta \text{Security}(A) \Big]}$$
+$$\boxed{A^* = \arg\max_{A \in \mathcal{A}_{\text{safe}}} \; \min_{P \in \mathcal{P}_{S,A}} \; \mathbb{E}_P\Big[ \Delta \text{Security}(A) \Big]}$$
 $$\text{subject to: } \sup_{P \in \mathcal{P}_{S,A}} P\Big( \text{SLO\_Violation}(A) \Big) \le \epsilon_{\text{SLO}}$$
 $$\text{and } \text{Worst-Case Blast Radius}(A) \le B_{\text{max}}(\text{Policy})$$
+$$\text{and } \text{CVaR}_{0.05}\Big( \text{Cost}_{\text{avail}}(A) \Big) \le \text{TailRiskLimit}$$
 
-### 13.2 Separation of Hard Safety Constraints from Optimization Objectives
-* **Hard Inviolable Constraints:**
-  1. Availability SLO breach probability: $\sup_{P} P(\text{Outage}) \le \epsilon$.
-  2. Structural blast-radius limit: $BR_{\text{struct}}(A) \le B_{\text{max}}$.
-  3. Autonomy ceiling: $\mathcal{R}_{\text{tier}}(A) \le \text{AutonomyLimit}(N_{\text{eff}}^{\text{low}}, N_{\text{div}}^{\text{fail,low}})$.
-* **Optimization Objective (Evaluated ONLY among Safe Actions):**
-  $$\max_{A \in \mathcal{A}_{\text{safe}}} \Big( \Delta \text{Security}(A) - \text{LatencyCost}(A) - \text{RecoveryCost}(A) \Big)$$
+### 9.2 The Unified Epistemic Philosophy Across Problems 3 and 4
+* **In Problem 3:** Unobserved or missing dependency evidence conservatively **reduces evidentiary support** ($U \uparrow \implies R^+ \to 1.0 \implies N_{\text{eff}}^{\text{low}} \downarrow$).
+* **In Problem 4:** Unobserved topology or transition uncertainty conservatively **reduces action aggression** ($U_{\text{topo}} \uparrow \implies \text{CVaR}_{\text{risk}} \uparrow \implies \text{Restricts Autonomy Tier}$).
+
+$$\boxed{\textbf{Uncertainty always degrades automation toward safe, conservative states.}}$$
 
 ---
 
-## 14. The 3-Tier Hybrid Action Evaluation Architecture
-
-Problem 4 solves the evaluation problem via a **3-Tier Engine**:
+## 10. The 3-Tier Hybrid Action Evaluation Architecture
 
 ```text
                   CANDIDATE ACTIONS A + STATE S_t + CERTIFICATE C_A
@@ -501,13 +673,14 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
 
 ---
 
-## 15. Target Output Contract: The `ActionEvaluation` Data Schema
+## 11. Target Output Contract: The `CounterfactualActionEvaluation` Data Schema
 
 ```json
 {
   "evaluation_id": "eval-uuid-v4",
   "hypothesis_ref": "hyp-payment-pod-compromise",
   "support_certificate_ref": "cert-uuid-v4",
+  "mode": "MODE_C1_INTERVENTION_SIMULATION",
   "candidate_action": {
     "action_type": "CgroupFreeze",
     "target_workload_uid": "pod-payment-service-8f1b-uid",
@@ -521,6 +694,12 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
     "target_cgroup_v2_frozen_state_valid",
     "peer_replicas_healthy_count >= 3"
   ],
+  "confidence_profile": {
+    "q_threat_confidence": 0.98,
+    "q_effect_confidence": 0.89,
+    "action_identifiability_tier": "I3_INTERVENTION_SUPPORTED",
+    "sensitivity_derivative": 0.04
+  },
   "counterfactual_prediction": {
     "predicted_security_gain": 0.88,
     "predicted_availability_loss": 0.04,
@@ -528,6 +707,14 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
     "recovery_cost_score": 0.02,
     "confidence_interval": [0.82, 0.94],
     "simulation_horizon_s": 60
+  },
+  "multi_dimensional_impact": {
+    "delta_security": 0.88,
+    "delta_availability": -0.04,
+    "delta_integrity": 0.95,
+    "delta_recovery": 0.98,
+    "delta_performance": -0.02,
+    "delta_capacity": -0.05
   },
   "blast_radius_bounds": {
     "structural_br_nodes": ["svc-checkout", "svc-fraud-check"],
@@ -540,7 +727,8 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
     "causal_model_id": "scm-microservice-v1.4",
     "topology_snapshot_hash": "sha256-topo-8b2...",
     "uncertainty_set_id": "uncertainty-box-delta-0.05",
-    "decision_sufficient_neighborhood_size": 14
+    "decision_sufficient_neighborhood_size": 14,
+    "model_valid_until": "2026-10-08T14:30:00Z"
   },
   "recommended_autonomy_tier": "AUTONOMY_TIER_2_REVERSIBLE"
 }
@@ -548,8 +736,9 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
 
 ---
 
-## 16. The 18 Canonical Invariants of Problem 4 (`INV-ACT-01` to `INV-ACT-18`)
+## 12. Complete Problem 4 Invariants Matrix
 
+### 12.1 Core Invariants (`INV-ACT-01` to `INV-ACT-18`)
 1. **`INV-ACT-01` (Ephemeral Identity Anchor):** State graph nodes are permanently bound to immutable Kubernetes `metadata.uid` and SPIFFE IDs; ephemeral IP addresses and pod names cannot serve as identity anchors.
 2. **`INV-ACT-02` (Self-Healing Lease):** Automated interventions of Tier E1–E3 must possess an expiring lease $\Delta t_{\text{lease}}$; un-renewed leases automatically self-revert to safe operational defaults.
 3. **`INV-ACT-03` (Interventional Distinction):** Action consequences must be evaluated via surgical causal intervention $do(A)$, never through observational conditioning ($P(S \mid A) \neq P(S \mid do(A))$).
@@ -569,27 +758,39 @@ Problem 4 solves the evaluation problem via a **3-Tier Engine**:
 17. **`INV-ACT-17` (Action Plan DAG Composability):** Sequential actions must be expressed as an Action Plan DAG with state-conditioned branching, rather than uncoordinated ad-hoc steps.
 18. **`INV-ACT-18` (Minimax Robust Optimization):** Action optimization must maximize worst-case security gain over transition uncertainty sets $\mathcal{P}_{S,A}$, preventing overconfident optimistic choices.
 
+### 12.2 Dynamic State Invariants (`P4-S01` to `P4-S10`)
+19. **`P4-S01` (State Explicitness):** The counterfactual engine operates on an explicit 5-component state tuple $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$.
+20. **`P4-S02` (Temporal Validity Interval):** Every topology node and dependency edge in $G_t$ must possess an explicit validity window $[t_{\text{valid\_from}}, t_{\text{valid\_until}}]$.
+21. **`P4-S03` (Topology $\neq$ Causality):** A structural communication edge cannot be automatically treated as an active causal propagation mechanism.
+22. **`P4-S04` (Action State Semantics):** An action intervention must specify explicit state transition semantics, not merely a target entity label.
+23. **`P4-S05` (Locality of Simulation):** Counterfactual simulation operates on the action-relevant causal subgraph $G_{\text{relevant}}(A, H, S_t)$; whole-cluster simulation is prohibited.
+24. **`P4-S06` (Temporal Ordering Preservation):** Transition dynamics must represent time lags and sequential ordering ($t_0 \to t_1 \to t_2$) where they affect propagation.
+25. **`P4-S07` (Uncertainty Preservation):** Unknown transition parameters must remain bounded intervals $[\underline{P}, \overline{P}]$ rather than collapsing to point estimates.
+26. **`P4-S08` (Model Provenance & Versioning):** Every causal and transition model must record its version, training window, and validity bounds.
+27. **`P4-S09` (Interventional Semantics Gating):** $P(Y \mid X) \neq P(Y \mid do(X))$ must be enforced across all prediction pipelines.
+28. **`P4-S10` (Controlled Lifecycle Inclusion):** State models must represent recovery, unfreeze, and rollback pathways, not merely failure and attack progression.
+
+### 12.3 Propagation Invariants (`P4-P01` to `P4-P14`)
+29. **`P4-P01` (Reachability $\neq$ Actual Impact):** Reachable candidate sets ($\mathcal{R}_A$) must not be reported as realized blast radius.
+30. **`P4-P02` (Typed Mechanism Propagation):** Every edge in the propagation engine must specify a typed transfer mechanism (synchronous, asynchronous, shared resource, etc.).
+31. **`P4-P03` (Temporal Trajectory Calculus):** Propagation outputs must be evaluated over time-expanded trajectories $\tau_A$, extracting peak load and time-to-failure.
+32. **`P4-P04` (Retry Amplification Modeling):** Controllable interventions must model exponential caller retry feedback loops and circuit breaker cooldowns.
+33. **`P4-P05` (Fluid Queue State Tracking):** Queues and buffer capacities must be tracked as continuous differential state variables ($dQ/dt = \lambda - \mu$).
+34. **`P4-P06` (Replica Common-Cause Coupling):** Multiple replicas cannot be treated as independent parallel redundancy unless failure-domain diversity ($N_{\text{div}}^{\text{fail}}$) is verified.
+35. **`P4-P07` (Coupled Graph Distinction):** Common-cause failure propagation ($G_{\text{fail}}$) and cascading service propagation ($G_{\text{prop}}$) must remain structurally distinct.
+36. **`P4-P08` (Resource Contention Propagation):** Contention over CPU, memory, and connection pools ($G_{\text{resource}}$) must be evaluated even in the absence of direct call edges.
+37. **`P4-P09` (Cyclic Feedback Support):** Cyclic propagation must be handled via temporal unrolling or fixed-point trajectory simulation, not one-pass acyclic traversals.
+38. **`P4-P10` (Recovery Trajectory Inclusion):** System recovery dynamics (e.g. cache warm-up, connection re-establishment) must be modeled in post-intervention trajectory evaluations.
+39. **`P4-P11` (Tri-Partite Output Separation):** Structural, probabilistic, and causal propagation outputs must remain separate and never conflated into a single score.
+40. **`P4-P12` (Fail-Closed on Unbounded Propagation):** When propagation path uncertainty exceeds policy limits, the evaluator fails closed and escalates to human operator review.
+41. **`P4-P13` (Non-Authoritative Learned Transitions):** Machine-learned transition approximations cannot override deterministic kernel, network, or organizational safety invariants.
+42. **`P4-P14` (Explicit Intervention Conditioning):** Counterfactual propagation claims must be conditioned on an explicit $do(A)$ operator and documented context $Z_t$.
+
 ---
 
-## 17. Problem 4 Deep-Study Program (Study A through Study G)
+## 13. Core Research & Industrial Reference Bibliography
 
-```text
-STUDY A: Structural Causal Models & do-Calculus (Pearl, Bareinboim, Identifiability)
-STUDY B: Temporal Causal & State Models (DBNs, Petri Nets, Time-Lagged Causality)
-STUDY C: Microservice Dependency & Failure Propagation (Circuit Breakers, Cascades)
-STUDY D: Safe Control & Robust Planning (Model Predictive Control, Constrained MDPs)
-STUDY E: Runtime Safety Shields & Stop Conditions (Alshiekh Shielding, AWS FIS Guards)
-STUDY F: Industrial Benchmarking (Dynatrace, ServiceNow ITOM, Gremlin, Chaos Mesh)
-STUDY G: Algorithmic Synthesis & Formal Freezing of PROB-04
-```
-
----
-
-## 18. Core Research & Industrial Reference Bibliography
-
-The formal foundations of Problem 4 synthesize key literature and industrial architectures:
-
-### Industrial System References
+### Industrial Systems & Operational Architecture
 1. **Dynatrace Smartscape & Davis Intelligence:** Real-time topological entity modeling and causal AI root-cause analysis ([Dynatrace Docs](https://docs.dynatrace.com/docs/analyze-explore-automate/smartscape/smartscape-views/service-dependency-graph)).
 2. **ServiceNow ITOM & Change Impact Analysis:** Configuration item (CI) dependency graphs and operational impact prediction ([ServiceNow ITOM](https://www.servicenow.com/products/it-operations-management.html)).
 3. **AWS Resilience Hub & Fault Injection Service (FIS):** Fault tolerance assessment, steady-state invariant monitoring, and automated stop-condition triggers ([AWS Documentation](https://docs.aws.amazon.com/resilience-hub/latest/userguide/what-is.html)).
@@ -598,16 +799,37 @@ The formal foundations of Problem 4 synthesize key literature and industrial arc
 6. **PagerDuty Service Graph & Event Orchestration:** Service dependency trees and automated remediation workflows ([PagerDuty Docs](https://docs.pagerduty.com/incident-management/services/service-graph)).
 7. **Azure Application Insights (Application Map):** Multi-modal telemetry dependency tracking and ML-assisted failure edge filtering ([Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/app/app-map)).
 8. **AWS Systems Manager (SSM) Automation:** Operational runbook DAG execution conditioned on dynamic incident inputs ([AWS Documentation](https://docs.aws.amazon.com/incident-manager/latest/userguide/runbooks.html)).
+9. **AWS Architecture Center (Circuit Breakers & Burst Queues):** Defeating cascading failures and insurmountable queue backlogs in microservices ([AWS Architecture](https://builder.aws.com/content/3EvrN40SDLlwWk2K4QeK8i2cMVc/defeating-the-cascade-avoiding-insurmountable-queue-backlogs-in-high-burst-architectures)).
 
 ### Academic Research Literature
-9. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arxiv.org/abs/2104.14856)).
-10. **CausalRCA (ScienceDirect 2023 / ResearchGate 2026):** Causal structure learning and confidence-calibrated remediation recommendation for microservices ([ResearchGate:4041](https://www.researchgate.net/)).
-11. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
-12. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
-13. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments.
-14. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
-15. **Neural Granger Microservice RCA (arXiv 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([arXiv:2402.01140](https://arxiv.org/abs/2402.01140)).
+10. **Pearl & Bareinboim (Causal AI Foundation):** Structural Causal Models, the do-calculus, and the Causal Hierarchy Theorem ([Causal AI R60](https://causalai.net/r60.pdf) / [R69](https://causalai.net/r69.pdf)).
+11. **Mooij (UAI 2026):** Bipartite graphical causal models and interventions in equilibrium systems with feedback ([PMLR 2026](https://proceedings.mlr.press/v337/mooij26a.html)).
+12. **Siracusa & Fisher (MIT CSAIL):** Dynamic Bayesian Networks for time-varying dependency representations ([MIT CSAIL](https://people.csail.mit.edu/fisher/publications/papers/siracusa09aistats.pdf)).
+13. **Nodelman & Engelmann (Continuous-Time BNs):** Continuous-Time Bayesian Networks and Semi-Markov duration distributions ([arXiv:1301.0591](https://arxiv.org/abs/1301.0591) / [PMLR Engelmann](https://proceedings.mlr.press/v119/engelmann20a.html)).
+14. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arxiv.org/abs/2104.14856)).
+15. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
+16. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
+17. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S1877050926012834)).
+18. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
+19. **Neural Granger Microservice RCA (AAAI 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/27772)).
+20. **Dynamic Fault Propagation via Petri Nets & DBNs (RESS 2026):** Reliability engineering models combining Petri Nets and embedded DBNs for cascading common-cause failures ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112541)).
 
 ---
 
-$$\boxed{\text{VERSION 1.0.0 OF PROBLEM 4 IS FULLY SYNTHESIZED, LOGGED, AND READY FOR ITERATIVE UPDATES.}}$$
+## 14. Next Research Frontier: State 5 (Multi-Path, Threshold, Feedback & Cascade Aggregation)
+
+Having formalized Causal Foundations (State 2), Dynamic State & Dependency Modeling (State 3), and Propagation Semantics (State 4), the next unresolved algorithmic problem before designing the final action optimizer is:
+
+$$\boxed{\textbf{How does K-ARGUS aggregate multiple competing propagation paths and failure mechanisms?}}$$
+
+Specifically, when workload $D$ is influenced concurrently by:
+$$A \longrightarrow B \longrightarrow D \quad \text{and} \quad A \longrightarrow C \longrightarrow D$$
+State 5 will evaluate and compare:
+1. **Probabilistic Noisy-OR Aggregation** vs **Dominant Bottleneck / Min-Capacity Flow**.
+2. **Additive Load Compounding** vs **Threshold Step-Functions**.
+3. **Competing Risks Reliability Models** vs **Learned Local Transition Kernels**.
+4. **Dynamic Equilibrium under Cyclic Feedback**.
+
+---
+
+$$\boxed{\textbf{VERSION 1.1.0 OF PROBLEM 4 IS LOGGED, FORMALLY COMMITTED, AND READY FOR STATE 5 ADVANCEMENT.}}$$
