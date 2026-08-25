@@ -28,7 +28,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 4** | **Counterfactual, Dependency-Aware Action Evaluation** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, Action Algebra $do(A)$, SCM Graph Surgery, Coupled Graphs $G_{\text{effective}}$, Fluid Queues, Invariants `INV-ACT-01..18`, `P4-S01..S10`, `P4-P01..P14` | 🟡 **ACTIVE / SPECIFICATION (v1.1.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 4** | **Counterfactual, Dependency-Aware Action Evaluation** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, p-boxes, 3-Gate Shield, Invariants `INV-ACT-01..18`, `P4-S01..S10`, `P4-P01..P14`, `P4-A01..A14`, `P4-U01..U12` | 🟡 **ACTIVE / SPECIFICATION (v1.2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
@@ -58,7 +58,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 └── Exact Policy Thresholds (τ_info, τ_fail)            🟡 PROBLEMS 7 - 9
 ```
 
-### Problem 4 Granular Status Breakdown (Version 1.1.0 Active Specification)
+### Problem 4 Granular Status Breakdown (Version 1.2.0 Active Specification)
 ```text
 ├── STATE 2: CAUSAL & COUNTERFACTUAL FOUNDATIONS
 │   ├── Pearl's 3 Prediction Levels (Association vs Surgery vs Counterfactual)   🟢 LOGGED v1.1
@@ -94,15 +94,41 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Trajectory Simulation τ_A (PeakLoad, TimeToFailure, RecoveryTime)        🟢 LOGGED v1.1
 │   └── 14 Propagation Invariants (P4-P01 to P4-P14)                             🟢 LOGGED v1.1
 │
-├── SAFE CONTROL & HYBRID ENGINE
-│   ├── Linux/K8s Graduated Action Algebra (Tiers E0 - E5, Leases, Rollbacks)   🟢 LOGGED v1.1
-│   ├── Action Plan DAGs & AWS FIS-Style Steady-State Stop Conditions            🟢 LOGGED v1.1
-│   ├── Robust MDP Minimax Optimization over Uncertainty Sets P_S,A & CVaR_0.05 🟢 LOGGED v1.1
-│   ├── 3-Tier Hybrid Engine (Deterministic Shield -> SCM Engine -> Optimizer)   🟢 LOGGED v1.1
-│   ├── CounterfactualActionEvaluation Target Schema Contract                    🟢 LOGGED v1.1
-│   └── 18 Core Action Invariants (INV-ACT-01 to INV-ACT-18)                     🟢 LOGGED v1.1
+├── STATE 5: MULTI-PATH, THRESHOLD, FEEDBACK & CASCADE AGGREGATION
+│   ├── Non-Additivity of Paths (Multiple Paths != Multiple Independent Support) 🟢 LOGGED v1.2
+│   ├── 5 Aggregation Problem Classes (Alternative, Joint, Redundancy, Resource, Loop) 🟢 LOGGED v1.2
+│   ├── Typed Aggregation Algebra (8 Operators: Noisy-OR, Flow, Hazard, Quorum, etc.) 🟢 LOGGED v1.2
+│   ├── Node-Level Authoritative Aggregation P(X_D^{t+1} | Pa_D^t, do(A_t))      🟢 LOGGED v1.2
+│   ├── Competing Routing Reconfigurations (α_B L_B + α_C L_C)                   🟢 LOGGED v1.2
+│   ├── Feedback Transition Dynamics S_{t+1} = F(S_t, A_t, Π_t, W_t)             🟢 LOGGED v1.2
+│   ├── Physical Monotonicity Constraints on Learned Estimators (∂P/∂load ≥ 0)   🟢 LOGGED v1.2
+│   ├── Retiring Scalar Blast Radius in Favor of Multi-Dim ImpactTrajectory      🟢 LOGGED v1.2
+│   └── 14 Aggregation Invariants (P4-A01 to P4-A14)                             🟢 LOGGED v1.2
 │
-└── STATE 5: MULTI-PATH, THRESHOLD, FEEDBACK & CASCADE AGGREGATION              🟡 NEXT UNRESOLVED FRONTIER
+├── STATE 6: UNCERTAINTY AND ROBUST CONSEQUENCE BOUNDS
+│   ├── 5-Fold Uncertainty Decomposition U = <U_state, U_param, U_struct, U_stoch, U_adv> 🟢 LOGGED v1.2
+│   ├── Why Ordinary Monte Carlo Fails for Model Misspecification                🟢 LOGGED v1.2
+│   ├── Transition Uncertainty Sets P_A over Admissible Model Sets M_t           🟢 LOGGED v1.2
+│   ├── 5-Level Consequence Confidence Ladder (C_0 to C_4)                       🟢 LOGGED v1.2
+│   ├── Probability Boxes (p-boxes) & Worst-Case Tail Risk Bounds                🟢 LOGGED v1.2
+│   ├── Nominal vs Robust Prediction Separation (P_nom vs sup_{P} P(Unsafe))     🟢 LOGGED v1.2
+│   ├── Adversarial Disturbance Sets W_t^adv                                     🟢 LOGGED v1.2
+│   ├── Hierarchy of Safety Claims (Expected -> CVaR -> Nominal -> Robust Chance -> Set) 🟢 LOGGED v1.2
+│   ├── Explicit GuaranteeType Tag Schema                                        🟢 LOGGED v1.2
+│   ├── 3-Gate Safety Architecture (Shield -> Robust Probabilistic -> Ranking)   🟢 LOGGED v1.2
+│   ├── Uncertainty Reduction as an Autonomous Action Primitive (A_probe)        🟢 LOGGED v1.2
+│   └── 12 Robust Uncertainty Invariants (P4-U01 to P4-U12)                      🟢 LOGGED v1.2
+│
+├── SAFE CONTROL & HYBRID ENGINE
+│   ├── Linux/K8s Graduated Action Algebra (Tiers E0 - E5, Leases, Rollbacks)   🟢 LOGGED v1.2
+│   ├── Action Plan DAGs & AWS FIS-Style Steady-State Stop Conditions            🟢 LOGGED v1.2
+│   ├── Robust MDP Minimax Optimization over Uncertainty Sets P_S,A & CVaR_0.05 🟢 LOGGED v1.2
+│   ├── 3-Tier Hybrid Engine (Deterministic Shield -> SCM Engine -> Optimizer)   🟢 LOGGED v1.2
+│   ├── CounterfactualActionEvaluation Target Schema Contract                    🟢 LOGGED v1.2
+│   ├── ConsequenceCertificate Data Contract Schema                              🟢 LOGGED v1.2
+│   └── 18 Core Action Invariants (INV-ACT-01 to INV-ACT-18)                     🟢 LOGGED v1.2
+│
+└── STATE 7: ACTION EVALUATION & CONSTRAINED MULTI-OBJECTIVE OPTIMIZATION        🟡 NEXT UNRESOLVED FRONTIER
 
 ---
 
