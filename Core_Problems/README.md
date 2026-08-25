@@ -58,6 +58,33 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 └── Exact Policy Thresholds (τ_info, τ_fail)            🟡 PROBLEMS 7 - 9
 ```
 
+### Problem 4 Granular Status Breakdown (Version 1.0.0 Active Baseline)
+```text
+├── 6-Field Synthesis & MAPE-K Loop Architecture (AIOps/SRE/ITOM/Chaos/SOAR) 🟢 LOGGED v1.0
+├── Industrial Systems Benchmark (Dynatrace, ServiceNow, AWS FIS/SSM, etc.)   🟢 LOGGED v1.0
+├── Academic Research Survey & 2024 Microservice RCA Benchmark Findings       🟢 LOGGED v1.0
+├── Model Portfolio Mandate (Reject Single AI Model / GNN-Only Fallacy)       🟢 LOGGED v1.0
+├── 4-Layer Graph Stack (G_topo, G_causal, G_action, G_context)               🟢 LOGGED v1.0
+├── Pearl's 3 Prediction Levels (Association vs Surgery vs Counterfactual)   🟢 LOGGED v1.0
+├── SCM Graph Surgery do(A) & Twin Network Abduction-Action-Prediction        🟢 LOGGED v1.0
+├── Temporal Causality (DBNs, Stochastic Petri Nets, Neural Granger Ordering) 🟢 LOGGED v1.0
+├── Multi-Level Blast Radius (BR_struct, BR_prob, BR_cf)                      🟢 LOGGED v1.0
+├── Resilience Propagation (Circuit Breakers, Replica Buffers, Retry Storms) 🟢 LOGGED v1.0
+├── Concrete Multi-Action Walkthrough (Payment API Scenario A1 - A5)          🟢 LOGGED v1.0
+├── Decision-Sufficient Causal Subgraph (G_relevant, Reject Full Twin)        🟢 LOGGED v1.0
+├── Linux & K8s Graduated Action Algebra (Tiers E0 - E5, Leases, Rollbacks)   🟢 LOGGED v1.0
+├── Action Plan DAGs & AWS FIS-Style Steady-State Stop Conditions             🟢 LOGGED v1.0
+├── Robust MDP Minimax Optimization over Uncertainty Sets P_S,A               🟢 LOGGED v1.0
+├── Non-Compensatory Safety (Hard SLOs / Tail-Risk CVaR_0.05)                 🟢 LOGGED v1.0
+├── 3-Tier Hybrid Evaluation Engine (Shield -> SCM -> Constrained Optimizer)  🟢 LOGGED v1.0
+├── ActionEvaluation Target Data Schema Contract                              🟢 LOGGED v1.0
+├── 18 Invariants (INV-ACT-01 to INV-ACT-18)                                  🟢 LOGGED v1.0
+├── 15-Item Core Research & Industrial Reference Bibliography                 🟢 LOGGED v1.0
+│
+├── Deep-Study Program Execution (Study A through Study G)                    🟡 ITERATIVE PROGRESS
+└── User Refinements & Adversarial Gap Evaluation                             🟡 AWAITING DATA
+```
+
 ---
 
 ## 3. Directory Layout
