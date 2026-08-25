@@ -28,8 +28,8 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 4** | **Counterfactual, Dependency-Aware Action Evaluation** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Reversibility Leases, 82 Invariants (`INV-ACT-01..18`, `P4-S01..S10`, `P4-P01..P14`, `P4-A01..A14`, `P4-U01..U12`, `P4-E01..E14`) | 🟡 **ACTIVE / SPECIFICATION (v1.3.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
-| **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
+| **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | 🟡 **ACTIVE / NEXT RESEARCH FRONTIER** | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
@@ -120,22 +120,36 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   └── 12 Robust Uncertainty Invariants (P4-U01 to P4-U12)                      🟢 LOGGED v1.2
 │
 ├── STATE 7: ACTION EVALUATION & CONSTRAINED MULTI-OBJECTIVE OPTIMIZATION
-│   ├── Multi-Objective Dilemma: Heterogeneous Dimensions & Incommensurability   🟢 LOGGED v1.3
-│   ├── Legacy Linear Score Post-Mortem: 4 Fatal Flaws (Compensatory Disaster)   🟢 LOGGED v1.3
-│   ├── Status Quo Inaction Baseline: Net Differential (Mode C0 vs Mode C1)      🟢 LOGGED v1.3
-│   ├── Formal 3-Gate Pipeline (Gate 1 Shield -> Gate 2 Robust Chance -> Gate 3) 🟢 LOGGED v1.3
-│   ├── Gate 3 Pareto Dominance Filter P*(A_safe)                                🟢 LOGGED v1.3
-│   ├── Lexicographic Priority (LMORL): Robust Security -> Reversibility -> Overhead 🟢 LOGGED v1.3
-│   ├── The Empty Safe Set Protocol: Active Uncertainty Probes (A_probe) vs Escalation 🟢 LOGGED v1.3
-│   ├── Reversibility Contracts: Linux Tiers E0 - E5 & Self-Healing Leases Δt_lease 🟢 LOGGED v1.3
-│   ├── Graduated Autonomy Matrix Gated by Problem 2/3 (N_eff^low & ΔU_A)        🟢 LOGGED v1.3
-│   ├── Steel-Manned Adversarial Audit (Latency, Paralysis, Oscillation, DRL)    🟢 LOGGED v1.3
-│   ├── Comprehensive ActionEvaluation & ConsequenceCertificate JSON Schemas     🟢 LOGGED v1.3
-│   └── 14 Action Evaluation Invariants (P4-E01 to P4-E14)                       🟢 LOGGED v1.3
+│   ├── Multi-Objective Dilemma: Heterogeneous Dimensions & Incommensurability   🟢 FROZEN v2.0
+│   ├── Legacy Linear Score Post-Mortem: 4 Fatal Flaws (Compensatory Disaster)   🟢 FROZEN v2.0
+│   ├── Status Quo Inaction Baseline: Net Differential (Mode C0 vs Mode C1)      🟢 FROZEN v2.0
+│   ├── Formal 3-Gate Pipeline (Gate 1 Shield -> Gate 2 Robust Chance -> Gate 3) 🟢 FROZEN v2.0
+│   ├── Gate 3 Pareto Dominance Filter P*(A_safe)                                🟢 FROZEN v2.0
+│   ├── Lexicographic Priority (LMORL): Robust Security -> Reversibility -> Overhead 🟢 FROZEN v2.0
+│   ├── The Empty Safe Set Protocol: Active Uncertainty Probes (A_probe) vs Escalation 🟢 FROZEN v2.0
+│   ├── Reversibility Contracts: Linux Tiers E0 - E5 & Self-Healing Leases Δt_lease 🟢 FROZEN v2.0
+│   ├── Graduated Autonomy Matrix Gated by Problem 2/3 (N_eff^low & ΔU_A)        🟢 FROZEN v2.0
+│   ├── Steel-Manned Adversarial Audit (Latency, Paralysis, Oscillation, DRL)    🟢 FROZEN v2.0
+│   ├── Comprehensive ActionEvaluation & ConsequenceCertificate JSON Schemas     🟢 FROZEN v2.0
+│   └── 14 Action Evaluation Invariants (P4-E01 to P4-E14)                       🟢 FROZEN v2.0
 │
-├── MASTER INVARIANTS TOTAL: 82 CANONICAL INVARIANTS                             🟢 LOGGED v1.3
+├── STATE 8: ACTION SELECTION, AUTONOMY & RUNTIME SAFETY SHIELDING
+│   ├── 8-Stage Architectural Chain: Evidence -> Assessment -> Eval -> Select -> Shield -> Auth -> Act 🟢 FROZEN v2.0
+│   ├── 4-Step Action Selection Filtration (A_valid -> A_safe -> A_effective -> A_preferred) 🟢 FROZEN v2.0
+│   ├── Independent Runtime Safety Shield (ALLOW, MODIFY, BLOCK)                 🟢 FROZEN v2.0
+│   ├── Action Modification Re-evaluation Rule Shield(A) = A' => Reevaluate(A')  🟢 FROZEN v2.0
+│   ├── Pre-Execution Revalidation Protocol against S_runtime                    🟢 FROZEN v2.0
+│   ├── Proposal Freshness Expiration (valid_until = t_0 + Δt_valid)             🟢 FROZEN v2.0
+│   ├── State Divergence Re-evaluation Trigger D(S_t0, S_runtime) > δ            🟢 FROZEN v2.0
+│   ├── Receding-Horizon Closed-Loop Model Predictive Control (MPC) Loop         🟢 FROZEN v2.0
+│   ├── 6-Tier Graduated Autonomy Matrix (A0 to A5)                              🟢 FROZEN v2.0
+│   ├── Dynamic Autonomy Degradation Rules (Model Drift, Criticality Clamping)   🟢 FROZEN v2.0
+│   ├── Decision Verdict Taxonomy (EXECUTABLE, RECOMMEND, ESCALATE, REJECT)      🟢 FROZEN v2.0
+│   ├── 8 Permanently Rejected Architectural Simplifications                     🟢 FROZEN v2.0
+│   └── 14 Action Selection & Shielding Invariants (P4-SL01 to P4-SL14)          🟢 FROZEN v2.0
 │
-└── STATE 8: FINAL ARCHITECTURAL INTEGRATION & CONSENSUS FREEZE                  🟡 NEXT UNRESOLVED FRONTIER
+├── MASTER INVARIANTS TOTAL: 96 GRANULAR + 23 MASTER INVARIANTS (P4-01..P4-23)   🟢 FROZEN v2.0
+└── PROBLEM 4 STATUS: OFFICIALLY & CONCEPTUALLY FROZEN AS VERSION 2.0.0          🟢 FROZEN v2.0
 
 ---
 

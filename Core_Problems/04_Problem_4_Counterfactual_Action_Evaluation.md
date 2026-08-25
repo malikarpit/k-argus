@@ -1,8 +1,8 @@
-# Problem 4: Counterfactual, Dependency-Aware Action Evaluation
+# Problem 4: Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection
 
 **Document ID:** PROB-04  
-**Specification Version:** `1.3.0` (Master Specification: Causal Foundations [State 2], Dynamic State [State 3], Propagation Semantics [State 4], Multi-Path Aggregation [State 5], Robust Consequence Bounds [State 6], and Action Evaluation & Constrained Multi-Objective Optimization [State 7])  
-**Status:** **ACTIVE / CANONICAL RESEARCH SPECIFICATION (VERSION 1.3)**  
+**Specification Version:** `2.0.0` (Master Specification: Conceptually Frozen Specification — States 1 through 8 Complete)  
+**Status:** **🟢 RESOLVED & CONCEPTUALLY FROZEN (VERSION 2.0.0)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -1134,9 +1134,265 @@ $$\boxed{\text{Problem 4 evaluates and recommends; it NEVER authorizes or mints 
 81. **`P4-E13` (Zero Actuation Authority in Plan Phase):** Problem 4 emits `ActionEvaluation`; it possesses zero authority to mint capability tokens or actuate target kernel changes.
 82. **`P4-E14` (Epistemic Narrowness Preference):** When two safe actions yield equivalent robust security and reversibility, the action with smaller epistemic uncertainty width ($\Delta U_A = R_A^+ - R_A^-$) must be selected.
 
+### 14.7 Action Selection, Autonomy & Runtime Shielding Invariants (`P4-SL01` to `P4-SL14`)
+83. **`P4-SL01` (Constrained Selection Principle):** Action selection occurs strictly within the safety-feasible candidate set $\mathcal{F}_t$; optimization cannot evaluate unsafe actions.
+84. **`P4-SL02` (Runtime Shield Independence):** The runtime safety shield must be architecturally and logically independent from the optimization planner.
+85. **`P4-SL03` (Pre-Execution Revalidation):** Action proposals must be revalidated against newly observed cluster state $S_{\text{runtime}}$ immediately prior to dispatch.
+86. **`P4-SL04` (Staleness Invalidation):** Expired proposals ($t > t_{\text{gen}} + \Delta t_{\text{valid}}$) or stale causal models cannot be executed automatically.
+87. **`P4-SL05` (Shield Precedence & Veto):** A runtime safety shield holds absolute authority to block, clamp, or modify a planner-selected action.
+88. **`P4-SL06` (Post-Modification Re-evaluation):** If the shield modifies action parameters ($Shield(A) = A'$), $A'$ must be re-evaluated unless it is a formally pre-verified conservative projection.
+89. **`P4-SL07` (Policy-Bound Autonomy):** Autonomy tiers are governed by explicit multidimensional policy predicates (risk, scope, criticality, reversibility), never scalar model confidence alone.
+90. **`P4-SL08` (Dynamic Autonomy Degradation):** Material model drift, state divergence ($D(\hat{S}_t, S_{\text{runtime}}) > \delta$), or high uncertainty must autonomously degrade the active autonomy level.
+91. **`P4-SL09` (Empty Feasibility Legitimacy):** An empty feasible set ($\mathcal{F}_t = \emptyset$) is a valid and safe decision outcome; fabricating an unsafe action is strictly forbidden.
+92. **`P4-SL10` (Human Escalation Precedence):** Decisions with excessive consequence scope, critical control plane targets, or unresolvable model uncertainty must terminate in human escalation.
+93. **`P4-SL11` (Target-Side Enforcement Boundary):** Final actuation authority remains strictly constrained by local target-side capability token verification and local state assertions.
+94. **`P4-SL12` (Closed-Loop Feedback Learning):** Post-intervention observations feed back into state updates and model prediction error tracking ($E_{\text{model}}$).
+95. **`P4-SL13` (Zero Execution Authority in Plan Phase):** Problem 4 produces an `ActionProposal` and `ActionEvaluation`; it possesses zero authority to mint execution capability tokens.
+96. **`P4-SL14` (Mandatory Predefined Fallback):** Every autonomous action class must define a predetermined safe fallback policy for shield rejection or state divergence.
+
 ---
 
-## 15. Core Research & Industrial Reference Bibliography
+### 14.8 The 23 Consolidated Master Invariants (`P4-01` to `P4-23`)
+To provide an executive, high-level invariant contract across the entire lifecycle of Problem 4, the granular rules are distilled into 23 inviolable Master Invariants:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              THE 23 CONSOLIDATED MASTER INVARIANTS (P4-01 to P4-23)                    │
+├──────────────┬─────────┬───────────────────────────────────────────────────────────────────────────────┤
+│ Domain       | ID      | Master Invariant Principle                                                    │
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ State &      │ P4-01   │ Explicit State: Operates on S_t = ⟨G_t, X_t, C_t, Θ_t, Π_t⟩ with finite validity.│
+│ Causality    │ P4-02   │ Topology ≠ Causality: Communication call edges are not causal mechanisms.     │
+│              │ P4-03   │ Causal Surgery: P(Y | X) ≠ P(Y | do(X)); interventions require do(A) calculus.│
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Dynamics     │ P4-04   │ Action Semantics: Interventions specify structural transitions, not deletions.│
+│              │ P4-05   │ Temporal Propagation: Cascade evaluation produces trajectories τ_A, not scalars│
+│              │ P4-06   │ Complex Dynamics: Fluid queues, retry amplification, and loops must be modeled│
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Aggregation  │ P4-07   │ Typed Algebra: No universal aggregator; mechanism dictates operator.         │
+│              │ P4-08   │ Path Non-Additivity: Multiple paths are not independent causes; aggregate node│
+│              │ P4-09   │ Common Cause Separation: Shared root causes remain distinct from cascades.    │
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Uncertainty  │ P4-10   │ Epistemic Honesty: Unknown dependency semantics widen consequence bounds.     │
+│              │ P4-11   │ Legitimacy of Probability: Numerical probabilities require verified validity. │
+│              │ P4-12   │ Model Sets: Material model uncertainty is bounded via p-boxes over M_t.       │
+│              │ P4-13   │ Tail Visibility: Expected consequences cannot hide catastrophic worst tails.  │
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Selection    │ P4-14   │ Safety Primacy: Non-compensatory safety constraints strictly precede utility. │
+│              │ P4-15   │ Minimum Effectiveness: Autonomous containment requires B_sec^-(A) ≥ B_min.    │
+│              │ P4-16   │ Empty Feasibility: F_t = ∅ is a valid outcome triggering escalation/probe.     │
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Autonomy     │ P4-17   │ Policy-Bound Autonomy: Autonomy is gated by scope, criticality, reversibility │
+│              │ P4-18   │ Dynamic Degradation: Model drift or uncertainty automatically degrades autonomy│
+│              │ P4-19   │ Stale Invalidation: Stale proposals (t > t + Δt_valid) cannot be executed.    │
+├──────────────┼─────────┼───────────────────────────────────────────────────────────────────────────────┤
+│ Execution &  │ P4-20   │ Independent Shield: Runtime safety shield is decoupled from optimization.     │
+│ Safety       │ P4-21   │ Modified Action Re-evaluation: Shielded modifications require re-evaluation.  │
+│              │ P4-22   │ Authority Separation: Evaluator emits proposals; target verifies capabilities. │
+│              │ P4-23   │ Feedback Verification: Observed execution outcomes track model prediction err.│
+└──────────────┴─────────┴───────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 15. Problem 4 — State 8: Action Selection, Autonomy, and Runtime Safety Shielding
+
+State 8 represents the bridge between **counterfactual prediction** and **autonomous closed-loop systems control**. Having constructed the vector evaluation $V(A)$ and filtered safe candidate actions in State 7, State 8 formalizes:
+$$\boxed{\textbf{When is an action selectable, how is autonomy gated, and how does runtime shielding prevent execution hazards?}}$$
+
+```text
+ ┌───────────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │                                THE COMPLETE K-ARGUS DECISION & EXECUTION CHAIN                        │
+ ├───────────────────────────────────────────────────────────────────────────────────────────────────────┤
+ │  [Problem 1] Evidence Ingestion ──► [Problem 2] Independence Assurance ──► [Problem 3] Redundancy     │
+ │                                                                                        │              │
+ │                                                                                        ▼              │
+ │  [Problem 4 State 1–6] Causal Simulation & Consequence Bounding ◄──────────────────────┘              │
+ │         │                                                                                             │
+ │         ▼                                                                                             │
+ │  [Problem 4 State 7] Action Evaluation (Vector V(A), Inaction Baseline A_0, Gate 1 & 2 Shields)       │
+ │         │                                                                                             │
+ │         ▼                                                                                             │
+ │  [Problem 4 State 8] Action Selection & Proposal Packaging (Gate 3 LMORL Ranking ──► ActionProposal)  │
+ │         │                                                                                             │
+ │         ▼                                                                                             │
+ │  [Problem 4 State 8] Independent Runtime Safety Shield (Pre-Execution Revalidation & Staleness Check) │
+ │         │                                                                                             │
+ │         ▼ (Verified Safe Action A*)                                                                   │
+ │  [Problems 7–8] Capability Token Minting & Policy Authorization                                       │
+ │         │                                                                                             │
+ │         ▼                                                                                             │
+ │  [Problem 9] Target-Side Local Revalidation & Kernel Actuation (cgroup / Netlink)                     │
+ └───────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 15.1 Action Selection Pipeline: Filtering Before Optimization
+Action selection in K-ARGUS is an ordered filtration process:
+$$\boxed{\mathcal{A}_t \;\longrightarrow\; \mathcal{A}_{\text{valid}} \;\longrightarrow\; \mathcal{A}_{\text{safe}} \;\longrightarrow\; \mathcal{A}_{\text{effective}} \;\longrightarrow\; \mathcal{A}_{\text{preferred}}}$$
+
+1. **Step 1 — Precondition Validity:**
+   $$\mathcal{A}_{\text{valid}} = \Big\{ A \in \mathcal{A}_t \;\Big|\; \text{Preconditions}(A) = \text{True} \Big\}$$
+2. **Step 2 — Robust Safety Feasibility:**
+   $$\mathcal{A}_{\text{safe}} = \Big\{ A \in \mathcal{A}_{\text{valid}} \;\Big|\; R_{A,k}^+ \le \epsilon_k \;\forall k \Big\}$$
+3. **Step 3 — Minimum Effectiveness Threshold:**
+   An action that is safe but achieves negligible containment (e.g., passive observation during an active data exfiltration) must not win by default:
+   $$\mathcal{A}_{\text{effective}} = \Big\{ A \in \mathcal{A}_{\text{safe}} \;\Big|\; B_{\text{sec}}^-(A) \ge B_{\min} \Big\}$$
+4. **Step 4 — Preference Optimization (LMORL):**
+   Extract the Pareto frontier $\mathcal{P}^*(\mathcal{A}_{\text{effective}})$ and apply lexicographic reference-point ranking to select $A^*$.
+
+### 15.2 The Independent Runtime Safety Shield
+A critical insight from modern runtime verification and safe reinforcement learning (Alshiekh et al., Bloem et al.) is that **the safety shield must sit between the decision policy and the execution environment**:
+
+```text
+            [ACTION SELECTOR / PLANNER]
+                         │
+                         ▼ Emits ActionProposal(A*)
+             ┌───────────────────────┐
+             │ RUNTIME SAFETY SHIELD │◄── Fresh Telemetry S_runtime
+             └───────────┬───────────┘
+                         │
+         ┌───────────────┼───────────────┐
+         ▼               ▼               ▼
+     [ALLOW]         [MODIFY]         [BLOCK]
+   Dispatches A*   Clamps to A'    Vetoes action;
+   to Auth layer   Re-evaluates!   triggers fallback
+```
+
+The shield operates independently from the performance optimizer:
+$$Shield(S_{\text{runtime}}, A^*) \in \big\{ \text{ALLOW}, \; \text{MODIFY}(A'), \; \text{BLOCK} \big\}$$
+* **Why Shield Simplicity Matters:** The planner is large, causal, and probabilistic. The shield is **compact, deterministic, and auditable**. This prevents planner reasoning bugs from compromising safety gates.
+* **The Action-Modification Re-evaluation Rule:** If the shield modifies action parameters (e.g., clamping a full network severance down to an ingress-only drop), the resulting action $A'$ **must be re-evaluated through counterfactual simulation** unless $A'$ is a formally pre-verified conservative projection:
+  $$\boxed{Shield(A) = A' \implies \text{Reevaluate}(A')}$$
+
+### 15.3 Pre-Execution Revalidation & Staleness Invalidation
+In distributed cloud clusters, cluster state mutates continuously. Between the timestamp of evaluation simulation ($t_0$) and execution dispatch ($t_1 = t_0 + \Delta t$), a dependency replica may crash or network topology may shift:
+1. **Freshness Window:** Every emitted proposal binds an explicit validity expiration:
+   $$\text{Proposal}.\text{valid\_until} = t_0 + \Delta t_{\text{valid}} \quad (\Delta t_{\text{valid}} \le 2.0\text{ seconds})$$
+   If dispatch occurs after expiration, the proposal is marked `STALE` and aborted.
+2. **State Divergence Metric:** The shield computes topological and operational distance:
+   $$\mathcal{D}(S_{t_0}, S_{\text{runtime}}) > \delta_{\text{divergence}} \implies \text{ABORT\_AND\_REEVALUATE}$$
+   Triggers include: replica count change, quorum loss, unexpected CPU saturation, or invalidated evidence objects.
+
+### 15.4 Receding-Horizon Closed-Loop Control (MPC Paradigm)
+Action execution is not an open-loop one-shot trigger. It operates as a **Receding-Horizon Model Predictive Control (MPC) loop**:
+$$\boxed{S_t \;\longrightarrow\; \text{Simulate} \;\longrightarrow\; \text{Select } A^* \;\longrightarrow\; \text{Shield} \;\longrightarrow\; \text{Execute with Lease } \Delta t_{\text{lease}} \;\longrightarrow\; \text{Observe } S_{t+1} \;\longrightarrow\; \text{Recompute}}$$
+
+### 15.5 The Six-Tier Graduated Autonomy Matrix ($A_0$ to $A_5$)
+Autonomy is governed by multidimensional risk predicates, not scalar model confidence:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   THE GRADUATED AUTONOMY MATRIX TABLE                                  │
+├──────┬──────────────────────┬────────────┬──────────────────┬──────────────┬───────────────────────────┤
+│ Tier │ Autonomy Scope       │ Max Tier   │ Min Support Neff │ Max Tail Risk│ Decision Action           │
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A0   │ Passive Observe Only │ Tier E0    │ Neff ≥ 1.0       │ Unbounded    │ Log & enrich forensics    │
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A1   │ Advisory (Human Gate)│ Any        │ Neff ≥ 1.5       │ R+ > ε_SLO   │ Emit ActionProposal to Ops│
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A2   │ Reversible Lossless  │ Tier E1–E2 │ Neff ≥ 2.0       │ R+ ≤ 0.005   │ Autonomous Cgroup Freeze  │
+│      │ Containment (Single) │ (Throttle) │                  │ (Lease ≤ 30s)│ with self-healing lease   │
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A3   │ Bounded Network      │ Tier E3    │ Neff ≥ 3.0       │ R+ ≤ 0.001   │ Autonomous Network Cut    │
+│      │ Isolation (Single)   │ (Isolate)  │                  │ (Lease ≤ 60s)│ with active revalidation  │
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A4   │ Coordinated Cluster  │ Tier E3–E4 │ Neff ≥ 4.0       │ R+ ≤ 0.0005  │ Coordinated multi-workload│
+│      │ Microsegmentation    │            │                  │ (Lease ≤ 120)│ containment under policy  │
+├──────┼──────────────────────┼────────────┼──────────────────┼──────────────┼───────────────────────────┤
+│ A5   │ Emergency Hard Kill  │ Tier E5    │ Pre-signed admin │ Catastrophic │ Permanent Pod Termination │
+│      │ (Destructive)        │ (SIGKILL)  │ token + Neff ≥4  │ threat active│ (Destroys memory forensics)│
+└──────┴──────────────────────┴────────────┴──────────────────┴──────────────┴───────────────────────────┘
+```
+
+#### Dynamic Autonomy Degradation Rules:
+* **Model Prediction Error Drift:** If observed outcomes diverge from simulation ($\|x_{\text{observed}} - \hat{x}_{\text{predicted}}\| > \delta_{\text{err}}$), autonomy level immediately degrades: $\text{Autonomy} \leftarrow \max(A_0, \text{Autonomy} - 1)$.
+* **Criticality Clamping:** Targets categorized as **Tier 0 Infrastructure** (CoreDNS, etcd, Kubernetes API) are clamped to Autonomy $A_1$ (Human Approval Mandatory) regardless of confidence.
+* **Uncertainty Width Clamping:** If $\Delta U_A > 0.10$, autonomy clamps downward.
+
+### 15.6 Decision Verdict Taxonomy
+Every evaluation emitted by Problem 4 terminates in one of four mutually exclusive verdicts:
+$$\boxed{\text{Verdict}(A) \in \big\{ \text{EXECUTABLE}, \; \text{RECOMMEND}, \; \text{ESCALATE}, \; \text{REJECT} \big\}}$$
+
+* **`EXECUTABLE`:** Passes all safety gates, satisfies minimum security effectiveness, fits within granted autonomy tier, fresh, and approved by runtime shield. Ready for capability minting.
+* **`RECOMMEND`:** Action is provably safe and effective, but required autonomy exceeds granted level (e.g., Tier E3 isolation on a high-criticality database). Emitted to human dashboard.
+* **`ESCALATE`:** Feasible safe set is empty ($\mathcal{F}_t = \emptyset$) or model uncertainty is too wide. Human operators receive immediate escalation with pre-computed trade-off envelopes.
+* **`REJECT`:** Action violates hard deterministic invariants, crosses robust tail risk thresholds, or yields sub-minimum security benefit.
+
+---
+
+## 16. Problem 4 Master Closing Synthesis & Consensus Freeze
+
+### 16.1 Final Problem Statement
+Problem 4 is formally defined as:
+$$\boxed{\begin{aligned}
+&\textbf{Given a dynamic cluster state } S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle, \textbf{ an independently certified threat } \mathcal{C}_A, \\
+&\textbf{and candidate interventions } \mathcal{A}_t, \textbf{ how does K-ARGUS simulate counterfactual future trajectories } \tau_A, \\
+&\textbf{bound multi-dimensional consequences under epistemic model uncertainty } \mathcal{P}_A, \textbf{ enforce hard safety} \\
+&\textbf{shields, and select an optimal, bounded, reversible action proposal without causing greater harm than the attack?}
+\end{aligned}}$$
+
+### 16.2 The Eight Permanently Rejected Architectural Simplifications
+Problem 4 formally repudiates and bars from future design:
+1. **`REJECT-01` (Graph Reachability Fallacy):** Structural BFS reachability ($\mathcal{R}_A$) is not realized blast radius.
+2. **`REJECT-02` (Observational Conflation):** Observational conditioning $P(Y \mid X)$ cannot evaluate interventional effects $P(Y \mid do(X))$.
+3. **`REJECT-03` (Path Summation Independence):** Multiple propagation paths sharing an intervention root cannot be summed as independent probabilities.
+4. **`REJECT-04` (Scalar Dependency Collapse):** Heterogeneous dependencies cannot be collapsed into a single generic weight without typed semantics.
+5. **`REJECT-05` (Linear Utility Compensatory Disaster):** A linear scalar score $\alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$ cannot act as a safety gate.
+6. **`REJECT-06` (Confidence-Equivalence Fallacy):** High threat confidence ($Q_{\text{threat}}$) does not imply high action effectiveness ($Q_{\text{effect}}$).
+7. **`REJECT-07` (Nominal Risk Equivalence):** Nominal Monte Carlo risk under an assumed model cannot certify safety against model misspecification.
+8. **`REJECT-08` (Planner Authority Fallacy):** Optimization planners cannot possess autonomous execution authority without independent shielding and target-side revalidation.
+
+### 16.3 Promoted Architecture: From Heuristic to Rigorous
+```text
+┌──────────────────────────────┬────────────────────────────────────────────────────────────────────────┐
+│ Legacy Concept               │ Promoted Formal Mathematical Structure                                 │
+├──────────────────────────────┼────────────────────────────────────────────────────────────────────────┤
+│ Static Tri-Graph             │ Temporal Property Graph G_t + Causal SCM Mechanisms M_t                │
+│ Blast Radius (Scalar)        │ Multi-Dimensional Impact Trajectory τ_A + Robust p-Box Envelopes       │
+│ Graph Deletion BFS           │ Structural Causal Graph Surgery do(A) over Typed Edges                 │
+│ Scalar Utility Score         │ 3-Gate Shielded Pipeline + Constrained LMORL Pareto Ranking            │
+│ Graduated Containment Tiers  │ Policy-Bound Graduated Autonomy Matrix (A0–A5) with Leases Δt_lease     │
+│ Confidence Threshold Gating  │ Robust Chance Constraints sup P(Unsafe) ≤ ε + Support Neff Low Gating  │
+│ One-Shot Command Execution   │ Receding-Horizon MPC Loop with Runtime Shield & Target Revalidation    │
+└──────────────────────────────┴────────────────────────────────────────────────────────────────────────┘
+```
+
+### 16.4 Implementation-Open Boundaries (Intentionally Unfrozen)
+To prevent premature over-constraining of software engineering, the following implementation choices are intentionally left open for production benchmarking:
+* Exact probabilistic model family (Dynamic Bayesian Network vs Continuous-Time BN vs Semi-Markov SCM).
+* Concrete machine learning architectures used as transition accelerators (Monotone XGBoost vs GNN link estimators).
+* Specific continuous optimization solver used for Pareto front extraction in Gate 3.
+* Physical storage engine for temporal property graphs (e.g., Neo4j vs Memgraph vs custom in-memory cgroups graph).
+
+### 16.5 Core Scientific & Engineering Contribution
+Problem 4 establishes:
+$$\boxed{\begin{aligned}
+&\textbf{A dependency-aware, uncertainty-bounded, counterfactual containment evaluator with} \\
+&\textbf{independent runtime safety shielding, self-healing leases, and non-compensatory autonomy gating.}
+\end{aligned}}$$
+
+It forms the mathematical bridge connecting untrusted evidentiary assessment (Problems 1–3) to verified, secure target actuation (Problems 7–9).
+
+---
+
+## 17. Master Invariant Registry Summary & Final Problem 4 Freeze
+
+Problem 4 is finalized with:
+* **96 Granular Invariants:**
+  * Core Action Invariants (`INV-ACT-01` to `INV-ACT-18`) — [Section 14.1](#141-core-invariants-inv-act-01-to-inv-act-18)
+  * Dynamic State Invariants (`P4-S01` to `P4-S10`) — [Section 14.2](#142-dynamic-state-invariants-p4-s01-to-p4-s10)
+  * Propagation Invariants (`P4-P01` to `P4-P14`) — [Section 14.3](#143-propagation-invariants-p4-p01-to-p4-p14)
+  * Multi-Path Aggregation Invariants (`P4-A01` to `P4-A14`) — [Section 14.4](#144-multi-path-aggregation-invariants-p4-a01-to-p4-a14)
+  * Robust Uncertainty Invariants (`P4-U01` to `P4-U12`) — [Section 14.5](#145-robust-uncertainty-invariants-p4-u01-to-p4-u12)
+  * Action Evaluation & Multi-Objective Invariants (`P4-E01` to `P4-E14`) — [Section 14.6](#146-action-evaluation--multi-objective-invariants-p4-e01-to-p4-e14)
+  * Action Selection & Shielding Invariants (`P4-SL01` to `P4-SL14`) — [Section 14.7](#147-action-selection-autonomy--runtime-shielding-invariants-p4-sl01-to-p4-sl14)
+* **23 Consolidated Master Invariants:** (`P4-01` to `P4-23`) — [Section 14.8](#148-the-23-consolidated-master-invariants-p4-01-to-p4-23)
+* **Complete Data Contracts:** Validated schemas for `CounterfactualActionEvaluation` and `ConsequenceCertificate` — [Section 13](#13-target-output-contracts-data-schemas).
+* **Exhaustive Reference Bibliography:** 35 academic and industrial citations spanning Causal AI, AIOps, SRE, Chaos Engineering, Safe RL, and Runtime Shielding — [Section 18](#18-core-research--industrial-reference-bibliography).
+
+---
+
+## 18. Core Research & Industrial Reference Bibliography
 
 ### Industrial Systems & Operational Architecture
 1. **Dynatrace Smartscape & Davis Intelligence:** Real-time topological entity modeling and causal AI root-cause analysis ([Dynatrace Docs](https://docs.dynatrace.com/docs/analyze-explore-automate/smartscape/smartscape-views/service-dependency-graph)).
@@ -1150,47 +1406,33 @@ $$\boxed{\text{Problem 4 evaluates and recommends; it NEVER authorizes or mints 
 9. **AWS Architecture Center (Circuit Breakers & Burst Queues):** Defeating cascading failures and insurmountable queue backlogs in microservices ([AWS Architecture](https://builder.aws.com/content/3EvrN40SDLlwWk2K4QeK8i2cMVc/defeating-the-cascade-avoiding-insurmountable-queue-backlogs-in-high-burst-architectures)).
 10. **Deretti Cyber Labs (IR 2.0 Reversibility Framework 2026):** Sense-Decide-Act-Learn calm-loop incident response with Reversibility Score gating ([Deretti Cyber Labs](https://www.deretticyberlabs.com/)).
 11. **Five Eyes Alliance Guidance on Agentic AI (2026):** Prioritizing resilience, containment reversibility, and fail-safe autonomy limits over raw automation speed.
+12. **NIST AI Risk Management Framework (AI RMF 1.0 & 2026 Agentic Initiative):** Post-deployment monitoring, governance-by-architecture, and human oversight boundaries ([NIST AI](https://www.nist.gov/itl/ai-risk-management-framework)).
 
 ### Academic Research Literature
-12. **Pearl & Bareinboim (Causal AI Foundation):** Structural Causal Models, the do-calculus, and the Causal Hierarchy Theorem ([Causal AI R60](https://causalai.net/r60.pdf) / [R69](https://causalai.net/r69.pdf)).
-13. **Mooij (UAI 2026):** Bipartite graphical causal models and interventions in equilibrium systems with feedback ([PMLR 2026](https://proceedings.mlr.press/v337/mooij26a.html)).
-14. **Siracusa & Fisher (MIT CSAIL):** Dynamic Bayesian Networks for time-varying dependency representations ([MIT CSAIL](https://people.csail.mit.edu/fisher/publications/papers/siracusa09aistats.pdf)).
-15. **Nodelman & Engelmann (Continuous-Time BNs):** Continuous-Time Bayesian Networks and Semi-Markov duration distributions ([arXiv:1301.0591](https://arxiv.org/abs/1301.0591) / [PMLR Engelmann](https://proceedings.mlr.press/v119/engelmann20a.html)).
-16. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arxiv.org/abs/2104.14856)).
-17. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
-18. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
-19. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S1877050926012834)).
-20. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
-21. **Neural Granger Microservice RCA (AAAI 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/27772)).
-22. **Dynamic Fault Propagation via Petri Nets & DBNs (RESS 2026):** Reliability engineering models combining Petri Nets and embedded DBNs for cascading common-cause failures ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112541)).
-23. **Cascading Probabilistic Common-Cause Failures (QREI 2025):** Modeling domino failure propagation in interdependent infrastructure networks ([Wiley QREI](https://onlinelibrary.wiley.com/doi/full/10.1002/qre.3357)).
-24. **Interdependent Cascading Failure Thresholds (Physica A 2025):** Proportion-based interdependent node failure dynamics ([Physica A](https://ideas.repec.org/a/eee/phsmap/v674y2025ics0378437125003644.html)).
-25. **Spatiotemporal Causal-Cascade Modeling (RESS 2026):** Counterfactual analysis of cascading failures across interdependent physical networks ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112508)).
-26. **Imprecise Probabilities & Probability Boxes (RESS 2021):** Quantifying epistemic and aleatory uncertainty in engineering reliability ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S0167473021000187)).
-27. **Distributionally Robust MDPs (Automatica 2024):** Wasserstein-based distributionally robust Markov Decision Processes under transition kernel ambiguity ([ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S0005109824003194)).
-28. **Risk-Sensitive MDPs & CVaR (Annals of OR 2024):** Tail-risk optimization and Conditional Value at Risk in stochastic control ([Springer](https://doi.org/10.1007/s00186-024-00857-0)).
-29. **Safe Reinforcement Learning Survey (IJCAI 2024):** Separation of hard constraint satisfaction from reward optimization ([IJCAI](https://www.ijcai.org/proceedings/2024/913)).
-30. **Lexicographic Multi-Objective Reinforcement Learning (LMORL 2025):** Regret bounds and prioritized hierarchical optimization in constrained decision-making ([PMLR 2025](https://proceedings.mlr.press/)).
-31. **LPPG-RL: Lexicographically Projected Policy Gradient (AAAI 2025/2026):** Efficient sequential gradient projection for continuous multi-objective control ([AAAI](https://ojs.aaai.org/)).
+13. **Pearl & Bareinboim (Causal AI Foundation):** Structural Causal Models, the do-calculus, and the Causal Hierarchy Theorem ([Causal AI R60](https://causalai.net/r60.pdf) / [R69](https://causalai.net/r69.pdf)).
+14. **Mooij (UAI 2026):** Bipartite graphical causal models and interventions in equilibrium systems with feedback ([PMLR 2026](https://proceedings.mlr.press/v337/mooij26a.html)).
+15. **Siracusa & Fisher (MIT CSAIL):** Dynamic Bayesian Networks for time-varying dependency representations ([MIT CSAIL](https://people.csail.mit.edu/fisher/publications/papers/siracusa09aistats.pdf)).
+16. **Nodelman & Engelmann (Continuous-Time BNs):** Continuous-Time Bayesian Networks and Semi-Markov duration distributions ([arXiv:1301.0591](https://arxiv.org/abs/1301.0591) / [PMLR Engelmann](https://proceedings.mlr.press/v119/engelmann20a.html)).
+17. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arXiv.org/abs/2104.14856)).
+18. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
+19. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
+20. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S1877050926012834)).
+21. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
+22. **Neural Granger Microservice RCA (AAAI 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/27772)).
+23. **Dynamic Fault Propagation via Petri Nets & DBNs (RESS 2026):** Reliability engineering models combining Petri Nets and embedded DBNs for cascading common-cause failures ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112541)).
+24. **Cascading Probabilistic Common-Cause Failures (QREI 2025):** Modeling domino failure propagation in interdependent infrastructure networks ([Wiley QREI](https://onlinelibrary.wiley.com/doi/full/10.1002/qre.3357)).
+25. **Interdependent Cascading Failure Thresholds (Physica A 2025):** Proportion-based interdependent node failure dynamics ([Physica A](https://ideas.repec.org/a/eee/phsmap/v674y2025ics0378437125003644.html)).
+26. **Spatiotemporal Causal-Cascade Modeling (RESS 2026):** Counterfactual analysis of cascading failures across interdependent physical networks ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112508)).
+27. **Imprecise Probabilities & Probability Boxes (RESS 2021):** Quantifying epistemic and aleatory uncertainty in engineering reliability ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S0167473021000187)).
+28. **Distributionally Robust MDPs (Automatica 2024):** Wasserstein-based distributionally robust Markov Decision Processes under transition kernel ambiguity ([ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S0005109824003194)).
+29. **Risk-Sensitive MDPs & CVaR (Annals of OR 2024):** Tail-risk optimization and Conditional Value at Risk in stochastic control ([Springer](https://doi.org/10.1007/s00186-024-00857-0)).
+30. **Safe Reinforcement Learning Survey (IJCAI 2024):** Separation of hard constraint satisfaction from reward optimization ([IJCAI](https://www.ijcai.org/proceedings/2024/913)).
+31. **Lexicographic Multi-Objective Reinforcement Learning (LMORL 2025):** Regret bounds and prioritized hierarchical optimization in constrained decision-making ([PMLR 2025](https://proceedings.mlr.press/)).
+32. **LPPG-RL: Lexicographically Projected Policy Gradient (AAAI 2025/2026):** Efficient sequential gradient projection for continuous multi-objective control ([AAAI](https://ojs.aaai.org/)).
+33. **Runtime Safety Shielding for Reinforcement Learning (ACM/IEEE 2024–2026):** Decoupled symbolic shields, action modification, and formal safety guarantees in dynamic environments ([ACM Surveys](https://dl.acm.org/doi/10.1145/3715958)).
+34. **Action-Projection Shielding in Industrial Control (Springer 2026):** Conservative projection of unsafe actions into verified control envelopes ([Springer](https://link.springer.com/article/10.1007/s40295-026-00631-w)).
+35. **Receding-Horizon Safe Control (arXiv 2026):** Integrating MPC predictive horizons with runtime barrier certificates for safety-critical systems ([arXiv:2602.03968](https://arxiv.org/abs/2602.03968)).
 
 ---
 
-## 16. Next Research Frontier: State 8 & Final Problem 4 Freeze
-
-With the formalization of:
-1. **State 2:** Causal & Counterfactual Foundations ($do(A)$ surgery, backdoor adjustment).
-2. **State 3:** Dynamic State & Dependency Modeling ($S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$).
-3. **State 4:** Propagation Semantics (Fluid queues, coupled graphs, retry amplification).
-4. **State 5:** Multi-Path & Feedback Aggregation (Node-level aggregation, 8 typed operators).
-5. **State 6:** Uncertainty & Robust Consequence Bounds (5-fold decomposition, p-boxes, $\mathcal{P}_A$).
-6. **State 7:** Action Evaluation & Constrained Multi-Objective Optimization (3-Gate Shield, Pareto frontier, LMORL lexicographic ranking, reversibility leases).
-
-Problem 4 advances to its final integration state:
-
-$$\boxed{\textbf{State 8: Final Architectural Integration, Autonomy Boundary Verification, and Consensus Freeze}}$$
-
-State 8 will verify the formal boundary between Problem 4 (Plan Phase: Evaluator) and Problems 7–9 (Execute Phase: Capability Tokens, Target Revalidation, Actuators), completing the mathematical specification of Problem 4 before locking Version 2.0.0.
-
----
-
-$$\boxed{\textbf{VERSION 1.3.0 OF PROBLEM 4 IS LOGGED, FORMALIZED, AND COMMITTED.}}$$
+$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY AND CONCEPTUALLY FROZEN AS VERSION 2.0.0.}}$$
