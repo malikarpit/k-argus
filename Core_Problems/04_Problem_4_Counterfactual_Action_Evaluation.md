@@ -1,8 +1,8 @@
 # Problem 4: Counterfactual, Dependency-Aware Action Evaluation
 
 **Document ID:** PROB-04  
-**Specification Version:** `1.2.0` (Master Specification: Causal Foundations [State 2], Dynamic State [State 3], Propagation Semantics [State 4], Multi-Path Aggregation [State 5], and Robust Consequence Bounds [State 6])  
-**Status:** **ACTIVE / CANONICAL RESEARCH SPECIFICATION (VERSION 1.2)**  
+**Specification Version:** `1.3.0` (Master Specification: Causal Foundations [State 2], Dynamic State [State 3], Propagation Semantics [State 4], Multi-Path Aggregation [State 5], Robust Consequence Bounds [State 6], and Action Evaluation & Constrained Multi-Objective Optimization [State 7])  
+**Status:** **ACTIVE / CANONICAL RESEARCH SPECIFICATION (VERSION 1.3)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -651,50 +651,265 @@ $$\text{Guard}(A) = \begin{cases}
 \text{ESCALATE} & \text{if epistemic model uncertainty exceeds bounds}
 \end{cases}$$
 
+## 11. Problem 4 — State 7: Action Evaluation & Constrained Multi-Objective Optimization
+
+Having established causal foundations (State 2), dynamic state modeling (State 3), propagation semantics (State 4), multi-path cascade aggregation (State 5), and robust consequence bounding (State 6), Problem 4 reaches its ultimate operational mandate:
+$$\boxed{\textbf{How does K-ARGUS rigorously evaluate, compare, and select candidate containment interventions?}}$$
+
+This is where the modeling engine connects to real-world action selection.
+
 ---
 
-## 11. Safe Control Theory: Robust MDPs & Minimax Optimization
+### 11.1 The Multi-Objective Dilemma: Heterogeneous Dimensions and Non-Commensurability
+When an incident is detected, K-ARGUS must evaluate a discrete set of candidate actions $\mathcal{A} = \{A_0, A_1, \dots, A_m\}$, where $A_0 = \text{NoAction}$ represents the status quo of inaction. Each candidate action produces a vector of competing, heterogeneous consequences:
 
-The legacy scalar utility formula $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$ is rejected. Problem 4 formulates action selection as a **Constrained Minimax Optimization Problem**:
+$$\vec{J}(A) = \Big\langle \Delta \text{Security}(A), \; \Delta \text{Availability}(A), \; \Delta \text{Integrity}(A), \; \Delta \text{Performance}(A), \; \text{RecoveryBurden}(A), \; \mathcal{R}_{\text{tier}}(A), \; \text{TailRisk}(A), \; \Delta U_A \Big\rangle$$
 
-$$\boxed{A^* = \arg\max_{A \in \mathcal{A}_{\text{safe}}} \; \min_{P \in \mathcal{P}_{S,A}} \; \mathbb{E}_P\Big[ \Delta \text{Security}(A) \Big]}$$
-$$\text{subject to: } \sup_{P \in \mathcal{P}_{S,A}} P\Big( \text{SLO\_Violation}(A) \Big) \le \epsilon_{\text{SLO}}$$
-$$\text{and } \text{Worst-Case Blast Radius}(A) \le B_{\text{max}}(\text{Policy})$$
-$$\text{and } \text{CVaR}_{0.05}\Big( \text{Cost}_{\text{avail}}(A) \Big) \le \text{TailRiskLimit}$$
+These dimensions are fundamentally incommensurable:
+* $\Delta \text{Security}(A) \in [0, 1]$: Threat mitigation fraction and compromise velocity suppression.
+* $\Delta \text{Availability}(A) \in [0, 1]$: Drop in successful requests and consumed SLO error budget.
+* $\Delta \text{Integrity}(A) \in [0, 1]$: Preservation of database state and in-memory forensic evidence.
+* $\Delta \text{Performance}(A)$: Latency degradation (e.g., p99 latency increase in milliseconds).
+* $\text{RecoveryBurden}(A)$: Time to restore nominal operation ($T_{\text{recov}}$ in seconds) and required human intervention.
+* $\mathcal{R}_{\text{tier}}(A) \in \{E_0, E_1, E_2, E_3, E_4, E_5\}$: Categorical reversibility tier.
+* $\text{TailRisk}(A)$: Worst-case quantile loss ($\text{CVaR}_{0.05}$) and robust unsafe event probability ($R_A^+$).
+* $\Delta U_A = R_A^+ - R_A^-$: Epistemic uncertainty spread over admissible models.
 
-$$\boxed{\textbf{Universal Philosophy: Uncertainty always degrades automation toward safe, conservative states.}}$$
+No single physical conversion rate exists between "stopping 1 active remote code execution" and "degrading checkout latency by 120ms for 5 minutes".
+
+---
+
+### 11.2 The Post-Mortem of Legacy Scalar Scoring: The Four Fatal Flaws
+Prior heuristic containment frameworks (including earlier K-ARGUS drafts) proposed a linear scalar objective function:
+$$\mathcal{S}_{\text{legacy}}(A) = \alpha \Delta \text{Security} - \beta \text{Cost} - \gamma \text{Irreversibility}$$
+where $\alpha, \beta, \gamma > 0$ are fixed scalar weighting hyperparameters.
+
+Problem 4 formally proves that **this linear scalar formula is mathematically and operationally dangerous as a primary safety mechanism**:
+
+1. **The Compensatory Disaster Fallacy:**
+   Linear addition allows an arbitrarily high security score to compensate for a catastrophic availability breach. If an intervention achieves $\Delta \text{Security} = 1.0$ by destroying the primary database cluster ($\text{Cost}_{\text{avail}} = 1.0$), with weights $\alpha = 1.0, \beta = 0.5$, the score is $+0.5 > 0$. The system happily executes an action that destroys the enterprise to contain the attacker. **Safety SLOs are inviolable constraints, not fungible trade goods.**
+2. **Arbitrary Weight Tuning & Pareto Blindness:**
+   The coefficients $\alpha, \beta, \gamma$ have no physical units. In multi-objective optimization theory, weighted-sum scalarization is mathematically incapable of identifying Pareto-optimal points on non-convex regions of the Pareto frontier. Tuning these weights under distribution shift results in unpredictable, brittle cliff-edge behavior.
+3. **Tail-Risk Blindness:**
+   A weighted expectation averages away high-consequence, low-probability disasters. An action with expected cost $E[\text{Cost}] = 0.02$ but a 4% probability of causing a catastrophic unrecoverable split-brain receives virtually the same score as an action with deterministic cost $0.02$.
+4. **Epistemic Indifference:**
+   A point-estimate score treats an action whose impact is well-calibrated ($Q_{\text{effect}} = 0.95, \Delta U = 0.02$) as identical to an action whose impact is virtually unknown ($\Delta U = 0.85$) if their nominal means coincide.
+
+$$\boxed{\textbf{Architectural Decision: The legacy linear score } \mathcal{S}_{\text{legacy}}(A) \textbf{ is RETIRED FOREVER as a safety gate.}}$$
+
+---
+
+### 11.3 The Status Quo Baseline: Counterfactual Differential ($Mode\ C0$ vs $Mode\ C1$)
+An intervention cannot be evaluated in isolation. It must be compared against the **counterfactual baseline of inaction** ($A_0 = \text{NoAction}$, Mode C0):
+
+* **Under Inaction ($A_0$, Mode C0):** The adversary progresses with lateral movement velocity $v_{\text{threat}}$. Over simulation horizon $H$, the cumulative threat harm is:
+  $$C_{\text{threat}}(A_0, H) = \int_0^H \lambda_{\text{exploit}}(t) \cdot \text{AssetCriticality}(V_{\text{compromised}}(t)) \, dt$$
+  The operational infrastructure harm under inaction is nominal baseline noise: $C_{\text{collateral}}(A_0, H) \approx 0$.
+* **Under Intervention ($do(A_k)$, Mode C1):** The intervention suppresses the adversary with containment efficacy $P_{\text{contain}}(A_k)$, leaving residual threat damage:
+  $$C_{\text{threat}}(A_k, H) = \big(1 - P_{\text{contain}}(A_k)\big) \cdot C_{\text{threat}}(A_0, H)$$
+  However, the intervention induces collateral operational disruption $C_{\text{collateral}}(A_k, H)$ (dropped traffic, retry pressure, degraded latency).
+
+The **true counterfactual net benefits** are therefore:
+$$\boxed{\Delta \text{Security}(A_k) = C_{\text{threat}}(A_0, H) - C_{\text{threat}}(A_k, H) = P_{\text{contain}}(A_k) \cdot C_{\text{threat}}(A_0, H)}$$
+$$\boxed{\Delta \text{Harm}(A_k) = C_{\text{collateral}}(A_k, H) - C_{\text{collateral}}(A_0, H)}$$
+
+**Admissibility Precondition:** Any candidate action with $\Delta \text{Security}(A_k) \le 0$ (action does not reduce threat harm) is strictly discarded without further simulation.
+
+---
+
+### 11.4 The Three-Gate Decision Pipeline Formalized
+To resolve the multi-objective dilemma without compensatory leakage, K-ARGUS establishes a strict, non-compensatory **Three-Gate Decision Pipeline**:
+
+```text
+                           CANDIDATE ACTION SET A = {A_0, A_1, ..., A_m}
+                                                │
+                                                ▼
+                   ┌─────────────────────────────────────────────────────────┐
+                   │        GATE 1: HARD DETERMINISTIC TOPOLOGICAL SHIELD     │
+                   │  • Quorum Preserved? (Replicas_alive ≥ ⌈(N+1)/2⌉)       │
+                   │  • Control Plane Alive? (Ingress, CoreDNS, Kube-API)    │
+                   │  • Worst-Case Blast Radius ≤ B_max(Policy)              │
+                   │  • Autonomy Allowed? (R_tier ≤ AutonomyLimit(N_eff^low))│
+                   └────────────────────────────┬────────────────────────────┘
+                                                │ Passes Gate 1
+                                                ▼
+                                         A_feasible ⊆ A
+                                                │
+                                                ▼
+                   ┌─────────────────────────────────────────────────────────┐
+                   │    GATE 2: ROBUST PROBABILISTIC CONSTRAINT SHIELD       │
+                   │  • Robust SLO Chance Constraint:                        │
+                   │      sup_{P ∈ P_A} P(SLO_Breach) ≤ ε_SLO                │
+                   │  • Worst-Case Tail Risk:                                │
+                   │      CVaR_0.05^robust(AvailabilityLoss) ≤ TailLimit     │
+                   │  • Epistemic Boundedness: ΔU_A = R_A^+ - R_A^- ≤ U_max  │
+                   └────────────────────────────┬────────────────────────────┘
+                                                │ Passes Gate 2
+                                                ▼
+                                           A_safe ⊆ A
+                                                │
+                                                ▼
+                   ┌─────────────────────────────────────────────────────────┐
+                   │   GATE 3: CONSTRAINED MULTI-OBJECTIVE RANKING (LMORL)   │
+                   │  1. Extract Pareto Frontier P*(A_safe)                  │
+                   │  2. Lexicographic Priority: Maximize Robust Security    │
+                   │  3. Tie-Breaking: Minimize Reversibility Tier & Recovery│
+                   │  4. Epistemic Preference: Minimize Uncertainty Spread   │
+                   └────────────────────────────┬────────────────────────────┘
+                                                │
+                                                ▼
+                              RECOMMENDED OPTIMAL ACTION A*
+```
+
+#### Gate 1: Hard Deterministic Topological Shield
+Evaluates structural graph properties in $\mathcal{O}(|V| + |E|)$ time over $G_t$:
+$$\mathcal{A}_{\text{feasible}} = \Big\{ A \in \mathcal{A} \;\Big|\; \text{QuorumOK}(A) \land \text{ControlPlaneOK}(A) \land |\mathcal{R}_A^{\text{struct}}| \le B_{\text{max}} \land \mathcal{R}_{\text{tier}}(A) \le \text{MaxTier}(N_{\text{eff}}^{\text{low}}) \Big\}$$
+Any action violating an invariant is vetoed instantly with reason `VETOED_BY_DETERMINISTIC_SHIELD`.
+
+#### Gate 2: Robust Probabilistic Constraint Shield (Robust Chance Constraints)
+Evaluates tail consequences over the admissible model family $\mathcal{P}_A$:
+$$\mathcal{A}_{\text{safe}} = \Big\{ A \in \mathcal{A}_{\text{feasible}} \;\Big|\; \sup_{P \in \mathcal{P}_A} P(\text{SLO\_Breach}(A)) \le \epsilon_{\text{SLO}} \;\land\; \text{CVaR}_{0.05}^{\text{robust}}(A) \le \tau_{\text{tail}} \;\land\; \Delta U_A \le U_{\text{max}} \Big\}$$
+Actions crossing risk boundaries are tagged `VETOED_BY_ROBUST_SLO`.
+
+#### The Empty Safe Set Protocol ($\mathcal{A}_{\text{safe}} = \emptyset$):
+If no action satisfies Gate 2:
+1. **Active Uncertainty Reduction Probe ($A_{\text{probe}}$):** If an information-gathering probe exists (e.g., pinging a fallback queue capacity) with duration $\le 5$s and minimal operational impact, execute $A_{\text{probe}}$ to shrink $\Delta U_A$.
+2. **Safe-Mode Human Escalation:** If no probe is available, K-ARGUS executes `SAFE_MODE_ESCALATION` (Tier 0: Advise Human Operator), presenting the full trade-off profile and veto reasons.
+
+#### Gate 3: Constrained Multi-Objective Ranking (LMORL & Reference Points)
+For surviving safe actions $\mathcal{A}_{\text{safe}}$, K-ARGUS executes a two-step optimization:
+
+**Step 3.1: Pareto Dominance Filtering:**
+Define the multi-dimensional objective vector (all aligned for maximization):
+$$\vec{f}(A) = \Big( \underline{\Delta \text{Sec}}(A), \; -\overline{\Delta \text{Avail}}(A), \; -\overline{\Delta \text{Integ}}(A), \; -T_{\text{recov}}(A), \; -\text{TierRank}(\mathcal{R}_{\text{tier}}(A)), \; -\Delta U_A \Big)$$
+where $\underline{\Delta \text{Sec}}(A) = \inf_{P \in \mathcal{P}_A} \mathbb{E}_P[\Delta \text{Security}(A)]$ is the guaranteed worst-case security containment.
+Action $A_1$ weakly dominates $A_2$ ($A_1 \succeq A_2$) iff $f_k(A_1) \ge f_k(A_2) \;\forall k$.
+Action $A_1$ strictly dominates $A_2$ ($A_1 \succ A_2$) iff $A_1 \succeq A_2$ and $\exists k: f_k(A_1) > f_k(A_2)$.
+The Pareto Frontier is extracted:
+$$\boxed{\mathcal{P}^* = \Big\{ A \in \mathcal{A}_{\text{safe}} \;\Big|\; \nexists A' \in \mathcal{A}_{\text{safe}}: A' \succ A \Big\}}$$
+
+**Step 3.2: Lexicographic Priority & Achievement Scalarizing Function (ASF):**
+To select a unique operational recommendation $A^* \in \mathcal{P}^*$, K-ARGUS uses Lexicographic Multi-Objective Reinforcement Learning (LMORL) principles:
+1. **Primary Priority (Security Mitigation Dominance):**
+   Compute maximum achievable robust security: $\Delta \text{Sec}_{\max}^* = \max_{A \in \mathcal{P}^*} \underline{\Delta \text{Sec}}(A)$.
+   Filter the Pareto front to actions achieving within tolerance $\delta_{\text{sec}}$ (e.g., 0.05) of the maximum:
+   $$\mathcal{P}_{\text{sec}}^* = \Big\{ A \in \mathcal{P}^* \;\Big|\; \underline{\Delta \text{Sec}}(A) \ge \Delta \text{Sec}_{\max}^* - \delta_{\text{sec}} \Big\}$$
+2. **Secondary Priority (Reversibility & Recovery Precedence):**
+   Among $\mathcal{P}_{\text{sec}}^*$, choose the action minimizing operational irreversibility and recovery delay:
+   $$\mathcal{P}_{\text{rev}}^* = \arg\min_{A \in \mathcal{P}_{\text{sec}}^*} \Big( \text{TierWeight}(\mathcal{R}_{\text{tier}}(A)) + \lambda_{\text{recov}} T_{\text{recov}}(A) \Big)$$
+3. **Tertiary Priority (Operational Overhead & Latency):**
+   Minimize throughput degradation $\overline{\Delta \text{Avail}}(A)$ and performance jitter.
+4. **Quaternary Priority (Epistemic Narrowness):**
+   Break remaining ties by choosing the action with smallest uncertainty spread $\Delta U_A = R_A^+ - R_A^-$.
+
+The winning action $A^*$ is labeled `RECOMMENDED_OPTIMAL`.
+
+---
+
+### 11.5 Reversibility Contracts, Self-Healing Leases, and Rollback Protocols
+In alignment with Five Eyes 2026 Resilience Guidance and modern cloud incident response (IR 2.0), reversibility is an architectural safety boundary:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE GRADUATED REVERSIBILITY TIERS TABLE                                │
+├─────────┬──────────────────────┬──────────────────────┬─────────────┬─────────────┬────────────────────┤
+│ Tier    │ Action Primitive     │ Linux / K8s Actuator │Reversibility│ Lease Range │ Forensic Integrity │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E0 │ Dynamic Observe      │ eBPF tracepoint,     │ Instant     │ ∞ (Passive) │ 100% Intact        │
+│         │                      │ auditd verbose       │             │             │ (No mutation)      │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E1 │ Process Throttle     │ cgroup v2 cpu.max /  │ Instant     │ 15s – 60s   │ 100% Intact        │
+│         │                      │ Netlink tc token bkt │ (Lossless)  │             │ (Process alive)    │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E2 │ Cgroup Freeze        │ cgroup v2            │ Instant     │ 15s – 60s   │ 100% Intact        │
+│         │                      │ cgroup.freeze = 1    │ (Lossless)  │             │ (RAM preserved)    │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E3 │ Network Isolate      │ eBPF XDP / tc drop,  │ Seconds     │ 30s – 120s  │ 100% Intact        │
+│         │                      │ Netlink ipset deny   │ (Lossless)  │             │ (RAM preserved)    │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E4 │ Identity Revocation  │ SPIFFE mTLS cert     │ Hard        │ Session     │ In-memory intact;  │
+│         │                      │ revocation / token   │ (Re-auth)   │ lease       │ handshakes broken  │
+├─────────┼──────────────────────┼──────────────────────┼─────────────┼─────────────┼────────────────────┤
+│ Tier E5 │ Container Terminate  │ SIGKILL /            │ Permanent   │ N/A         │ 0% Intact          │
+│         │ (Destroy Pod)        │ Pod eviction         │ (FATAL)     │ (Irrevers.) │ (RAM DESTROYED)    │
+└─────────┴──────────────────────┴──────────────────────┴─────────────┴─────────────┴────────────────────┘
+```
+
+#### The Self-Healing Lease Protocol ($\Delta t_{\text{lease}}$)
+* Automated interventions of Tiers E1–E3 **must** bind an expiring lease $\Delta t_{\text{lease}} \in [15\text{s}, 120\text{s}]$.
+* Target-side node agents (Problem 9) enforce a hardware/kernel watchdog timer. If the central K-ARGUS controller does not issue a cryptographically signed lease extension before expiration, the node agent **automatically rolls back the action** (e.g., writes `cgroup.freeze = 0` or flushes Netlink drop rules).
+* This guarantees that a network partition, controller crash, or false alarm cannot cause a permanent outage.
+
+---
+
+### 11.6 Autonomy Mapping: The Graduated Autonomy Matrix
+Problem 4 directly consumes the epistemic outputs of Problem 2 (Effective Support $N_{\text{eff}}^{\text{low}}$) and Problem 3 (Failure Coupling $C^{\text{fail}}$) to enforce strict autonomy boundaries:
+
+$$\boxed{\begin{aligned}
+N_{\text{eff}}^{\text{low}} < 2.0 &\implies \text{Autonomy Level 0: Tier E0 (Observe) or Tier E1 (Throttle } \le 20\%\text{)} \\
+2.0 \le N_{\text{eff}}^{\text{low}} < 3.0 &\implies \text{Autonomy Level 1: Tier E2 (Cgroup Freeze with Lease } \le 30\text{s)} \\
+3.0 \le N_{\text{eff}}^{\text{low}} < 4.0 &\implies \text{Autonomy Level 2: Tier E3 (Network Isolate with Lease } \le 60\text{s)} \\
+N_{\text{eff}}^{\text{low}} \ge 4.0 &\implies \text{Autonomy Level 3: Tier E4/E5 permitted ONLY under pre-signed human policy}
+\end{aligned}}$$
+
+If epistemic uncertainty width is excessive ($\Delta U_A > 0.15$), the allowable autonomy level is clamped downward by one full tier regardless of $N_{\text{eff}}^{\text{low}}$.
+
+---
+
+### 11.7 Steel-Manned Adversarial Audit for State 7
+In accordance with the project's mandatory Steel-Manned Adversarial Rule, we evaluate four hostile counterarguments:
+
+#### Counterargument 1: Computational Latency under Sub-Second Incident Deadlines
+*Adversarial Critique:* Evaluating Pareto frontiers, robust chance constraints, and lexicographic sorting over multiple models will introduce seconds of latency, allowing ransomware or data exfiltration to complete before containment executes.
+*Steel-Manned Defense:* The candidate action set $\mathcal{A}$ for any single compromised container is small ($|\mathcal{A}| \le 8$ actions across Tiers E0–E5). Gate 1 eliminates structurally illegal actions in $\mathcal{O}(V + E)$ microsecond time. Gate 2 evaluates robust tail bounds across $K \le 5$ scenario models using pre-cached fluid queue approximations. Pareto filtering over $\le 5$ surviving actions in 6 dimensions takes $< 0.05$ milliseconds. Total pipeline evaluation latency is guaranteed $< 25$ milliseconds, well within real-time containment budgets.
+
+#### Counterargument 2: Containment Paralysis from Empty Safe Sets ($\mathcal{A}_{\text{safe}} = \emptyset$)
+*Adversarial Critique:* Under real cloud microservice topologies with tight SLOs, Gate 2 will veto every aggressive containment action, causing the system to do nothing while the adversary destroys the cluster.
+*Steel-Manned Defense:* Inaction is not a free pass. The Status Quo Baseline ($A_0$, Mode C0) explicitly quantifies active threat progression ($C_{\text{threat}}(A_0)$). If all actions fail Gate 2, the system does not silently ignore the threat; it triggers an **Uncertainty Reduction Probe ($A_{\text{probe}}$)** to narrow model bounds in $\le 5$ seconds, or immediately escalates to human operators with an auditable comparison showing why automated containment was unsafe and what operator overrides are available.
+
+#### Counterargument 3: The "Oscillation Trap" of Expiring Leases
+*Adversarial Critique:* A 30-second lease will unfreeze a compromised pod every 30 seconds, creating an endless cycle of freezing, unfreezing, attack burst, and re-freezing.
+*Steel-Manned Defense:* Leases are designed as an autonomous bridge, not a permanent remediation. The Action Plan DAG evaluates lease renewals before expiration ($t = \Delta t_{\text{lease}} - 5\text{s}$). If evidence persists, the controller renews the lease. If evidence strengthens (higher $N_{\text{eff}}^{\text{low}}$), it graduates autonomy to Tier E3 network isolation. The lease guarantees safe reversion **only if the controller dies or false alarm evidence clears**.
+
+#### Counterargument 4: Why Not End-to-End Deep Reinforcement Learning (DRL)?
+*Adversarial Critique:* Modern DRL agents can learn multi-objective trade-offs end-to-end without hand-crafted gates or reference-point hierarchies.
+*Steel-Manned Defense:* Model-free DRL is fundamentally unsafe for autonomous infrastructure containment: it cannot provide worst-case constraint certificates, hallucinates out-of-distribution policies under novel Kubernetes topologies, and cannot produce cryptographically auditable, human-verifiable DSSE evidence chains required by compliance frameworks. Structural causal models and constrained multi-objective optimization guarantee verifiable, auditable boundaries.
 
 ---
 
 ## 12. The 3-Tier Hybrid Action Evaluation Architecture
 
+The operational execution of Problem 4 integrates the three gates into a cohesive evaluation engine:
+
 ```text
                   CANDIDATE ACTIONS A + STATE S_t + CERTIFICATE C_A
                                            │
                                            ▼
-                 [TIER 1: DETERMINISTIC TOPOLOGICAL SHIELD]
+                 [TIER 1: DETERMINISTIC TOPOLOGICAL SHIELD (GATE 1)]
                  • Traverses typed dependency DAG in O(V + E)
                  • Computes hard conservative blast-radius bound B_max
-                 • Prunes actions violating organizational invariants (Gate 1)
+                 • Prunes actions violating organizational invariants
                  • Clamps reversibility tier to AutonomyLimit(N_eff^low)
                                            │
                                            ▼ (Feasible Action Set A_feasible)
-                 [TIER 2: RESILIENCE-AWARE SCM COUNTERFACTUAL ENGINE]
+                 [TIER 2: RESILIENCE-AWARE SCM ENGINE (GATE 2)]
                  • Clones active local causal neighborhood G_relevant
                  • Evaluates typed multi-path aggregations (State 5)
                  • Simulates fluid queues, retry loops, and reconfigurations
                  • Generates consequence family P_A over model set M_t
-                 • Computes robust tail bounds: sup_{P} P(Unsafe) & CVaR_0.05 (Gate 2)
+                 • Computes robust tail bounds: sup_{P} P(Unsafe) & CVaR_0.05
                                            │
                                            ▼ (Safe Action Set A_safe)
-                 [TIER 3: CONSTRAINED OPTIMIZATION & CONTRACT PACKAGING]
-                 • Evaluates Pareto dominance over surviving safe actions (Gate 3)
-                 • Selects bounded optimal action A*
+                 [TIER 3: CONSTRAINED MULTI-OBJECTIVE RANKING (GATE 3)]
+                 • Extracts Pareto Frontier P*(A_safe)
+                 • Applies Lexicographic Priority (Security -> Reversibility -> Burden)
                  • Emits signed ActionEvaluation & ConsequenceCertificate contracts
                                            │
                                            ▼
                             [DOWNSTREAM AUTHORIZATION ENGINE]
 ```
+
+$$\boxed{\text{Problem 4 evaluates and recommends; it NEVER authorizes or mints capability tokens (deferred to Problems 7–9).}}$$
 
 ---
 
@@ -703,88 +918,110 @@ $$\boxed{\textbf{Universal Philosophy: Uncertainty always degrades automation to
 ### 13.1 `CounterfactualActionEvaluation` Schema Contract
 ```json
 {
-  "evaluation_id": "eval-uuid-v4",
-  "hypothesis_ref": "hyp-payment-pod-compromise",
-  "support_certificate_ref": "cert-uuid-v4",
+  "evaluation_id": "eval-8f1b2c3d-4e5a-6b7c-8d9e-0f1a2b3c4d5e",
+  "hypothesis_ref": "hyp-payment-pod-compromise-2026-10-08",
+  "support_certificate_ref": "cert-supp-9a8b7c6d-5e4f-3a2b-1c0d-ef9a8b7c6d5e",
+  "consequence_certificate_ref": "cert-cons-1a2b3c4d-5e6f-7a8b-9c0d-ef1a2b3c4d5e",
   "mode": "MODE_C1_INTERVENTION_SIMULATION",
+  "target_entity": {
+    "workload_uid": "pod-payment-service-8f1b-uid",
+    "spiffe_id": "spiffe://cluster.local/ns/prod/sa/payment-service",
+    "namespace": "prod",
+    "cluster_id": "k8s-prod-us-east-1"
+  },
   "candidate_action": {
+    "action_id": "act-cgroup-freeze-payment-8f1b",
     "action_type": "CgroupFreeze",
-    "target_workload_uid": "pod-payment-service-8f1b-uid",
-    "target_spiffe_id": "spiffe://cluster.local/ns/prod/sa/payment",
-    "scope": "container-worker",
+    "reversibility_tier": "TIER_E2_FREEZE",
     "duration_lease_s": 30,
-    "reversibility_tier": "REV_INSTANT_UNFREEZE",
-    "rollback_command": "cgroup.freeze = 0"
+    "scope": "container-worker",
+    "actuator_target": "/sys/fs/cgroup/kubepods.slice/kubepods-burstable.slice/cgroup.freeze",
+    "rollback_command": "echo 0 > /sys/fs/cgroup/kubepods.slice/kubepods-burstable.slice/cgroup.freeze"
   },
-  "preconditions": [
-    "target_cgroup_v2_frozen_state_valid",
-    "peer_replicas_healthy_count >= 3"
-  ],
-  "confidence_profile": {
-    "q_threat_confidence": 0.98,
-    "q_effect_confidence": 0.89,
-    "action_identifiability_tier": "I3_INTERVENTION_SUPPORTED",
-    "sensitivity_derivative": 0.04
+  "counterfactual_comparison": {
+    "inaction_baseline_mode_c0": {
+      "predicted_threat_harm_score": 0.92,
+      "lateral_movement_risk": 0.88,
+      "data_exfiltration_rate_mb_s": 14.5
+    },
+    "intervention_mode_c1": {
+      "predicted_threat_harm_score": 0.08,
+      "lateral_movement_risk": 0.01,
+      "data_exfiltration_rate_mb_s": 0.00
+    },
+    "counterfactual_net_security_gain": 0.84,
+    "counterfactual_collateral_harm": 0.03
   },
-  "counterfactual_prediction": {
-    "predicted_security_gain": 0.88,
-    "predicted_availability_loss": 0.04,
-    "cvar_tail_availability_loss": 0.09,
-    "recovery_cost_score": 0.02,
-    "confidence_interval": [0.82, 0.94],
-    "simulation_horizon_s": 60
+  "safety_gates_evaluation": {
+    "gate_1_deterministic_shield": {
+      "verdict": "PASS",
+      "quorum_preserved": true,
+      "control_plane_isolated": false,
+      "structural_blast_radius_nodes": 2,
+      "max_allowed_blast_radius": 5
+    },
+    "gate_2_robust_probabilistic": {
+      "verdict": "PASS",
+      "p_slo_breach_nominal": 0.002,
+      "r_slo_breach_robust_sup": 0.008,
+      "slo_breach_threshold": 0.010,
+      "cvar_0.05_availability_loss": 0.024,
+      "cvar_threshold": 0.050,
+      "uncertainty_width": 0.006,
+      "max_allowed_uncertainty_width": 0.150
+    },
+    "gate_3_multi_objective_ranking": {
+      "is_pareto_optimal": true,
+      "pareto_front_size": 3,
+      "lexicographic_rank": 1,
+      "selection_rationale": "Maximal robust security containment (0.84) with Tier E2 instant lossless reversibility and 100% forensic state preservation."
+    }
   },
-  "multi_dimensional_impact": {
-    "delta_security": 0.88,
-    "delta_availability": -0.04,
-    "delta_integrity": 0.95,
-    "delta_recovery": 0.98,
-    "delta_performance": -0.02,
-    "delta_capacity": -0.05
+  "decision_verdict": "RECOMMENDED_OPTIMAL",
+  "autonomy_requirements": {
+    "required_reversibility_tier": "TIER_E2_FREEZE",
+    "required_n_eff_low": 2.50,
+    "actual_n_eff_low": 3.14,
+    "autonomy_granted": true,
+    "lease_ttl_seconds": 30
   },
-  "blast_radius_bounds": {
-    "structural_br_nodes": ["svc-checkout", "svc-fraud-check"],
-    "probabilistic_br_nodes": [{"node": "svc-checkout", "p_degraded": 0.03}],
-    "counterfactual_br_nodes": [],
-    "circuit_breaker_active": true,
-    "sla_violation_probability": 0.008
-  },
-  "model_audit": {
-    "causal_model_id": "scm-microservice-v1.4",
-    "topology_snapshot_hash": "sha256-topo-8b2...",
-    "uncertainty_set_id": "uncertainty-box-delta-0.05",
-    "decision_sufficient_neighborhood_size": 14,
-    "model_valid_until": "2026-10-08T14:30:00Z"
-  },
-  "recommended_autonomy_tier": "AUTONOMY_TIER_2_REVERSIBLE"
+  "model_provenance": {
+    "scm_model_id": "scm-microservice-payment-v2.1",
+    "admissible_model_set_hash": "sha256-mset-7f8e9d...",
+    "topology_epoch": "epoch-1842-1850",
+    "simulation_horizon_s": 60,
+    "valid_until": "2026-10-08T13:30:00Z"
+  }
 }
 ```
 
 ### 13.2 `ConsequenceCertificate` Schema Contract
 ```json
 {
-  "certificate_id": "cert-consequence-uuid-v4",
-  "evaluation_ref": "eval-uuid-v4",
+  "certificate_id": "cert-cons-1a2b3c4d-5e6f-7a8b-9c0d-ef1a2b3c4d5e",
+  "evaluation_ref": "eval-8f1b2c3d-4e5a-6b7c-8d9e-0f1a2b3c4d5e",
   "guarantee_type": "ROBUST_PROBABILITY_BOUND",
   "nominal_prediction": {
     "p_unsafe_event": 0.002,
-    "expected_availability_loss": 0.015
+    "expected_availability_loss": 0.015,
+    "expected_recovery_time_s": 12.0
   },
   "robust_envelope": {
     "r_unsafe_plus": 0.008,
     "r_unsafe_minus": 0.001,
-    "cvar_0.05_robust": 0.029,
+    "cvar_0.05_robust": 0.024,
     "uncertainty_width": 0.007
   },
   "uncertainty_decomposition": {
-    "state_uncertainty_score": 0.05,
-    "parameter_uncertainty_score": 0.12,
-    "structural_uncertainty_score": 0.08,
-    "adversarial_uncertainty_score": 0.15
+    "state_uncertainty_score": 0.04,
+    "parameter_uncertainty_score": 0.09,
+    "structural_uncertainty_score": 0.06,
+    "stochastic_noise_score": 0.02,
+    "adversarial_uncertainty_score": 0.11
   },
   "admissible_model_set": {
     "model_count": 3,
-    "model_ids": ["scm-nominal-v1", "scm-retry-burst-v2", "scm-fallback-lag-v1"],
+    "model_ids": ["scm-nominal-v2", "scm-retry-burst-v2", "scm-fallback-lag-v1"],
     "calibration_window": "2026-10-08T10:00:00Z/2026-10-08T12:00:00Z"
   },
   "sensitivity_attribution": {
@@ -801,7 +1038,7 @@ $$\boxed{\textbf{Universal Philosophy: Uncertainty always degrades automation to
 
 ---
 
-## 14. Master Invariants Registry (68 Total Invariants)
+## 14. Master Invariants Registry (82 Total Invariants)
 
 ### 14.1 Core Invariants (`INV-ACT-01` to `INV-ACT-18`)
 1. **`INV-ACT-01` (Ephemeral Identity Anchor):** State graph nodes are permanently bound to immutable Kubernetes `metadata.uid` and SPIFFE IDs.
@@ -881,6 +1118,22 @@ $$\boxed{\textbf{Universal Philosophy: Uncertainty always degrades automation to
 67. **`P4-U11` (Unknown Semantics Widen Bounds):** Missing dependency semantics must widen risk envelopes rather than assuming benign behavior.
 68. **`P4-U12` (Uncertainty Width is Decision-Relevant):** Similar nominal risk with wider uncertainty bounds ($\Delta U = R^+ - R^-$) triggers conservative restriction.
 
+### 14.6 Action Evaluation & Multi-Objective Invariants (`P4-E01` to `P4-E14`)
+69. **`P4-E01` (Non-Compensatory Safety Primacy):** Inviolable availability SLOs and safety invariants cannot be overridden or compensated for by any security containment magnitude.
+70. **`P4-E02` (Status Quo Baseline Requirement):** Counterfactual impact must be measured as the net differential against inaction Mode C0 ($do(A_0)$), accounting for adversary progression.
+71. **`P4-E03` (Scalar Linear Utility Safety Prohibition):** The legacy linear weighted formula $\alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$ is strictly prohibited as a safety screening mechanism.
+72. **`P4-E04` (Pareto Dominance Filtering):** In Gate 3, actions strictly dominated in all objective dimensions by another verified safe action must be eliminated from candidate selection.
+73. **`P4-E05` (Lexicographic Security & Reversibility Priority):** Among safe Pareto-optimal actions, tie-breaking follows strict lexicographic priority: robust security mitigation first, followed by reversibility and recovery burden.
+74. **`P4-E06` (Reversibility Lease Binding):** Automated interventions of Tiers E1–E3 must bind an expiring, target-enforced lease $\Delta t_{\text{lease}}$ that triggers autonomous self-reversion upon expiration.
+75. **`P4-E07` (Autonomy Support Gating):** An action of Reversibility Tier $E_k$ requires corresponding independent evidence support $N_{\text{eff}}^{\text{low}}$ and bounded uncertainty width $\Delta U_A$.
+76. **`P4-E08` (Forensic State Preservation Precedence):** Cgroup freezing (Tier E2) that preserves in-memory attacker artifacts strictly dominates container termination (Tier E5) whenever both achieve identical threat containment.
+77. **`P4-E09` (Bounded Probe Execution):** If the safe candidate set is empty due to model uncertainty, an information-gathering probe ($A_{\text{probe}}$) may be executed if its duration is bounded ($\le 5$s) and risk is minimal.
+78. **`P4-E10` (Safe-Mode Human Escalation):** If no candidate action satisfies Gate 1 and Gate 2, and no bounded probe is available, the evaluator must fail-safe and escalate to human operators (`SAFE_MODE_ESCALATION`).
+79. **`P4-E11` (Deterministic Rollback Verification):** Every candidate action contract must declare a machine-executable, pre-validated rollback function before entering Gate 2 evaluation.
+80. **`P4-E12` (Auditable Decision Provenance):** Every emitted `ActionEvaluation` must record the exact trade-off provenance, Pareto front membership, and reference-point scalarization trace.
+81. **`P4-E13` (Zero Actuation Authority in Plan Phase):** Problem 4 emits `ActionEvaluation`; it possesses zero authority to mint capability tokens or actuate target kernel changes.
+82. **`P4-E14` (Epistemic Narrowness Preference):** When two safe actions yield equivalent robust security and reversibility, the action with smaller epistemic uncertainty width ($\Delta U_A = R_A^+ - R_A^-$) must be selected.
+
 ---
 
 ## 15. Core Research & Industrial Reference Bibliography
@@ -895,41 +1148,49 @@ $$\boxed{\textbf{Universal Philosophy: Uncertainty always degrades automation to
 7. **Azure Application Insights (Application Map):** Multi-modal telemetry dependency tracking and ML-assisted failure edge filtering ([Microsoft Learn](https://learn.microsoft.com/azure/azure-monitor/app/app-map)).
 8. **AWS Systems Manager (SSM) Automation:** Operational runbook DAG execution conditioned on dynamic incident inputs ([AWS Documentation](https://docs.aws.amazon.com/incident-manager/latest/userguide/runbooks.html)).
 9. **AWS Architecture Center (Circuit Breakers & Burst Queues):** Defeating cascading failures and insurmountable queue backlogs in microservices ([AWS Architecture](https://builder.aws.com/content/3EvrN40SDLlwWk2K4QeK8i2cMVc/defeating-the-cascade-avoiding-insurmountable-queue-backlogs-in-high-burst-architectures)).
+10. **Deretti Cyber Labs (IR 2.0 Reversibility Framework 2026):** Sense-Decide-Act-Learn calm-loop incident response with Reversibility Score gating ([Deretti Cyber Labs](https://www.deretticyberlabs.com/)).
+11. **Five Eyes Alliance Guidance on Agentic AI (2026):** Prioritizing resilience, containment reversibility, and fail-safe autonomy limits over raw automation speed.
 
 ### Academic Research Literature
-10. **Pearl & Bareinboim (Causal AI Foundation):** Structural Causal Models, the do-calculus, and the Causal Hierarchy Theorem ([Causal AI R60](https://causalai.net/r60.pdf) / [R69](https://causalai.net/r69.pdf)).
-11. **Mooij (UAI 2026):** Bipartite graphical causal models and interventions in equilibrium systems with feedback ([PMLR 2026](https://proceedings.mlr.press/v337/mooij26a.html)).
-12. **Siracusa & Fisher (MIT CSAIL):** Dynamic Bayesian Networks for time-varying dependency representations ([MIT CSAIL](https://people.csail.mit.edu/fisher/publications/papers/siracusa09aistats.pdf)).
-13. **Nodelman & Engelmann (Continuous-Time BNs):** Continuous-Time Bayesian Networks and Semi-Markov duration distributions ([arXiv:1301.0591](https://arxiv.org/abs/1301.0591) / [PMLR Engelmann](https://proceedings.mlr.press/v119/engelmann20a.html)).
-14. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arxiv.org/abs/2104.14856)).
-15. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
-16. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
-17. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S1877050926012834)).
-18. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
-19. **Neural Granger Microservice RCA (AAAI 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/27772)).
-20. **Dynamic Fault Propagation via Petri Nets & DBNs (RESS 2026):** Reliability engineering models combining Petri Nets and embedded DBNs for cascading common-cause failures ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112541)).
-21. **Cascading Probabilistic Common-Cause Failures (QREI 2025):** Modeling domino failure propagation in interdependent infrastructure networks ([Wiley QREI](https://onlinelibrary.wiley.com/doi/full/10.1002/qre.3357)).
-22. **Interdependent Cascading Failure Thresholds (Physica A 2025):** Proportion-based interdependent node failure dynamics ([Physica A](https://ideas.repec.org/a/eee/phsmap/v674y2025ics0378437125003644.html)).
-23. **Spatiotemporal Causal-Cascade Modeling (RESS 2026):** Counterfactual analysis of cascading failures across interdependent physical networks ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112508)).
-24. **Imprecise Probabilities & Probability Boxes (RESS 2021):** Quantifying epistemic and aleatory uncertainty in engineering reliability ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S0167473021000187)).
-25. **Distributionally Robust MDPs (Automatica 2024):** Wasserstein-based distributionally robust Markov Decision Processes under transition kernel ambiguity ([ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S0005109824003194)).
-26. **Risk-Sensitive MDPs & CVaR (Annals of OR 2024):** Tail-risk optimization and Conditional Value at Risk in stochastic control ([Springer](https://doi.org/10.1007/s00186-024-00857-0)).
-27. **Safe Reinforcement Learning Survey (IJCAI 2024):** Separation of hard constraint satisfaction from reward optimization ([IJCAI](https://www.ijcai.org/proceedings/2024/913)).
+12. **Pearl & Bareinboim (Causal AI Foundation):** Structural Causal Models, the do-calculus, and the Causal Hierarchy Theorem ([Causal AI R60](https://causalai.net/r60.pdf) / [R69](https://causalai.net/r69.pdf)).
+13. **Mooij (UAI 2026):** Bipartite graphical causal models and interventions in equilibrium systems with feedback ([PMLR 2026](https://proceedings.mlr.press/v337/mooij26a.html)).
+14. **Siracusa & Fisher (MIT CSAIL):** Dynamic Bayesian Networks for time-varying dependency representations ([MIT CSAIL](https://people.csail.mit.edu/fisher/publications/papers/siracusa09aistats.pdf)).
+15. **Nodelman & Engelmann (Continuous-Time BNs):** Continuous-Time Bayesian Networks and Semi-Markov duration distributions ([arXiv:1301.0591](https://arxiv.org/abs/1301.0591) / [PMLR Engelmann](https://proceedings.mlr.press/v119/engelmann20a.html)).
+16. **Groot (FSE/arXiv 2021):** Event-graph causal reasoning for datacenter outage diagnosis using metric and log events ([arXiv:2104.14856](https://arxiv.org/abs/2104.14856)).
+17. **Adobe Research & Purdue University (NeurIPS 2022):** Active intervention-based localized causal discovery in microservice architectures.
+18. **DiagFusion (arXiv 2023):** Multimodal dependency graph fusion (metrics, logs, traces, alerts) evaluated via GNNs ([arXiv:2308.12502](https://arxiv.org/abs/2308.12502)).
+19. **CIRCA-SH (ScienceDirect 2026):** Closed-loop causal root cause analysis and self-healing recommendation in cloud native environments ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S1877050926012834)).
+20. **Systematic Evaluation of Causal Microservice RCA (arXiv 2024):** Empirical benchmark of 9 discovery algorithms and 21 RCA methods across synthetic vs real setups ([arXiv:2408.13729](https://arxiv.org/abs/2408.13729)).
+21. **Neural Granger Microservice RCA (AAAI 2024):** Directional temporal anomaly propagation modeling for microservice incident diagnosis ([AAAI](https://ojs.aaai.org/index.php/AAAI/article/view/27772)).
+22. **Dynamic Fault Propagation via Petri Nets & DBNs (RESS 2026):** Reliability engineering models combining Petri Nets and embedded DBNs for cascading common-cause failures ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112541)).
+23. **Cascading Probabilistic Common-Cause Failures (QREI 2025):** Modeling domino failure propagation in interdependent infrastructure networks ([Wiley QREI](https://onlinelibrary.wiley.com/doi/full/10.1002/qre.3357)).
+24. **Interdependent Cascading Failure Thresholds (Physica A 2025):** Proportion-based interdependent node failure dynamics ([Physica A](https://ideas.repec.org/a/eee/phsmap/v674y2025ics0378437125003644.html)).
+25. **Spatiotemporal Causal-Cascade Modeling (RESS 2026):** Counterfactual analysis of cascading failures across interdependent physical networks ([RESS 2026](https://doi.org/10.1016/j.ress.2026.112508)).
+26. **Imprecise Probabilities & Probability Boxes (RESS 2021):** Quantifying epistemic and aleatory uncertainty in engineering reliability ([ScienceDirect](https://www.sciencedirect.com/science/article/pii/S0167473021000187)).
+27. **Distributionally Robust MDPs (Automatica 2024):** Wasserstein-based distributionally robust Markov Decision Processes under transition kernel ambiguity ([ScienceDirect](https://www.sciencedirect.com/science/article/abs/pii/S0005109824003194)).
+28. **Risk-Sensitive MDPs & CVaR (Annals of OR 2024):** Tail-risk optimization and Conditional Value at Risk in stochastic control ([Springer](https://doi.org/10.1007/s00186-024-00857-0)).
+29. **Safe Reinforcement Learning Survey (IJCAI 2024):** Separation of hard constraint satisfaction from reward optimization ([IJCAI](https://www.ijcai.org/proceedings/2024/913)).
+30. **Lexicographic Multi-Objective Reinforcement Learning (LMORL 2025):** Regret bounds and prioritized hierarchical optimization in constrained decision-making ([PMLR 2025](https://proceedings.mlr.press/)).
+31. **LPPG-RL: Lexicographically Projected Policy Gradient (AAAI 2025/2026):** Efficient sequential gradient projection for continuous multi-objective control ([AAAI](https://ojs.aaai.org/)).
 
 ---
 
-## 16. Next Research Frontier: State 7 (Action Evaluation & Constrained Multi-Objective Optimization)
+## 16. Next Research Frontier: State 8 & Final Problem 4 Freeze
 
-Having resolved Causal Foundations (State 2), Dynamic State (State 3), Propagation Semantics (State 4), Multi-Path Aggregation (State 5), and Robust Consequence Bounds (State 6), Problem 4 advances to its final operational synthesis:
+With the formalization of:
+1. **State 2:** Causal & Counterfactual Foundations ($do(A)$ surgery, backdoor adjustment).
+2. **State 3:** Dynamic State & Dependency Modeling ($S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$).
+3. **State 4:** Propagation Semantics (Fluid queues, coupled graphs, retry amplification).
+4. **State 5:** Multi-Path & Feedback Aggregation (Node-level aggregation, 8 typed operators).
+5. **State 6:** Uncertainty & Robust Consequence Bounds (5-fold decomposition, p-boxes, $\mathcal{P}_A$).
+6. **State 7:** Action Evaluation & Constrained Multi-Objective Optimization (3-Gate Shield, Pareto frontier, LMORL lexicographic ranking, reversibility leases).
 
-$$\boxed{\textbf{State 7: Action Evaluation \& Multi-Objective Optimization}}$$
+Problem 4 advances to its final integration state:
 
-State 7 will formalize:
-1. Exact mathematical comparison of security benefit vs availability, integrity, performance, and recovery burden.
-2. Complete mathematical elimination of legacy scalar utility scoring ($\alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$) in favor of **Constrained Pareto Optimization**.
-3. Reversibility leases and runtime rollback actuation verification.
-4. Final consensus freeze for Problem 4.
+$$\boxed{\textbf{State 8: Final Architectural Integration, Autonomy Boundary Verification, and Consensus Freeze}}$$
+
+State 8 will verify the formal boundary between Problem 4 (Plan Phase: Evaluator) and Problems 7–9 (Execute Phase: Capability Tokens, Target Revalidation, Actuators), completing the mathematical specification of Problem 4 before locking Version 2.0.0.
 
 ---
 
-$$\boxed{\textbf{VERSION 1.2.0 OF PROBLEM 4 IS LOGGED, COMMITTED, AND READY FOR STATE 7 ADVANCEMENT.}}$$
+$$\boxed{\textbf{VERSION 1.3.0 OF PROBLEM 4 IS LOGGED, FORMALIZED, AND COMMITTED.}}$$

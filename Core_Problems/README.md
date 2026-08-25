@@ -28,7 +28,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 4** | **Counterfactual, Dependency-Aware Action Evaluation** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, p-boxes, 3-Gate Shield, Invariants `INV-ACT-01..18`, `P4-S01..S10`, `P4-P01..P14`, `P4-A01..A14`, `P4-U01..U12` | 🟡 **ACTIVE / SPECIFICATION (v1.2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 4** | **Counterfactual, Dependency-Aware Action Evaluation** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Reversibility Leases, 82 Invariants (`INV-ACT-01..18`, `P4-S01..S10`, `P4-P01..P14`, `P4-A01..A14`, `P4-U01..U12`, `P4-E01..E14`) | 🟡 **ACTIVE / SPECIFICATION (v1.3.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `05_Problem_5_Subjective_Logic_Fusion.md` |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
@@ -58,7 +58,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 └── Exact Policy Thresholds (τ_info, τ_fail)            🟡 PROBLEMS 7 - 9
 ```
 
-### Problem 4 Granular Status Breakdown (Version 1.2.0 Active Specification)
+### Problem 4 Granular Status Breakdown (Version 1.3.0 Active Specification)
 ```text
 ├── STATE 2: CAUSAL & COUNTERFACTUAL FOUNDATIONS
 │   ├── Pearl's 3 Prediction Levels (Association vs Surgery vs Counterfactual)   🟢 LOGGED v1.1
@@ -119,16 +119,23 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Uncertainty Reduction as an Autonomous Action Primitive (A_probe)        🟢 LOGGED v1.2
 │   └── 12 Robust Uncertainty Invariants (P4-U01 to P4-U12)                      🟢 LOGGED v1.2
 │
-├── SAFE CONTROL & HYBRID ENGINE
-│   ├── Linux/K8s Graduated Action Algebra (Tiers E0 - E5, Leases, Rollbacks)   🟢 LOGGED v1.2
-│   ├── Action Plan DAGs & AWS FIS-Style Steady-State Stop Conditions            🟢 LOGGED v1.2
-│   ├── Robust MDP Minimax Optimization over Uncertainty Sets P_S,A & CVaR_0.05 🟢 LOGGED v1.2
-│   ├── 3-Tier Hybrid Engine (Deterministic Shield -> SCM Engine -> Optimizer)   🟢 LOGGED v1.2
-│   ├── CounterfactualActionEvaluation Target Schema Contract                    🟢 LOGGED v1.2
-│   ├── ConsequenceCertificate Data Contract Schema                              🟢 LOGGED v1.2
-│   └── 18 Core Action Invariants (INV-ACT-01 to INV-ACT-18)                     🟢 LOGGED v1.2
+├── STATE 7: ACTION EVALUATION & CONSTRAINED MULTI-OBJECTIVE OPTIMIZATION
+│   ├── Multi-Objective Dilemma: Heterogeneous Dimensions & Incommensurability   🟢 LOGGED v1.3
+│   ├── Legacy Linear Score Post-Mortem: 4 Fatal Flaws (Compensatory Disaster)   🟢 LOGGED v1.3
+│   ├── Status Quo Inaction Baseline: Net Differential (Mode C0 vs Mode C1)      🟢 LOGGED v1.3
+│   ├── Formal 3-Gate Pipeline (Gate 1 Shield -> Gate 2 Robust Chance -> Gate 3) 🟢 LOGGED v1.3
+│   ├── Gate 3 Pareto Dominance Filter P*(A_safe)                                🟢 LOGGED v1.3
+│   ├── Lexicographic Priority (LMORL): Robust Security -> Reversibility -> Overhead 🟢 LOGGED v1.3
+│   ├── The Empty Safe Set Protocol: Active Uncertainty Probes (A_probe) vs Escalation 🟢 LOGGED v1.3
+│   ├── Reversibility Contracts: Linux Tiers E0 - E5 & Self-Healing Leases Δt_lease 🟢 LOGGED v1.3
+│   ├── Graduated Autonomy Matrix Gated by Problem 2/3 (N_eff^low & ΔU_A)        🟢 LOGGED v1.3
+│   ├── Steel-Manned Adversarial Audit (Latency, Paralysis, Oscillation, DRL)    🟢 LOGGED v1.3
+│   ├── Comprehensive ActionEvaluation & ConsequenceCertificate JSON Schemas     🟢 LOGGED v1.3
+│   └── 14 Action Evaluation Invariants (P4-E01 to P4-E14)                       🟢 LOGGED v1.3
 │
-└── STATE 7: ACTION EVALUATION & CONSTRAINED MULTI-OBJECTIVE OPTIMIZATION        🟡 NEXT UNRESOLVED FRONTIER
+├── MASTER INVARIANTS TOTAL: 82 CANONICAL INVARIANTS                             🟢 LOGGED v1.3
+│
+└── STATE 8: FINAL ARCHITECTURAL INTEGRATION & CONSENSUS FREEZE                  🟡 NEXT UNRESOLVED FRONTIER
 
 ---
 
