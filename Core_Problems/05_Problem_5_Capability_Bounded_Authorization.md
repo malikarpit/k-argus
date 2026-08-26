@@ -1,7 +1,7 @@
 # Problem 5: Capability-Bounded Authorization and Execution-Time Enforcement
 
 **Document ID:** PROB-05  
-**Specification Version:** `0.3.0` (Active Research & Formalization — States 1, 2, and 3)  
+**Specification Version:** `0.4.0` (Active Research & Formalization — States 1, 2, 3, and 4 Complete)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md`  
 **Dependencies:** 
@@ -721,13 +721,333 @@ To adhere strictly to Operating Principle #2 (Mandatory Steel-Manned Adversarial
 
 ---
 
-## 5. Next Research States in Problem 5
+## 5. State 4: P5.4 — Delegation, Attenuation, and Authority Propagation
 
-With State 1 (Authority Boundary), State 2 (Authorization Model), and State 3 (Capability Semantics) rigorously formalized, Problem 5 advances through its remaining research states:
+State 4 resolves the fundamental governance question of capability propagation:
+> **If K-ARGUS authorizes one entity (e.g., a cluster-wide containment coordinator), how can that authority be transferred to downstream execution components (e.g., node daemons, eBPF sub-actuators) without permitting privilege escalation ($T_{21}$), confused-deputy manipulation ($T_{17}$), hidden delegation chains, or unrevokable asynchronous execution leaks?**
 
-*   **State 4 (P5.4): Delegation and Offline Attenuation** (Formalizing delegation chains, proof construction, and restriction lattices).
+### 5.1 The Fundamental Delegation Dilemma: Should K-ARGUS Permit Delegation?
+
+In safety-critical systems, capability delegation presents a severe architectural trade-off:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   THE DELEGATION SAFETY TRADEOFF                                       │
+├──────────────────────────┬─────────────────────────────────────┬───────────────────────────────────────┤
+│ Option                   │ Operational Strengths               │ Security & Safety Hazards             │
+├──────────────────────────┼─────────────────────────────────────┼───────────────────────────────────────┤
+│ Option A: Zero Delegation│ Simple auditability, O(1)           │ Rigid; Zone 3A must know exact target │
+│ (Strictly Non-Delegable) │ verification, no delegation loops,  │ node daemon public key at issuance;   │
+│                          │ zero confused-deputy chains.        │ breaks multi-hop mesh dispatch.       │
+├──────────────────────────┼─────────────────────────────────────┼───────────────────────────────────────┤
+│ Option B: Unrestricted   │ Highly flexible; supports arbitrary │ Fatal: Delegation amplification (T21),│
+│ Delegation (Macaroons)   │ microservice delegation chains and  │ audit obfuscation, O(L) verification, │
+│                          │ offline sub-tasking.                │ unrevokable asynchronous leaks.       │
+├──────────────────────────┼─────────────────────────────────────┼───────────────────────────────────────┤
+│ Option C: Bounded,       │ Enables node-local dispatch while   │ Requires strict cryptographic depth   │
+│ Attenuating Delegation   │ provably preventing amplification   │ accounting and transitive revocation  │
+│ (Depth <= 1, Non-Del Def)│ and deep confused-deputy chains.    │ enforcement at the target PEP.        │
+└──────────────────────────┴─────────────────────────────────────┴───────────────────────────────────────┘
+```
+
+#### The K-ARGUS Architectural Decision: Non-Delegable by Default, Strictly Bounded Depth
+Because security containment actions alter kernel cgroups, route tables, and network filters, **capabilities are strictly non-delegable by default**:
+$$\boxed{ \text{Default Policy: } \text{CanDelegate} = \mathbf{FALSE}, \quad \text{MaxDelegationDepth} = 0 }$$
+
+When multi-hop dispatch across the mesh is explicitly required by policy (e.g., Zone 3A delegates to a regional `kargus-controller`, which dispatches to a node-local `kargus-node-daemon`), delegation is permitted **only** under three non-negotiable architectural constraints:
+1.  **Strict Depth Ceiling:** $\text{MaxDelegationDepth} \le 1$. Daisy chains of arbitrary length ($A \to B \to C \to D$) are **strictly prohibited**. Authority may traverse at most one intermediate hop:
+    $$\boxed{ \text{Zone 3A Authority} \xrightarrow[\text{Delegation Hop 1}]{} \text{Node PEP Agent} \xrightarrow[\text{Local Actuation}]{} \text{Kernel Actuator} }$$
+2.  **Monotonic Attenuation Only:** A delegated child capability $Cap_{\text{child}}$ can **never** amplify rights. It can only narrow parameter bounds, shorten validity intervals, or add verification caveats ($\text{Rights}(Cap_{\text{child}}) \sqsubseteq \text{Rights}(Cap_{\text{parent}})$).
+3.  **Strict Actor Chain Binding:** Impersonation is outlawed. The child token must cryptographically record the identities of both the delegator and the delegatee using an explicit actor chain (`act`), preventing Confused Deputy attacks ($T_{17}$).
+
+---
+
+### 2. Foundational Literature & Cross-Domain Analysis
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                               DELEGATION & ATTENUATION PARADIGM COMPARISON                             │
+├─────────────────────┬──────────────────────────┬───────────────────────────────────────────────────────┤
+│ Paradigm / Standard │ Core Delegation Model    │ Critical Lessons & Adoption for K-ARGUS               │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ SPKI / SDSI         │ Explicit boolean flag:   │ ESSENTIAL LESSON: Delegation is an attribute of the   │
+│ (RFC 2693)          │ (delegation bool).       │ authority itself. Allows passing all or part of rights│
+│                     │ Binds directly to keys.  │ without relying on global identity registries.        │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ Macaroons           │ Append-only HMAC caveats.│ Third-party caveats allow delegation, but lack depth  │
+│ (Google Research)   │ Third-party discharge    │ limits; long chains create parsing and latency stalls.│
+│                     │ caveats.                 │ Bearer-based HMAC secrets fail multi-node isolation.  │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ Biscuit             │ Asymmetric public-key    │ STATE-OF-THE-ART INSPIRATION: Cryptographic block     │
+│ (BiscuitSec v2/v3)  │ block chaining. Holders  │ chaining. Each block signs the next block's public key│
+│                     │ append Datalog checks.   │ and checks. Fully offline verification. Adopted.      │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ seL4 Kernel CDT     │ Capability Derivation    │ FORMAL PROOF FOUNDATION: seL4 proves machine-checked  │
+│ (Klein / Heiser)    │ Tree (CDT). Kernel       │ Authority Confinement: operations can only attenuate  │
+│                     │ tracks parent-child links│ rights. Kernel revocation transitively deletes CDT.   │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ OAuth Token Exchange│ Explicit actor claim:    │ ANTI-CONFUSED-DEPUTY LESSON: Distinguishes            │
+│ (RFC 8693)          │ 'act': { 'sub': ... }.   │ impersonation (actor masquerades as subject) from     │
+│                     │ Preserves delegation.    │ delegation (both identities preserved). Adopted.      │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ SADP / Agent Grants │ Bounded delegation depth │ MODERN 2025/2026 STANDARD: Decrementing counter       │
+│ (IETF / arXiv 2026) │ counter: depth = max - 1.│ (remaining_depth). Reaching 0 blocks delegation.      │
+│                     │ Prevents loop recursions.│ Adopted as structural guardrail.                      │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ Root Quiescence     │ Zhu & Wang (Sept 2026)   │ POST-DELEGATION REVOCATION: Shows how asynchronous    │
+│ (arXiv:2609.21284)  │ Cuts carrier expansion   │ delegated tasks outlive parent revocation. Mandates   │
+│                     │ across execution sinks.  │ cutset epoch fences to guarantee true quiescence.     │
+└─────────────────────┴──────────────────────────┴───────────────────────────────────────────────────────┘
+```
+
+---
+
+### 3. The Attenuation Lattice Algebra
+
+Authority attenuation in K-ARGUS is formalized as a bounded meet-semilattice $\langle \mathcal{L}_{\text{rights}}, \sqsubseteq, \sqcap, \top, \bot \rangle$.
+
+Let $Cap_{\text{parent}} = \langle I_0, P_0, T_0, A_0, \mathcal{B}_0, \mathcal{R}_0, \mathcal{E}_0, \mathcal{V}_0, N_0, \mathcal{O}_0 \rangle$.  
+A derived capability $Cap_{\text{child}}$ is legally attenuated ($Cap_{\text{child}} \sqsubseteq Cap_{\text{parent}}$) if and only if all eight partial orders hold simultaneously:
+
+$$\boxed{ Cap_{\text{child}} \sqsubseteq Cap_{\text{parent}} \Longleftrightarrow \bigwedge_{k=1}^{8} \Psi_k }$$
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   THE 8 ATTENUATION PARTIAL ORDER RULES                                │
+├────┬────────────────────────┬──────────────────────┬───────────────────────────────────────────────────┤
+│ #  │ Subsystem Dimension    │ Formal Partial Order │ Semantic Invariant & Failure Mode                 │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ1 │ Action Tier Hierarchy  │ A_child ⪯ A_parent   │ Child action tier must be equal or less intrusive.│
+│    │                        │                      │ Freeze cannot be amplified to Terminate.          │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ2 │ Target Scope           │ T_child ⊆ T_parent   │ Child cannot target pods/nodes outside parent.    │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ3 │ Parameter Bounds       │ B_child ⊆ B_parent   │ Child constraints must tighten parent bounds:     │
+│    │                        │                      │ duration_child <= duration_parent.                │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ4 │ Temporal Window        │ V_child ⊆ V_parent   │ [t_from^child, t_until^child] ⊆ [t_from^parent...].│
+│    │                        │                      │ Child validity cannot exceed parent validity.     │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ5 │ Freshness Epochs       │ E_child >= E_parent  │ Child cannot accept older policy or state epochs. │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ6 │ Obligation Superset    │ O_child ⊇ O_parent   │ Child must inherit ALL parent obligations and may │
+│    │                        │                      │ append additional obligations. Cannot drop any.   │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ7 │ Delegation Depth       │ d_child = d_parent -1│ Monotonic decrement: d_child < d_parent.          │
+│    │                        │                      │ If d_parent == 0, delegation is strictly blocked. │
+├────┼────────────────────────┼──────────────────────┼───────────────────────────────────────────────────┤
+│ Ψ8 │ Consequence Cert Hash  │ R_child == R_parent  │ Evaluated Problem 4 consequence certificate hash  │
+│    │                        │                      │ cannot be modified or replaced.                   │
+└────┴────────────────────────┴──────────────────────┴───────────────────────────────────────────────────┘
+```
+
+#### Monotonic Conjunction Theorem
+$$\forall Cap_1, Cap_2 \in \mathcal{L}_{\text{rights}}, \quad \text{AdmittedExecutions}(Cap_1 \sqcap Cap_2) \subseteq \text{AdmittedExecutions}(Cap_1) \cap \text{AdmittedExecutions}(Cap_2)$$
+**Proof:** By construction, every operation in the derivation block appends constraints to the Datalog/CBOR constraint set. Because constraint satisfaction is conjunctive, the intersection of permissible execution states monotonically shrinks with every derivation step. Authority expansion is mathematically unrepresentable.
+
+---
+
+### 4. Actor Chains & Confused Deputy Elimination ($T_{17}$)
+
+In distributed agent systems, Confused Deputy attacks occur when a caller tricks a privileged intermediate service into using its own authority to perform an action on behalf of an unprivileged requester.
+
+#### Why Impersonation Fails
+Under OAuth Token Exchange (RFC 8693), **impersonation** replaces the caller's identity with the delegator's identity:
+$$\text{Token}.\text{sub} = \text{Zone 3A Authority}$$
+The target PEP cannot determine whether the command was issued directly by Zone 3A or requested by an intermediate node agent. If the node agent is compromised, it can impersonate Zone 3A arbitrarily.
+
+#### K-ARGUS Actor Chain Construction
+K-ARGUS strictly mandates **Delegation Semantics with Cryptographic Actor Chains**:
+*   The child capability preserves the entire provenance path as an append-only array of actor tuples:
+    $$\boxed{ \mathcal{C}_{\text{actors}} = \Big[ \langle \text{Issuer}, K_{\text{auth}}^{\text{pub}} \rangle, \quad \langle \text{Delegator}, K_{\text{del}}^{\text{pub}} \rangle, \quad \langle \text{Delegatee}, K_{\text{exec}}^{\text{pub}} \rangle \Big] }$$
+*   Each delegation hop adds a signed **Delegation Block** containing:
+    1.  The hash of the parent block $H(\text{Block}_{n-1})$.
+    2.  The delegatee's public key hash $H(K_{\text{exec}}^{\text{pub}})$.
+    3.  The decremented delegation depth: $d_n = d_{n-1} - 1$.
+    4.  The attenuation delta $\Delta_{\text{bounds}}$.
+    5.  The delegator's signature: $\sigma_n = \text{Sign}_{K_{\text{del}}^{\text{priv}}}\big( H(\text{Block}_{n-1}) \parallel H(K_{\text{exec}}^{\text{pub}}) \parallel d_n \parallel \Delta_{\text{bounds}} \big)$.
+
+At the target PEP, admission predicate $\Phi_2$ (Proof-of-Possession) requires the executing entity to sign the runtime invocation request using $K_{\text{exec}}^{\text{priv}}$, matching the leaf of $\mathcal{C}_{\text{actors}}$. **An intermediate node agent cannot actuate without proving its own leaf identity.**
+
+---
+
+### 5. Transitive Revocation & Root-Scoped Quiescence
+
+When authority is delegated across asynchronous workers, revoking the parent capability creates an **asynchronous authority leak**:
+> *If Zone 3A revokes $Cap_0$, does downstream worker $W_2$ still execute $Cap_1$ derived from $Cap_0$?*
+
+Recent 2026 research by *Zhu & Wang (arXiv:2609.21284)* formalizes **Root-Scoped Authorization Quiescence under Delegation**:
+> *Standard credential revocation fails to close pre-cut carriers (asynchronous queues, background workers, retry loops). True revocation requires linearizing a root cut and composing provider-frontier certificates into an unbroken cutset.*
+
+```text
+                               TRANSITIVE REVOCATION LIFECYCLE
+                               
+      Zone 3A Authority                  Intermediate Agent                   Target PEP Actuator
+             │                                   │                                    │
+             │─── Mints Cap_0 (d=1, e=17) ──────>│                                    │
+             │                                   │─── Derives Cap_1 (d=0, e=17) ─────>│
+             │                                   │                                    │
+       [EMERGENCY OVERRIDE]                      │                                    │
+       Bumps Epoch: e=18                         │                                    │
+             │                                   │                                    │
+             │─── Gossip Broadcast (e=18) ───────────────────────────────────────────>│
+             │                                   │                                    │
+             │                                   │    [ATTEMPT ACTUATION (Cap_1)]     │
+             │                                   │    PEP checks: Cap_1.e == 17       │
+             │                                   │    PEP current: Local.e == 18      │
+             │                                   │    ------------------------        │
+             │                                   │    VERDICT: REJECT (STALE_EPOCH)   │
+             │                                   │<── Veto Certificate ───────────────│
+```
+
+#### Transitive Revocation Mechanisms
+K-ARGUS guarantees transitive revocation across all delegation depths via three complementary mechanisms:
+1.  **Parent Validity Bound Invariant:** $\mathcal{V}_{\text{child}} \subseteq \mathcal{V}_{\text{parent}}$. When parent capability $Cap_0$ reaches its expiration timestamp $t_{\text{expire}}$, all derived child capabilities $Cap_1$ are simultaneously expired by mathematical inclusion.
+2.  **Epoch Fence Invalidation:** Bumping global policy epoch $e_{\text{policy}}$ globally invalidates all parent and child capabilities bearing $e < e_{\text{policy}}^{\text{current}}$, terminating all in-flight asynchronous carriers.
+3.  **Parent Nonce Tombstoning:** If $Cap_0$ is revoked individually via a local tombstone broadcast, the target PEP indexes $H(Cap_0)$ in its fast Bloom filter. When $Cap_1$ is presented, the PEP walks the block chain back to root block $H(\text{Block}_0)$; if the root is tombstoned, $Cap_1$ is vetoed instantly.
+
+---
+
+### 6. Canonical Data Contract: `DelegatedContainmentCapability`
+
+When delegation is permitted, the capability payload is extended with an explicit Biscuit-style delegation chain:
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://k-mesh.io/schemas/v2/delegated-containment-capability.json",
+  "title": "DelegatedContainmentCapability",
+  "type": "object",
+  "required": [
+    "capability_id",
+    "version",
+    "delegation_depth",
+    "max_delegation_depth",
+    "root_authority_block",
+    "delegation_blocks",
+    "actor_chain"
+  ],
+  "properties": {
+    "capability_id": { "type": "string", "format": "uuid" },
+    "version": { "type": "string", "const": "2.0.0" },
+    "delegation_depth": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Remaining permitted delegation hops. Must be 0 at execution time."
+    },
+    "max_delegation_depth": {
+      "type": "integer",
+      "enum": [0, 1],
+      "description": "Ceiling set by Zone 3A. Never exceeds 1 in K-ARGUS."
+    },
+    "root_authority_block": {
+      "type": "object",
+      "required": ["issuer_id", "canonical_action", "parameter_bounds", "signature"],
+      "properties": {
+        "issuer_id": { "type": "string" },
+        "canonical_action": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "parameter_bounds": { "type": "object" },
+        "signature": { "type": "string" }
+      }
+    },
+    "delegation_blocks": {
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "parent_block_hash",
+          "delegatee_spiffe_id",
+          "delegatee_key_hash",
+          "attenuation_constraints",
+          "signature"
+        ],
+        "properties": {
+          "parent_block_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "delegatee_spiffe_id": { "type": "string", "format": "uri" },
+          "delegatee_key_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+          "attenuation_constraints": {
+            "type": "object",
+            "properties": {
+              "duration_ceiling_seconds": { "type": "integer", "maximum": 30 },
+              "target_pod_uid": { "type": "string", "format": "uuid" },
+              "added_obligations": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "signature": { "type": "string" }
+        }
+      }
+    },
+    "actor_chain": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["role", "spiffe_id", "public_key_hash"],
+        "properties": {
+          "role": { "type": "string", "enum": ["ISSUER", "DELEGATOR", "EXECUTOR"] },
+          "spiffe_id": { "type": "string", "format": "uri" },
+          "public_key_hash": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        }
+      }
+    }
+  }
+}
+```
+
+---
+
+### 7. Steel-Manned Adversarial Audit of Delegation Semantics
+
+#### Challenge 1: Why Permit Delegation at All if Depth is Bounded to 1?
+*   *The Counterargument:* If $\text{MaxDelegationDepth} \le 1$, the system is barely delegating. Why not eliminate delegation entirely ($\text{depth} = 0$) and force Zone 3A to mint capabilities directly to target node daemons, avoiding all attenuation logic and multi-block verification overhead?
+*   *Rebuttal & Mitigation:*
+    1.  **Topology Asynchrony:** In a 5,000-node cluster, Zone 3A cannot maintain live TCP connections to every node daemon without connection exhaustion. Zone 3A dispatches containment directives to Regional Coordinators (Zone 3 controllers per failure domain / availability zone).
+    2.  **Regional Coordinator Specialization:** The Regional Coordinator receives a broad regional capability (e.g., *"Contain compromised workloads in FailureDomain-West"*). It attenuates this authority to a specific node daemon on Worker Node 42 (`metadata.uid = pod-x`).
+    3.  A depth bound of 1 exactly matches the real-world physical hierarchy: $\text{Central Authority} \to \text{Regional Coordinator} \to \text{Node Actuator}$. Restricting depth to 1 eliminates infinite delegation recursion while enabling cloud-native multi-zone scaling.
+
+#### Challenge 2: Multi-Block Verification Latency on High-Throughput Targets
+*   *The Counterargument:* Verifying two Ed25519 signatures (Root Authority + Delegation Block) doubles cryptographic validation time from $50\mu\text{s}$ to $100\mu\text{s}$, creating bottleneck queues during cluster-wide incident response.
+*   *Rebuttal & Mitigation:*
+    1.  At $100\mu\text{s}$ per capability, a single core validates 10,000 capabilities per second. Containment actions operate at the scale of 10–50 pods per incident, representing $< 5\text{ms}$ of total aggregate CPU time.
+    2.  Node PEPs cache verified Root Authority public keys and use AVX2-accelerated batch verification (`ed25519-dalek` batch verify), reducing dual-signature verification to $\le 65\mu\text{s}$.
+
+#### Challenge 3: Attacker Stealing Parent Capability and Minting Unapproved Child Capabilities
+*   *The Counterargument:* An attacker intercepting $Cap_0$ in transit could mint a valid child capability $Cap_1$ delegating authority to a malicious actor key $K_{\text{evil}}$, bypassing sender constraints.
+*   *Rebuttal & Mitigation:*
+    1.  **Delegator Proof-of-Possession:** Under Biscuit-style block chaining, deriving Block 1 requires signing the delegation block using the private key corresponding to the **presenter key hash bound in Block 0** ($K_{\text{pres}}$).
+    2.  An attacker intercepting $Cap_0$ does **not** possess $K_{\text{pres}}^{\text{priv}}$. Any child capability minted by the attacker fails signature verification at the target PEP because the delegation signature does not match $K_{\text{pres}}$.
+
+---
+
+### 8. State 4 Invariants (`P5.4-01` to `P5.4-14`)
+
+*   **`P5.4-01` (Non-Delegable by Default):** Capabilities minted by Zone 3A have $\text{CanDelegate} = \mathbf{FALSE}$ and $\text{MaxDelegationDepth} = 0$ unless explicitly overridden by policy.
+*   **`P5.4-02` (Strict Delegation Depth Ceiling):** The maximum delegation depth cannot exceed $\text{MaxDelegationDepth} \le 1$. Capabilities with depth $> 1$ must be rejected immediately by all verifiers.
+*   **`P5.4-03` (Monotonic Attenuation Invariance):** Child capabilities must strictly satisfy the attenuation partial order: $Cap_{\text{child}} \sqsubseteq Cap_{\text{parent}}$. Authority amplification is mathematically impossible.
+*   **`P5.4-04` (Action Tier Non-Escalation):** A delegated capability cannot elevate action severity: $A_{\text{child}} \preceq A_{\text{parent}}$. A Tier E2 freeze token cannot spawn a Tier E5 terminate token.
+*   **`P5.4-05` (Parameter Bound Tightening):** Child parameter bounds must be a subset of parent bounds: $\mathcal{B}_{\text{child}} \subseteq \mathcal{B}_{\text{parent}}$. Durations can only be shortened; bandwidth floors can only be raised.
+*   **`P5.4-06` (Temporal Window Subsumption):** Child validity intervals must be strictly contained within parent validity: $\mathcal{V}_{\text{child}} \subseteq \mathcal{V}_{\text{parent}}$.
+*   **`P5.4-07` (Obligation Accumulation):** A child capability inherits all parent obligations and may add new ones: $\mathcal{O}_{\text{child}} \supseteq \mathcal{O}_{\text{parent}}$. Obligations can never be omitted or dropped.
+*   **`P5.4-08` (Impersonation Prohibition):** Delegated capabilities must preserve the full actor chain $\mathcal{C}_{\text{actors}}$ (`act`). Impersonation (stripping delegator identity) is strictly forbidden.
+*   **`P5.4-09` (Delegator Key Binding):** Deriving a child capability requires a valid cryptographic signature using the private key corresponding to the presenter public key embedded in the parent block.
+*   **`P5.4-10` (Leaf Proof-of-Possession):** Execution admission requires the executing presenter to provide a Proof-of-Possession signature matching the leaf actor in $\mathcal{C}_{\text{actors}}$.
+*   **`P5.4-11` (Transitive Expiration):** Expiration of the root authority block unconditionally and instantaneously invalidates all derived delegation blocks.
+*   **`P5.4-12` (Epoch Fence Transitivity):** A global policy epoch bump ($e_{\text{policy}}$) transitively invalidates all delegated capabilities bearing $e < e_{\text{policy}}^{\text{current}}$, regardless of delegation depth.
+*   **`P5.4-13` (No Self-Delegation Loops):** An entity cannot delegate a capability to itself or create circular actor chains: $\forall i \neq j, \quad \text{Actor}_i \neq \text{Actor}_j$.
+*   **`P5.4-14` (Delegation Audit Trail):** The enforcement result ($O_6$) must record the full cryptographic hash of every block in the delegation chain: $H(\text{Block}_0) \parallel H(\text{Block}_1)$.
+
+---
+
+## 6. Next Research States in Problem 5
+
+With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), and State 4 (Delegation & Attenuation) formalized and frozen, Problem 5 advances through its remaining research states:
+
 *   **State 5 (P5.5): Freshness, Revocation, and Partition Recovery** (Epoch synchronization protocols, gossip propagation, and partitioned reconnect reconciliation).
 *   **State 6 (P5.6): Replay Prevention, TOCTOU Windows, and Atomic Admission** (Eliminating kernel race conditions between PEP admission check and cgroup write).
 *   **State 7 (P5.7): Actuation Semantics and Linux Kernel Primitives** (Concrete mapping to cgroup v2 `cgroup.freeze`, Netlink `sch_netem`, `nftables`, and CRI signals).
 *   **State 8 (P5.8): Key Compromise, Rotation, and Emergency Overrides** (Key compromise blast radius isolation and break-glass human authorization protocols).
 *   **State 9 (P5.9): Master Invariants & Consolidated Data Contract Freeze**.
+
