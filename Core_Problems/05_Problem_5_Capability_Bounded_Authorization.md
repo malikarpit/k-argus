@@ -1,7 +1,7 @@
 # Problem 5: Capability-Bounded Authorization and Execution-Time Enforcement
 
 **Document ID:** PROB-05  
-**Specification Version:** `0.4.0` (Active Research & Formalization — States 1, 2, 3, and 4 Complete)  
+**Specification Version:** `0.5.0` (Active Research & Formalization — States 1, 2, 3, 4, and 5 Complete)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md`  
 **Dependencies:** 
@@ -1041,13 +1041,422 @@ When delegation is permitted, the capability payload is extended with an explici
 
 ---
 
-## 6. Next Research States in Problem 5
+## 6. State 5: P5.5 — Revocation, Freshness, and Partition Tolerance
 
-With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), and State 4 (Delegation & Attenuation) formalized and frozen, Problem 5 advances through its remaining research states:
+State 5 resolves the hardest distributed-systems boundary in containment authorization:
+> **How can K-ARGUS stop, expire, invalidate, or supersede an authority ($O_5$) that has already been issued when target nodes may be disconnected under network partitions, authorization policy has evolved, or delegated execution commands are already queued in transit?**
 
-*   **State 5 (P5.5): Freshness, Revocation, and Partition Recovery** (Epoch synchronization protocols, gossip propagation, and partitioned reconnect reconciliation).
+### 6.1 The Fundamental Impossibility Theorem & The CAP of Authorization
+
+Consider an adversarial containment scenario:
+1.  **$t_0$:** Zone 3A issues capability $Cap_0$ authorizing Tier E2 freeze of Pod $X$ for 30 seconds.
+2.  **$t_1$:** Human security administrator detects a false alarm and revokes $Cap_0$.
+3.  **$t_2$:** An attacker severs network connectivity to Node 42 (initiating an active network partition).
+4.  **$t_3$:** Node 42 receives no revocation packets from Zone 3A.
+5.  **$t_4$:** A queued script on Node 42 presents $Cap_0$ to the local Policy Enforcement Point (PEP).
+
+```text
+                               THE CAP THEOREM OF REVOCATION
+                               
+                     CONSISTENT IMMEDIATE REVOCATION
+                     (Requires Online Synchronous Check)
+                                     ▲
+                                    ╱ ╲
+                                   ╱   ╲
+                                  ╱     ╲
+                                 ╱       ╲
+                                ╱         ╲
+       OFFLINE PARTITION       ▼───────────▼   BOUNDED STALE LEASES &
+          TOLERANCE                             MULTI-TIER FRESHNESS
+    (Accept Stale Cached Token)                 (K-ARGUS Hybrid Contract)
+```
+
+#### The Impossibility Theorem of Distributed Revocation
+$$\boxed{ \textbf{Theorem:} \quad \text{Under an asynchronous partition model, no distributed protocol can simultaneously guarantee} }$$
+$$\boxed{ \textbf{(1) Immediate Global Revocation}, \quad \textbf{(2) Continued Autonomous Offline Execution}, \quad \text{and} \quad \textbf{(3) Perfect Safety}. }$$
+
+*Proof:* If a target node is completely disconnected from the network and has received no post-issuance telemetry, its local decision can depend **only** on locally cached state and monotonic hardware clocks. It cannot distinguish between:
+*   *Case A:* The capability is still valid and Zone 3A is operating normally.
+*   *Case B:* The capability was revoked at $t_1$ and Zone 3A is frantically broadcasting tombstones.
+
+**The K-ARGUS Resolution:** We reject both naive extremes. K-ARGUS does **not** claim "instantaneous offline revocation" (which is mathematically impossible), nor does it permit "unbounded offline bearer token execution" (which is safety-critical negligence). Instead, K-ARGUS enforces:
+$$\boxed{ \textbf{Bounded Stale Authority} \quad + \quad \textbf{Hierarchical Multi-Dimensional Freshness} \quad + \quad \textbf{Action-Tiered Fail-Closed Semantics} }$$
+
+---
+
+### 6.2 The Four Orthogonal Dimensions of Validity & Freshness
+
+A critical failure of legacy security systems is collapsing distinct validity concepts into a single expiration timestamp (`exp`). K-ARGUS strictly separates four dimensions:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   THE FOUR VALIDITY & FRESHNESS DOMAINS                                │
+├─────────────────────┬──────────────────────────┬───────────────────────────────────────────────────────┤
+│ Dimension           │ Verification Predicate   │ Physical Failure Mode Detected                        │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ 1. Cryptographic    │ Verify(K_pub, PAE, Sig)  │ Forgery, byte-level payload tampering, algorithm      │
+│    Validity         │ == TRUE                  │ downgrade attack.                                     │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ 2. Temporal         │ t_nbf <= t_local         │ Expired capability, delayed replay attack, hypervisor │
+│    Validity         │ <= t_exp                 │ clock skew.                                           │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ 3. Authorization    │ e_token == e_current     │ Policy update, issuer key rotation, mass revocation,  │
+│    Validity         │ && Cap_ID ∉ RevokedSet   │ manual administrative cancellation.                   │
+├─────────────────────┼──────────────────────────┼───────────────────────────────────────────────────────┤
+│ 4. Execution-State  │ Target_UID == Local_UID  │ Workload replacement, IP recycling, consensus quorum │
+│    Validity         │ && S_local ⊨ SafetyPred  │ collapse, localized deadlock.                         │
+└─────────────────────┴──────────────────────────┴───────────────────────────────────────────────────────┘
+```
+
+The formal execution admission function requires the conjunction of all four:
+$$\boxed{ Valid_{\text{exec}}(Cap, S_{\text{local}}, t_{\text{exec}}) \Longleftrightarrow \Phi_{\text{crypto}} \land \Phi_{\text{time}} \land \Phi_{\text{auth}} \land \Phi_{\text{state}} }$$
+
+#### Multi-Dimensional Freshness Vector
+Freshness is parameterized as a 4-tuple:
+$$F(Cap) = \Big\langle F_{\text{time}}, \quad F_{\text{policy}}, \quad F_{\text{target}}, \quad F_{\text{issuer}} \Big\rangle$$
+*   **$F_{\text{time}}$ (Clock Freshness):** $\Delta t_{\text{age}} = t_{\text{exec}} - t_{\text{issue}} \le \Delta t_{\text{valid}} \le 30\text{s}$.
+*   **$F_{\text{policy}}$ (Policy Freshness):** $Cap.e_{\text{policy}} \ge S_{\text{local}}.\text{MinPolicyEpoch}$.
+*   **$F_{\text{target}}$ (Target Incarnation Freshness):** $Cap.g_{\text{target}} == S_{\text{local}}.\text{ActiveIncarnation}(TargetUID)$.
+*   **$F_{\text{issuer}}$ (Issuer Key Freshness):** $Cap.e_{\text{issuer}} == S_{\text{local}}.\text{ActiveKeyEpoch}$.
+
+---
+
+### 6.3 Hierarchical Revocation Scopes & Mechanisms
+
+Because different operational events have vastly different blast radii, K-ARGUS establishes a **four-level hierarchical revocation model**:
+
+```text
+                                  HIERARCHICAL REVOCATION SCOPES
+                                  
+         [LEVEL 4: ROOT KEY ROTATION]           e_issuer++ (Emergency Kill-Switch: All Tokens Voided)
+                     │
+                     ▼
+         [LEVEL 3: GLOBAL POLICY UPDATE]        e_policy++ (All Capabilities for Old Rules Voided)
+                     │
+                     ▼
+         [LEVEL 2: WORKLOAD INCARNATION BUMP]   g_target++ (Local Re-creation: Old Pod Tokens Voided)
+                     │
+                     ▼
+         [LEVEL 1: INDIVIDUAL TOMBSTONE]        Cap_ID ∈ TombstoneBloom (Single Command Cancelled)
+```
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   REVOCATION MECHANISM COMPARISON MATRIX                               │
+├─────────────────────┬───────────┬──────────────┬──────────────┬──────────────┬─────────────────────────┤
+│ Mechanism           │ Dissem.   │ State Memory │ Blast Radius │ Partition    │ Primary Operational     │
+│                     │ Cost      │ at Target    │ Efficiency   │ Resilience   │ Use Case in K-ARGUS     │
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Ultra-Short TTL     │ Zero      │ O(1)         │ Coarse (All) │ 100% Offline │ Natural exposure limit; │
+│ (Δt_valid <= 30s)   │ (Local)   │ (No list)    │ (TTL window) │ Autonomous   │ bounds all stale tokens.│
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Target Incarnation  │ Zero      │ O(1)         │ Surgical     │ 100% Offline │ Pod destruction / IP    │
+│ Bump (g_target)     │ (Local)   │ (Per pod)    │ (1 workload) │ Autonomous   │ recycling defense.      │
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Policy Epoch Bump   │ Low       │ O(1)         │ Broad        │ Semi-Offline │ Cluster-wide rule       │
+│ (e_policy)          │ (Gossip)  │ (Counter)    │ (Rule class) │ (Cached ep.) │ updates; mass revoke.   │
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Issuer Key Epoch    │ Low       │ O(1)         │ Universal    │ Semi-Offline │ Root private key        │
+│ (e_issuer)          │ (Gossip)  │ (Counter)    │ (Entire zone)│ (Cached ep.) │ compromise emergency.   │
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Individual Bloom    │ High      │ O(N)         │ Surgical     │ Poor under   │ Emergency false-alarm   │
+│ Tombstones (Cap_ID) │ (Gossip)  │ (Bounded BF) │ (1 token)    │ partition    │ single-action cancel.   │
+├─────────────────────┼───────────┼──────────────┼──────────────┼──────────────┼─────────────────────────┤
+│ Online Sync Check   │ Very High │ O(1)         │ Instantaneous│ ZERO (Fails  │ Tier E4/E5 irreversible │
+│ (RFC 7662 Introspect│ (RPC/call)│ (Centralized)│ (Per token)  │ partition)   │ actions; strictly req'd.│
+└─────────────────────┴───────────┴──────────────┴──────────────┴──────────────┴─────────────────────────┘
+```
+
+#### Why Target Incarnation Bumping ($g_{\text{target}}$) is the Most Powerful Mechanism
+In container environments, the most common TOCTOU vulnerability is **Identity Recycling ($T_{25}$)**:
+*   Pod $A$ (`billing-pod`) is marked for isolation.
+*   Before actuation, Pod $A$ crashes and terminates.
+*   Kubernetes schedules benign Pod $B$ (`logging-agent`) onto the same node, which acquires $A$'s recycled cgroup path or IP.
+*   **The K-ARGUS Defense:** Every pod cgroup creation on the node increments a local monotonic 64-bit integer: $g_{\text{target}}$.
+*   When a capability is issued for Pod $A$, it binds $g_{\text{target}} = 412$.
+*   When Pod $A$ terminates and Pod $B$ is created, the local cgroup monitor advances $g_{\text{target}} = 413$.
+*   When the delayed capability arrives, admission predicate $\Phi_3$ checks:
+    $$Cap.g_{\text{target}} == S_{\text{local}}.\text{ActiveIncarnation}(\text{PodUID}) \iff 412 == 413 \implies \mathbf{REJECT}$$
+*   **Cost:** Zero network traffic, zero distributed consensus, $O(1)$ memory, 100% partition-tolerant.
+
+---
+
+### 6.4 Fencing Tokens (Kleppmann Pattern) vs Replay Nonces
+
+A foundational distinction established in distributed systems (*Martin Kleppmann, 2016*) is that **nonces and fencing tokens solve two completely different safety problems**:
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                   NONCE VS FENCING TOKEN DISTINCTION                                   │
+├─────────────────────┬────────────────────────────────────┬─────────────────────────────────────────────┤
+│ Dimension           │ Monotonic Nonce (N_mono)           │ Fencing Token (F_target)                    │
+├─────────────────────┼────────────────────────────────────┼─────────────────────────────────────────────┤
+│ Core Problem Solved │ Replay Attack (T14 / T26)          │ Out-of-Order / Superseded Execution Race    │
+│ Threat Scenario     │ Adversary resends the EXACT SAME   │ Client pause, GC pause, or network delay    │
+│                     │ token that already executed.       │ causes an OLDER VALID command to arrive     │
+│                     │                                    │ AFTER a NEWER VALID command executed.       │
+├─────────────────────┼────────────────────────────────────┼─────────────────────────────────────────────┤
+│ Target PEP State    │ Sliding-window Bloom filter +      │ Strictly monotonic scalar per target:       │
+│                     │ bounded memory UUID cache.         │ F_max = max(F_seen_so_far).                 │
+├─────────────────────┼────────────────────────────────────┼─────────────────────────────────────────────┤
+│ Acceptance Rule     │ UUID ∉ Cache && Seq > LastSeenSeq  │ Incoming Token.Fence >= F_max               │
+│ Action on Violation │ Reject as DUPLICATE / REPLAY       │ Reject as SUPERSEDED / STALE                │
+└─────────────────────┴────────────────────────────────────┴─────────────────────────────────────────────┘
+```
+
+#### The Client-Pause / Garbage-Collection Race
+Consider an orchestrator managing containment:
+1.  **$t_0$:** Coordinator issues $Cap_1$ (`Freeze Pod X`, Fence = 101).
+2.  **$t_1$:** Coordinator experiences a 5-second garbage collection or hypervisor scheduling freeze.
+3.  **$t_2$:** System health monitor detects coordinator unresponsiveness and elects a backup coordinator.
+4.  **$t_3$:** Backup coordinator issues $Cap_2$ (`Unfreeze Pod X & Restore Route`, Fence = 102). Target PEP executes $Cap_2$ ($F_{\text{target}} = 102$).
+5.  **$t_4$:** Original coordinator unpauses and transmits $Cap_1$ (Fence = 101).
+6.  **Without Fencing:** Target PEP sees valid signature, unexpired TTL, and fresh nonce $\implies$ **Pod $X$ is frozen again**, breaking system recovery.
+7.  **With K-ARGUS Fencing:** Target PEP evaluates:
+    $$Cap_1.\text{Fence} \ge F_{\text{target}} \iff 101 \ge 102 \implies \mathbf{FALSE} \implies \mathbf{VETOED(SUPERSEDED)}$$
+
+---
+
+### 6.5 Queued Actions, Asynchronous Carriers & Effect Quiescence
+
+In cloud microservices, containment commands are dispatched across asynchronous carriers: gRPC channels, message brokers, UNIX domain sockets, and eBPF ring buffers.
+
+Recent 2026 research by *Zhu & Wang (arXiv:2609.21284)* demonstrates that **cancelling credentials does not stop execution leaks in asynchronous carriers**:
+> *“Revoking a token stops future issuances, but does not close pre-cut carriers already committed to worker queues, callbacks, or provider-side execution buffers.”*
+
+#### The Two Revocation Epochs: Admission vs Quiescence
+K-ARGUS explicitly decouples:
+1.  **Admission Revocation Time ($t_r$):** The point at which the PEP stops accepting new requests for capability $C$:
+    $$\forall t \ge t_r, \quad \text{Admit}(C, \dots) = \mathbf{FALSE}$$
+2.  **Effect Quiescence Time ($t_q$):** The point at which all side-effects, kernel cgroup state modifications, and in-flight syscalls associated with $C$ have terminated or rolled back:
+    $$\forall t \ge t_q, \quad \text{ActiveKernelEffects}(C) = \emptyset, \quad \text{where } t_q \ge t_r$$
+
+```text
+                               CAPABILITY LIFECYCLE STATE MACHINE
+                               
+                   ┌───────────────────────────────────────────┐
+                   │                 ISSUED                    │
+                   └─────────────────────┬─────────────────────┘
+                                         │
+                                         ▼
+                   ┌───────────────────────────────────────────┐
+                   │             ADMISSION PENDING             │
+                   └──────────┬─────────────────────┬──────────┘
+                              │                     │
+                     [Admitted at PEP]      [Admission Vetoed]
+                              │                     │
+                              ▼                     ▼
+             ┌─────────────────────────────┐  ┌───────────────────┐
+             │       EXECUTION ACTIVE      │  │     REJECTED      │
+             │         (IN_FLIGHT)         │  └───────────────────┘
+             └──────────────┬──────────────┘
+                            │
+       ┌────────────────────┼────────────────────┐
+       │                    │                    │
+[Normal Completion]  [Lease Expired]    [Epoch Bumped / Fenced]
+       │                    │                    │
+       ▼                    ▼                    ▼
+┌──────────────┐    ┌──────────────┐     ┌──────────────┐
+│  TERMINATED  │    │ AUTO-ROLLBACK│     │ EMERGENCY-CUT│
+│ (COMPLETED)  │    │  (RESTORED)  │     │ (QUIESCENCE) │
+└──────────────┘    └──────────────┘     └──────────────┘
+```
+
+#### Fencing Asynchronous Queues
+To eliminate queue-based authority leaks:
+*   **The Transport Queue is NOT an Authority Boundary:** Messages in queues carry zero authority.
+*   **Re-Evaluation at Actuation:** The target PEP evaluates admission predicates at the **exact instant of kernel actuation**, not at the instant the message enters the queue.
+*   **Stale Queue Eviction:** If an enqueued command waits longer than its validity interval $\Delta t_{\text{valid}}$ before being dequeued by the worker thread, the worker drops the token immediately without invoking the PEP.
+
+---
+
+### 6.6 Action-Tiered Partition Policy & Stale Authority Bounds
+
+To guarantee safety during network partitions without paralyzing automated defense, K-ARGUS links containment tiers directly to acceptable stale-authority bounds:
+
+$$\boxed{ \text{StaleAuthorityBound}(A) \le TTL(A) }$$
+
+```text
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 ACTION-TIERED PARTITION SAFETY MATRIX                                  │
+├──────┬────────────────────┬──────────────┬──────────────┬──────────────────────────────────────────────┤
+│ Tier │ Action Description │ Max TTL      │ Max Stale    │ Behavior During Network Partition            │
+│      │                    │ (Δt_valid)   │ Bound (τ_st) │                                              │
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E0   │ Passive Telemetry  │ 300 s        │ 300 s        │ Fully Autonomous: Continues recording local  │
+│      │ & Observability    │              │              │ LSM-BPF metrics to disk buffer.              │
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E1   │ Traffic Throttling │ 60 s         │ 30 s         │ Autonomous with Self-Healing Lease: Rate     │
+│      │ & Egress Shaping   │              │              │ limits unfreeze automatically after 30s.     │
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E2   │ Cgroup Freeze      │ 30 s         │ 15 s         │ Autonomous with Local Safety Gate: Permitted │
+│      │ (Reversible Pause) │              │              │ ONLY if target is NOT consensus quorum leader│
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E3   │ Network Isolation  │ 15 s         │ 5 s          │ Degraded: Permitted only with cached quorum  │
+│      │ (Strict Netfilter) │              │              │ proof; otherwise requires operator escalation│
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E4   │ Namespace / Pod    │ 5 s          │ 0 s          │ STRICT FAIL-CLOSED: Irreversible destruction │
+│      │ Termination (Kill) │              │ (Zero Tol.)  │ FORBIDDEN offline. Requires live Zone 3A RPC.│
+├──────┼────────────────────┼──────────────┼──────────────┼──────────────────────────────────────────────┤
+│ E5   │ Host Quarantine    │ 5 s          │ 0 s          │ STRICT FAIL-CLOSED: Cluster-level severance  │
+│      │ (Node-Level Cut)   │              │ (Zero Tol.)  │ strictly requires distributed consensus vote.│
+└──────┴────────────────────┴──────────────┴──────────────┴──────────────────────────────────────────────┘
+```
+
+---
+
+### 6.7 Bounded Clock Uncertainty Modeling ($\pm \epsilon_{\text{clock}}$)
+
+Distributed systems cannot assume synchronized wall-clocks. Virtual machine migrations, NTP synchronization delays, and hypervisor time dilation create clock drift.
+
+#### Monotonic Hardware Clocks for Local Lifecycles
+*   All lease countdowns, rate-limiting timeouts, and queue latencies are measured exclusively using Linux `CLOCK_MONOTONIC_RAW` and `CLOCK_BOOTTIME`. Monotonic clocks cannot jump backward or be manipulated by NTP adjustments.
+
+#### Interval-Bounded Wall-Clock Verification
+For expiration timestamps ($t_{\text{expire}}$), K-ARGUS models the target local clock as an uncertainty interval:
+$$T_{\text{local}} = \big[ t_{\text{sys}} - \epsilon_{\text{clock}}, \quad t_{\text{sys}} + \epsilon_{\text{clock}} \big]$$
+Where $\epsilon_{\text{clock}}$ is the maximum estimated NTP dispersion provided by `adjtimex` / `ntp_gettime`.
+
+*   **Conservative Validity Test:**
+    $$\Phi_{\text{time}} = \mathbf{TRUE} \Longleftrightarrow t_{\text{sys}} + \epsilon_{\text{clock}} \le t_{\text{expire}} \quad \land \quad t_{\text{sys}} - \epsilon_{\text{clock}} \ge t_{\text{nbf}}$$
+    *If there is any possibility that the current time has passed expiration, the capability is treated as expired.*
+*   **Clock Skew Degradation Rule:** If NTP reports synchronization loss or dispersion exceeding $\tau_{\text{skew}} = 2.0\text{ seconds}$:
+    $$\epsilon_{\text{clock}} > \tau_{\text{skew}} \implies \text{PEP transitions to } \mathbf{INDETERMINATE} \implies \text{Reject all Tiers } E2\text{--}E5$$
+
+---
+
+### 6.8 Canonical Data Contracts: `RevocationTombstone` & `TargetAdmissionRecord`
+
+#### Revocation Tombstone Schema
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://k-mesh.io/schemas/v2/revocation-tombstone.json",
+  "title": "RevocationTombstone",
+  "type": "object",
+  "required": [
+    "tombstone_id",
+    "scope",
+    "revoked_identifier",
+    "issuer_id",
+    "reason",
+    "effective_timestamp",
+    "signature"
+  ],
+  "properties": {
+    "tombstone_id": { "type": "string", "format": "uuid" },
+    "scope": { 
+      "type": "string", 
+      "enum": ["CAPABILITY_ID", "TARGET_INCARNATION", "POLICY_EPOCH", "KEY_EPOCH"] 
+    },
+    "revoked_identifier": { "type": "string" },
+    "issuer_id": { "type": "string" },
+    "reason": { 
+      "type": "string", 
+      "enum": ["ADMIN_OVERRIDE", "FALSE_POSITIVE", "KEY_COMPROMISE", "TOPOLOGY_SHIFT"] 
+    },
+    "effective_timestamp": { "type": "string", "format": "date-time" },
+    "signature": { "type": "string" }
+  }
+}
+```
+
+#### Target Admission Record Schema ($O_6$)
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://k-mesh.io/schemas/v2/target-admission-record.json",
+  "title": "TargetAdmissionRecord",
+  "type": "object",
+  "required": [
+    "record_id",
+    "capability_id",
+    "target_uid",
+    "fencing_token",
+    "admission_timestamp",
+    "verdict",
+    "evaluated_predicates",
+    "actuation_latency_us"
+  ],
+  "properties": {
+    "record_id": { "type": "string", "format": "uuid" },
+    "capability_id": { "type": "string", "format": "uuid" },
+    "target_uid": { "type": "string", "format": "uuid" },
+    "fencing_token": { "type": "integer", "minimum": 1 },
+    "admission_timestamp": { "type": "string", "format": "date-time" },
+    "verdict": { "type": "string", "enum": ["ADMITTED", "VETOED", "SUPERSEDED", "EXPIRED"] },
+    "evaluated_predicates": {
+      "type": "object",
+      "required": ["crypto_valid", "time_valid", "epoch_valid", "fence_valid", "state_valid"],
+      "properties": {
+        "crypto_valid": { "type": "boolean" },
+        "time_valid": { "type": "boolean" },
+        "epoch_valid": { "type": "boolean" },
+        "fence_valid": { "type": "boolean" },
+        "state_valid": { "type": "boolean" }
+      }
+    },
+    "actuation_latency_us": { "type": "integer" }
+  }
+}
+```
+
+---
+
+### 6.9 Steel-Manned Adversarial Audit of Revocation & Freshness
+
+#### Challenge 1: Denial of Service via Epoch Bumping Attacks
+*   *The Counterargument:* If incrementing $e_{\text{policy}}$ globally revokes all capabilities, a compromised analytical component in Zone 2 could trigger rapid epoch bumps, continuously invalidating legitimate containment actions and inducing defense paralysis.
+*   *Rebuttal & Mitigation:*
+    1.  **Zone 2 Has Zero Epoch Control:** Epoch counters are strictly governed by Zone 3A's Policy Administration Point (PAP). Zone 2 analytical proposals cannot increment epochs.
+    2.  **Rate-Limited Epoch Advancements:** The PAP enforces an epoch advancement rate limit (at most 1 bump per 10 seconds), preventing oscillation.
+    3.  **Scoped Epochs:** Epochs are partitioned by cluster failure domain. Bumping an epoch in `us-west-1a` does not invalidate active capabilities in `us-west-1b`.
+
+#### Challenge 2: Partitioned Target Trapped in Permanent Self-Inflicted Isolation
+*   *The Counterargument:* If a node running Tier E2 freeze is permanently disconnected from Zone 3A and lease renewal fails, the node will indefinitely freeze critical workloads, causing permanent service outages.
+*   *Rebuttal & Mitigation:*
+    1.  **Mandatory Self-Healing Leases:** All reversible containment actions (Tiers E1–E2) carry an immutable `AUTO_ROLLBACK_ON_TIMEOUT = true` obligation with a hard ceiling ($T_{\text{max\_unattended}} \le 120\text{s}$).
+    2.  If the node cannot communicate with Zone 3A to refresh its lease within 120 seconds, the target PEP executes an autonomous rollback, unfreezing the cgroup and restoring local traffic.
+    3.  Irreversible containment (Tier E4 kill) never auto-rolls back, but Tier E4 is strictly forbidden from executing offline during partitions (Section 6.6).
+
+#### Challenge 3: Fencing Token Reordering Under Concurrent Channels
+*   *The Counterargument:* If two concurrent containment actions for the same pod are dispatched across different network paths (e.g., WireGuard mesh vs management plane), a slow network link could cause a legitimate action with Fence 105 to arrive *after* an action with Fence 106, causing Fence 105 to be dropped.
+*   *Rebuttal & Mitigation:*
+    1.  This is **desirable behavior, not a defect**. If Fence 106 was minted after Fence 105, then Fence 106 represents a **strictly newer authority state**.
+    2.  Executing 105 after 106 would resurrect a superseded, stale decision. Fencing correctly drops 105, preserving causal consistency.
+
+#### Challenge 4: Local NTP Manipulation by Host Adversary
+*   *The Counterargument:* A malicious process with `CAP_SYS_TIME` on a worker node manipulates `adjtimex` or system time backwards, making expired capabilities appear valid.
+*   *Rebuttal & Mitigation:*
+    1.  K-ARGUS target PEPs run inside an isolated root namespace with seccomp filtering blocking `settimeofday` and `clock_settime`.
+    2.  The PEP continuously cross-references `CLOCK_MONOTONIC_RAW` against `CLOCK_REALTIME`. Any backward jump in wall-clock time relative to monotonic ticks immediately triggers a **Critical Tamper Alarm**, shifts the PEP to $\mathbf{INDETERMINATE}$, and halts all automated actuation.
+
+---
+
+### 6.10 State 5 Invariants (`P5.5-01` to `P5.5-14`)
+
+*   **`P5.5-01` (TTL Non-Equivalence to Revocation):** Capability expiration ($\Delta t_{\text{valid}}$) bounds maximum lifetime exposure; it does not constitute instantaneous revocation.
+*   **`P5.5-02` (Revocation Dissemination Semantics):** A revocation cannot take effect at a target node until the target receives verifiable revocation telemetry, unless a pre-existing local rule or epoch fence independently invalidates the token.
+*   **`P5.5-03` (Multi-Dimensional Freshness Conjunction):** Execution admission requires the simultaneous satisfaction of time freshness ($F_{\text{time}}$), policy freshness ($F_{\text{policy}}$), target incarnation freshness ($F_{\text{target}}$), and issuer key freshness ($F_{\text{issuer}}$).
+*   **`P5.5-04` (Bounded Stale Offline Authority):** All partition-tolerant autonomous containment must operate within an explicit, finite stale-authority bound: $\text{StaleAuthorityBound}(A) \le TTL(A) \le 30\text{s}$.
+*   **`P5.5-05` (Action-Tiered Freshness):** Higher-consequence containment actions require strictly tighter freshness bounds. Tiers E4–E5 require real-time online authorization ($\text{StaleBound} = 0$).
+*   **`P5.5-06` (O(1) Epoch Mass Invalidation):** Advancing $e_{\text{policy}}$ globally invalidates all capabilities bearing $e < e_{\text{policy}}^{\text{current}}$ without requiring individual token blacklists.
+*   **`P5.5-07` (Target Incarnation Binding):** Capabilities bind to the target incarnation counter $g_{\text{target}}$. Re-creating a container or pod increments $g_{\text{target}}$ and voids all prior tokens instantly without distributed coordination.
+*   **`P5.5-08` (Surgical Tombstone Revocation):** Emergency cancellation of individual capabilities uses cryptographic tombstones indexed in target-local Bloom filters and sequence logs.
+*   **`P5.5-09` (Transport Queue Non-Authority):** Asynchronous carriers and command queues carry zero authority. Admission predicates must be evaluated at the exact millisecond of kernel actuation.
+*   **`P5.5-10` (Admission Revocation vs Quiescence):** Revocation immediately blocks new execution admissions ($t_r$); effect quiescence ($t_q$) requires verifying that active in-flight kernel operations have terminated or rolled back.
+*   **`P5.5-11` (Bounded Clock Uncertainty):** Expiration validation must incorporate local NTP dispersion $\epsilon_{\text{clock}}$. If local clock skew exceeds $\tau_{\text{skew}} = 2.0\text{s}$, the PEP must transition to $\mathbf{INDETERMINATE}$ and reject high-tier actions.
+*   **`P5.5-12` (Monotonic Fencing Token Enforcement):** Target PEPs must maintain a monotonically increasing fencing counter $F_{\text{target}}$ per target workload. Any incoming capability with $F < F_{\text{target}}$ must be rejected as superseded.
+*   **`P5.5-13` (Fail-Closed Partition Boundary):** Irreversible actions (Tiers E4–E5) must strictly fail-closed during network partitions. Autonomous partition execution is restricted to reversible actions (Tiers E0–E2).
+*   **`P5.5-14` (Conservative Failure on Freshness Ambiguity):** If any required freshness dimension cannot be verified due to missing telemetry or network failure, the PEP must fail-closed or escalate according to policy.
+
+---
+
+## 7. Next Research States in Problem 5
+
+With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), State 4 (Delegation & Attenuation), and State 5 (Freshness & Revocation) formalized and frozen, Problem 5 advances through its remaining research states:
+
 *   **State 6 (P5.6): Replay Prevention, TOCTOU Windows, and Atomic Admission** (Eliminating kernel race conditions between PEP admission check and cgroup write).
 *   **State 7 (P5.7): Actuation Semantics and Linux Kernel Primitives** (Concrete mapping to cgroup v2 `cgroup.freeze`, Netlink `sch_netem`, `nftables`, and CRI signals).
 *   **State 8 (P5.8): Key Compromise, Rotation, and Emergency Overrides** (Key compromise blast radius isolation and break-glass human authorization protocols).
 *   **State 9 (P5.9): Master Invariants & Consolidated Data Contract Freeze**.
-

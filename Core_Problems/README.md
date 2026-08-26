@@ -28,7 +28,8 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 5** | **Capability-Bounded Authorization and Execution-Time Enforcement** | CR²A Model, 10-Tuple Capability Binding ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_9$, RFC 9449 PoP, Invariants `P5.1-A..L`, `P5.2-01..11`, `P5.3-01..15`, `P5.4-01..14` | 🟡 **ACTIVE RESEARCH FRONTIER (v0.4.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
+| **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 5** | **Capability-Bounded Authorization and Execution-Time Enforcement** | CR²A Model, 10-Tuple Capability Binding ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_9$, RFC 9449 PoP, Invariants `P5.1-A..L`, `P5.2-01..11`, `P5.3-01..15`, `P5.4-01..14`, `P5.5-01..14` | 🟡 **ACTIVE RESEARCH FRONTIER (v0.5.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
@@ -196,9 +197,22 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Steel-Manned Adversarial Audit (Depth Ceiling, Verification Latency, PoP)🟢 FORMALIZED v0.4
 │   └── 14 Delegation Invariants (P5.4-01 to P5.4-14)                            🟢 FORMALIZED v0.4
 │
+├── STATE 5: FRESHNESS, REVOCATION & PARTITION RECOVERY (P5.5)
+│   ├── The Impossibility Theorem of Distributed Revocation & CAP of AuthZ       🟢 FORMALIZED v0.5
+│   ├── 4 Validity Domains: Crypto vs Temporal vs Authorization vs State         🟢 FORMALIZED v0.5
+│   ├── 4-Dimensional Freshness Vector F(Cap) = <F_time, F_policy, F_target, ...> 🟢 FORMALIZED v0.5
+│   ├── 4-Tier Revocation Scopes: Key Epoch > Policy Epoch > Target Incarnation  🟢 FORMALIZED v0.5
+│   ├── Zero-Coordination Workload Incarnation Bumping (g_target)                🟢 FORMALIZED v0.5
+│   ├── Monotonic Fencing Tokens (Kleppmann Pattern) vs Replay Nonces            🟢 FORMALIZED v0.5
+│   ├── Queued Asynchronous Carriers & Zhu-Wang 2026 Effect Quiescence           🟢 FORMALIZED v0.5
+│   ├── Action-Tiered Partition Matrix & Bounded Stale Authority (τ_st)          🟢 FORMALIZED v0.5
+│   ├── Bounded Clock Uncertainty (adjtimex / TrueTime-Style Dispersion ε)       🟢 FORMALIZED v0.5
+│   ├── RevocationTombstone & TargetAdmissionRecord JSON Schemas                 🟢 FORMALIZED v0.5
+│   ├── Steel-Manned Adversarial Audit (Epoch DoS, Partition Drift, NTP Tamper)  🟢 FORMALIZED v0.5
+│   └── 14 Freshness & Revocation Invariants (P5.5-01 to P5.5-14)                🟢 FORMALIZED v0.5
+│
 ├── REMAINING RESEARCH STATES:
-│   ├── State 5 (P5.5): Multi-Dimensional Freshness, Revocation & Gossip Epochs  🟡 ACTIVE
-│   ├── State 6 (P5.6): Replay Prevention, TOCTOU Windows & Atomic Admission     ⚪ QUEUED
+│   ├── State 6 (P5.6): Replay Prevention, TOCTOU Windows & Atomic Admission     🟡 ACTIVE
 │   ├── State 7 (P5.7): Actuation Semantics & Linux Kernel Primitives (cgroup v2)⚪ QUEUED
 │   ├── State 8 (P5.8): Key Compromise Blast Radius & Emergency Break-Glass      ⚪ QUEUED
 │   └── State 9 (P5.9): Master Invariants & Consolidated Protocol Freeze         ⚪ QUEUED
