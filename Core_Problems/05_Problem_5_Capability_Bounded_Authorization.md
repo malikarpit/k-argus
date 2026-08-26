@@ -1,8 +1,8 @@
 # Problem 5: Capability-Bounded Authorization and Execution-Time Enforcement
 
 **Document ID:** PROB-05  
-**Specification Version:** `0.6.0` (Active Research & Formalization — States 1, 2, 3, 4, 5, and 6 Complete)  
-**Status:** **ACTIVE RESEARCH FRONTIER**  
+**Specification Version:** `2.0.0` (RESOLVED & FROZEN — Master Mathematical & Cryptographic Architecture)  
+**Status:** **RESOLVED & FROZEN**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md`  
 **Dependencies:** 
 - [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, $O_2$ evidence)
@@ -2080,10 +2080,628 @@ $$\boxed{ \Phi_{\text{admit}}(ER, S) = \bigwedge_{i=1}^{10} \Phi_i(ER, S) }$$
 
 ---
 
-## 8. Next Research States in Problem 5
+## 8. State 7: P5.7 — Actuation Semantics, Recovery, and the Enforcement Result ($O_6$)
 
-With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), State 4 (Delegation & Attenuation), State 5 (Freshness & Revocation), and State 6 (Execution Admission & Idempotence) formalized and frozen, Problem 5 advances through its remaining research states:
+### 8.1 The Paradigm Shift: An Action is Not a Shell Command
 
-*   **State 7 (P5.7): Actuation Semantics and Linux Kernel Primitives** (In-depth analysis of cgroup v2 freezer/kill internals, Netlink `sch_netem`, `nftables` transaction mechanics, and formal definition of Enforcement Result $O_6$).
-*   **State 8 (P5.8): Key Compromise, Rotation, and Emergency Overrides** (Key compromise blast radius isolation, threshold key rotation, and break-glass human authorization protocols).
-*   **State 9 (P5.9): Master Invariants & Consolidated Data Contract Freeze** (Unification of invariants `INV-AUTH-01..XX` and official Problem 5 freeze as Version `2.0.0`).
+A dangerous and naive antipattern in autonomous infrastructure orchestration is defining containment actions as arbitrary shell strings or execution scripts:
+$$\text{Action} = \texttt{"iptables -A ... && kill -9 ... && kubectl delete ..."}$$
+
+Treating containment as arbitrary command execution destroys all security and reliability guarantees. It forfeits target identity binding, bypasses precondition checks, obscures blast-radius bounds, destroys kernel race-safety, renders commit points unobservable, blinds audit logging, and makes transactional rollback impossible.
+
+Recent foundational research in autonomic systems (arXiv:2604.09963, *Rebooting Microreboot*, 2026) demonstrates that robust infrastructure remediation requires an explicit architectural decoupling:
+$$\boxed{ \text{Untrusted Planner / Diagnostic AI} \longrightarrow \text{Typed Action ISA} \longrightarrow \text{Small, Verified Execution Layer} }$$
+Remediation must be represented as a constrained, typed Instruction Set Architecture (ISA) with mathematically certified side-effect models. Untrusted analytical engines (Zone 2) and capability issuers (Zone 3A) must never be permitted to execute arbitrary shell commands on target infrastructure.
+
+K-ARGUS establishes the principle of:
+$$\boxed{ \textbf{Policy Over Semantics, Not Policy Over Arbitrary Commands} }$$
+
+---
+
+### 8.2 The Constrained Action Vocabulary ($\mathcal{ISA}_{\text{contain}}$)
+
+The Target Policy Enforcement Point (Zone 3E) exposes a strictly bounded, closed semantic vocabulary of primitive containment operations:
+
+$$\mathcal{ISA}_{\text{contain}} = \{ \mathbf{FREEZE}, \mathbf{THAW}, \mathbf{ISOLATE}, \mathbf{RELEASE}, \mathbf{TERMINATE}, \mathbf{FORCE\_TERMINATE}, \mathbf{RESTORE} \}$$
+
+| Instruction | Semantic Intent | Authorized Parameter Constraints | Actuator Substrate | Reversibility |
+| :--- | :--- | :--- | :--- | :--- |
+| $\mathbf{FREEZE}$ | Suspend execution of all threads in container hierarchy | `TargetUID`, `DurationLimit <= 60s` | Linux cgroup v2 freezer | Reversible ($\mathbf{THAW}$) |
+| $\mathbf{THAW}$ | Resume execution of frozen container hierarchy | `TargetUID`, `TargetGeneration` | Linux cgroup v2 freezer | Neutral |
+| $\mathbf{ISOLATE}$ | Sever network ingress/egress while leaving processes running | `TargetUID`, `AllowedCidrSet`, `PolicyHash` | `nftables` atomic Netlink batch | Reversible ($\mathbf{RELEASE}$) |
+| $\mathbf{RELEASE}$ | Restore normal network ingress/egress policy | `TargetUID`, `BaselineRulesetHash` | `nftables` atomic Netlink batch | Neutral |
+| $\mathbf{TERMINATE}$ | Gracefully terminate workload with bounded drain window | `TargetUID`, `GracePeriodNs <= 15s`, `Signal` | `pidfd_send_signal` / Kube API | Irreversible |
+| $\mathbf{FORCE\_TERMINATE}$ | Immediately kill workload without grace period | `TargetUID`, `PreconditionRV` | `cgroup.kill` / `SIGKILL` | Irreversible (Destructive) |
+| $\mathbf{RESTORE}$ | Re-provision workload following isolated incident | `TargetUID`, `TemplateHash`, `TargetGen'` | Kube Controller / CRI | Compensating Deployment |
+
+Zone 2 and Zone 3 never transmit raw scripts or command arguments over the wire. They transmit typed instruction tokens with bound scalar parameters.
+
+---
+
+### 8.3 The Formal Action Contract: $\text{ActionContract}(A)$
+
+Every operation in $\mathcal{ISA}_{\text{contain}}$ must be governed by an immutable, formally verified `ActionContract`:
+$$\boxed{ \text{ActionContract}(A) = \langle \text{Pre}, \text{Effect}, \text{Commit}, \text{Post}, \text{Retry}, \text{Conflict}, \text{Recovery} \rangle }$$
+
+Where:
+*   $\text{Pre}(S)$: Invariant conditions required on target state $S$ prior to invocation.
+*   $\text{Effect}(S \to S')$: The intended physical state transition.
+*   $\text{Commit}$: The exact kernel/API linearization event signifying that the actuator accepted the transition ($t_c$).
+*   $\text{Post}(S')$: Observable telemetry predicates confirming physical effect achievement ($t_o$).
+*   $\text{Retry}$: Formal retry classification ($E\text{-I}$, $E\text{-D}$, or $E\text{-N}$).
+*   $\text{Conflict}(A, A')$: Set of concurrent actions that conflict and require mutual exclusion.
+*   $\text{Recovery}$: Explicit compensating action or fallback protocol if actuation partially succeeds or fails.
+
+---
+
+### 8.4 Linux Kernel Substrates & Actuator Race Behavior
+
+K-ARGUS enforces an absolute systems engineering mandate:
+$$\boxed{ \text{Exploit kernel-native concurrency semantics; never construct userspace race loops} }$$
+
+#### 8.4.1 Cgroup v2 Freezer Semantics (`cgroup.freeze`)
+Writing `1` to `cgroup.freeze` initiates an asynchronous kernel state transition (`FREEZING` $\to$ `FROZEN`).
+*   **The Syscall:** `write(fd_freeze, "1", 1)` writes to the cgroup filesystem and returns `0` ($t_c$).
+*   **The Concurrency Hazard:** Processes blocked in uninterruptible sleep (`TASK_UNINTERRUPTIBLE`) or waiting on network NFS calls take finite time to freeze. If a task cannot be frozen within timeout $\tau_{\text{freeze}} = 5.0\text{ s}$, the operation transitions to $\mathbf{FAILED}$.
+*   **The Postcondition:** The Target PEP polls `cgroup.events` via `epoll(2)`. The postcondition is satisfied if and only if:
+    $$\text{Post}_{\mathbf{FREEZE}}(S) \iff (\texttt{cgroup.events::frozen} == 1)$$
+
+#### 8.4.2 Cgroup Kill Semantics (`cgroup.kill`)
+Introduced in Linux 5.14, `cgroup.kill` sends `SIGKILL` to all processes in a cgroup hierarchy atomically.
+*   **Why It Matters:** Iterating `/proc` or `/sys/fs/cgroup/.../cgroup.procs` in userspace and issuing `kill()` creates fatal race windows where a malicious binary continuously calls `fork()`, evading containment.
+*   **Kernel Invariant:** The kernel sets `CGRP_KILL` on the hierarchy. Any concurrently forking child is instantiated with `SIGKILL` already pending. Fork races are impossible.
+
+#### 8.4.3 Stable Process Identity (`pidfd_send_signal`)
+Linux 5.1+ `pidfd_send_signal` operates via an anonymous file descriptor obtained from `pidfd_open(pid, 0)`.
+*   **PID Recycling Immunity:** If the process terminates and PID is recycled by the OS, `pidfd_send_signal` returns `ESRCH` without signaling the new process.
+*   **Observation:** The PEP monitors the `pidfd` descriptor via `epoll(2)` awaiting `EPOLLHUP`, guaranteeing receipt of process termination.
+
+#### 8.4.4 Atomic Network Ruleset Replacement (`nftables`)
+*   **The Hazard:** Using multi-step firewall scripts (`iptables -A ...; iptables -A ...`) exposes intermediate firewall states where traffic partially leaks or drops unintentionally.
+*   **Atomic Batch Replacement:** `nftables` Netlink transactions (`NFNL_MSG_BATCH_BEGIN` $\dots$ `NFT_MSG_NEWGEN` $\dots$ `NFNL_MSG_BATCH_END`) swap the entire ruleset in a single atomic kernel transaction. Either all rules apply simultaneously, or none apply.
+*   **Linearization Marker:** $\text{CommitPoint} \iff \text{Netlink Generation Counter increments to } G_{\text{new}}$.
+
+---
+
+### 8.5 Actuation Commit Taxonomy
+
+Containment actions cannot be forced into a single generic commit model. K-ARGUS classifies actuation into four distinct commit archetypes:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                          ACTUATION COMMIT TAXONOMY IN K-ARGUS                          │
+├──────────────────────────┬────────────────────────────┬────────────────────────────────┤
+│ Commit Model             │ Physical Commit Event (tc) │ Observable Postcondition (to)  │
+├──────────────────────────┼────────────────────────────┼────────────────────────────────┤
+│ 1. State-Transition      │ write(cgroup.freeze, "1")  │ cgroup.events reports frozen=1 │
+├──────────────────────────┼────────────────────────────┼────────────────────────────────┤
+│ 2. Transactional Config  │ nftables NFT_MSG_NEWGEN    │ Netlink ruleset hash active    │
+├──────────────────────────┼────────────────────────────┼────────────────────────────────┤
+│ 3. Existence-State       │ pidfd_send_signal(SIGKILL) │ epoll(pidfd) receives EPOLLHUP │
+├──────────────────────────┼────────────────────────────┼────────────────────────────────┤
+│ 4. Control-Plane Mutation│ Kube API 200 OK + RV bump  │ CRI pod sandbox status Term    │
+└──────────────────────────┴────────────────────────────┴────────────────────────────────┘
+```
+
+#### 8.5.1 The Kubernetes Distinction: "Accepted" vs "Completed"
+In Kubernetes, an API request deletion (`DELETE /api/v1/namespaces/.../pods/...`) returning `200 OK` records only that the API server accepted the deletion intent and set `metadata.deletionTimestamp`. It does **not** prove that the container runtime has terminated the underlying cgroups or released network interfaces. Forced deletions (`kubectl delete --force --grace-period=0`) can purge the API object while the underlying compromised processes continue running in an orphaned state.
+
+Therefore, K-ARGUS formalizes:
+$$\boxed{ \text{APIRequestAccepted} \neq \text{WorkloadTerminated} }$$
+The execution record $O_6$ must remain in state $\mathbf{COMMITTED}$ until runtime telemetry verifies physical process absence ($\mathbf{OBSERVED}$).
+
+#### 8.5.2 Destructive Force Operations as an Independent Authority Class
+Forced termination operations bypass normal application drainage, risking database corruption and data loss. K-ARGUS treats forced operations as an independent, non-derived authority class:
+$$\mathbf{FORCE\_TERMINATE} \not\subset \mathbf{TERMINATE}$$
+Authorizing $\mathbf{TERMINATE}$ does **not** grant authority to execute $\mathbf{FORCE\_TERMINATE}$. Force operations require a distinct capability token with tighter parameter bounds, mandatory human-in-the-loop gating for production databases, and independent audit logging.
+
+---
+
+### 8.6 The Enforcement Lifecycle and the UNKNOWN State
+
+The complete operational lifecycle of a containment action spans seven formal states:
+
+$$\mathcal{S}_{\text{life}} = \{ \mathbf{REQUESTED}, \mathbf{ADMITTED}, \mathbf{RESERVED}, \mathbf{COMMITTING}, \mathbf{COMMITTED}, \mathbf{OBSERVED}, \mathbf{FAILED}, \mathbf{REJECTED}, \mathbf{UNKNOWN} \}$$
+
+```
+REQUESTED ──► ADMITTED ──► RESERVED ──► COMMITTING ──┬──► COMMITTED ──► OBSERVED
+    │             │             │            │       │
+    ▼             ▼             ▼            ▼       ├──► FAILED
+ REJECTED      REJECTED      REJECTED     UNKNOWN    │
+                                                     └──► UNKNOWN
+```
+
+#### 8.6.1 The First-Class Role of $\mathbf{UNKNOWN}$
+If network transport drops or the target daemon loses connectivity after dispatching a kernel syscall:
+$$\boxed{ \text{Timeout / Transport Severance} \neq \text{Execution Failure} \implies \text{Status} \equiv \mathbf{UNKNOWN} }$$
+*   **The Hazard:** Assuming failure and blindly retrying a non-idempotent action ($A \to A$) can terminate an innocent replacement process, corrupt transactional data, or crash a healthy replica.
+*   **The Invariant:** On $\mathbf{UNKNOWN}$, automated retry is strictly prohibited. The system must dispatch an `ExecutionStatusQuery(E_{\text{id}})` or execute an independent kernel reconciliation probe before taking any subsequent action.
+
+#### 8.6.2 Action Retry Classes
+*   **Class $E\text{-I}$ (Naturally Idempotent):** State-setting actions ($f(f(S)) = f(S)$). Example: $\mathbf{FREEZE}$, $\mathbf{ISOLATE}$. Safe to retry unconditionally.
+*   **Class $E\text{-D}$ (Deduplicated with Key):** Actions made idempotent via target-side deduplication log ($E_{\text{id}}$). Example: $\mathbf{ATTACH\_SIDECAR}$. Safe to retry; returns cached receipt.
+*   **Class $E\text{-N}$ (Non-Repeatable / Terminal):** Irreversible actions. Example: $\mathbf{FORCE\_TERMINATE}$. Blind retries forbidden.
+
+---
+
+### 8.7 The Hierarchy of Execution Confirmation
+
+K-ARGUS establishes an explicit four-level epistemic hierarchy of execution confirmation:
+
+$$\boxed{ \text{Level 0 (Command Accepted)} < \text{Level 1 (Actuator Committed)} < \text{Level 2 (Postcondition Observed)} < \text{Level 3 (System Outcome Observed)} }$$
+
+1.  **Level 0 (Command Accepted):** IPC buffer received request or API server returned HTTP 202. Very weak; no physical change guaranteed.
+2.  **Level 1 (Actuator Committed):** Syscall return from kernel primitive (`write()` success, `NFT_MSG_NEWGEN` commit) ($t_c$). Strong; state change is locked in kernel.
+3.  **Level 2 (Target Postcondition Observed):** Telemetry sensor reads physical OS state (`cgroup.events` reports `frozen 1`, process descriptor closed) ($t_o$). Definitive local confirmation.
+4.  **Level 3 (System-Level Security Outcome):** Cluster-level telemetry verifies attack propagation ceased, blast radius collapsed, and service availability stabilized ($O_7$).
+
+#### 8.7.1 Epistemic Separation: $\text{EnforcementResult} \neq \text{SecurityAssessment}$
+A target PEP must never declare:
+$$\text{Security Improved} = \mathbf{TRUE}$$
+That is an analytical hypothesis belonging exclusively to Zone 2 / Problem 4. The enforcement result $O_6$ records only physical execution facts:
+$$\boxed{ O_6 \equiv \text{Observed Physical Execution Facts} }$$
+
+---
+
+### 8.8 Distributed Recovery & The Saga Compensation Pattern
+
+#### 8.8.1 Recovery is Compensation, Not Inverse Rollback
+In distributed physical systems, literal rollback is often impossible:
+$$\text{Rollback}(\mathbf{TERMINATE}) = \emptyset$$
+A killed process cannot be resurrected to its exact memory and cache state. Entropy cannot be reversed. Therefore, K-ARGUS models recovery after the classical **Saga Pattern** (Garcia-Molina & Salem 1987):
+$$\boxed{ \text{Recovery} \equiv \text{Action-Specific Forward Compensation} }$$
+
+*   $\mathbf{FREEZE}(X)$ is compensated by $\mathbf{THAW}(X)$.
+*   $\mathbf{ISOLATE}(X)$ is compensated by $\mathbf{RELEASE}(X)$.
+*   $\mathbf{TERMINATE}(X)$ is compensated by $\mathbf{RESTORE}(X)$ (deploying an uncompromised replacement pod with new UID $u'$ and generation $g'$).
+
+#### 8.8.2 Hierarchy of Atomicity
+K-ARGUS rejects distributed two-phase commit (2PC) across cluster nodes due to blocking deadlock hazards under partition. Instead, K-ARGUS enforces:
+$$\boxed{ \text{ActuatorAtomicity} > \text{MultiStepLocalAtomicity} > \text{DistributedCompensation} }$$
+*   Maximize atomic primitives locally (e.g., `nftables` single-transaction commits).
+*   For multi-node containment ($Targets = \{X, Y, Z\}$), execute independent, bounded local transactions and manage partial failures through explicit compensating sagas.
+
+#### 8.8.3 The Four Transaction Classes ($\text{TransactionClass}(A)$)
+1.  $\mathbf{ATOMIC\_LOCAL}$: Committed as a single kernel syscall/transaction (e.g., `nftables` swap).
+2.  $\mathbf{IDEMPOTENT\_LOCAL}$: Converges to desired state regardless of repeat count (e.g., `cgroup.freeze`).
+3.  $\mathbf{COMPENSATABLE\_DISTRIBUTED}$: Multi-step action reversible via explicit compensating instructions (e.g., network cordon).
+4.  $\mathbf{IRREVERSIBLE}$: Permanent mutation; compensation requires re-instantiation (e.g., `cgroup.kill`).
+
+#### 8.8.4 Compensation Failure: The `SAFE_HOLD` Invariant
+If a compensating action fails (e.g., $\mathbf{THAW}(X)$ fails after $\mathbf{FREEZE}(X)$):
+$$\boxed{ \text{Compensation Failure} \implies \mathbf{SAFE\_HOLD} \quad [\text{Silent Infinite Retries Forbidden}] }$$
+The system enters $\mathbf{SAFE\_HOLD}$ state, freezing further autonomous mutations on workload $X$, raising a high-priority alert, and requiring re-evaluation through the Problem 4 / Problem 5 pipeline.
+
+#### 8.8.5 No Backdoor Authority for Recovery
+Recovery and compensating actions carry real operational risk. Therefore:
+$$\boxed{ \text{Compensating Actions Must Pass Through Complete Authorization Gate} }$$
+No internal actuator thread may execute an un-authorized compensation action. Compensation requires a valid capability token issued by Zone 3A.
+
+---
+
+### 8.9 The Append-Only Action Execution Ledger
+
+Execution facts are strictly append-only. K-ARGUS prohibits mutating historical execution records. If an action is subsequently compensated:
+$$O_6(A_1): \text{Action} = \mathbf{FREEZE}, \text{Status} = \mathbf{COMMITTED}$$
+is never overwritten. Instead, the compensating action is appended:
+$$O_6(A_2): \text{Action} = \mathbf{THAW}, \text{Status} = \mathbf{COMMITTED}, \text{Compensates} = E_{\text{id}}(A_1)$$
+This guarantees a tamper-evident causal graph: $A_1 \longrightarrow A_2$.
+
+---
+
+### 8.10 Formal $O_6$ Enforcement Result Schema & Data Contract
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusEnforcementResult_O6",
+  "description": "Formal typed execution record emitted by Target PEP (Zone 3E)",
+  "type": "object",
+  "required": [
+    "execution_id",
+    "capability_id",
+    "action_type",
+    "target_uid",
+    "target_generation",
+    "transaction_class",
+    "confirmation_level",
+    "lifecycle_status",
+    "timestamps",
+    "commit_marker",
+    "observed_postcondition",
+    "compensates_execution_id",
+    "pep_signature_dsse"
+  ],
+  "properties": {
+    "execution_id": { "type": "string", "format": "uuid" },
+    "capability_id": { "type": "string", "format": "uuid" },
+    "action_type": {
+      "type": "string",
+      "enum": ["FREEZE", "THAW", "ISOLATE", "RELEASE", "TERMINATE", "FORCE_TERMINATE", "RESTORE"]
+    },
+    "target_uid": { "type": "string" },
+    "target_generation": { "type": "integer", "minimum": 0 },
+    "transaction_class": {
+      "type": "string",
+      "enum": ["ATOMIC_LOCAL", "IDEMPOTENT_LOCAL", "COMPENSATABLE_DISTRIBUTED", "IRREVERSIBLE"]
+    },
+    "confirmation_level": {
+      "type": "string",
+      "enum": ["LEVEL_0_ACCEPTED", "LEVEL_1_COMMITTED", "LEVEL_2_OBSERVED"]
+    },
+    "lifecycle_status": {
+      "type": "string",
+      "enum": ["REJECTED", "COMMITTED", "OBSERVED", "FAILED", "UNKNOWN", "SAFE_HOLD"]
+    },
+    "timestamps": {
+      "type": "object",
+      "required": ["admitted_ns", "committed_ns", "observed_ns"],
+      "properties": {
+        "admitted_ns": { "type": "integer" },
+        "committed_ns": { "type": "integer" },
+        "observed_ns": { "type": "integer" }
+      }
+    },
+    "commit_marker": {
+      "type": "object",
+      "required": ["actuator_syscall", "kernel_return_code"],
+      "properties": {
+        "actuator_syscall": { "type": "string" },
+        "kernel_return_code": { "type": "integer" },
+        "generation_counter": { "type": "integer" }
+      }
+    },
+    "observed_postcondition": {
+      "type": "object",
+      "required": ["verified", "telemetry_source", "raw_reading"],
+      "properties": {
+        "verified": { "type": "boolean" },
+        "telemetry_source": { "type": "string" },
+        "raw_reading": { "type": "string" }
+      }
+    },
+    "compensates_execution_id": {
+      "type": ["string", "null"],
+      "format": "uuid"
+    },
+    "pep_signature_dsse": {
+      "type": "string",
+      "description": "DSSE-wrapped cryptographic signature of this record by Target Node TPM"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+---
+
+### 8.11 State 7 Invariants (`P5.7-01` to `P5.7-16`)
+
+*   **`P5.7-01` (Typed Actuation Mandate):** Target execution is strictly restricted to semantic instructions from $\mathcal{ISA}_{\text{contain}}$. Arbitrary shell commands and unvetted scripts are strictly forbidden.
+*   **`P5.7-02` (Immutable Action Contracts):** Every executable action must possess an explicit `ActionContract` specifying preconditions, effect, commit point, postcondition, retry semantics, conflict domain, and recovery policy.
+*   **`P5.7-03` (Actuator-Native Atomicity):** Actuators must delegate state transitions to kernel primitives with native race immunity (`pidfd`, `cgroup.kill`, `nftables` Netlink batch) rather than userspace loops.
+*   **`P5.7-04` (Four-Level Confirmation Hierarchy):** Level 0 (Accepted), Level 1 (Committed), Level 2 (Observed), and Level 3 (Outcome) are distinct epistemic moments. Level 0 never implies Level 2.
+*   **`P5.7-05` (First-Class UNKNOWN Handling):** Communication timeouts during execution transition to $\mathbf{UNKNOWN}$. Automated blind retries of non-idempotent actions are strictly prohibited.
+*   **`P5.7-06` (Idempotence Classification):** Actions must declare their retry class ($E\text{-I}$, $E\text{-D}$, $E\text{-N}$) and adhere to their respective deduplication protocols.
+*   **`P5.7-07` (Observable Postcondition Verification):** Execution success requires verifying physical kernel telemetry postconditions ($t_o$) before emitting an $\mathbf{OBSERVED}$ receipt.
+*   **`P5.7-08` (Stable Target Reference):** Targeting must bind to stable kernel handles (`pidfd`) or Kubernetes optimistic concurrency preconditions (`UID`, `resourceVersion`).
+*   **`P5.7-09` (Conflict Domain Mutual Exclusion):** Actions with non-empty conflict relations operating on the same workload must acquire local reservation locks before execution.
+*   **`P5.7-10` (Compensation Non-Equivalence to Rollback):** Recovery is an action-specific forward compensating saga, not an assumed inverse restoration of prior state.
+*   **`P5.7-11` (No Backdoor Authority for Recovery):** Compensating actions must pass through the complete authorization and capability pipeline.
+*   **`P5.7-12` (Append-Only Execution History):** Execution records ($O_6$) are strictly append-only; historical facts must never be mutated upon compensation.
+*   **`P5.7-13` (Multi-Target Decomposition):** Composite containment actions must decompose into independently evaluated and executed single-target units.
+*   **`P5.7-14` (No False Distributed Atomicity):** K-ARGUS explicitly rejects claims of distributed 2PC atomicity across nodes, enforcing local atomicity paired with compensating sagas.
+*   **`P5.7-15` (Destructive Force Authority Escalation):** Forced termination operations ($\mathbf{FORCE\_TERMINATE}$) constitute an independent, non-derived authority class requiring distinct, escalated capabilities.
+*   **`P5.7-16` (Safe-Hold on Compensation Failure):** If a compensating action fails, the system transitions to $\mathbf{SAFE\_HOLD}$, halting autonomous mutations on the target workload.
+
+---
+
+## 9. State 8: P5.8 — Key Lifecycle, Compromise Recovery, and Authority Root Rotation
+
+### 9.1 First Principle: Cryptographic Validity Non-Equivalence to Authority
+
+The foundational axiom of cryptographic authority management in K-ARGUS is:
+$$\boxed{ \text{CryptoValid} \not\implies \text{AuthorityValid} }$$
+
+A digital signature may be mathematically flawless and verified against an authentic public key, yet carry **zero execution authority**. Cryptographic validity becomes void if the signing key has been revoked, if the key was compromised, if the authority epoch has advanced, if the target generation has mutated, or if the key was exercised outside its strictly delegated purpose.
+
+The Target PEP's master capability acceptance function is defined as:
+$$\boxed{ \text{Accept}(Cap, S) = \text{CryptoValid}(Cap) \land \text{PurposeValid}(Cap) \land \text{EpochValid}(Cap) \land \text{FreshEnough}(Cap) \land \neg\text{Revoked}(Cap) \land \text{ContextValid}(Cap, S) }$$
+
+---
+
+### 9.2 Cryptographic Key Classes & Strict Authority Non-Escalation
+
+To guarantee least privilege and prevent privilege escalation across architectural zones, K-ARGUS enforces strict cryptographic separation across five distinct key classes:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        CRYPTOGRAPHIC KEY SEPARATION HIERARCHY                         │
+├───────────────┬────────────────────────────────────────────┬───────────────────────────┤
+│ Key Class     │ Primary Scope & Architectural Role         │ May Mint Execution Auth?  │
+├───────────────┼────────────────────────────────────────────┼───────────────────────────┤
+│ K_EVIDENCE    │ Signs telemetry & Evidence Objects (O2)    │ STRICTLY PROHIBITED (No)  │
+├───────────────┼────────────────────────────────────────────┼───────────────────────────┤
+│ K_AUTH        │ Signs Capability Tokens (O5) in Zone 3A    │ YES (Within policy bounds)│
+├───────────────┼────────────────────────────────────────────┼───────────────────────────┤
+│ K_ROOT        │ Manages Issuer Set, Policy Roots & Epochs  │ INDIRECTLY (Via issuers)  │
+├───────────────┼────────────────────────────────────────────┼───────────────────────────┤
+│ K_TARGET      │ TPM hardware key for DPoP & Receipts (O6)  │ STRICTLY PROHIBITED (No)  │
+├───────────────┼────────────────────────────────────────────┼───────────────────────────┤
+│ K_RECOVERY    │ Out-of-band catastrophic root recovery     │ ONLY UNDER SAFE-MODE      │
+└───────────────┴────────────────────────────────────────────┴───────────────────────────┘
+```
+
+#### 9.2.1 Authority Ordering & Non-Escalation Invariant
+Reflecting the core authority lattice:
+$$A_0 (\text{Observation}) < A_1 (\text{Proposal}) < A_2 (\text{Authorization}) < A_3 (\text{Execution})$$
+*   An evidence-signing key ($K_{\text{evidence}}$) must **never** be accepted by a Target PEP as an authorization signer ($K_{\text{auth}}$).
+*   A target node key ($K_{\text{target}}$) must **never** be accepted as an issuer key.
+*   An online capability issuer ($K_{\text{auth}}$) must **never** possess authority to alter the root manifest ($K_{\text{root}}$).
+
+---
+
+### 9.3 Root Authority Thresholds & Layered Separation (TUF / NIST SP 800-130)
+
+Following NIST SP 800-130 and The Update Framework (TUF, August 2026 specification), the ultimate trust anchor of the containment plane must not reside in a single private key.
+
+$$\boxed{ K_{\text{root}} \equiv \langle k_1, k_2, \dots, k_n, q \rangle \quad \text{where } q \le n \text{ signatures are required} }$$
+
+*   **Failure Domain Diversity:** The $n$ root keys must be distributed across distinct administrative and failure domains (e.g., separate hardware security modules, distinct cloud IAM accounts, and offline air-gapped smartcards). A compromise of fewer than $q$ root keys cannot produce valid authority root transitions.
+*   **Layered Authority Separation:** The root keys are kept strictly offline during normal operations. They are used exclusively to sign the **Authority Root Manifest ($RM$)**, which delegates online signing authority to active $K_{\text{auth}}$ key sets.
+
+---
+
+### 9.4 Formal Key Lifecycle State Machine
+
+Every cryptographic key in K-ARGUS transitions through an explicit 9-state finite state machine:
+
+$$\mathcal{S}_{\text{key}} = \{ \mathbf{GENERATED}, \mathbf{PROVISIONED}, \mathbf{ACTIVE}, \mathbf{RETIRING}, \mathbf{RETIRED}, \mathbf{SUSPECTED}, \mathbf{REVOKED}, \mathbf{COMPROMISED}, \mathbf{DESTROYED} \}$$
+
+```
+GENERATED ──► PROVISIONED ──► ACTIVE ──► RETIRING ──► RETIRED ──► DESTROYED
+                                │
+                                ├──► SUSPECTED ──► REVOKED ──► DESTROYED
+                                │                     │
+                                └──► COMPROMISED ─────┘
+```
+
+#### 9.4.1 Terminal Compromise Invariant
+Once a key enters $\mathbf{SUSPECTED}$, $\mathbf{REVOKED}$, or $\mathbf{COMPROMISED}$, it can **never** transition back to $\mathbf{ACTIVE}$:
+$$\boxed{ \text{State} \in \{ \mathbf{SUSPECTED}, \mathbf{REVOKED}, \mathbf{COMPROMISED} \} \implies \text{Transitions to } \mathbf{ACTIVE} \text{ are IMPOSSIBLE} }$$
+An operator cannot "un-revoke" a suspected key because an incident seemed benign. The key must proceed to $\mathbf{DESTROYED}$, and a fresh key must be provisioned.
+
+---
+
+### 9.5 Planned Rotation Protocols & Monotonic Authority Epochs
+
+#### 9.5.1 Routine Key Rotation with Overlap Window
+Planned key rotation must never trigger an operational containment blackout. Adopting the SPIFFE Trust Bundle rotation pattern:
+$$K_e \longrightarrow K_e \cup K_{e+1} \longrightarrow K_{e+1} \longrightarrow K_e \text{ retired}$$
+1.  **Publish:** Introduce replacement trust material ($K_{e+1}$) into the Target PEP trust store while $K_e$ remains active.
+2.  **Overlap Window:** Zone 3A begins issuing capabilities using $K_{e+1}$. Capabilities signed by $K_e$ remain valid until their bounded TTL expires.
+3.  **Retire:** Remove $K_e$ from the active issuer set once all in-flight tokens signed under $K_e$ have naturally expired.
+
+#### 9.5.2 Monotonic Authority Epochs ($E_A$)
+Every authorization hierarchy maintains a strictly monotonic version counter:
+$$E_A \in \mathbb{N} \quad \text{where } E_{A, t+1} > E_{A, t}$$
+The Target PEP maintains the local watermark $E_A^{\text{min}}$. Any capability bearing an epoch $cap.E_A < E_A^{\text{min}}$ is rejected immediately with `ERR_STALE_AUTHORITY_EPOCH`. Rollback attacks are mathematically impossible.
+
+#### 9.5.3 Root Rotation Manifest ($RM$) Protocol
+Root transitions require dual-threshold cryptographic continuity (the TUF root migration pattern):
+$$RM_{e+1} = \langle e+1, \text{RootKeySet}_{e+1}, q_{e+1}, \text{IssuerSet}_{e+1}, H(RM_e), \text{Validity} \rangle$$
+A Target PEP accepts $RM_{e+1}$ if and only if:
+$$\boxed{ \text{Verify}(RM_{e+1}, \text{RootKeySet}_e, q_e) \land \text{Verify}(RM_{e+1}, \text{RootKeySet}_{e+1}, q_{e+1}) }$$
+It must be signed by at least $q_e$ keys from the old root AND at least $q_{e+1}$ keys from the replacement root.
+
+---
+
+### 9.6 Standalone Revocation Manifests & Multi-Granular Invalidation
+
+K-ARGUS decouples revocation from token payloads, distributing signed **Revocation Manifests ($Rev$)**:
+$$Rev = \langle \text{RevocationEpoch}, \text{RevokedKeys}, E_A^{\text{min}}, \text{TombstonedCapIDs}, \text{RevokedTargetGens}, \text{InvalidatedDecisionEpochs} \rangle$$
+
+Revocation operates across five explicit granularities without requiring full PKI redeployment:
+1.  **Individual Capability:** Surgical tombstone for a single compromised $C_{\text{id}}$.
+2.  **Individual Issuer Key:** Invalidation of single compromised $K_{\text{auth}, i}$.
+3.  **Authority Epoch Bump:** Invalidation of all capabilities issued under $E_A < E_A^{\text{new}}$.
+4.  **Target Generation Invalidation:** Invalidation of all capabilities referencing target generation $g$.
+5.  **Decision Basis Invalidation:** Invalidation of all capabilities derived from an untrusted evidence assessment epoch.
+
+---
+
+### 9.7 Compromise Recovery Sequences
+
+#### 9.7.1 Authorization Issuer Signer Compromise ($K_{\text{auth}}$)
+When an online authorization signing key is compromised:
+$$\text{Detect} \longrightarrow \text{Freeze Issuance} \longrightarrow \text{Revoke } K_{\text{auth}} \longrightarrow \text{Advance Epoch } E_A \longrightarrow \text{Disseminate } Rev \longrightarrow \text{Resume}$$
+*   **Exposure Bound:** Under network partition, the maximum exposure window is strictly bounded:
+    $$\boxed{ \Delta t_{\text{exposure}} \le \min\left(TTL(Cap), \Delta t_{\text{partition\_reconnect}}\right) }$$
+    Because capabilities enforce ultra-short lifetimes ($TTL \le 30\text{ s}$), compromised authority burns out autonomously even if revocation broadcasts cannot reach a partitioned node.
+
+#### 9.7.2 Evidence Key Compromise ($K_{\text{evidence}}$)
+*   **Non-Escalation Property:** An attacker capturing an evidence signing key can forge false telemetry, but **cannot** mint capabilities ($K_{\text{evidence}} \neq K_{\text{auth}}$).
+*   **Decision Basis Invalidation:** Every capability optionally binds the cryptographic digest of the upstream assessment certificate:
+    $$Cap.\text{basis\_digest} = H(\text{AssessmentCert}_{O_3})$$
+    If evidence source $S$ is found compromised, Zone 3A publishes a revocation manifest targeting the affected `InvalidatedDecisionEpochs`. Target PEPs immediately reject derived capabilities without invalidating the broader authorization infrastructure.
+
+#### 9.7.3 Target Node Key Compromise ($K_{\text{target}}$)
+If a target node's TPM or presenter key is compromised:
+$$\text{Quarantine Node} \longrightarrow \text{Increment Target Generation } (g' > g) \longrightarrow \text{Drain Workloads} \longrightarrow \text{Re-provision TPM}$$
+Incrementing $g_{\text{target}}$ instantly invalidates all active capabilities directed at that workload across the entire distributed system with zero cryptographic re-keying overhead.
+
+---
+
+### 9.8 Catastrophic Root Compromise & Independent Recovery Anchor ($K_{\text{recovery}}$)
+
+If an attacker compromises $\ge q$ keys of the active root threshold:
+$$\boxed{ \text{Root Threshold Compromised} \implies \text{Normal Cryptographic Recovery is IMPOSSIBLE} }$$
+At this point, mathematical verification inside the operational channel cannot distinguish legitimate commands from attacker commands.
+
+#### 9.8.1 The Catastrophic Recovery Protocol
+1.  **Remote Authority Safe-Mode:** Target PEPs detect contradictory root manifests or manual emergency broadcast, freezing all automated remote actuation.
+2.  **Autonomous Partition Hold:** Target PEPs permit only pre-authorized, highly bounded emergency hold operations ($E0$–$E1$).
+3.  **Out-of-Band Rebootstrap:** The system engages the **Independent Recovery Root ($K_{\text{recovery}}$)**.
+    $$\boxed{ K_{\text{recovery}} \notin K_{\text{root}} \text{ Operational Control Path} }$$
+    $K_{\text{recovery}}$ is an air-gapped, multi-party threshold key stored completely outside the operational Kubernetes cluster, cloud account, and vault infrastructure.
+4.  $K_{\text{recovery}}$ signs an Emergency Root Rebootstrap Manifest, resetting $RM_0$, provisioning new root anchors, and re-establishing normal operational trust out-of-band.
+
+---
+
+### 9.9 Append-Only Transparency Logs vs Local Enforcement Autonomy
+
+Authority transitions (root rotations, issuer additions, revocations) are logged to an append-only cryptographic transparency ledger (Sigstore / RFC 9162 Certificate Transparency pattern) for post-incident auditability.
+
+However, K-ARGUS enforces an absolute partition-tolerance design invariant:
+$$\boxed{ \text{Transparency Ledger is an Audit Asset, NOT a Runtime Enforcement Dependency} }$$
+A Target PEP must **never** block local execution admission on an online query to an external transparency log. Requiring external transparency lookups creates a distributed denial-of-service vector and destroys autonomous containment during network partitions.
+
+---
+
+### 9.10 Complete Key-Recovery Matrix
+
+| Incident Scenario | Primary Impact | Recovery Action Sequence | Target PEP Runtime Response |
+| :--- | :--- | :--- | :--- |
+| **Routine Key Rotation** | Normal credential expiration | Introduce $K_{e+1}$, overlap window, retire $K_e$ | Accept both during overlap; reject $K_e$ after retirement. |
+| **Issuer Key Suspected** | Potential rogue capability minting | Suspend signer, advance $E_A$, emit tombstone | Reject capabilities bearing $K_{\text{auth}, i}$ upon receiving $Rev$. |
+| **Issuer Key Compromised** | Unauthorized capability issuance | Revoke key, bump epoch $E_A^{\text{min}}$, cycle issuer set | Fail-closed on all tokens bearing $E_A < E_A^{\text{new}}$. |
+| **Evidence Key Compromised** | Tainted anomaly telemetry | Quarantine source, invalidate affected decision epochs | Reject capabilities whose `basis_digest` matches tainted epoch. |
+| **Target Key Compromised** | Forged DPoP / proof of possession | Bump target generation ($g' > g$), re-key node TPM | Reject old generation; abort execution with `ERR_STALE_TARGET_GEN`. |
+| **Root Threshold Compromised** | Total loss of operational trust anchor | Trigger Safe-Mode, out-of-band rebootstrap via $K_{\text{recovery}}$ | Halt remote authority; enter local autonomous safe-hold. |
+| **Recovery Root Compromised** | Complete existential trust failure | Physical re-imaging of cluster hardware trust anchors | Complete manual administrative shutdown and rebuild. |
+
+---
+
+### 9.11 State 8 Invariants (`P5.8-01` to `P5.8-16`)
+
+*   **`P5.8-01` (Cryptographic Validity Non-Authority):** $\text{CryptoValid} \not\implies \text{AuthorityValid}$. A valid signature on a revoked, expired, or out-of-epoch key carries zero authority.
+*   **`P5.8-02` (Strict Key Class Separation):** Cryptographic keys are strictly separated across $K_{\text{evidence}}$, $K_{\text{auth}}$, $K_{\text{root}}$, $K_{\text{target}}$, and $K_{\text{recovery}}$. Cross-class authority escalation is strictly prohibited.
+*   **`P5.8-03` (Monotonic Authority Epochs):** Authority epochs must strictly increase ($E_{A, t+1} > E_{A, t}$). Any capability bearing an epoch older than the target watermark is rejected.
+*   **`P5.8-04` (Terminal Compromise):** A key transitioning to $\mathbf{SUSPECTED}$, $\mathbf{REVOKED}$, or $\mathbf{COMPROMISED}$ can never transition back to $\mathbf{ACTIVE}$.
+*   **`P5.8-05` (Root Authority Threshold):** Root updates require valid threshold signatures ($q$-of-$n$) from independent administrative failure domains.
+*   **`P5.8-06` (Dual-Threshold Root Rotation):** A replacement root manifest ($RM_{e+1}$) must be signed by both the old root threshold ($q_e$) and the new root threshold ($q_{e+1}$).
+*   **`P5.8-07` (Independent Recovery Anchor):** Catastrophic root compromise recovery requires an independent recovery key ($K_{\text{recovery}}$) isolated from the operational control plane.
+*   **`P5.8-08` (Bounded Offline Authority):** Under network partition, stale authority exposure is strictly bounded by capability TTL ($TTL \le 30\text{ s}$).
+*   **`P5.8-09` (Decoupled Revocation Manifests):** Revocation is disseminated via standalone, multi-granular manifests covering single tokens, keys, epochs, or decision bases.
+*   **`P5.8-10` (Target Generation Quarantine):** Target key compromise is mitigated by incrementing target generation ($g' > g$), voiding old tokens with zero distributed coordination.
+*   **`P5.8-11` (Evidence Non-Escalation):** Compromise of evidence signing keys ($K_{\text{evidence}}$) cannot mint execution authority or compromise the authorization plane.
+*   **`P5.8-12` (Decision Basis Invalidation):** Compromise of upstream evidence provenance allows targeted invalidation of derived capabilities via `basis_digest` matching.
+*   **`P5.8-13` (Hard PEP Trust Boundary):** If the target enforcement endpoint and host kernel are compromised, cryptography alone cannot restore enforcement; external quarantine is required.
+*   **`P5.8-14` (Recovery Precedes Normal Operation):** A compromised authority subsystem must return to a verifiable secure state before normal automated issuance resumes.
+*   **`P5.8-15` (Transparency Non-Dependence):** Transparency logging is an audit asset; local runtime enforcement must never depend on external log availability.
+*   **`P5.8-16` (Multidimensional Freshness Conjunction):** Execution requires simultaneous freshness across wall-clock time, policy version, authority epoch, target generation, and revocation state.
+
+---
+
+## 10. State 9: P5.9 — Master Invariants, Consolidated Pipeline, and Official Protocol Freeze
+
+### 10.1 The Master Authority & Execution Pipeline
+
+Problem 5 resolves the fundamental distributed containment boundary. The complete, unbypassable K-ARGUS pipeline is formally frozen as:
+
+$$\boxed{ O_0 \xrightarrow{} O_1 \xrightarrow{} O_2 \xrightarrow[\text{Zone 1/2}]{} O_3 \xrightarrow{} O_4 \xrightarrow[\text{Zone 2}]{} \text{PDP} \xrightarrow[\text{Zone 3A}]{} O_5 (Cap) \xrightarrow[\text{IPC}]{} ER \xrightarrow[\text{Zone 3E}]{} \text{PEP} \xrightarrow[\text{Root}]{} \text{Actuator} \xrightarrow[\text{Kernel}]{} O_6 }$$
+
+```
+ANALYTICAL DOMAIN (Zone 1 & Zone 2)
+  O0: Raw Telemetry (eBPF, auditd, Netflow)
+  O1: Canonical Normalized Event
+  O2: DSSE-Wrapped Evidence Object (Problem 1 & 2)
+  O3: Threat Assessment Certificate & Tripartite Projection (Problem 3)
+  O4: Counterfactual Action Proposal & Consequence Bounds (Problem 4)
+  │
+  ▼
+AUTHORIZATION PLANE (Zone 3A)
+  Policy Decision Point (CR²A Model, OPA/Cedar Engine)
+  O5: Containment Capability Token (10-Tuple, DSSE Envelope, DPoP Binding)
+  │
+  ▼ [Asynchronous IPC / Network Transit - Queue Carries ZERO Authority]
+  │
+TARGET EXECUTION BOUNDARY (Zone 3E)
+  ER: ExecutionRequest (Eid, Cid, TargetUID, TargetGen, ActionHash, Fence, Nonce)
+  Target Policy Enforcement Point (Complete Mediation Gate, 10-Point Predicate)
+  Local Reservation Lock & Concurrency Mutex (Conflict Serialization)
+  │
+  ▼
+PRIVILEGED KERNEL ACTUATOR
+  Atomic Kernel Substrate (pidfd, cgroup.kill, cgroup.freeze, nftables Netlink)
+  Commit Linearization Point (tc) ──► Physical Observation Point (to)
+  │
+  ▼
+ENFORCEMENT AUDIT & RECOVERY (Zone 3E ──► Zone 3A)
+  O6: Typed Enforcement Result (Level 2 Postcondition Verified, Append-Only Ledger)
+```
+
+---
+
+### 10.2 The Master Execution Safety Theorem
+
+An autonomous infrastructure containment action $A$ executes on target workload $T$ if and only if the complete twelve-point safety predicate evaluates to $\mathbf{TRUE}$:
+
+$$\boxed{ \text{Execute}(A, T) \iff \bigwedge_{j=1}^{12} \Psi_j }$$
+
+1.  $\Psi_1 (\text{Proposal Supported}):$ Action $A$ is proposed in an authentic, DSSE-wrapped $O_4$ proposal.
+2.  $\Psi_2 (\text{Consequence Bounded}):$ Risk certificates satisfy conservative safety thresholds ($R_k^+(A) \le \epsilon_k$).
+3.  $\Psi_3 (\text{Capability Valid}):$ Capability $Cap$ is authentic, unexpired, and DSSE-signed by active $K_{\text{auth}}$.
+4.  $\Psi_4 (\text{Holder Proved}):$ Presenter demonstrates cryptographic proof-of-possession via DPoP / SPIFFE mTLS.
+5.  $\Psi_5 (\text{Issuer Authorized}):$ Signing key $K_{\text{auth}}$ belongs to active Issuer Set authorized by Root Manifest $RM$.
+6.  $\Psi_6 (\text{Policy Fresh}):$ Capability policy epoch matches active policy version ($e_{\text{policy}} = e_{\text{current}}$).
+7.  $\Psi_7 (\text{Authority Fresh}):$ Authority epoch is current ($cap.E_A \ge E_A^{\text{min}}$).
+8.  $\Psi_8 (\text{Target Intact}):$ Target UID and optimistic generation match current kernel state ($u_{\text{target}} = u \land g_{\text{target}} = g$).
+9.  $\Psi_9 (\text{Unrevoked}):$ Capability ID, issuer key, and target generation are absent from local tombstone store.
+10. $\Psi_{10} (\text{Replay Safe}):$ Execution ID is unique ($E_{\text{id}} \notin \text{Active}$) or adheres to idempotent retry contracts.
+11. $\Psi_{11} (\text{Fence Monotonic}):$ Fencing token satisfies causal ordering ($F_{\text{fence}} \ge \text{LastFence}$).
+12. $\Psi_{12} (\text{Preconditions Hold}):$ Local runtime safety shield confirms all action contract preconditions evaluate to $\mathbf{TRUE}$.
+
+---
+
+### 10.3 Consolidated Master Invariants (`INV-AUTH-01` to `INV-AUTH-25`)
+
+The 133 granular invariants formalized across States 1 through 8 are consolidated into twenty-five master invariants governing Problem 5:
+
+*   **`INV-AUTH-01` (Complete Execution Mediation):** Every protected containment execution must pass through the Target PEP complete mediation gate at the exact microsecond of actuation; no bypass is permitted.
+*   **`INV-AUTH-02` (Quad-Partite Authority Decoupling):** Identity, Authorization Decision, Capability Grant, and Execution Admission are strictly decoupled concepts.
+*   **`INV-AUTH-03` (Continuous Risk-Aware Precedence):** Containment authorization enforces strict lexicographic precedence: $\text{Hard Safety} \succ \text{Authority Boundaries} \succ \text{Operational Risk} \succ \text{Preferences}$.
+*   **`INV-AUTH-04` (Cryptographic Proof-of-Possession):** Capabilities are sender-constrained via asymmetric proof-of-possession (DPoP / mTLS); bearer tokens are strictly forbidden.
+*   **`INV-AUTH-05` (Non-Delegable Default):** Capabilities are strictly non-delegable by default ($\text{Depth} = 0$). Delegation chains exceeding depth 1 are mathematically rejected.
+*   **`INV-AUTH-06` (Monotonic Attenuation Meet-Semilattice):** Any delegated capability must strictly attenuate authority: $Cap_{\text{child}} \sqsubseteq Cap_{\text{parent}}$. Privilege escalation is impossible.
+*   **`INV-AUTH-07` (Actor Chain Non-Impersonation):** Delegated capabilities must carry explicit actor chains ($\mathcal{C}_{\text{actors}}$); impersonation is strictly forbidden.
+*   **`INV-AUTH-08` (Multi-Dimensional Freshness Conjunction):** Execution admission requires the simultaneous satisfaction of time, policy, target generation, and authority epoch freshness.
+*   **`INV-AUTH-09` (Zero-Coordination Target Bumping):** Container reincarnation or node re-creation increments target generation $g_{\text{target}}$, voiding stale tokens instantly with zero network coordination.
+*   **`INV-AUTH-10` (Bounded Stale Authority Under Partition):** Autonomous partition containment is restricted to reversible actions ($E0$–$E2$) with strictly bounded lifetimes ($TTL \le 30\text{ s}$).
+*   **`INV-AUTH-11` (Fail-Closed Partition Boundary):** Irreversible or destructive containment actions ($E4$–$E5$) must fail-closed during network partitions.
+*   **`INV-AUTH-12` (Stable Target Handles):** Containment targeting based on mutable names or numeric PIDs alone is strictly prohibited. Targets must be bound by immutable UIDs and `pidfd` descriptors.
+*   **`INV-AUTH-13` (Decoupled Execution Identity):** $C_{\text{id}} \neq E_{\text{id}}$. Capability ID identifies authority grant; Execution ID identifies a specific execution attempt.
+*   **`INV-AUTH-14` (Linearization & Postcondition Distinction):** Actuator commitment ($t_c$) and observable postcondition achievement ($t_o$) are distinct moments. $\text{ActuatorAccepted} \neq \text{EffectObserved}$.
+*   **`INV-AUTH-15` (First-Class UNKNOWN Safety):** Ambiguous transport outcomes transition to $\mathbf{UNKNOWN}$. Automated blind retries of non-idempotent actions are strictly forbidden.
+*   **`INV-AUTH-16` (Monotonic Fencing Precedence):** Out-of-order execution is eliminated via Kleppmann fencing tokens ($F_{\text{fence}}$). Stale authority arriving out of order is rejected.
+*   **`INV-AUTH-17` (Typed Action ISA):** Actuation is strictly restricted to semantic instructions from $\mathcal{ISA}_{\text{contain}}$. Arbitrary shell commands are banned.
+*   **`INV-AUTH-18` (Actuator-Native Race Immunity):** Actuators must delegate state transitions to kernel primitives with native race immunity (`pidfd`, `cgroup.kill`, `nftables` Netlink batch).
+*   **`INV-AUTH-19` (Compensation Non-Equivalence to Rollback):** Recovery is an action-specific forward compensating saga, not an assumed inverse restoration of prior state.
+*   **`INV-AUTH-20` (No Backdoor Recovery Authority):** Compensating actions must pass through the complete authorization and capability pipeline.
+*   **`INV-AUTH-21` (Append-Only Execution Ledger):** Historical execution records ($O_6$) are strictly immutable; compensation creates new causal events.
+*   **`INV-AUTH-22` (Cryptographic Validity Non-Authority):** $\text{CryptoValid} \not\implies \text{AuthorityValid}$. Mathematical signature validity on an expired, revoked, or out-of-epoch key carries zero authority.
+*   **`INV-AUTH-23` (Cryptographic Key Class Separation):** Keys are strictly isolated across $K_{\text{evidence}}$, $K_{\text{auth}}$, $K_{\text{root}}$, $K_{\text{target}}$, and $K_{\text{recovery}}$. Cross-class escalation is impossible.
+*   **`INV-AUTH-24` (Threshold Root Anchor & Dual-Threshold Rotation):** Root updates require valid threshold signatures ($q$-of-$n$). Root rotation requires dual-threshold validation ($q_e \land q_{e+1}$).
+*   **`INV-AUTH-25` (Catastrophic Root Recovery Isolation):** Catastrophic root compromise recovery requires an independent recovery root ($K_{\text{recovery}}$) isolated from the operational control plane.
+
+---
+
+### 10.4 Protocol Freeze Declaration (Version `2.0.0`)
+
+With the mathematical, cryptographic, systems-kernel, and recovery foundations formalized across all nine research states:
+1.  **State 1 (P5.1):** Authority Boundaries and Trust Model
+2.  **State 2 (P5.2):** Continuous Risk-Aware Authorization (CR²A)
+3.  **State 3 (P5.3):** Capability Semantics and Attenuation Lattice
+4.  **State 4 (P5.4):** Delegation, Attenuation, and Authority Propagation
+5.  **State 5 (P5.5):** Freshness, Revocation, and Partition Recovery
+6.  **State 6 (P5.6):** Replay, TOCTOU, Idempotence, and Execution Admission
+7.  **State 7 (P5.7):** Actuation Semantics, Recovery, and Enforcement Result ($O_6$)
+8.  **State 8 (P5.8):** Key Lifecycle, Compromise Recovery, and Authority Root Rotation
+9.  **State 9 (P5.9):** Master Invariants, Consolidated Pipeline, and Protocol Freeze
+
+$$\boxed{ \textbf{PROBLEM 5 IS OFFICIALLY RESOLVED AND FROZEN AT SPECIFICATION VERSION 2.0.0} }$$
+
+Its canonical formal title is:
+$$\boxed{ \textbf{Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery} }$$
+
+No semantic, algorithmic, or cryptographic contracts within this specification may be modified without a formal RFC and proof of safety regression immunity.

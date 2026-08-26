@@ -28,8 +28,9 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 5** | **Capability-Bounded Authorization and Execution-Time Enforcement** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, RFC 9449 PoP, Invariants `P5.1-A..L`, `P5.2-01..11`, `P5.3-01..15`, `P5.4-01..14`, `P5.5-01..14`, `P5.6-01..16` | 🟡 **ACTIVE RESEARCH FRONTIER (v0.6.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
-| **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
+| **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
+| **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | 🟡 **ACTIVE RESEARCH FRONTIER** | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
@@ -228,10 +229,39 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Steel-Manned Adversarial Audit (PID Reuse, Key Tamper, Reorder, WAL Crash)🟢 FORMALIZED v0.6
 │   └── 16 Execution Admission Invariants (P5.6-01 to P5.6-16)                   🟢 FORMALIZED v0.6
 │
-├── REMAINING RESEARCH STATES:
-│   ├── State 7 (P5.7): Actuation Semantics & Linux Kernel Primitives (cgroup v2)🟡 ACTIVE
-│   ├── State 8 (P5.8): Key Compromise Blast Radius & Emergency Break-Glass      ⚪ QUEUED
-│   └── State 9 (P5.9): Master Invariants & Consolidated Protocol Freeze         ⚪ QUEUED
+├── STATE 7: ACTUATION SEMANTICS, RECOVERY & ENFORCEMENT RESULT (P5.7)
+│   ├── Typed Containment ISA (FREEZE, THAW, ISOLATE, RELEASE, TERMINATE, ...)   🟢 FORMALIZED v2.0
+│   ├── ActionContract(A) Formal Tuple (Pre, Effect, Commit, Post, Retry, ...)   🟢 FORMALIZED v2.0
+│   ├── Actuator Commit Taxonomy (State-Transition vs Transactional vs Existence)🟢 FORMALIZED v2.0
+│   ├── The Kubernetes Warning: APIRequestAccepted ≠ WorkloadTerminated          🟢 FORMALIZED v2.0
+│   ├── Confirmation Hierarchy: L0 (Accepted) < L1 (Committed) < L2 (Observed)   🟢 FORMALIZED v2.0
+│   ├── Epistemic Invariant: EnforcementResult (O6) ≠ SecurityAssessment         🟢 FORMALIZED v2.0
+│   ├── Distributed Recovery as Compensating Sagas (Garcia-Molina & Salem)       🟢 FORMALIZED v2.0
+│   ├── Atomicity Hierarchy (ActuatorAtomicity > LocalAtomicity > DistributedComp)🟢 FORMALIZED v2.0
+│   ├── Four Transaction Classes (ATOMIC_LOCAL, IDEMPOTENT_LOCAL, COMPENSATABLE) 🟢 FORMALIZED v2.0
+│   ├── Compensation Safe-Hold Protocol & No-Backdoor Recovery Authority         🟢 FORMALIZED v2.0
+│   ├── Append-Only Action Execution Ledger (Immutable Causal History)           🟢 FORMALIZED v2.0
+│   ├── Formal EnforcementResult (O6) JSON Schema with DSSE TPM Signature        🟢 FORMALIZED v2.0
+│   └── 16 Actuation & Enforcement Invariants (P5.7-01 to P5.7-16)               🟢 FORMALIZED v2.0
+│
+├── STATE 8: KEY LIFECYCLE, COMPROMISE RECOVERY & ROOT ROTATION (P5.8)
+│   ├── First Principle: Cryptographic Validity Non-Equivalence to Authority     🟢 FORMALIZED v2.0
+│   ├── Key Hierarchy Separation: K_EVIDENCE < K_AUTH < K_ROOT < K_RECOVERY      🟢 FORMALIZED v2.0
+│   ├── Threshold Root Anchor (q-of-n) & Administrative Domain Diversity         🟢 FORMALIZED v2.0
+│   ├── 9-State Key Lifecycle & Terminal Compromise Invariant                    🟢 FORMALIZED v2.0
+│   ├── Planned Rotation Protocols & Monotonic Authority Epochs (E_A)            🟢 FORMALIZED v2.0
+│   ├── Dual-Threshold Root Rotation Manifest (RM_e+1 Chaining)                  🟢 FORMALIZED v2.0
+│   ├── Standalone Revocation Manifests (5 Invalidation Granularities)           🟢 FORMALIZED v2.0
+│   ├── Signer & Target Compromise Recovery Sequences (Target Gen Bumping)       🟢 FORMALIZED v2.0
+│   ├── Evidence Compromise Non-Escalation & Decision Basis Invalidation         🟢 FORMALIZED v2.0
+│   ├── Catastrophic Root Compromise Safe-Mode & Out-of-Band Recovery Root       🟢 FORMALIZED v2.0
+│   ├── Append-Only Transparency Logs vs Local Enforcement Autonomy              🟢 FORMALIZED v2.0
+│   └── 16 Key Lifecycle & Compromise Invariants (P5.8-01 to P5.8-16)            🟢 FORMALIZED v2.0
+│
+├── STATE 9: MASTER CONSOLIDATION & PROTOCOL FREEZE (P5.9)
+│   ├── Complete End-to-End Authority Pipeline (O0 → O1 → O2 → O3 → O4 → O5 → O6)🟢 FROZEN v2.0
+│   ├── Master Execution Safety Theorem (12-Point Conjunction)                   🟢 FROZEN v2.0
+│   └── 25 Master Authorization Invariants (INV-AUTH-01 to INV-AUTH-25)          🟢 FROZEN v2.0
 ```
 
 ---
@@ -245,8 +275,8 @@ Core_Problems/
 ├── 02_Problem_2_Independence_Definition.md                 <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
 ├── 03_Problem_3_Dependency_Metric_Projection.md            <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
 ├── 04_Problem_4_Counterfactual_Action_Evaluation.md        <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
-├── 05_Problem_5_Capability_Bounded_Authorization.md        <-- [ACTIVE v0.6] Capability-Bounded Authorization & Enforcement
-├── 06_Problem_6_State_Graph_Compaction.md                  <-- [QUEUED] Graph memory bounds
+├── 05_Problem_5_Capability_Bounded_Authorization.md        <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
+├── 06_Problem_6_State_Graph_Compaction.md                  <-- [ACTIVE] Graph memory bounds
 ├── 07_Problem_7_Graph_Reachability_Simulation.md           <-- [QUEUED] Topology blast radius
 ├── 08_Problem_8_Multi_Objective_Optimization.md            <-- [QUEUED] Response scoring
 ├── 09_Problem_9_Target_Side_Revalidation.md                <-- [QUEUED] Safe actuation protocol
