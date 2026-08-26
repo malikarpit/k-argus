@@ -1,7 +1,7 @@
 # Problem 5: Capability-Bounded Authorization and Execution-Time Enforcement
 
 **Document ID:** PROB-05  
-**Specification Version:** `0.5.0` (Active Research & Formalization — States 1, 2, 3, 4, and 5 Complete)  
+**Specification Version:** `0.6.0` (Active Research & Formalization — States 1, 2, 3, 4, 5, and 6 Complete)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md`  
 **Dependencies:** 
@@ -1452,11 +1452,638 @@ Where $\epsilon_{\text{clock}}$ is the maximum estimated NTP dispersion provided
 
 ---
 
-## 7. Next Research States in Problem 5
+## 7. State 6: P5.6 — Replay, TOCTOU, Idempotence, and Execution Admission
 
-With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), State 4 (Delegation & Attenuation), and State 5 (Freshness & Revocation) formalized and frozen, Problem 5 advances through its remaining research states:
+### 7.1 The Paradigm Shift: From "Replay Checking" to "Execution-Time Admission and Atomic Effect Control"
 
-*   **State 6 (P5.6): Replay Prevention, TOCTOU Windows, and Atomic Admission** (Eliminating kernel race conditions between PEP admission check and cgroup write).
-*   **State 7 (P5.7): Actuation Semantics and Linux Kernel Primitives** (Concrete mapping to cgroup v2 `cgroup.freeze`, Netlink `sch_netem`, `nftables`, and CRI signals).
-*   **State 8 (P5.8): Key Compromise, Rotation, and Emergency Overrides** (Key compromise blast radius isolation and break-glass human authorization protocols).
-*   **State 9 (P5.9): Master Invariants & Consolidated Data Contract Freeze**.
+The naïve architectural assumption in distributed authorization systems is that execution safety is simply a byproduct of valid token verification:
+$$\text{Receive Capability} \longrightarrow \text{Verify Signature} \longrightarrow \text{Check Expiration} \longrightarrow \text{Execute Command}$$
+
+In a safety-critical, autonomous infrastructure containment platform like K-ARGUS, this simplistic execution pipeline is catastrophically unsafe. A cryptographically valid capability token ($O_5$) proves only that Zone 3A authorized a hypothetical action against a hypothetical target state at time $t_0$. It does **not** guarantee that the action is safe to execute now, nor that retrying a dropped connection will not execute a destructive action twice, nor that the target referenced during authorization is still the identical entity.
+
+The naïve pipeline suffers from seven distinct execution-time vulnerability gaps:
+1.  **Time-of-Check to Time-of-Use (TOCTOU) Windows:** Target state, operational health, or workload safety constraints drift between token minting ($t_0$) and execution ($t_1$).
+2.  **Capability & Request Replay:** Stale or intercepted tokens presented repeatedly to re-execute expired or superseded containment actions.
+3.  **Duplicate Delivery & Uncoordinated Retries:** Network timeouts or dropped TCP connections causing transport brokers or callers to retry non-idempotent operations blindly.
+4.  **Target Identity Replacement:** Ephemeral OS identifiers (e.g., recycled Linux PIDs, reincarnated Kubernetes pods) mapping an authorization intended for a malicious workload onto an innocent replacement.
+5.  **Stale State Ingestion:** Executing containment against a node or cluster whose local topology or policy ruleset has advanced past the capability's valid epoch.
+6.  **Ambiguous Execution Outcomes:** A target actuator commits a state change, but the network connection severs before the acknowledgment reaches the caller, leaving the system in an unresolvable state.
+7.  **Partial Multi-Target Actuation:** A composite containment action partially succeeds across a subset of targets, leaving the cluster in an asymmetric, corrupted state.
+
+Therefore, State 6 establishes that `P5.6` is not merely "replay protection." It is formally defined as:
+$$\boxed{ \textbf{Execution-Time Admission and Atomic Effect Control} }$$
+
+#### 7.1.1 Classical Reference Monitor Foundations (Saltzer & Schroeder, NIST AC-25)
+
+The classical computer security reference monitor model (Anderson 1972; Saltzer & Schroeder 1975) and NIST SP 800-53 (Control AC-25) establish three mandatory properties for any reference validation mechanism:
+1.  **Complete Mediation (Always Invoked):** The reference monitor must intercept and validate every single protected operation without exception; no execution bypass is permitted.
+2.  **Tamper-Resistance:** The validation mechanism and its policy state must be strictly isolated from modification by untrusted or compromised workloads.
+3.  **Verifiable Smallness:** The enforcement mechanism must be sufficiently small, self-contained, and mathematically tractable to permit rigorous formal verification and exhaustive testing.
+
+In K-ARGUS, this foundational principle dictates that:
+$$\boxed{ \text{Authorization checking must occur at the protected execution boundary (Zone 3E Target PEP)} }$$
+and cannot be delegated solely to upstream control planes in Zone 3A or Zone 2.
+
+```
+Zone 2 (Analytical Core)
+      │  Action Proposal (O4)
+      ▼
+Zone 3A (Capability Issuer / PDP)
+      │  Signed Capability Token (O5)
+      ▼
+┌────────────────────────────────────────────────────────┐
+│ Zone 3E: Target Policy Enforcement Point (PEP)        │
+│                                                        │
+│  [Complete Mediation Gate]                             │
+│  ├─ Verify Cryptographic Authority (Issuer Sig)        │
+│  ├─ Verify Holder / Presenter Proof (DPoP / PoP)       │
+│  ├─ Verify Freshness Epochs & Max Skew (τ_skew)        │
+│  ├─ Verify Stable Target Identity & Generation Match   │
+│  ├─ Verify Monotonic Fencing Token (Kleppmann Fence)   │
+│  ├─ Verify Execution Nonce & Deduplication Cache       │
+│  ├─ Verify Action Canonical Digest & Parameter Bounds  │
+│  └─ Verify Local Preconditions & Safety Shield         │
+└──────────────────────────┬─────────────────────────────┘
+                           │  Admitted Execution Request
+                           ▼
+┌────────────────────────────────────────────────────────┐
+│ Privileged Actuator Boundary (Root / CAP_SYS_ADMIN)    │
+│  ├─ Linux cgroup v2 Freezer / Kill                     │
+│  ├─ Linux pidfd_send_signal                            │
+│  └─ nftables Atomic Ruleset Commit                     │
+└──────────────────────────┬─────────────────────────────┘
+                           │  Atomic State Transition
+                           ▼
+               Linux Kernel Substrate
+```
+
+The interface $\boxed{ \text{Target PEP} \longrightarrow \text{Kernel Actuator} }$ constitutes the final, unbypassable security perimeter of K-ARGUS.
+
+---
+
+### 7.2 TOCTOU Elimination via Stable Target Identity & Generation Preconditions
+
+#### 7.2.1 The Formal TOCTOU Vulnerability Model
+
+A Time-of-Check to Time-of-Use (TOCTOU) vulnerability exists whenever the state validation of an authorization predicate at time $t_0$ is separated from the physical actuation of that authorization at time $t_1$ by a non-zero interval $\Delta t = t_1 - t_0$, during which the target system state changes:
+$$\text{Check}(C, S_{t_0}) = \mathbf{TRUE} \quad \xrightarrow{\quad \Delta t = t_1 - t_0 \quad} \quad S_{t_1} \neq S_{t_0} \quad \implies \quad \text{Actuate}(C, S_{t_1}) \quad [\text{UNSAFE}]$$
+
+In infrastructure containment, this occurs in two critical dimensions:
+*   **Target Entity Replacement:** At $t_0$, Pod $X$ (UID $u_1$) is malicious and authorized for termination. At $t_{0.5}$, Pod $X$ terminates, and the scheduler creates an innocent replacement Pod $X'$ (UID $u_2$) with the same namespace and pod name. At $t_1$, executing `kill pod X` terminates the innocent replacement $X'$.
+*   **State Drift:** At $t_0$, isolating workload $W$ incurs acceptable availability cost because a healthy replica $W_{\text{rep}}$ exists. At $t_{0.5}$, $W_{\text{rep}}$ crashes. At $t_1$, isolating $W$ causes total system outage.
+
+#### 7.2.2 Lessons from Operating Systems: Stable Handles vs Recycled Identifiers
+
+Modern operating systems explicitly eliminate TOCTOU identifier recycling races through stable file descriptors rather than numeric identifiers:
+*   **Linux PID Recycling vs `pidfd`:** In Linux, numeric process IDs (PIDs) are finite (typically $2^{15}$ or $2^{22}$) and recycled immediately after process exit and reap. Sending a signal via `kill(pid, SIGKILL)` is inherently vulnerable to signaling a newly spawned, completely unrelated process if the target exited between check and signal. Linux 5.1/5.3 introduced the `pidfd` API (`pidfd_open(2)` and `pidfd_send_signal(2)`). A `pidfd` is a kernel file descriptor referencing the specific `struct task_struct` instance. If the process dies, the `pidfd` becomes dead; signaling it returns `ESRCH` without any risk of signaling a recycled PID.
+*   **Kubernetes Optimistic Concurrency Preconditions:** Kubernetes rejects mutating resources by ephemeral name alone. The Kubernetes API server supports preconditions (`metav1.Preconditions{UID, ResourceVersion}`). If a client submits an update or deletion against a resource whose UID or `resourceVersion` has changed, the API server rejects the mutation with `409 Conflict`.
+
+#### 7.2.3 The Target Identity-Generation Precondition Contract
+
+K-ARGUS formalizes that every capability token ($O_5$) and execution request ($ER$) must bind to an immutable **Target Identity-Generation Pair**:
+$$\text{TargetBinding} = \langle \text{TargetUID}, \text{TargetGeneration} \rangle$$
+where:
+*   $\text{TargetUID} \in \{0, 1\}^{256}$: A globally unique, cryptographically random, non-reusable identifier (e.g., Kubernetes Pod UID, container cgroup UUID, or Linux `pidfd` inode birth timestamp).
+*   $\text{TargetGeneration} \in \mathbb{N}$: A strictly monotonic version counter or `resourceVersion` representing the mutation state of the target entity.
+
+At the exact moment of execution admission ($t_a$), the Target PEP queries the local kernel/runtime for current state $S$:
+$$\Phi_{\text{target\_match}}(ER, S) \iff (ER.\text{TargetUID} = S.\text{CurrentUID}) \land (ER.\text{TargetGeneration} = S.\text{CurrentGeneration})$$
+
+If $S.\text{CurrentGeneration} > ER.\text{TargetGeneration}$, the target has mutated since authorization, and the PEP aborts execution immediately:
+$$\boxed{ S.\text{CurrentGeneration} \neq ER.\text{TargetGeneration} \implies \mathbf{REJECT}(\text{DENY\_STALE\_TARGET}) }$$
+
+---
+
+### 7.3 The Three Execution Moments & Linearization Points
+
+In distributed systems, the word "execution" is colloquially treated as a monolithic, instantaneous event. In reality, physical containment operations span multiple distinct temporal moments. K-ARGUS applies the linearizability model of Herlihy & Wing (1990) to isolate the exact point of execution commitment.
+
+#### 7.3.1 The Three Execution Moments
+
+```
+   t_a: Admission               t_c: Commit Point           t_o: Observation
+─────────┼─────────────────────────────┼───────────────────────────┼──────────► Time
+         │                             │                           │
+  PEP validates token,          Kernel primitive            Telemetry verifies
+  freshness, target state       accepts transition          physical state change
+  & reserves local lock         (e.g., cgroup.freeze=1)     (e.g., cgroup.events frozen=1)
+```
+
+1.  **Admission Moment ($t_a$):** The Target PEP verifies the 10-point admission predicate $\Phi_{\text{admit}}(ER, S)$, validates cryptographic proofs, confirms replay safety, acquires a local execution lock, and reserves the target state.
+2.  **Commit / Linearization Point ($t_c$):** The privileged actuator invokes the atomic kernel primitive. This is the exact microsecond at which the kernel subsystem accepts the transition and alters its internal data structures (e.g., successful return of `write()` to `cgroup.freeze`, `pidfd_send_signal()`, or netfilter Netlink batch commit).
+3.  **Observation Moment ($t_o$):** The physical system reaches the desired steady-state invariant, independently verified through OS telemetry (e.g., polling `cgroup.events` for `frozen 1`, or receiving `POLLHUP` on a process fd).
+
+By definition, these moments satisfy the strict inequality:
+$$t_a \le t_c \le t_o$$
+
+#### 7.3.2 Why $\text{ActuatorAccepted} \neq \text{EffectObserved}$
+
+A critical finding in OS containment research is that actuator acceptance does not equal observable containment:
+*   **The Linux cgroup v2 Freezer Case Study:** Writing `1` to `cgroup.freeze` returns `0` (success) from the `write()` syscall almost instantaneously ($t_c$). However, the kernel documentation explicitly notes that freezing processes is an asynchronous state transition (`FREEZING` $\to$ `FROZEN`). Threads blocked in uninterruptible sleep (`TASK_UNINTERRUPTIBLE`) or waiting on network I/O may take milliseconds or seconds to freeze. The containment effect is only physically established when the kernel emits a `vfs_poll` event on `cgroup.events` reporting `frozen 1` ($t_o$).
+*   **The Netfilter Rule Flush Case Study:** Writing a netfilter batch via Netlink commits atomically inside the kernel table ($t_c$), but active established TCP connections with conntrack entries may continue routing until conntrack table invalidation completes ($t_o$).
+
+Therefore, K-ARGUS establishes the invariant:
+$$\boxed{ \text{ActuatorAccepted}(A) \neq \text{EffectObserved}(A) }$$
+The execution result record must document both timestamps ($t_c$ and $t_o$) independently.
+
+#### 7.3.3 Two-Level Atomicity Model
+
+K-ARGUS formally separates **Protocol Atomicity** from **Actuator Atomicity**:
+$$\boxed{ \text{AuthZAtomicity} \neq \text{ActuationAtomicity} }$$
+*   **Protocol Atomicity:** The distributed authorization protocol guarantees that Zone 3A and Zone 3E decide $\mathbf{ALLOW} \mid \mathbf{DENY}$ without partial authority leakage or state ambiguity.
+*   **Actuator Atomicity:** The local OS/network substrate executes the state change atomically without exposing intermediate unsafe states to the environment.
+
+K-ARGUS guarantees atomicity at the **actuator state machine boundary**; it does not claim that entire distributed distributed pipelines are magically atomic across hardware failures.
+
+#### 7.3.4 Diagnostic Latency Metric Decomposition
+
+Rather than reporting a monolithic "End-to-End Decision Latency", K-ARGUS decomposes containment latency into six diagnostic intervals:
+$$T_{\text{total}} = T_{\text{proposal}} + T_{\text{authorization}} + T_{\text{transport}} + T_{\text{admission}} + T_{\text{commit}} + T_{\text{observation}}$$
+
+| Metric Symbol | Interval Name | Start Event | End Event | Target SLA |
+| :--- | :--- | :--- | :--- | :--- |
+| $T_{\text{proposal}}$ | Proposal Latency | Kernel anomaly detected ($O_2$) | Zone 2 emits Action Proposal ($O_4$) | $\le 15.0\text{ ms}$ |
+| $T_{\text{authorization}}$ | Authorization Latency | Zone 3A receives $O_4$ | Zone 3A mints Capability ($O_5$) | $\le 5.0\text{ ms}$ |
+| $T_{\text{transport}}$ | Transport Latency | Zone 3A transmits $O_5$ | Zone 3E PEP receives $O_5$ | $\le 2.0\text{ ms}$ |
+| $T_{\text{admission}}$ | Admission Latency | Zone 3E receives $O_5$ | PEP validates $\Phi_{\text{admit}}$ & reserves lock | $\le 1.0\text{ ms}$ |
+| $T_{\text{commit}}$ | Linearization / Actuation Latency | PEP invokes kernel primitive | Kernel accepts syscall return ($t_c$) | $\le 0.5\text{ ms}$ |
+| $T_{\text{observation}}$ | Observation / Stabilization Latency | Actuator commits syscall | Physical post-condition observed ($t_o$) | $\le 25.0\text{ ms}$ |
+
+*   **Total Decision Latency:** $T_{\text{decision}} = T_{\text{proposal}} + T_{\text{authorization}} + T_{\text{transport}} + T_{\text{admission}} \le 23.0\text{ ms}$.
+*   **Total Actuation Latency:** $T_{\text{actuation}} = T_{\text{commit}} \le 0.5\text{ ms}$.
+*   **Total System Containment Latency:** $T_{\text{containment}} = T_{\text{decision}} + T_{\text{commit}} + T_{\text{observation}} \le 48.5\text{ ms}$.
+
+---
+
+### 7.4 The Target Execution State Machine (7 Operational States)
+
+To eliminate execution ambiguity, the Target PEP executes containment actions through a rigorous 7-state finite state machine (FSM).
+
+```mermaid
+stateDiagram-v2
+    [*] --> RECEIVED
+    RECEIVED --> AUTHENTICATED: Cryptographic Proof Valid
+    RECEIVED --> REJECTED: Invalid Sig / Bad Format
+    
+    AUTHENTICATED --> ADMISSIBLE: Freshness & Preconditions Pass
+    AUTHENTICATED --> REJECTED: Stale Token / Stale Generation / Policy Mismatch
+    
+    ADMISSIBLE --> RESERVED: In-Flight Lock Acquired (Conflict Check Passed)
+    ADMISSIBLE --> REJECTED: Conflict Detected / Lock Timeout
+    
+    RESERVED --> COMMITTING: Actuator Invoked (Kernel Transition Initiated)
+    
+    COMMITTING --> COMMITTED: Kernel Syscall Returns Success (Linearization Point tc)
+    COMMITTING --> FAILED: Kernel Syscall Returns Error
+    COMMITTING --> UNKNOWN: Network Drop / OS Hang / Crash During Actuation
+    
+    COMMITTED --> OBSERVED: Kernel Postcondition Verified (to)
+    COMMITTED --> UNKNOWN: Node Restarts Before Observation
+    
+    UNKNOWN --> OBSERVED: Target Reconciliation Probe Confirms Kernel State
+    UNKNOWN --> FAILED: Target Reconciliation Probe Confirms Absent State
+    
+    OBSERVED --> [*]
+    FAILED --> [*]
+    REJECTED --> [*]
+```
+
+#### 7.4.1 State Definitions & Semantics
+
+$$\mathcal{S}_{\text{exec}} = \{ \mathbf{RECEIVED}, \mathbf{AUTHENTICATED}, \mathbf{ADMISSIBLE}, \mathbf{RESERVED}, \mathbf{COMMITTING}, \mathbf{COMMITTED}, \mathbf{OBSERVED}, \mathbf{FAILED}, \mathbf{REJECTED}, \mathbf{UNKNOWN} \}$$
+
+1.  $\mathbf{RECEIVED}$: The raw `ExecutionRequest` has entered the target node's IPC/network buffer.
+2.  $\mathbf{AUTHENTICATED}$: The DSSE envelope, issuer signature, and presenter DPoP proof-of-possession have cryptographically validated against active public keys.
+3.  $\mathbf{ADMISSIBLE}$: The capability has passed the full 10-point admission predicate: target identity match, generation check, validity epochs, parameter bounds, and local safety policies.
+4.  $\mathbf{RESERVED}$: The PEP has acquired a local concurrency lock on the target workload's conflict domain, serializing conflicting operations and reserving the target state.
+5.  $\mathbf{COMMITTING}$: The privileged actuator has dispatched the atomic instruction to the Linux kernel or networking subsystem.
+6.  $\mathbf{COMMITTED}$: The kernel primitive has returned execution success ($t_c$). The state transition is linearizable and irreversible without explicit compensating actions.
+7.  $\mathbf{OBSERVED}$: Local telemetry probes have read the target substrate and verified that the physical kernel state satisfies the post-condition contract $\text{Post}(A)$ ($t_o$).
+8.  $\mathbf{FAILED}$: The kernel rejected the operation, preconditions failed at the actuator level, or an unrecoverable local I/O error occurred.
+9.  $\mathbf{REJECTED}$: The PEP rejected the token during admission due to invalid signatures, expired epochs, stale target generation, or active revocation tombstones.
+10. $\mathbf{UNKNOWN}$: The execution state cannot be deterministically verified (e.g., IPC transport disconnected during syscall execution, node experienced unexpected power event, or caller lost connection).
+
+#### 7.4.2 The Critical Invariant of the $\mathbf{UNKNOWN}$ State
+
+In distributed systems, a lost response never proves that an operation failed. A caller that receives a timeout or network termination while an operation is in-flight must never execute a blind retry. If the actuator actually committed the change, a blind retry could execute non-idempotent actions twice ($A \to A$), triggering system instability or false panic loops.
+
+$$\boxed{ \text{Status} = \mathbf{UNKNOWN} \implies \text{Query Execution Record via } E_{\text{id}} \quad [\text{Blind Retries Strictly Prohibited}] }$$
+
+A caller receiving a timeout must issue an `ExecutionStatusQuery(E_{\text{id}})` to inspect the target's durable execution log and run reconciliation probes against the kernel before taking any further action.
+
+#### 7.4.3 The Concurrent In-Flight Deduplication Mutex
+
+When a distributed caller experiences a transient transport delay, it may spawn an automatic retry while the original request is actively executing on the target node. 
+
+If an incoming `ExecutionRequest` arrives with an execution ID $E_{\text{id}}$ that is currently in state $\mathbf{COMMITTING}$, the Target PEP **must not** reject it as a duplicate, nor dispatch a concurrent kernel write. Instead, the PEP acquires an asynchronous condition lock keyed on $E_{\text{id}}$:
+*   The second request suspends execution, awaiting the resolution of the first request, bounded by a local timeout $\tau_{\text{lock}} = 2.0\text{ s}$.
+*   When the first request transitions to $\mathbf{COMMITTED}$ or $\mathbf{OBSERVED}$, the condition variable awakens all waiting threads, returning the cached `ExecutionReceipt` without executing the kernel primitive a second time.
+*   If the lock times out, the second request transitions to $\mathbf{UNKNOWN}$ and initiates status reconciliation.
+
+---
+
+### 7.5 Action Classification, Retry Semantics, and Idempotence Contracts
+
+#### 7.5.1 Action Classification by Retry Semantics
+
+Following RFC 9110 HTTP semantics and distributed transaction theory, K-ARGUS categorizes all infrastructure containment actions into three rigorous classes:
+
+| Action Class | Definition & Semantic Property | Concrete Examples | Retry Behavior |
+| :--- | :--- | :--- | :--- |
+| **Class I: Naturally Idempotent** | The action establishes a declarative desired state $S^*$. Repeated execution yields identical state: $f(f(S)) = f(S)$. | `FreezePod(X)`, `SetBandwidthLimit(X, 10Mbps)`, `BlockPort(X, 443)` | Safe to retry unconditionally with identical parameters. |
+| **Class II: Effectively Idempotent with Execution Key** | The underlying action modifies state incrementally, but target-side deduplication against $E_{\text{id}}$ guarantees that subsequent executions return cached results without re-actuation. | `ApplyEphemeralIPRule(X)`, `AttachDebugSidecar(X)`, `SnapshotMemory(X)` | Safe to retry with identical $E_{\text{id}}$ and canonical action digest. |
+| **Class III: Non-Idempotent / Terminal** | The action causes an irreversible, non-declarative mutation where duplicate actuation alters system semantics or destroys diagnostic state. | `Uncoordinated SIGKILL`, `DrainStorageVolume(X)`, `DeregisterServiceKey(X)` | **Strictly prohibited from blind retry.** Requires explicit status query or fresh capability. |
+
+#### 7.5.2 Exactly-Once Effect vs Exactly-Once Delivery
+
+The concept of "exactly-once delivery" across distributed networks is impossible under the Two Generals' Problem. K-ARGUS explicitly rejects claims of exactly-once message transport. Instead, K-ARGUS achieves **Exactly-Once Effect**:
+$$\boxed{ \text{At-Least-Once Delivery} + \text{Target Idempotency Mutex} \implies \text{Exactly-Once Execution Effect} }$$
+
+#### 7.5.3 Stripe Idempotency Key Pattern & Parameter Tamper Detection
+
+K-ARGUS adopts and enhances the industry-standard idempotency key architecture (popularized by Stripe) for infrastructure containment:
+1.  **Execution ID Binding:** Every containment invocation requires a unique Execution ID ($E_{\text{id}}$).
+2.  **Parameter Tamper Defense:** If a client presents an $E_{\text{id}}$ that already exists in the target's execution history, the PEP verifies that the canonical action hash of the incoming request matches the recorded request:
+    $$\Phi_{\text{idempotent\_match}} \iff (ER.E_{\text{id}} = \text{Rec}.E_{\text{id}}) \land (H(ER.A_{\text{canon}}) = H(\text{Rec}.A_{\text{canon}}))$$
+3.  **Tamper Rejection:** If a request presents a previously seen $E_{\text{id}}$ but submits different parameters or a different target, the PEP immediately aborts and raises a critical security alarm:
+    $$\boxed{ (ER.E_{\text{id}} = \text{Rec}.E_{\text{id}}) \land (H(ER.A_{\text{canon}}) \neq H(\text{Rec}.A_{\text{canon}})) \implies \mathbf{REJECT}(\text{ERR\_IDEMPOTENCY\_PARAM\_TAMPER}) }$$
+
+#### 7.5.4 Decoupling Capability ID ($C_{\text{id}}$) from Execution ID ($E_{\text{id}}$)
+
+In naïve capability systems, the token identifier is used as the execution key. This is dangerous:
+*   A single capability may legitimately authorize a continuous containment lease (e.g., maintaining an isolation rule during an incident).
+*   Conversely, for high-impact, destructive actions ($E4$–$E5$), a capability must be strictly **one-shot**:
+    $$\text{OneShot}(C) \implies \text{MaxUses}(C) = 1 \land E_{\text{id}} \equiv H(C_{\text{id}} \parallel N_{\text{mono}})$$
+    Once admitted, $C$ transitions to $\mathbf{CONSUMED}$. Any subsequent invocation bearing $C_{\text{id}}$ is rejected with $\mathbf{REJECT}(\text{DENY\_REPLAY})$.
+
+Therefore, K-ARGUS formalizes that:
+$$\boxed{ C_{\text{id}} \neq E_{\text{id}} }$$
+$C_{\text{id}}$ identifies the **delegated authority grant**, while $E_{\text{id}}$ identifies the **specific execution attempt**.
+
+#### 7.5.5 The Formal Action Idempotence Contract
+
+Every containment action type registered in K-ARGUS must define a formal `ActionIdempotenceContract`:
+$$\text{Contract}(A) = \langle \text{Class}, \text{Preconditions}, \text{CommitPoint}, \text{Postconditions}, \text{ConflictDomain}, \text{RollbackPrimitive}, \text{RetryPolicy}, \text{RecoveryPolicy} \rangle$$
+
+*   **Example 1: `FreezePod` Contract**
+    *   *Class:* Class I (Naturally Idempotent).
+    *   *Preconditions:* $\text{CurrentUID} = \text{AuthorizedUID}$, $\text{CurrentGen} = \text{AuthorizedGen}$, cgroup freezer available.
+    *   *CommitPoint:* Kernel accepts `write(fd, "1", 1)` to `cgroup.freeze` ($t_c$).
+    *   *Postconditions:* Polling `cgroup.events` yields `frozen 1` ($t_o$).
+    *   *ConflictDomain:* $\text{Conflict}(\text{FreezePod}(X), \text{ThawPod}(X)) = \mathbf{TRUE}$.
+    *   *RollbackPrimitive:* `write(fd, "0", 1)` to `cgroup.freeze` (requires fresh capability).
+    *   *RetryPolicy:* Safe to retry with same $E_{\text{id}}$.
+    *   *RecoveryPolicy:* Inspect `cgroup.events`; if `frozen 1`, mark $\mathbf{OBSERVED}$.
+*   **Example 2: `IsolateNetwork` Contract**
+    *   *Class:* Class II (Effectively Idempotent via Netfilter Atomic Replacement).
+    *   *Preconditions:* Base netfilter table exists; generation match.
+    *   *CommitPoint:* Netlink kernel commit `NFT_MSG_NEWGEN` returns success ($t_c$).
+    *   *Postconditions:* Netlink dump confirms isolation rule handle active in chain ($t_o$).
+    *   *ConflictDomain:* Network policy mutations on target interface.
+    *   *RollbackPrimitive:* Atomic swap to previous ruleset generation.
+    *   *RetryPolicy:* Return cached receipt if $E_{\text{id}}$ committed.
+    *   *RecoveryPolicy:* Netlink ruleset audit.
+*   **Example 3: `KillProcess` Contract**
+    *   *Class:* Class III (Terminal / Monotone).
+    *   *Preconditions:* `pidfd_open` returns valid descriptor matching expected process start time.
+    *   *CommitPoint:* `pidfd_send_signal(pfd, SIGKILL, NULL, 0) == 0` ($t_c$).
+    *   *Postconditions:* `epoll_wait` on `pfd` receives `POLLHUP` (process reaped) ($t_o$).
+    *   *ConflictDomain:* Any lifecycle operation on process $X$.
+    *   *RollbackPrimitive:* None ($\emptyset$).
+    *   *RetryPolicy:* Never retry without prior status query.
+    *   *RecoveryPolicy:* Check `pfd`; if closed or `ESRCH`, mark $\mathbf{OBSERVED}$.
+
+---
+
+### 7.6 Fencing Tokens, Nonces, and the Action Conflict Algebra
+
+#### 7.6.1 Monotonic Fencing Tokens (Kleppmann Pattern) vs Nonces
+
+A critical distinction in distributed safety is that **Nonces** and **Monotonic Fencing Tokens** solve fundamentally different problems:
+*   **Cryptographic Nonce ($N_{\text{exec}}$):** Guarantees **uniqueness**. It answers: *"Have I seen this specific message before?"* It prevents duplicate packet replay.
+*   **Monotonic Fencing Token ($F_{\text{fence}}$):** Guarantees **causal order**. It answers: *"Is this instruction newer than the authority state I have already accepted?"* It prevents out-of-order execution of competing authority.
+
+#### 7.6.2 The Out-of-Order Authority Hazard
+
+Consider two legitimate capabilities issued by Zone 3A in rapid succession:
+1.  Capability $C_1$: `FreezePod(X)` (issued at $t_1$, sequence $F_1 = 10$).
+2.  Capability $C_2$: `ThawPod(X)` (issued at $t_2$, sequence $F_2 = 11$, because an operator aborted the incident).
+
+Suppose network latency or message re-ordering delivers $C_2$ first, followed by $C_1$:
+*   If the PEP checks only cryptographic nonces, both tokens are unique and valid. The PEP executes $C_2$ (thawing the pod), and then executes $C_1$ (freezing the pod).
+*   The final system state is **FROZEN**, directly violating operator intent!
+
+K-ARGUS solves this by enforcing Kleppmann-style monotonic fencing tokens at the Target PEP:
+$$\boxed{ ER.F_{\text{fence}} < \text{Target}.\text{LastFence} \implies \mathbf{REJECT}(\text{DENY\_STALE\_FENCE}) }$$
+When $C_2$ executes, $\text{Target}.\text{LastFence}$ advances to $11$. When the delayed $C_1$ arrives bearing $F_1 = 10$, the PEP immediately rejects it, preserving system safety.
+
+#### 7.6.3 Temporal Validity vs Ordering Validity
+
+This reveals a fundamental security axiom:
+$$\boxed{ \text{TemporalValidity}(C) \neq \text{OrderingValidity}(C) }$$
+A capability token may be well within its cryptographic expiration window ($t_{\text{current}} < t_{\text{exp}}$), but completely obsolete in its ordering sequence ($F_{\text{fence}} < \text{LastFence}$). Both predicates must be independently verified.
+
+#### 7.6.4 The Action Conflict Relation & Scoped Fencing Domains
+
+Blindly enforcing a single global monotonic counter across an entire cluster creates an unscalable serialization bottleneck. Fencing must be strictly scoped to its **Conflict Domain**:
+$$\text{Conflict}(A_i, A_j) \iff \text{Concurrent or reordered execution of } A_i \text{ and } A_j \text{ produces an undefined or unsafe state}$$
+
+Fencing tokens are scoped to three hierarchical domains:
+$$\text{FenceDomain} \in \{ \text{TargetWorkload}, \text{ActionClass}, \text{ResourceGroup} \}$$
+*   Operations on independent workloads ($X \neq Y$) maintain completely independent fencing counters ($\text{Fence}_X \perp \text{Fence}_Y$).
+*   Only conflicting operations targeting the same resource share a monotonic fencing domain.
+
+---
+
+### 7.7 Concrete Kernel Actuator Primitives & Race Immunity
+
+K-ARGUS establishes an absolute engineering design principle:
+$$\boxed{ \text{Delegate state atomicity to kernel primitives with native race immunity} }$$
+The target daemon must never construct multi-step userspace loops when the underlying operating system provides an atomic, race-free primitive.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        ACTUATOR SELECTION & RACE IMMUNITY MATRIX                       │
+├──────────────────────┬──────────────────────────────┬──────────────────────────────────┤
+│ Containment Domain   │ Unsafe Primitives (Forbidden)│ K-ARGUS Kernel Primitive (Mandatory)│
+├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
+│ Process Signaling    │ kill(pid, SIGKILL)           │ pidfd_open(pid) +                │
+│                      │ [Vulnerable to PID recycling]│ pidfd_send_signal(pfd, SIGKILL)  │
+│                      │                              │ [Binds to task_struct; race-free]│
+├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
+│ Cgroup Termination   │ Iterating /proc/pid/tasks    │ write(cgroup.kill, "1")          │
+│                      │ [Vulnerable to fork races]   │ [Kernel freezes & kills hierarchy│
+│                      │                              │  atomically across fork/migr]    │
+├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
+│ Cgroup Suspension    │ SIGSTOP on process group     │ write(cgroup.freeze, "1")        │
+│                      │ [Can be masked/escaped]      │ + poll(cgroup.events)            │
+│                      │                              │ [Kernel-mediated state machine]  │
+├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
+│ Network Isolation    │ iptables -A ... (multi-step) │ nftables Netlink batch commit    │
+│                      │ [Intermediate rule leak]     │ (NFT_MSG_NEWGEN) [All-or-nothing]│
+├──────────────────────┼──────────────────────────────┼──────────────────────────────────┤
+│ Pod Mutation         │ kubectl patch / delete name  │ Kube API Preconditions           │
+│                      │ [Reincarnated pod collision] │ (metav1.Preconditions{UID, RV})  │
+└──────────────────────┴──────────────────────────────┴──────────────────────────────────┘
+```
+
+#### 7.7.1 Multi-Target Batch Actions: Independent Decomposition
+
+When an incident requires isolating multiple workloads (e.g., $Targets = \{X, Y, Z\}$):
+*   Unless the underlying actuator natively supports an atomic multi-target transaction (such as an `nftables` atomic commit updating an IP set), K-ARGUS **strictly prohibits** treating multi-target actions as an all-or-nothing distributed transaction.
+*   Composite actions are decomposed into distinct, individually authorized `ExecutionRequest` units:
+    $$ER_{\text{composite}} \longrightarrow \{ ER_X, ER_Y, ER_Z \}$$
+*   Each request carries its own $E_{\text{id}}$, target UID, and execution record. This prevents partial failure ambiguity and guarantees fine-grained auditability.
+
+---
+
+### 7.8 Crash Recovery, Durability, and Replay State Persistence
+
+#### 7.8.1 Persistence Tiering by Action Consequence
+
+Maintaining distributed replay logs on disk introduces I/O latency. To balance execution performance with crash safety, K-ARGUS tiers execution record persistence directly to the **Action Consequence Tier** ($E0$ to $E5$ from Problem 4):
+
+$$\boxed{ \text{Execution Durability Assurance} \propto \text{Action Consequence Tier} }$$
+
+| Consequence Tier | Action Category | Persistence Mechanism | Crash Recovery Semantics |
+| :--- | :--- | :--- | :--- |
+| **Tier E0–E1** | Read-only telemetry, dynamic trace, rate-limit | **Ephemeral In-Memory** (LRU cache + ring buffer) | Replay state cleared on reboot; actions naturally idempotent. |
+| **Tier E2–E3** | Cgroup freeze, port drop, packet throttle | **Asynchronous Durable WAL** (Buffered disk log with periodic sync) | Replay state recovered on restart; reconciliation probes verify kernel state. |
+| **Tier E4–E5** | Cgroup kill, pod eviction, storage unmount | **Synchronous Write-Ahead Log (WAL)** (`fsync` before kernel invocation) | **Pre-Commit WAL:** Record state $\mathbf{COMMITTING}$ to disk before actuator syscall. On crash, recovery agent knows operation was in-flight. |
+
+#### 7.8.2 Crash Recovery Protocol: Resolving the $\mathbf{UNKNOWN}$ Boundary
+
+If a target node crashes or reboots while an execution record is in state $\mathbf{COMMITTING}$:
+1.  On daemon startup, the recovery manager scans the durable WAL for unfinalized execution records ($\text{State} \in \{ \mathbf{COMMITTING}, \mathbf{UNKNOWN} \}$).
+2.  The recovery agent **never** blindly re-executes the action.
+3.  The agent executes the registered `RecoveryPolicy` from the `ActionIdempotenceContract`:
+    *   For `FreezePod`: Read `cgroup.events`. If `frozen 1`, finalize record as $\mathbf{OBSERVED}$. If cgroup is absent, finalize as $\mathbf{FAILED}$.
+    *   For `KillProcess`: Check if `pidfd` or PID exists with matching birthtime. If absent, finalize as $\mathbf{OBSERVED}$.
+    *   For `IsolateNetwork`: Query `nftables` Netlink generation. If ruleset hash matches, finalize as $\mathbf{OBSERVED}$.
+4.  The finalized `ExecutionReceipt` is transmitted to Zone 3A to close the incident loop.
+
+---
+
+### 7.9 Formal Data Contracts: `ExecutionRequest` & `ExecutionRecord`
+
+#### 7.9.1 The `ExecutionRequest` Data Contract ($ER$)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusExecutionRequest",
+  "description": "Cryptographically bound invocation request submitted to Target PEP (Zone 3E)",
+  "type": "object",
+  "required": [
+    "execution_id",
+    "capability_id",
+    "capability_token_b64",
+    "holder_proof",
+    "target_uid",
+    "target_generation",
+    "action_canonical_hash",
+    "execution_nonce",
+    "fencing_token",
+    "request_timestamp_ns"
+  ],
+  "properties": {
+    "execution_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique invocation identifier for idempotency tracking (Eid != Cid)"
+    },
+    "capability_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Reference to delegated capability token (Cid)"
+    },
+    "capability_token_b64": {
+      "type": "string",
+      "description": "Base64-encoded DSSE-wrapped capability token (O5)"
+    },
+    "holder_proof": {
+      "type": "object",
+      "required": ["dpop_jwt", "presenter_spiffe_id"],
+      "properties": {
+        "dpop_jwt": { "type": "string" },
+        "presenter_spiffe_id": { "type": "string", "format": "uri" }
+      }
+    },
+    "target_uid": {
+      "type": "string",
+      "description": "Immutable target UUID (Pod UID, cgroup UUID, or pidfd birth time)"
+    },
+    "target_generation": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Optimistic concurrency version counter of the target entity"
+    },
+    "action_canonical_hash": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$",
+      "description": "Cryptographic digest of canonicalized action name and parameter bounds"
+    },
+    "execution_nonce": {
+      "type": "string",
+      "description": "Single-use cryptographic nonce detecting duplicate transport delivery"
+    },
+    "fencing_token": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonically increasing sequence number for causal authority ordering"
+    },
+    "request_timestamp_ns": {
+      "type": "integer",
+      "description": "Nanoseconds since Unix epoch when request was dispatched"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 7.9.2 The `ExecutionRecord` Data Contract ($O_6$)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusExecutionRecord",
+  "description": "Definitive target-side enforcement receipt generated by Target PEP (O6)",
+  "type": "object",
+  "required": [
+    "execution_id",
+    "capability_id",
+    "target_uid",
+    "status",
+    "admission_time_ns",
+    "commit_time_ns",
+    "observation_time_ns",
+    "action_canonical_hash",
+    "actuator_type",
+    "observed_postcondition",
+    "receipt_signature"
+  ],
+  "properties": {
+    "execution_id": { "type": "string", "format": "uuid" },
+    "capability_id": { "type": "string", "format": "uuid" },
+    "target_uid": { "type": "string" },
+    "status": {
+      "type": "string",
+      "enum": ["REJECTED", "ADMITTED", "COMMITTING", "COMMITTED", "OBSERVED", "FAILED", "UNKNOWN"]
+    },
+    "rejection_reason": {
+      "type": "string",
+      "enum": [
+        "NONE",
+        "ERR_INVALID_SIGNATURE",
+        "ERR_HOLDER_PROOF_FAILED",
+        "ERR_STALE_TARGET_GENERATION",
+        "ERR_TARGET_UID_MISMATCH",
+        "ERR_EPOCH_EXPIRED",
+        "ERR_TOMBSTONE_REVOKED",
+        "ERR_STALE_FENCE_TOKEN",
+        "ERR_IDEMPOTENCY_PARAM_TAMPER",
+        "ERR_CONFLICT_LOCK_TIMEOUT",
+        "ERR_LOCAL_POLICY_DENY"
+      ]
+    },
+    "admission_time_ns": { "type": "integer", "description": "Timestamp ta" },
+    "commit_time_ns": { "type": "integer", "description": "Timestamp tc (0 if not committed)" },
+    "observation_time_ns": { "type": "integer", "description": "Timestamp to (0 if unobserved)" },
+    "action_canonical_hash": { "type": "string" },
+    "actuator_type": {
+      "type": "string",
+      "enum": ["CGROUP_V2_FREEZE", "CGROUP_V2_KILL", "PIDFD_SIGNAL", "NFTABLES_NETLINK", "KUBE_API_PRECONDITION"]
+    },
+    "observed_postcondition": {
+      "type": "object",
+      "required": ["verified", "kernel_event_dump"],
+      "properties": {
+        "verified": { "type": "boolean" },
+        "kernel_event_dump": { "type": "string" }
+      }
+    },
+    "receipt_signature": {
+      "type": "string",
+      "description": "Ed25519 signature of this record by target node TPM/PEP key"
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 7.9.3 The 10-Point Execution Admission Predicate $\Phi_{\text{admit}}(ER, S)$
+
+A containment action proceeds to actuator execution if and only if the complete 10-point conjunction evaluates to $\mathbf{TRUE}$:
+
+$$\boxed{ \Phi_{\text{admit}}(ER, S) = \bigwedge_{i=1}^{10} \Phi_i(ER, S) }$$
+
+1.  $\Phi_1 (\text{VerifyIssuer}):$ $\text{VerifyDSSE}(Cap, K_{\text{issuer}}^{\text{public}}) = \mathbf{TRUE}$.
+2.  $\Phi_2 (\text{VerifyHolder}):$ $\text{VerifyDPoP}(ER.\text{holder\_proof}, Cap.\text{presenter\_key}) = \mathbf{TRUE}$.
+3.  $\Phi_3 (\text{TargetMatch}):$ $ER.\text{target\_uid} = S.\text{CurrentUID} = Cap.\text{target\_uid}$.
+4.  $\Phi_4 (\text{GenerationMatch}):$ $ER.\text{target\_generation} = S.\text{CurrentGeneration}$.
+5.  $\Phi_5 (\text{EpochFreshness}):$ $Cap.\text{epoch} = S.\text{CurrentEpoch} \land t_{\text{current}} < Cap.t_{\text{exp}} - \epsilon_{\text{clock}}$.
+6.  $\Phi_6 (\text{ReplaySafe}):$ $ER.E_{\text{id}} \notin \text{ActiveExecutions} \land (ER.E_{\text{id}} \in \text{Completed} \implies \text{Class} \in \{\text{I}, \text{II}\})$.
+7.  $\Phi_7 (\text{FenceValid}):$ $ER.F_{\text{fence}} \ge S.\text{LastFence}[Domain(Cap.\text{action})]$.
+8.  $\Phi_8 (\text{ActionHashMatch}):$ $H(ER.A_{\text{canon}}) = H(Cap.A_{\text{canon}}) = ER.\text{action\_canonical\_hash}$.
+9.  $\Phi_9 (\text{LocalPolicyFresh}):$ $\text{CheckLocalShield}(Cap.A_{\text{canon}}, S) = \mathbf{ALLOW}$.
+10. $\Phi_{10} (\text{Preconditions}):$ $\text{Contract}(Cap.A).\text{Preconditions}(S) = \mathbf{TRUE}$.
+
+---
+
+### 7.10 Steel-Manned Adversarial Audit
+
+#### 7.10.1 Scenario 1: PID Recycling / Pod Re-creation Race (Target Replacement)
+*   *Attack Vector:* A malicious container exits immediately upon detecting anomaly investigation. Within 10 milliseconds, the scheduler spawns an innocent replacement workload with identical name/PID. The capability token arrives and executes `kill`.
+*   *Steel-Manned Counterargument:* In high-throughput clusters, short-lived processes rapidly recycle PIDs and names. If the system relies on names or PIDs, innocent services will be terminated.
+*   *Rebuttal & Enforcement Guarantee:* K-ARGUS binds capabilities to immutable UIDs and generations. For processes, the PEP uses `pidfd_open`; if the process exited, `pidfd_open` fails or returns a descriptor with a mismatched start time, aborting with `ERR_TARGET_UID_MISMATCH`. For pods, the generation check detects that the replacement pod has UID $u_2 \neq u_1$, rejecting execution instantly via $\Phi_3 \land \Phi_4$.
+
+#### 7.10.2 Scenario 2: Idempotency Key Parameter Tampering ($A_{\text{tampered}}$ with $E_{\text{id}}$)
+*   *Attack Vector:* An attacker intercepts an in-flight $E_{\text{id}}$ from an authorized rate-limiting request and replays it with a malicious payload specifying `KillProcess`.
+*   *Steel-Manned Counterargument:* A deduplication cache that checks only $E_{\text{id}}$ might see the key in the cache or allow the second execution assuming it is a legitimate retry.
+*   *Rebuttal & Enforcement Guarantee:* K-ARGUS binds the cryptographic digest of canonical parameters $H(A_{\text{canon}})$ into both the capability and the execution record. The PEP evaluates $\Phi_8$; detecting mismatched hashes triggers an immediate `ERR_IDEMPOTENCY_PARAM_TAMPER` alarm and drops the request.
+
+#### 7.10.3 Scenario 3: Competing Authority Reordering (Stale Freeze Arriving After Thaw)
+*   *Attack Vector:* An automated freeze capability ($F=10$) is delayed by network jitter. Meanwhile, a human operator issues a manual thaw capability ($F=11$). The thaw executes first. Subsequently, the delayed freeze arrives.
+*   *Steel-Manned Counterargument:* Because the freeze token is cryptographically valid and unexpired, a naive PEP will execute it, freezing the pod against operator instructions.
+*   *Rebuttal & Enforcement Guarantee:* The PEP maintains target-local monotonic fencing tokens $F_{\text{target}}$. When Thaw commits, $F_{\text{target}}$ advances to $11$. When Freeze arrives bearing $F=10$, predicate $\Phi_7$ evaluates to $\mathbf{FALSE}$, rejecting the token with `ERR_STALE_FENCE_TOKEN`.
+
+#### 7.10.4 Scenario 4: Post-Commit Network Partition & Blind Double Actuation
+*   *Attack Vector:* The PEP executes a non-idempotent action ($t_c$). The node's network interface drops before the response packet reaches Zone 3. The caller times out and re-issues the command.
+*   *Steel-Manned Counterargument:* Without receipt confirmation, the caller cannot distinguish between transport failure before execution and transport failure after execution.
+*   *Rebuttal & Enforcement Guarantee:* The caller is strictly forbidden from blind retries on $\mathbf{UNKNOWN}$ status. It must submit an `ExecutionStatusQuery(E_{\text{id}})`. If the target is partitioned, the caller must escalate to operator intervention rather than blindly repeating destructive actions.
+
+#### 7.10.5 Scenario 5: Node Crash During `COMMITTING` State (Recovery Ambiguity)
+*   *Attack Vector:* Power is cut to the node at the microsecond the kernel begins writing to the cgroup filesystem. On reboot, the daemon does not know if the workload was frozen.
+*   *Steel-Manned Counterargument:* If the replay record was in-memory, the reboot erases the execution history, permitting token replay. If durable, the state is permanently stuck in `COMMITTING`.
+*   *Rebuttal & Enforcement Guarantee:* Consequence Tiers E2–E5 enforce Write-Ahead Logging (WAL). On restart, the daemon detects the uncommitted WAL entry, queries the kernel post-condition via `cgroup.events`, and transitions the record deterministically to $\mathbf{OBSERVED}$ or $\mathbf{FAILED}$.
+
+---
+
+### 7.11 State 6 Invariants (`P5.6-01` to `P5.6-16`)
+
+*   **`P5.6-01` (Complete Execution Mediation):** Every containment execution must pass through the target-side policy enforcement gate at the microsecond of actuation; no bypass is permitted.
+*   **`P5.6-02` (Stable Target Identity):** Containment targeting based on mutable names or numeric PIDs alone is strictly prohibited. Targets must be bound by immutable UIDs and generation counters.
+*   **`P5.6-03` (Exact Invocation Binding):** The `ExecutionRequest` must cryptographically bind to the capability ID, target UID, and the canonical action parameter digest.
+*   **`P5.6-04` (Strict Replay Resistance):** Re-presentation of an execution request must be detected and handled according to the action's formal idempotence contract.
+*   **`P5.6-05` (Decoupled Capability and Execution Identity):** $C_{\text{id}} \neq E_{\text{id}}$. Capability ID represents authority grant; Execution ID represents a specific execution attempt.
+*   **`P5.6-06` (Idempotent Retry Safety):** Retryable containment actions must either possess natural declarative idempotency (Class I) or execution-key deduplication (Class II).
+*   **`P5.6-07` (Unknown-Outcome Non-Retry):** Communication failure after potential commit must transition to $\mathbf{UNKNOWN}$. Blind retries of non-idempotent actions are strictly forbidden.
+*   **`P5.6-08` (Explicit Linearization Point):** Every action class must specify its exact kernel linearization commit point ($t_c$).
+*   **`P5.6-09` (Observable Postcondition Verification):** Containment success requires verifying physical kernel telemetry postconditions ($t_o$). $\text{ActuatorAccepted} \neq \text{EffectObserved}$.
+*   **`P5.6-10` (Action Conflict Serialization):** Mutually conflicting actions operating on the same workload must be serialized via target-local reservation locks before actuation.
+*   **`P5.6-11` (Monotonic Fencing Precedence):** A capability bearing a fencing token older than the target's recorded fence ($F < F_{\text{target}}$) must be rejected as superseded.
+*   **`P5.6-12` (Zero Name-Only Targeting):** A capability must never execute against a newly created entity that merely shares the name or recycled PID of an authorized target.
+*   **`P5.6-13` (Actuator-Native Race Immunity):** Actuators must delegate state transitions to kernel primitives with native race immunity (`pidfd`, `cgroup.kill`, `nftables` batch commit).
+*   **`P5.6-14` (Multi-Target Decomposition):** Multi-target containment must be decomposed into independently authorized and executed single-target units unless native atomic multi-target primitives exist.
+*   **`P5.6-15` (No False Exactly-Once Claims):** The system claims exactly-once effect through at-least-once transport combined with target idempotency deduplication; exactly-once transport is explicitly rejected.
+*   **`P5.6-16` (Tiered Persistence Guarantee):** Execution record durability must be proportional to action consequence tier, requiring synchronous write-ahead logging (WAL) for high-impact actions ($E4$–$E5$).
+
+---
+
+## 8. Next Research States in Problem 5
+
+With State 1 (Authority Boundary), State 2 (Authorization Model), State 3 (Capability Semantics), State 4 (Delegation & Attenuation), State 5 (Freshness & Revocation), and State 6 (Execution Admission & Idempotence) formalized and frozen, Problem 5 advances through its remaining research states:
+
+*   **State 7 (P5.7): Actuation Semantics and Linux Kernel Primitives** (In-depth analysis of cgroup v2 freezer/kill internals, Netlink `sch_netem`, `nftables` transaction mechanics, and formal definition of Enforcement Result $O_6$).
+*   **State 8 (P5.8): Key Compromise, Rotation, and Emergency Overrides** (Key compromise blast radius isolation, threshold key rotation, and break-glass human authorization protocols).
+*   **State 9 (P5.9): Master Invariants & Consolidated Data Contract Freeze** (Unification of invariants `INV-AUTH-01..XX` and official Problem 5 freeze as Version `2.0.0`).
