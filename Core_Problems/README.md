@@ -29,11 +29,13 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
 | **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
-| **Problem 5** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | 🟡 **ACTIVE / NEXT RESEARCH FRONTIER** | `05_Problem_5_Subjective_Logic_Fusion.md` |
+| **Problem 5** | **Capability-Bounded Authorization and Execution-Time Enforcement** | CR²A Model, 10-Tuple Capability Binding ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_9$, RFC 9449 PoP, Invariants `P5.1-A..L`, `P5.2-01..11`, `P5.3-01..15` | 🟡 **ACTIVE RESEARCH FRONTIER (v0.3.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
 | **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | ⚪ *Queued* | `06_Problem_6_State_Graph_Compaction.md` |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
+| **Problem 10** | **Two-Level Subjective Logic Belief Fusion (ABF / CBF)** | Bridging continuous $N_{\text{eff}}$ to Dirichlet priors $W$ and fractional belief fusion | ⚪ *Queued* | `10_Problem_10_Subjective_Logic_Fusion.md` |
+
 
 ---
 
@@ -153,18 +155,62 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ---
 
+### Problem 5 Granular Status Breakdown (Version 0.3.0 Active Specification)
+```text
+├── STATE 1: AUTHORITY & TRUST BOUNDARY (P5.1)
+│   ├── NIST ZTA (SP 800-207) vs OASIS XACML vs OPA vs Cedar vs SPIFFE           🟢 FORMALIZED v0.1
+│   ├── 4-Tier Authority Classes: A0 (Obs), A1 (Prop), A2 (AuthZ), A3 (Exec)     🟢 FORMALIZED v0.1
+│   ├── Zone 3 Decomposition: Zone 3A (PDP/Issuer) vs Zone 3E (Target PEP)       🟢 FORMALIZED v0.1
+│   ├── Authority Graph G_auth != Dependency Graph G_dep Duality                 🟢 FORMALIZED v0.1
+│   ├── Proof of Confused Deputy Elimination (Lampson / Hardy)                   🟢 FORMALIZED v0.1
+│   └── 12 Authority Boundary Invariants (P5.1-A to P5.1-L)                      🟢 FORMALIZED v0.1
+│
+├── STATE 2: AUTHORIZATION MODEL (P5.2)
+│   ├── Access Control Taxonomy: RBAC vs ABAC vs ReBAC vs RAdAC vs UCON          🟢 FORMALIZED v0.2
+│   ├── CR²A Architecture: Continuous Risk-Aware Relational Authorization        🟢 FORMALIZED v0.2
+│   ├── Ternary Decision Verdict: D ∈ { ALLOW, DENY, INDETERMINATE }             🟢 FORMALIZED v0.2
+│   ├── Precedence Hierarchy: Hard Safety > Authority > Operational > Preference 🟢 FORMALIZED v0.2
+│   ├── Typed Context Provenance & Conservative Risk Ingestion (Risk^+_k)        🟢 FORMALIZED v0.2
+│   └── 11 Authorization Model Invariants (P5.2-01 to P5.2-11)                   🟢 FORMALIZED v0.2
+│
+├── STATE 3: CAPABILITY SEMANTICS (P5.3)
+│   ├── Bearer Token Vulnerability Post-Mortem & ACLE-MCP Trust Gap Elimination  🟢 FORMALIZED v0.3
+│   ├── Sender-Constrained Tokens (RFC 9449 DPoP + RFC 8705 mTLS)                🟢 FORMALIZED v0.3
+│   ├── Biscuit Asymmetric Block Chaining vs Macaroon Symmetric Key Leakage      🟢 FORMALIZED v0.3
+│   ├── The 10-Dimensional Capability Binding Tuple <I, P, T, A, B, R, E, V, N, O> 🟢 FORMALIZED v0.3
+│   ├── Immutable Target Binding: Kubernetes metadata.uid vs Mutable Names/IPs   🟢 FORMALIZED v0.3
+│   ├── Target PEP 9-Predicate Admission Function Admit(O5, σ_pres, S_local)     🟢 FORMALIZED v0.3
+│   ├── Capability Attenuation Meet-Semilattice (Rights(Child) ⊆ Rights(Parent)) 🟢 FORMALIZED v0.3
+│   ├── Partition Tolerance vs Immediate Revocation CAP Trade-Off                🟢 FORMALIZED v0.3
+│   ├── Complete ContainmentCapability JSON Schema Contract                      🟢 FORMALIZED v0.3
+│   ├── Steel-Manned Adversarial Audit (Latency, Replay Memory, Partition Drift) 🟢 FORMALIZED v0.3
+│   └── 15 Capability Semantics Invariants (P5.3-01 to P5.3-15)                  🟢 FORMALIZED v0.3
+│
+├── REMAINING RESEARCH STATES:
+│   ├── State 4 (P5.4): Delegation and Offline Attenuation Protocol              🟡 IN PROGRESS
+│   ├── State 5 (P5.5): Multi-Dimensional Freshness, Revocation & Gossip Epochs  ⚪ QUEUED
+│   ├── State 6 (P5.6): Replay Prevention, TOCTOU Windows & Atomic Admission     ⚪ QUEUED
+│   ├── State 7 (P5.7): Actuation Semantics & Linux Kernel Primitives (cgroup v2)⚪ QUEUED
+│   ├── State 8 (P5.8): Key Compromise Blast Radius & Emergency Break-Glass      ⚪ QUEUED
+│   └── State 9 (P5.9): Master Invariants & Consolidated Protocol Freeze         ⚪ QUEUED
+```
+
+---
+
 ## 3. Directory Layout
 
 ```text
 Core_Problems/
-├── README.md                                      <-- (This registry and tracking dashboard)
-├── 01_Problem_1_Evidence_Object_Semantics.md      <-- [FROZEN v2.1] The atomic Evidence Object
-├── 02_Problem_2_Independence_Definition.md        <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
-├── 03_Problem_3_Dependency_Metric_Projection.md   <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
-├── 04_Problem_4_Counterfactual_Action_Evaluation.md <-- [ACTIVE] Counterfactual, Dependency-Aware Action Evaluation
-├── 05_Problem_5_Subjective_Logic_Fusion.md        <-- [QUEUED] Fractional belief fusion
-├── 06_Problem_6_State_Graph_Compaction.md         <-- [QUEUED] Graph memory bounds
-├── 07_Problem_7_Graph_Reachability_Simulation.md  <-- [QUEUED] Topology blast radius
-├── 08_Problem_8_Multi_Objective_Optimization.md   <-- [QUEUED] Response scoring
-└── 09_Problem_9_Target_Side_Revalidation.md       <-- [QUEUED] Safe actuation protocol
+├── README.md                                               <-- (This registry and tracking dashboard)
+├── 01_Problem_1_Evidence_Object_Semantics.md               <-- [FROZEN v2.1] The atomic Evidence Object
+├── 02_Problem_2_Independence_Definition.md                 <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
+├── 03_Problem_3_Dependency_Metric_Projection.md            <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
+├── 04_Problem_4_Counterfactual_Action_Evaluation.md        <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
+├── 05_Problem_5_Capability_Bounded_Authorization.md        <-- [ACTIVE v0.3] Capability-Bounded Authorization & Enforcement
+├── 06_Problem_6_State_Graph_Compaction.md                  <-- [QUEUED] Graph memory bounds
+├── 07_Problem_7_Graph_Reachability_Simulation.md           <-- [QUEUED] Topology blast radius
+├── 08_Problem_8_Multi_Objective_Optimization.md            <-- [QUEUED] Response scoring
+├── 09_Problem_9_Target_Side_Revalidation.md                <-- [QUEUED] Safe actuation protocol
+└── 10_Problem_10_Subjective_Logic_Fusion.md                <-- [QUEUED] Fractional belief fusion
 ```
+
