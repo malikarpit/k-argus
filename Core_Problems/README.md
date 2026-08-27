@@ -30,7 +30,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
 | **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
-| **Problem 6** | **State Graph Compaction & Ephemeral Identity Invariants** | Causal DAG pruning algorithms, memory bounds, and immutable binding to Kubernetes Pod UIDs | 🟡 **ACTIVE RESEARCH FRONTIER** | `06_Problem_6_State_Graph_Compaction.md` |
+| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8-Tuple State Architecture $S_t$, Bi-Temporal Indexing $\langle t_e, t_p \rangle$, Epistemic Invariants, StateVariable Schema, Invariants `P6.1-01` to `P6.1-14` | 🟡 **ACTIVE RESEARCH FRONTIER (v0.1.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
@@ -266,19 +266,42 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ---
 
+### Problem 6 Granular Status Breakdown (Active Frontier)
+```text
+├── STATE 1: STATE ONTOLOGY & TYPED SECURITY STATE (P6.1)
+│   ├── The 8-Tuple Security State Model (S_asset, S_trust, S_dep, S_evid, ...)   🟢 FORMALIZED v0.1
+│   ├── Epistemic Taxonomy: Fact vs Assertion vs Derived vs Absence vs Tombstone 🟢 FORMALIZED v0.1
+│   ├── 4 Foundational Epistemic Axioms (Convergence ≠ Corroboration, ...)       🟢 FORMALIZED v0.1
+│   ├── Formal StateVariable JSON Schema & Bi-Temporal Indexing <te, tr, tp>     🟢 FORMALIZED v0.1
+│   └── 14 State Ontology Invariants (P6.1-01 to P6.1-14)                        🟢 FORMALIZED v0.1
+│
+├── REMAINING RESEARCH STATES:
+│   ├── State 2 (P6.2): Temporal Semantics, Watermarks & Late-Arriving Telemetry ⚪ QUEUED
+│   ├── State 3 (P6.3): Ephemeral Workload Identity & Incarnation Bumping        ⚪ QUEUED
+│   ├── State 4 (P6.4): Deduplication, Idempotence & Multi-Source Derivation     ⚪ QUEUED
+│   ├── State 5 (P6.5): Conflict Semantics, Contradiction Resolution & Algebra   ⚪ QUEUED
+│   ├── State 6 (P6.6): Missingness, Censorship Detection & Bounded Staleness    ⚪ QUEUED
+│   ├── State 7 (P6.7): Tiered Consistency Models & Convergence Guarantees       ⚪ QUEUED
+│   ├── State 8 (P6.8): Byzantine-Resilient Reconstruction & Anti-Equivocation   ⚪ QUEUED
+│   ├── State 9 (P6.9): Deterministic Merge Operators & State Graph Compaction   ⚪ QUEUED
+│   └── State 10 (P6.10): State Exposition Interface to Counterfactual Engine    ⚪ QUEUED
+```
+
+---
+
 ## 3. Directory Layout
 
 ```text
 Core_Problems/
-├── README.md                                               <-- (This registry and tracking dashboard)
-├── 01_Problem_1_Evidence_Object_Semantics.md               <-- [FROZEN v2.1] The atomic Evidence Object
-├── 02_Problem_2_Independence_Definition.md                 <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
-├── 03_Problem_3_Dependency_Metric_Projection.md            <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
-├── 04_Problem_4_Counterfactual_Action_Evaluation.md        <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
-├── 05_Problem_5_Capability_Bounded_Authorization.md        <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
-├── 06_Problem_6_State_Graph_Compaction.md                  <-- [ACTIVE] Graph memory bounds
-├── 07_Problem_7_Graph_Reachability_Simulation.md           <-- [QUEUED] Topology blast radius
-├── 08_Problem_8_Multi_Objective_Optimization.md            <-- [QUEUED] Response scoring
-├── 09_Problem_9_Target_Side_Revalidation.md                <-- [QUEUED] Safe actuation protocol
-└── 10_Problem_10_Subjective_Logic_Fusion.md                <-- [QUEUED] Fractional belief fusion
+├── README.md                                                     <-- (This registry and tracking dashboard)
+├── 01_Problem_1_Evidence_Object_Semantics.md                     <-- [FROZEN v2.1] The atomic Evidence Object
+├── 02_Problem_2_Independence_Definition.md                       <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
+├── 03_Problem_3_Dependency_Metric_Projection.md                  <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
+├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
+├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
+├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.1] Secure Distributed Security-State Reconstruction
+├── 07_Problem_7_Graph_Reachability_Simulation.md                 <-- [QUEUED] Topology blast radius
+├── 08_Problem_8_Multi_Objective_Optimization.md                  <-- [QUEUED] Response scoring
+├── 09_Problem_9_Target_Side_Revalidation.md                      <-- [QUEUED] Safe actuation protocol
+└── 10_Problem_10_Subjective_Logic_Fusion.md                      <-- [QUEUED] Fractional belief fusion
 ```
