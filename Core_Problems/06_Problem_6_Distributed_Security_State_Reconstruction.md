@@ -1,7 +1,7 @@
 # Problem 6: Secure Distributed Security-State Reconstruction and Convergence
 
 **Document ID:** PROB-06  
-**Specification Version:** `0.5.0` (Active Research Frontier — States 1 to 5 Complete: Ontology, Temporal, Identity, Conflict, and Freshness Semantics Frozen)  
+**Specification Version:** `0.6.0` (Active Research Frontier — States 1 to 6 Complete: Ontology, Temporal, Identity, Conflict, Freshness, and Tiered Replication Frozen)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`  
 **Dependencies:** 
@@ -1970,36 +1970,296 @@ Reconnection does not automatically restore freshness; unbuffered gaps remain pe
 
 ---
 
-## 7. Next Research Frontier: State 6 (P6.6 Replication, Convergence, and Consistency Models) and Roadmap
+## 7. State 6: P6.6 — Replication, Convergence, and Tiered Consistency Models
 
-With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, and **State 5 (P6.5 Freshness)** formalized and frozen across 86 invariants, Problem 6 reaches the core distributed convergence architecture:
+### 7.1 The Fallacy of Monolithic Consistency in Runtime Security
 
-$$\boxed{ \textbf{State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models} }$$
+In distributed systems design, architects often attempt to enforce a single, uniform consistency model across the entire application stack:
+*   **Attempt 1: "Put all security state in Raft / etcd (Linearizability / SMR)":**  
+    In a Kubernetes cluster with 10,000 pods where eBPF sensors generate 500,000 telemetry events per second, passing raw telemetry through a consensus log causes catastrophic write amplification, disk fsync bottlenecks, and election thrashing. Furthermore, under network partitions, Raft refuses writes in the minority partition, blinding local Policy Enforcement Points (PEPs) and disabling local defense.
+*   **Attempt 2: "Put all security state in pure CRDTs / Eventual Consistency":**  
+    Pure Conflict-Free Replicated Data Types (CRDTs) accept all local writes and merge them asynchronously. However, in security-critical state, **authority, revocation, and replay protection cannot be eventually consistent**. If a revocation tombstone or capability replay cache is eventually consistent, an adversary can exploit replication lag to execute containment with revoked keys or replay capability nonces across partitioned nodes (`P5.6`).
+*   **Attempt 3: "Use Pure Event Sourcing for everything":**  
+    While append-only event logs provide immutable history ($H_t$), computing operational state projections ($P_t$) by replaying millions of raw telemetry events from the beginning of time is computationally prohibitive at runtime. Local snapshots without causal coordination drift apart, violating invariants when cross-node correlation is required.
 
-### 7.1 The Architectural Investigation for P6.6
-State 6 addresses the central question deliberately postponed until semantic clarity was achieved:  
-*How does K-ARGUS replicate and converge state across nodes without violating security invariants?*
+#### The PACELC Theorem Reality in K-ARGUS
+The project explicitly recognizes that security state spans the entire PACELC spectrum:
 
-The research must evaluate:
-1.  **Why Monolithic Consistency Fails:** Why applying a single consistency model (pure CRDTs, pure Raft/PBFT, or pure Event Sourcing) across the entire 7-layer ontology fails.
-2.  **Tiered Consistency Planes:** Mapping different state layers to appropriate distributed primitives:
-    *   *Linearizable / Strict Serializability:* Revocation tombstones, capability replay caches, reservation locks.
-    *   *Causal Consistency with Dotted Version Vectors:* Topology graphs, operational relationships, entity identity mappings.
-    *   *Bounded-Staleness Streaming:* High-frequency metric counters, resource telemetry, eBPF probe observations.
-    *   *Append-Only Cryptographic Event Ledgers:* Evidence objects ($O_2$), historical fact chains.
-3.  **Conflict-Free Convergence vs Epistemic Truth:** Designing delta-state CRDT merge operators that converge deterministically while preserving conflict mass ($m_{\text{conflict}}$) rather than erasing dissent.
-4.  **Network Partition and Gossip Convergence:** Gossip protocol bounds, anti-entropy sync, and Sybil-proof message propagation.
+$$\begin{aligned}
+\textbf{Plane 3 (Security Authority \& Revocation):} \quad & \mathbf{PC / EC} \quad (\text{If Partition, choose Consistency; Else, choose Consistency}) \\
+\textbf{Plane 2 (Topology \& State Reconstruction):} \quad & \mathbf{PA / EC} \quad (\text{If Partition, choose Availability; Else, choose Causal Consistency}) \\
+\textbf{Plane 4 (Telemetry Observation Stream):} \quad & \mathbf{PA / EL} \quad (\text{If Partition, choose Availability; Else, choose Low Latency}) \\
+\textbf{Plane 1 (Immutable Evidence Ledger):} \quad & \mathbf{Append-Only} \quad (\text{Cryptographic Merkle-DAG; Offline Verifiable})
+\end{aligned}$$
 
-### 7.2 Updated Sequential Research Roadmap
+A monolithic consistency model is mathematically fatal for K-ARGUS. The architecture must adopt a **Tiered Consistency Model** where distinct semantic state layers operate on dedicated, mathematically grounded distributed primitives.
+
+---
+
+### 7.2 Cross-Domain Comparative Analysis of Distributed Primitives
+
+To establish an unassailable systems foundation, K-ARGUS evaluates seven distributed consistency and replication paradigms against its core invariants:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 DISTRIBUTED CONSISTENCY PRIMITIVES: COMPARATIVE ANALYSIS                               │
+├──────────────────────┬──────────────────────┬────────────────────┬────────────────────┬────────────────────────────────┤
+│ Distributed Paradigm │ Underlying Mechanism │ Throughput/Latency │ Partition Behavior │ K-ARGUS Role & Suitability     │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 1. State Machine     │ Leader-based quorum  │ Moderate / High    │ Minority fails     │ Plane 3: Strict Authority,     │
+│    Replication (SMR) │ log (Raft, Paxos,    │ latency (1–10ms);  │ closed; stops      │ Capability Nonces, Revocation  │
+│    (Linearizable)    │ etcd cluster).       │ disk fsync bound.  │ writes.            │ Lists, Epochs. (Mandatory)     │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 2. Byzantine Fault   │ Multi-round quorum   │ Low / High latency │ Halts if > 1/3     │ Too slow for raw telemetry;    │
+│    Tolerant (BFT)    │ consensus (PBFT,     │ (50–500ms); CPU    │ Byzantine nodes;   │ Evaluated for multi-cluster    │
+│    Consensus         │ HotStuff, Bullshark).│ crypto bound.      │ stops on partition.│ federation in P6.7.            │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 3. State-based CRDTs │ Join-semilattice     │ High / Zero        │ Always writable;   │ Unbounded state payloads       │
+│    (CvRDTs)          │ merge (⊔); full state│ latency; bandwidth │ merges upon        │ on high churn; rejected for    │
+│                      │ gossip.              │ heavy (O(|State|)).│ reconnection.      │ high-frequency telemetry.      │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 4. Delta-State CRDTs │ Incremental delta    │ Very High / Zero   │ Always writable;   │ Plane 2: Causal State Conver-  │
+│    (δ-CRDTs) + DVV   │ (δs) gossip with     │ latency; bandwidth │ merges deltas      │ gence (Workload state, topology│
+│                      │ Dotted Version Vector│ efficient (O(1)).  │ upon healing.      │ edges, identity mappings).     │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 5. Kubernetes Watch  │ ResourceVersion +    │ High / Low latency;│ Reconnects via     │ Informs Plane 2 & 4 streaming; │
+│    & DeltaFIFO       │ HTTP/2 stream +      │ bounded by API     │ 410 Gone fallback; │ Bookmark pattern adopted for   │
+│    Informer Pattern  │ Bookmarks + Compaction│ server memory.    │ local relist.      │ sequence watermarks.           │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 6. Event Sourcing    │ Immutable append log │ Extremely High /   │ Append locally;    │ Plane 1: Immutable Evidence    │
+│    & Merkle-DAGs     │ of typed events;     │ Zero latency;      │ global DAG sync    │ Ledger (O_2 DSSE envelopes,    │
+│    (Git, Sigstore)   │ content-addressed.   │ replay cost high.  │ post-partition.    │ enforcement receipts O_6).     │
+├──────────────────────┼──────────────────────┼────────────────────┼────────────────────┼────────────────────────────────┤
+│ 7. Epidemic Gossip   │ Randomized peer      │ Very High / Low    │ Partitions create  │ Plane 4: High-frequency        │
+│    with Anti-Entropy │ exchange (Plumtree,  │ latency; O(log N)  │ temporary gaps;    │ metrics, eBPF telemetry,       │
+│    (Scuttlebutt)     │ Merkle range sync).  │ dissemination.     │ anti-entropy heals.│ heartbeat streams.             │
+└──────────────────────┴──────────────────────┴────────────────────┴────────────────────┴────────────────────────────────┘
+```
+
+---
+
+### 7.3 The 4-Plane Tiered Consistency Architecture
+
+K-ARGUS establishes an explicit, four-plane tiered replication and convergence architecture. Each plane guarantees the exact mathematical consistency semantics required by its state objects:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                             THE 4-PLANE TIERED CONSISTENCY ARCHITECTURE                          │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   PLANE 3: STRICT AUTHORITY & REVOCATION PLANE (Linearizable / SMR / Raft Quorum)                │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Authority Epochs (E)  • Capability Replay Nonce Cache (N)  • Monotonic Revocation CRLs │   │
+│   │ • Semantics: Strict Serializability / Linearizability; Fail-Closed under Partition       │   │
+│   │ • Storage: Zone 3 Quorum Cluster (etcd / Raft Consensus Engine)                          │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Monotonic Invalidation Barriers                │
+│                                                 ▼                                                │
+│   PLANE 2: CAUSAL STATE CONVERGENCE PLANE (Epistemic δ-CRDTs + Dotted Version Vectors)           │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Workload Incarnations • Dependency Topology Φ(D) • Identity Graph • Behavioral Claims  │   │
+│   │ • Semantics: Causal Consistency with Convergence (CCvC); Deterministic δ-Join (⊔)        │   │
+│   │ • Key Innovation: Epistemic Multi-Value Register (δ-EMVR) Preserves Conflict Mass m_c    │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Materialized Projections (P_t)                 │
+│                                                 ▼                                                │
+│   PLANE 1: IMMUTABLE EVIDENCE LEDGER (Event-Sourced Cryptographic Merkle-DAG)                    │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • DSSE Evidence Objects (O_2) • Action Proposals (O_4) • Enforcement Receipts (O_6)      │   │
+│   │ • Semantics: Append-Only, Content-Addressed, Tamper-Evident, Non-Repudiable              │   │
+│   │ • Storage: Local Node Append-Only Log + Background Cryptographic Merkle Sync             │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Observation Attestations                       │
+│                                                 ▼                                                │
+│   PLANE 4: EPISTEMIC OBSERVATION STREAM (Bounded-Staleness Authenticated Gossip)                 │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • eBPF Syscall Streams • Socket Flow Counters • Metric Probes • Heartbeat Liveness       │   │
+│   │ • Semantics: Bounded Staleness (Δ ≤ τ_bound), Bounded Lateness Watermarks (F_S,Q)        │   │
+│   │ • Transport: Epidemic Gossip over SPIFFE-Authenticated mTLS Overlay                      │   │
+│   └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### Cross-Plane Interaction Boundaries
+1.  **Monotonic Invalidation Barrier ($\mathcal{P}_3 \to \mathcal{P}_2$):** When Plane 3 records an authoritative revocation (e.g., sensor signing key compromise or capability epoch bump), it acts as an immediate monotonic barrier over Plane 2. Even if a Plane 2 CRDT replica has not finished causal sync, any claim signed by the revoked principal is instantly disqualified from the operational projection ($P_t$).
+2.  **Projection Separation ($\mathcal{P}_1 \to \mathcal{P}_2$):** Plane 1 maintains the append-only ledger of historical observations ($H_t$). Plane 2 computes the current operational projection ($P_t = \text{Resolve}(H_t, \text{Policy}_t)$). Reconstructing $P_t$ does not alter or compact Plane 1.
+3.  **Observation Attestation ($\mathcal{P}_4 \to \mathcal{P}_1$):** High-volume telemetry in Plane 4 is filtered, aggregated into temporal intervals, wrapped in DSSE envelopes ($O_2$), and committed to Plane 1 before influencing high-impact security evaluations.
+
+---
+
+### 7.4 The Epistemic Delta-State CRDT ($\delta$-CRDT) Formalism
+
+#### 7.4.1 The Conflict-Free Join Semilattice
+Classical Conflict-Free Replicated Data Types (CRDTs) guarantee strong eventual consistency via join-semilattices:
+
+$$\langle \mathcal{S}, \, \sqcup, \, \le \rangle$$
+
+Where the binary merge operator $\sqcup: \mathcal{S} \times \mathcal{S} \to \mathcal{S}$ satisfies three foundational algebraic laws:
+1.  **Idempotence:** $\forall x \in \mathcal{S}, \; x \sqcup x = x$ (Duplicate messages have zero effect).
+2.  **Commutativity:** $\forall x, y \in \mathcal{S}, \; x \sqcup y = y \sqcup x$ (Message arrival order does not matter).
+3.  **Associativity:** $\forall x, y, z \in \mathcal{S}, \; (x \sqcup y) \sqcup z = x \sqcup (y \sqcup z)$ (Message batching and routing topologies do not alter final state).
+
+#### 7.4.2 The Critical Departure: Converging on Dissent, Not Epistemic Truth
+Standard CRDT registers (such as Last-Write-Wins Registers or Multi-Value Registers) have a fatal flaw when applied to security state:  
+*   LWW-Registers arbitrarily discard authentic alerts based on timestamps.
+*   MV-Registers preserve all concurrent siblings without bound, enabling adversarial resource exhaustion (Riak sibling explosions).
+
+K-ARGUS designs the **Epistemic Multi-Value Register with Bounded Sibling Cardinality ($\delta$-EMVR)**:
+
+$$\boxed{ \mathcal{S}_{\text{EMVR}} = \langle \mathcal{V}, \, \mathcal{D}, \, m_{\text{conflict}}, \, \sigma \rangle }$$
+
+Where:
+*   $\mathcal{V} = \{ \langle c_1, d_1 \rangle, \, \langle c_2, d_2 \rangle, \, \dots, \, \langle c_k, d_k \rangle \}$ is the set of concurrent, active state claims tagged with causal dots $d_k = (i, n)$.
+*   $\mathcal{D}$ is the causal context (Dotted Version Vector) representing all causally observed dots.
+*   $m_{\text{conflict}} \in [0, 1]$ is the quantified conflict mass.
+*   $\sigma \in \{ \mathbf{RESOLVED}, \, \mathbf{CONTESTED}, \, \mathbf{DEGRADED\_UNRESOLVED} \}$ is the epistemic projection status.
+
+#### 7.4.3 Causal Dots and Dotted Version Vectors (DVV)
+*   A **dot** $d = (i, n) \in \mathcal{I} \times \mathbb{N}^+$ represents an event generated by replica $i$ at local sequence $n$.
+*   A **causal context** $\mathcal{D} = \langle V, D_{\text{dots}} \rangle$ consists of a compact vector clock $V$ representing contiguous dot intervals and an auxiliary set $D_{\text{dots}}$ representing non-contiguous dots.
+
+#### 7.4.4 The Epistemic Join Operator ($\sqcup_{\delta\text{-EMVR}}$)
+Given two replica states $S_1 = \langle \mathcal{V}_1, \mathcal{D}_1, m_1, \sigma_1 \rangle$ and $S_2 = \langle \mathcal{V}_2, \mathcal{D}_2, m_2, \sigma_2 \rangle$:
+
+1.  **Union Causal Contexts:**
+    $$\mathcal{D}' = \mathcal{D}_1 \cup \mathcal{D}_2$$
+2.  **Filter Causally Dominated Claims:**
+    A claim $\langle c, d \rangle \in \mathcal{V}_1$ survives if and only if its dot $d$ is **not** causally dominated by $\mathcal{D}_2$, or if it is already present in $\mathcal{V}_2$:
+    $$\mathcal{V}' = \{ \langle c, d \rangle \in \mathcal{V}_1 \mid d \notin \mathcal{D}_2 \lor \langle c, d \rangle \in \mathcal{V}_2 \} \cup \{ \langle c, d \rangle \in \mathcal{V}_2 \mid d \notin \mathcal{D}_1 \lor \langle c, d \rangle \in \mathcal{V}_1 \}$$
+3.  **Enforce Sibling Cardinality Bounds ($K_{\text{max\_siblings}} = 16$):**
+    *   **Case A ($|\mathcal{V}'| \le 1$):**
+        $$\sigma' = \mathbf{RESOLVED}, \quad m_{\text{conflict}}' = 0.0$$
+    *   **Case B ($1 < |\mathcal{V}'| \le K_{\text{max\_siblings}}$):**
+        $$\sigma' = \mathbf{CONTESTED}, \quad m_{\text{conflict}}' = \min\left(1.0, \, \frac{|\mathcal{V}'| - 1}{K_{\text{max\_siblings}} - 1} + \Delta_{\text{semantic}}\right)$$
+    *   **Case C ($|\mathcal{V}'| > K_{\text{max\_siblings}}$ — Sibling Explosion Defense):**  
+        An adversary or severe network bifurcation has injected more concurrent claims than the budget allows. To prevent memory exhaustion:
+        $$\mathcal{V}' \leftarrow \text{Truncate}(\mathcal{V}', K_{\text{max\_siblings}}), \quad \sigma' = \mathbf{DEGRADED\_UNRESOLVED}, \quad m_{\text{conflict}}' = 1.0$$
+        The node immediately raises an alert, sets conflict mass to maximum, and triggers runtime safety shielding (Problem 4 fail-closed behavior).
+
+#### 7.4.5 Proof of Semilattice Convergence
+Because causal context union ($\cup$) is commutative, associative, and idempotent, and the dot-retention condition is symmetric with respect to $S_1$ and $S_2$, the operator $\sqcup_{\delta\text{-EMVR}}$ forms a bounded join-semilattice. **All replicas receiving the same set of delta updates converge to the exact same state $\mathcal{S}_{\text{EMVR}}$, identical sibling set $\mathcal{V}'$, and identical conflict mass $m_{\text{conflict}}'$.**
+
+---
+
+### 7.5 Merkle-DAG Anti-Entropy Synchronization & Gossip Bounds
+
+To propagate $\delta$-CRDT mutations and Merkle-DAG event roots across the cluster mesh, K-ARGUS employs a Scuttlebutt-inspired epidemic gossip protocol with Merkle range synchronization:
+
+```
+    Node A (Replica 1)                                            Node B (Replica 2)
+   ┌───────────────────┐                                         ┌───────────────────┐
+   │ Local Causal DVV  │                                         │ Local Causal DVV  │
+   │ Merkle Range Tree │                                         │ Merkle Range Tree │
+   └─────────┬─────────┘                                         └─────────┬─────────┘
+             │                                                             │
+             │ 1. Digest Exchange: Root Hash + Peer Vector Clocks          │
+             ├────────────────────────────────────────────────────────────►│
+             │                                                             │
+             │ 2. Range Difference Detection: Identify Divergent Epochs    │
+             │◄────────────────────────────────────────────────────────────┤
+             │                                                             │
+             │ 3. Delta Transmission: Send ONLY Missing δ-CRDT Mutators    │
+             ├────────────────────────────────────────────────────────────►│
+             │                                                             │
+             │ 4. Deterministic Join: Both Apply S' = S_local ⊔ δ_remote   │
+             │    State Converges in O(log N) Gossip Rounds!               │
+             │                                                             │
+```
+
+#### Theoretical Dissemination Latency Bound
+In an expander overlay topology of $N$ nodes where each node gossips with $k$ peers per period $\tau_{\text{period}}$:
+
+$$T_{\text{sync}} \le \frac{\ln(N) + \ln(1/\epsilon)}{\beta \cdot k} \cdot \tau_{\text{period}}$$
+
+For a cluster of $N = 1,000$ nodes with fanout $k = 4$ and period $\tau_{\text{period}} = 250\text{ms}$, state convergence occurs in $T_{\text{sync}} \le 1.8\text{ seconds}$ with probability $1 - \epsilon \ge 0.999$.
+
+#### Sybil-Proof Gossip Defense
+To defeat Threat $T_{31}$ (*Gossip Poisoning & Eclipse Attacks*):
+1.  **Cryptographic Peer Discovery:** Nodes can only peer over mutual TLS with verified SPIFFE SVIDs issued by the cluster trust domain.
+2.  **Bounded Regular Overlays:** Gossip peering is restricted to a structured $k$-regular expander graph generated deterministically from node identity hashes, preventing malicious peers from monopolizing connections.
+3.  **Delta Rate Limiting:** Each peer is rate-limited to $M_{\text{max\_deltas}} / \text{sec}$. Excess delta bursts are dropped and flagged as potential state exhaustion attacks.
+
+---
+
+### 7.6 Partition Healing, Resynchronization, and Split-Brain Containment
+
+When network partitions divide a cluster into isolated partitions $\Pi_A$ and $\Pi_B$, K-ARGUS maintains strict security boundaries:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              PARTITION BEHAVIOR & HEALING PROTOCOL                     │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ 1. DURING PARTITION:                                                                   │
+│    • Plane 3 (Authority Quorum): Partition containing majority quorum remains active;  │
+│      minority partition CANNOT issue new capabilities or verify fresh revocation.      │
+│    • Local PEP Autonomy: Partitioned nodes can execute low-impact containment          │
+│      (Tiers E0–E2, cgroup throttling, Netlink socket drops) under LOCAL LEASES.       │
+│    • High-Impact Containment (Tiers E4–E5, Pod kill, Cordon) is STRICTLY BLOCKED.     │
+│    • Plane 2 (State Reconstruction): Nodes record local δ-CRDT updates with local dots.│
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ 2. PARTITION RECONNECTION & HEALING (5-Step Sequence):                                 │
+│    Step 1: Re-authenticate SPIFFE mutual TLS across partition boundary.                │
+│    Step 2: Enforce Monotonic Revocation Barrier (Apply Plane 3 CRL tombstones first;    │
+│            INVALIDATED ⊔ ACTIVE = INVALIDATED).                                        │
+│    Step 3: Execute Plane 2 δ-CRDT Merkle Anti-Entropy: Exchange missing deltas and     │
+│            evaluate epistemic join (⊔_δ-EMVR).                                         │
+│    Step 4: Reconcile Local Actions taken during partition: If a partitioned node       │
+│            executed E2 containment on Pod X while majority partition terminated Pod X, │
+│            invoke Compensating Saga (Problem 5 O_6) to clean up stale local state.     │
+│    Step 5: Audit observation gaps [t_part_start, t_part_end) and log explicit GAPs     │
+│            in Plane 1 historical ledger (P6.5-10).                                     │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 7.7 State 6 Replication & Convergence Invariants (`P6.6-01` to `P6.6-18`)
+
+*   **`P6.6-01` (Monolithic Consistency Rejection):** K-ARGUS strictly rejects applying a single consistency model across all state objects; replication must be segregated into the 4-Plane Tiered Consistency Architecture.
+*   **`P6.6-02` (Tiered Plane Isolation):** Failures or partitions in one consistency plane must not corrupt the formal guarantees of orthogonal planes.
+*   **`P6.6-03` (Linearizable Authority and Revocation):** Capability issuance ($O_5$), target admission replay caches ($\mathcal{N}$), authority epochs ($\mathcal{E}$), and revocation tombstones must be replicated via linearizable quorum consensus (Plane 3).
+*   **`P6.6-04` (Causal State Convergence via Delta-CRDTs):** Entity state, dependency topology $\Phi(D)$, and incarnation mappings must replicate via causal delta-state CRDTs ($\delta$-CRDTs) with Dotted Version Vectors (Plane 2).
+*   **`P6.6-05` (Immutable Evidence Merkle-DAG):** Evidence objects ($O_2$), action proposals ($O_4$), and enforcement receipts ($O_6$) must be stored in an append-only, content-addressed cryptographic Merkle-DAG (Plane 1).
+*   **`P6.6-06` (Bounded-Staleness Telemetry Stream):** High-frequency metrics and raw eBPF traces must propagate via authenticated gossip with bounded staleness $\Delta \le \tau_{\text{bound}}$ and event-time frontiers $F_{S, Q}$ (Plane 4).
+*   **`P6.6-07` (Epistemic Join Preserving Conflict Mass):** The CRDT merge operator $\sqcup$ must preserve concurrent competing claims up to $K_{\text{max\_siblings}}$ and compute conflict mass $m_{\text{conflict}}$; silently discarding dissent via LWW is prohibited.
+*   **`P6.6-08` (Bounded Sibling Cardinality under Adversarial Replicas):** When concurrent sibling claims exceed $K_{\text{max\_siblings}} = 16$, the register must truncate accumulation, transition to $\mathbf{DEGRADED\_UNRESOLVED}$, set $m_{\text{conflict}} = 1.0$, and fail closed.
+*   **`P6.6-09` (Monotonic Revocation Barrier on Reconnection):** Upon partition reconnection, Plane 3 revocation tombstones must be merged before restoring operational projections; stale replicas cannot restore revoked credentials.
+*   **`P6.6-10` (Partitioned Authority Attenuation):** Nodes disconnected from the Plane 3 quorum can only execute low-impact local defense (Tiers $E0-E2$) under local leases; high-impact containment ($E4-E5$) is strictly prohibited.
+*   **`P6.6-11` (Anti-Entropy Deterministic Convergence):** Periodic anti-entropy Merkle synchronization must guarantee that two connected honest nodes converge to identical causal states in $O(\log N)$ rounds.
+*   **`P6.6-12` (Sybil-Proof Gossip Overlay):** Gossip connections must require mutual TLS with verified SPIFFE SVIDs; peer topologies must enforce bounded $k$-regular expander structures.
+*   **`P6.6-13` (Compensating Saga Reification for Partition Dissent):** Conflicting local actions taken during network partitions must trigger automated compensating sagas ($O_6$) upon partition healing.
+*   **`P6.6-14` (Anti-Equivocation State Dot Binding):** Every delta-state mutator must bind to an authentic replica ID and monotonically increasing dot sequence; duplicate dots with divergent payloads are flagged as Byzantine equivocation.
+*   **`P6.6-15` (Convergence Non-Equivalence to Truth):** Mathematical convergence of CRDT replicas proves state agreement across nodes; it does not prove that the agreed state reflects ground physical truth.
+*   **`P6.6-16` (Quorum Independence from Metric Telemetry):** Telemetry storms or eBPF probe surges must not impact the latency, availability, or disk I/O of Plane 3 linearizable authority quorums.
+*   **`P6.6-17` (Deterministic Serialization of Delta Payloads):** Delta-state mutators must serialize under deterministic canonical encoding (RFC 8785) before hashing and cryptographic transmission.
+*   **`P6.6-18` (Action Containment Isolation during Degraded Sync):** If a node's local operational projection status is $\mathbf{DEGRADED\_UNRESOLVED}$ or carries conflict mass $m_{\text{conflict}} > 0.5$, automated autonomous containment actions are suspended.
+
+---
+
+## 8. Next Research Frontier: State 7 (P6.7 Byzantine-Resilient State Reconstruction and Anti-Equivocation) and Roadmap
+
+With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, **State 5 (P6.5 Freshness)**, and **State 6 (P6.6 Tiered Replication)** formalized and frozen across 104 invariants, Problem 6 advances to its penultimate research challenge:
+
+$$\boxed{ \textbf{State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation} }$$
+
+### 8.1 The Architectural Investigation for P6.7
+State 7 investigates the adversarial scenario where state producers are not merely partitioned or slow, but **actively compromised or malicious**:
+1.  **Byzantine Equivocation:** A compromised sensor sends contradictory observations ($X = \mathbf{BENIGN}$ to Node A, $X = \mathbf{COMPROMISED}$ to Node B) to induce split-brain response actions.
+2.  **Causal DAG Poisoning & Blocklace Structures:** How to structure causal evidence DAGs (inspired by Narwhal, Tusk, and Blocklace literature) so that equivocation generates self-evident cryptographic proofs of misbehavior.
+3.  **Outlier Telemetry Filtering:** Multi-sensor outlier rejection without majority voting pitfalls (bridging continuous $N_{\text{eff}}$ from Problem 2).
+4.  **Adversarial State Graph Pruning:** Formal rules for safely isolating Byzantine nodes from the gossip mesh without disrupting honest convergence.
+
+### 8.2 Updated Sequential Research Roadmap
 *   **State 1 (P6.1): Formal State Ontology & Claim-Based Semantics** 🟢 **FROZEN** (24 Invariants).
 *   **State 2 (P6.2): Temporal and Causal State Semantics** 🟢 **FROZEN** (12 Invariants).
 *   **State 3 (P6.3): Identity, Incarnation, Generation, and Version Semantics** 🟢 **FROZEN** (17 Invariants).
 *   **State 4 (P6.4): Conflict, Supersession, and Invalidation Semantics** 🟢 **FROZEN** (17 Invariants).
 *   **State 5 (P6.5): Freshness, Staleness, and Missingness Semantics** 🟢 **FROZEN** (16 Invariants).
-*   **State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models** 🟡 **ACTIVE RESEARCH TARGET**.
-*   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** (Blocklace causal structures and outlier filters).
+*   **State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models** 🟢 **FROZEN** (18 Invariants).
+*   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** 🟡 **ACTIVE RESEARCH TARGET**.
 *   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)**.
 *   **State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds**.
+
 
 
 

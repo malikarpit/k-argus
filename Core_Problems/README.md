@@ -30,7 +30,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
 | **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
-| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families + 7 Facets, Claim-Based Model, 5 Temporal Dims, 4-Valued Order, 5D Identity, Conflict Classes C0–C4, 7D Freshness Vector $\Phi$, 86 Invariants (`P6.1`–`P6.5`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.5.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
+| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families, 5D Identity, Conflict Classes C0–C4, 7D Freshness $\Phi$, 4-Plane Tiered Consistency, $\delta$-EMVR, 104 Invariants (`P6.1`–`P6.6`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.6.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
@@ -302,14 +302,20 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Uncertainty Expansion in Problem 4 & Monotonic Authority Degradation in Problem 5
 │   └── Invariants P6.5-01 to P6.5-16
 │
-├── STATE 6: REPLICATION, CONVERGENCE & TIERED CONSISTENCY (P6.6) 🟡 ACTIVE RESEARCH FRONTIER
-│   ├── Architectural Evaluation: Event Sourcing vs CRDTs vs SMR/PBFT vs Raft
-│   ├── 4-Plane Tiered Consistency Architecture
-│   ├── Delta-CRDT Merge Operators Preserving Conflict Mass
-│   └── Anti-Entropy Sync, Gossip Bounds & Partition Tolerance
+├── STATE 6: REPLICATION, CONVERGENCE & TIERED CONSISTENCY (P6.6) 🟢 FROZEN (v0.6.0, 18 Invariants)
+│   ├── The 4-Plane Tiered Consistency Architecture (PACELC Optimization)
+│   ├── Epistemic Delta-State CRDT (δ-CRDT) & Dotted Version Vectors (DVV)
+│   ├── δ-EMVR Preserving Conflict Mass mc under Bounded Siblings (K ≤ 16)
+│   ├── Merkle Anti-Entropy Sync, Gossip Bounds & Partition Recovery
+│   └── Invariants P6.6-01 to P6.6-18
+│
+├── STATE 7: BYZANTINE-RESILIENT RECONSTRUCTION & ANTI-EQUIVOCATION (P6.7) 🟡 ACTIVE RESEARCH FRONTIER
+│   ├── Byzantine Equivocation & Split-Brain Mitigation
+│   ├── Causal Evidence Blocklace & Cryptographic Misbehavior Proofs
+│   ├── Outlier Telemetry Filtering (Continuous Neff Bridging)
+│   └── Adversarial State Graph Pruning & Quorum Recovery
 │
 ├── REMAINING RESEARCH STATES:
-│   ├── State 7 (P6.7): Byzantine-Resilient Reconstruction & Anti-Equivocation ⚪ QUEUED
 │   ├── State 8 (P6.8): State Exposition Interface to Counterfactual Engine (St → Problem 4) ⚪ QUEUED
 │   └── State 9 (P6.9): Master Protocol Freeze, Mathematical Summary & Bounds ⚪ QUEUED
 ```
@@ -326,7 +332,7 @@ Core_Problems/
 ├── 03_Problem_3_Dependency_Metric_Projection.md                  <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
 ├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
 ├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
-├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.5.0] Secure Distributed Security-State Reconstruction
+├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.6.0] Secure Distributed Security-State Reconstruction
 ├── 07_Problem_7_Graph_Reachability_Simulation.md                 <-- [QUEUED] Topology blast radius
 ├── 08_Problem_8_Multi_Objective_Optimization.md                  <-- [QUEUED] Response scoring
 ├── 09_Problem_9_Target_Side_Revalidation.md                      <-- [QUEUED] Safe actuation protocol
