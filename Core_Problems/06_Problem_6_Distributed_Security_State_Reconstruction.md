@@ -172,162 +172,908 @@ To prevent architectural scope creep:
 
 ---
 
-## 2. State 1: P6.1 — State Ontology & The Typed Security State Model
+## 2. State 1: P6.1 — State Ontology and Semantics
 
-### 2.1 The Decomposition of Security State: The 8-Tuple Architecture
+### 2.1 The Cross-Domain Technical Baseline: State in DevOps, DevSecOps, Observability, and Identity
 
-A distributed security system cannot treat state as a monolithic key-value store or generic graph. Different security dimensions possess radically different update rates, consistency requirements, and failure modes. 
-
-K-ARGUS formally defines the distributed security state at time $t$ as an **8-Tuple State Architecture**:
-
-$$\boxed{ S_t = \langle S_{\text{asset}}, S_{\text{trust}}, S_{\text{dep}}, S_{\text{evid}}, S_{\text{threat}}, S_{\text{action}}, S_{\text{policy}}, S_{\text{fresh}} \rangle }$$
+Before formalizing equations or state-transition operators, K-ARGUS must establish an exhaustive technical baseline grounded in modern cloud-native systems, DevOps controllers, DevSecOps supply-chain models, observability frameworks, runtime security substrates, and identity protocols. Across these domains, the word *"state"* is routinely overloaded to describe fundamentally different physical and logical properties.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────┐
-│                        K-ARGUS 8-TUPLE SECURITY STATE ARCHITECTURE                     │
-├───────────────────┬────────────────────────────────────────┬───────────────────────────┤
-│ State Dimension   │ Semantic Contents & Data Model         │ Required Consistency Model│
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_asset           │ Workload UIDs, cgroups, PIDs, IP sets, │ Strong Invariant /        │
-│                   │ active incarnations & generations      │ Generation Watermark      │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_trust           │ SPIFFE trust bundles, public key sets, │ Bounded Stale /           │
-│                   │ root manifests, TPM hardware attestation│ Monotonic Epoch Watermark │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_dep             │ Tripartite dependency graph Φ(D),      │ Causal Consistency with   │
-│                   │ failure domains, topology connections  │ Horizon Bounding          │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_evid            │ Normalized DSSE Evidence Objects (O2), │ Append-Only Causal DAG /  │
-│                   │ observation provenance, sensor paths   │ Cryptographic Blocklace   │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_threat          │ Active threat assessments (O3), belief │ Evidential Subjective     │
-│                   │ mass distributions, anomaly vectors    │ Logic Fusion (Problems 2&3)│
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_action          │ In-flight execution requests, locks,   │ Strict Local Linearizable │
-│                   │ reservations, executed receipts (O6)   │ Mutex (Problem 5 State 6) │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_policy          │ Active Cedar/OPA rulesets, risk bounds │ Monotonic Policy Epoch    │
-│                   │ ε_k, consequence thresholds            │ Master Manifest           │
-├───────────────────┼────────────────────────────────────────┼───────────────────────────┤
-│ S_fresh           │ Vector clocks, local NTP dispersion,   │ Continuous Monotonic      │
-│                   │ watermark timestamps, peer heartbeat   │ Dispersion Vector         │
-└───────────────────┴────────────────────────────────────────┴───────────────────────────┘
+│                        CROSS-DOMAIN TECHNICAL BASELINE MAPPING                         │
+├───────────────────────┬──────────────────────────────┬─────────────────────────────────┤
+│ Domain & Standard     │ Established Industry Concept │ K-ARGUS Architectural Role      │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ Kubernetes Objects    │ spec vs status; UID vs name; │ Distinguishes desired vs actual;│
+│ (CNCF Core)           │ resourceVersion; Kubelet sync│ optimistic concurrency tracking │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ GitOps (ArgoCD / Flux)│ Declared desired state in Git│ Tracks declarative intent;      │
+│                       │ vs live cluster state drift  │ detects drift vs unauthorized   │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ OpenTelemetry (OTel)  │ Event Timestamp vs Observed  │ Distinguishes te from to;       │
+│ (CNCF Graduated 2026) │ Timestamp; Resource Model    │ binds telemetry to entity UID   │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ eBPF Runtime Security │ Kernel tracepoint / probe    │ Trusted observation substrate;  │
+│ (Cilium Tetragon)     │ observation (process, socket)│ raw source for Evidence Objects │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ DevSecOps Provenance  │ in-toto link attestations;   │ Cryptographic software supply   │
+│ (SLSA v1.2 / in-toto) │ hermetic build provenance    │ chain provenance binding        │
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ Workload Identity     │ SPIFFE ID, Trust Domain,     │ Binds actor identity; separates │
+│ (SPIFFE / SPIRE)      │ SVID cryptographic bundle    │ identity health from node health│
+├───────────────────────┼──────────────────────────────┼─────────────────────────────────┤
+│ Authorization Policy  │ Principal, Action, Resource, │ Decouples policy versioning     │
+│ (Cedar / OPA)         │ Context; Policy Versioning   │ from runtime entity state       │
+└───────────────────────┴──────────────────────────────┴─────────────────────────────────┘
+```
+
+#### 2.1.1 Kubernetes Control Loops: Desired vs Observed vs Actual State
+Kubernetes operates as a constellation of asynchronous control loops reconciling **Desired State** (`spec`) toward **Observed State** (`status`).
+*   **The Latency Gap:** The Kubelet sync-loop continuously observes the host runtime (Docker/containerd) and updates API-visible status. Because observation and reconciliation are asynchronous:
+    $$\boxed{ \text{DesiredState} \neq \text{ObservedState} \neq \text{ActualPhysicalState} }$$
+*   **Identity vs Names:** Kubernetes explicitly separates mutable human-readable names from immutable system identity. A Pod named `payment-worker` can terminate and be re-created by a ReplicaSet with identical name and IP, but receives an immutable 128-bit **UID**. Furthermore, Kubernetes maintains `metadata.resourceVersion` to support optimistic concurrency and watch-stream resume tokens.
+*   **Lesson for K-ARGUS:** State representation must never collapse desired intent, delayed observation, and physical OS reality into a single scalar value.
+
+#### 2.1.2 GitOps Reconciliation: Declared Intent vs Live Cluster State
+GitOps controllers (Argo CD, Flux) formalize a hierarchy of intent:
+$$\text{Desired}_{\text{declared}} (\text{Git}) \xrightarrow{\text{Helm / Kustomize}} \text{Desired}_{\text{effective}} (\text{Cluster Spec}) \xrightarrow{\text{Controller}} \text{Live State} (\text{Cluster Status})$$
+Reconciliation ensures that live state converges to declared state. When drift occurs, it may represent legitimate operational scaling or an active adversarial intrusion. K-ARGUS must maintain declarative intent as an explicit baseline against which anomalous deviations are evaluated.
+
+#### 2.1.3 OpenTelemetry: Signals, Resources, and Event vs Observed Time
+The OpenTelemetry (CNCF graduated, May 2026) event and semantic convention specification establishes two vital principles:
+1.  **Temporal Separation:** An event's `Timestamp` ($t_{\text{event}}$) represents when the physical occurrence took place at the source. Its `ObservedTimestamp` ($t_{\text{observed}}$) represents when the collector or agent recorded it. Thus:
+    $$\boxed{ t_{\text{event}} \neq t_{\text{observed}} }$$
+2.  **Resource Separation:** OpenTelemetry decouples the *Signal* (what happened) from the *Resource/Entity* (what it happened to: `k8s.pod.uid`, `service.instance.id`, `container.id`). K-ARGUS adopts this clean separation between event occurrence and entity identity.
+
+#### 2.1.4 eBPF Runtime Security: The Trusted Observation Substrate
+Modern cloud-native security platforms (e.g., Cilium Tetragon) leverage in-kernel eBPF to observe process executions, namespace transitions, socket connects, and memory violations directly from the Linux kernel. K-ARGUS does not invent kernel event collection; it treats authenticated eBPF feeds as the underlying physical observation substrate:
+$$\text{Kernel Observation} \longrightarrow \text{Security Event} \longrightarrow \text{Distributed State } S_t$$
+Problem 6 formalizes the transition from raw security events to coherent distributed state.
+
+#### 2.1.5 DevSecOps Software Supply Chain: SLSA v1.2 and in-toto
+Supply chain security models (SLSA v1.2, in-toto) treat build and deployment provenance as tamper-evident attestations:
+$$\text{Source Commit} \longrightarrow \text{Build Attestation} \longrightarrow \text{Image Digest} \longrightarrow \text{K8s Deployment} \longrightarrow \text{Running Container}$$
+This establishes a verifiable cross-domain link between static software provenance and runtime behavior:
+$$\text{RuntimeEntity} \longleftrightarrow \text{DeploymentRevision} \longleftrightarrow \text{ImageDigest} \longleftrightarrow \text{BuildProvenance}$$
+However, software supply chain provenance proves only what was intended to be run; it does not prove that a running process has not been hijacked via runtime memory exploitation.
+
+#### 2.1.6 Identity & Trust Domains: SPIFFE / SPIRE
+SPIFFE establishes cryptographic workload identity through SVIDs (X.509 certificates / JWTs) anchored in explicit **Trust Domains**. A SPIFFE trust bundle changes over time as root keys rotate.
+*   **The Decoupling:**
+    $$\boxed{ \text{IdentityState} \neq \text{ResourceState} \quad \text{and} \quad \text{IdentityTrustState} \neq \text{OperationalState} }$$
+    A workload can be executing normally while its SVID is expired; conversely, an authentic, cryptographically valid SVID can be held by a compromised process executing a reverse shell.
+
+#### 2.1.7 Policy State: Cedar and Open Policy Agent (OPA)
+Modern policy engines (Cedar, OPA) evaluate access decisions based on versioned rulesets evaluated against entity attributes. In K-ARGUS, policy versioning is an explicit dimension of state. An action authorized under Policy Version $P_1$ cannot be assumed valid under $P_2$.
+
+---
+
+### 2.2 What K-ARGUS Reuses vs What It Novelty-Invents
+
+To avoid architectural sprawl and redundant engineering, K-ARGUS defines clear reuse boundaries:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        REUSE VS NOVELTY BOUNDARY IN K-ARGUS                            │
+├─────────────────────────────────────┬──────────────────────────────────────────────────┤
+│ Established Standard (REUSED)       │ Novel K-ARGUS Research Contribution (INVENTED)   │
+├─────────────────────────────────────┼──────────────────────────────────────────────────┤
+│ OpenTelemetry Semantic Conventions  │ Bi-temporal, provenance-carrying state variables │
+│ (Entity attributes, resource model) │ preserving conflict mass under Byzantine inputs  │
+├─────────────────────────────────────┼──────────────────────────────────────────────────┤
+│ SPIFFE / SPIRE Identity Model       │ Decoupling identity validity from empirical      │
+│ (Workload SVIDs & Trust Domains)    │ behavioral trust and attack assessment state     │
+├─────────────────────────────────────┼──────────────────────────────────────────────────┤
+│ SLSA v1.2 / in-toto Attestations    │ Cross-domain binding between static build hashes │
+│ (Software supply chain metadata)    │ and live kernel cgroup execution lifecycles      │
+├─────────────────────────────────────┼──────────────────────────────────────────────────┤
+│ eBPF / Tetragon Kernel Probes       │ Transforming raw sensor streams into tamper-proof│
+│ (Raw event instrumentation)         │ DSSE Evidence Objects (O2) with Neff independence│
+├─────────────────────────────────────┼──────────────────────────────────────────────────┤
+│ Cedar / OPA Policy Grammars         │ Continuous risk-aware authorization (CR²A) bound │
+│ (Declarative authorization syntax)  │ to counterfactual blast-radius certificates (O4) │
+└─────────────────────────────────────┴──────────────────────────────────────────────────┘
+```
+
+The core research surface of Problem 6 is:
+$$\boxed{ \text{Evidence} + \text{Provenance} + \text{Temporal Semantics} + \text{Distributed State} + \text{Adversarial Uncertainty} \implies \text{Action-Usable Security State} }$$
+
+---
+
+### 2.3 The Seven Core State Categories + Cross-Cutting Temporal Validity
+
+Synthesizing modern DevOps, DevSecOps, observability, and distributed systems, K-ARGUS establishes that runtime security state comprises **seven distinct semantic layers**, intersected by a **cross-cutting temporal validity dimension**:
+
+```
+                              K-ARGUS SECURITY STATE
+                                        │
+    ┌───────────────────┬───────────────┴───────────────┬───────────────────┐
+    ▼                   ▼                               ▼                   ▼
+1. IDENTITY        2. DECLARED                     3. OBSERVED         4. PROVENANCE
+   (Who/What?)        (What Should Be?)               (What Happened?)    (Where From?)
+    │                   │                               │                   │
+    └───────────────────┴───────────────┬───────────────┴───────────────────┘
+                                        │
+        ────────────────────────────────┼────────────────────────────────
+                                        ▼
+                         [ CROSS-CUTTING VALIDITY ]
+                         t_effective, t_observed, t_expires,
+                         generation, version, dispersion
+        ────────────────────────────────┬────────────────────────────────
+                                        │
+    ┌───────────────────────────────────┴───────────────────────────────────┐
+    ▼                                   ▼                                   ▼
+5. ASSESSMENT                      6. OPERATIONAL                      7. ENFORCEMENT
+   (What Do We Believe?)              (How Do They Relate?)               (What Was Done?)
+```
+
+1.  **Identity State ($S_{\text{id}}$):** Identifies the target entities across abstraction layers: Cluster, Node, Pod UID, Container ID, Cgroup UUID, Linux PID/`pidfd`, SPIFFE Workload ID, and Image Digest.
+2.  **Declared / Desired State ($S_{\text{decl}}$):** The baseline intended configuration specified in GitOps manifests, Kubernetes specs, service mesh routing rules, and security policies.
+3.  **Observed Runtime State ($S_{\text{obs}}$):** The empirical measurements captured by eBPF sensors, network packet counters, syscall tracers, and health probes.
+4.  **Provenance State ($S_{\text{prov}}$):** The cryptographic lineage of observations: collector identity, DSSE envelopes, signing keys, collection paths, and derivation chains.
+5.  **Assessment State ($S_{\text{assess}}$):** Epistemic beliefs derived from evidence: anomaly vectors, threat classifications, subjective logic belief masses ($b, d, u$), and certified risk envelopes.
+6.  **Operational / Dependency State ($S_{\text{op}}$):** Topology graphs, call-graph edges, shared blast-radius boundaries, and failure diversity metrics ($\Phi(D)$ from Problem 3).
+7.  **Enforcement / Action State ($S_{\text{act}}$):** Operational status of active containment: granted capabilities ($O_5$), in-flight reservation locks, kernel execution receipts ($O_6$), and compensating sagas.
+
+#### Cross-Cutting Dimension: Temporal Validity & Freshness ($\mathcal{T}$)
+Every state variable across all seven layers carries an explicit temporal validity descriptor:
+$$\mathcal{T}(v) = \langle t_e, t_o, t_r, t_p, t_v, \text{Generation}, \text{Version}, \epsilon_{\text{dispersion}} \rangle$$
+
+---
+
+### 2.4 P6.1-A: The Formal State Ontology — Primitives, Semantics & Safety Metadata Contracts
+
+In naive distributed systems, the term *"state"* is applied indiscriminately to sensor readings, agent opinions, database rows, and execution locks. In an adversarial, distributed, cloud-native runtime, this ambiguity leads directly to security failure: a raw sensor tracepoint is mistaken for ground truth, an unverified peer assertion is treated as an immutable fact, a replicated gossip packet is counted as independent corroboration, or an expired container's history is attributed to a freshly scheduled workload.
+
+To establish semantic precision, K-ARGUS formalizes **seven core ontological primitives**. Each primitive possesses a strictly defined epistemic role, mutability model, lifecycle, and **semantic safety metadata contract** required for distributed operation under network delays, partitions, and Byzantine faults.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE SEVEN ONTOLOGICAL PRIMITIVES                                 │
+├───────────────┬──────────────────────────────┬────────────┬──────────────────────────────────────┤
+│ Primitive     │ Formal Epistemic Role        │ Mutability │ Semantic Safety Anchor               │
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 1. Event      │ Transient physical stimulus  │ Volatile / │ Hardware timer counter, probe ID,    │
+│    (e)        │ at source timestamp t_e      │ Immutable  │ strictly monotonic local seq num     │
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 2. Fact       │ Authenticated observation    │ Append-Only│ DSSE envelope, signer SPIFFE ID,     │
+│    (f)        │ bound to immutable entity UID│ Immutable  │ observation timestamp t_o ± ε        │
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 3. Assertion  │ Subjective claim / label     │ Defeasible │ Causal Dot ⟨node_id, c⟩ (DVV),       │
+│    (a)        │ attributed by an agent       │ / Versioned│ supporting fact IDs, validity t_v    │
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 4. Assessment │ Synthesized belief mass over │ Dynamic /  │ Frame of discernment Θ, Neff support,│
+│    (α)        │ hypothesis frame Θ           │ Decaying   │ derivation DAG digest, policy version│
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 5. Relation   │ Directed dependency edge     │ Versioned /│ Dual-generation endpoints ⟨T1,g1⟩    │
+│    (r)        │ between entity incarnations  │ Dynamic    │ to ⟨T2,g2⟩, certified bounds Φ(D)    │
+├───────────────┼──────────────────────────────┼────────────┼──────────────────────────────────────┤
+│ 6. State Var  │ Discrete, typed attribute    │ Dynamic    │ 10-Tuple: layer, UID, gen, 5-pt time,│
+│    (v)        │ within the 7-layer ontology  │            │ provenance set, conflict descriptor  │
+├───────────────┼──────────────────────────────┼────────────┼────────────────────────────┤
+│ 7. Snapshot   │ Bounded evaluation slice     │ Immutable  │ Evaluation window (t, Δ), process t_p│
+│    (S(t, Δ))  │ exposed to downstream engine │ per (t, Δ) │ Merkle root digest, active locks     │
+└───────────────┴──────────────────────────────┴────────────┴──────────────────────────────────────┘
 ```
 
 ---
 
-### 2.2 Epistemic Taxonomy: Facts, Assertions, Derived State, and Invalidation
+#### 2.4.1 Primitive 1: Event ($e$) — Physical Transient Occurrence
 
-In security operations, data items must never be flattened into bare values. K-ARGUS establishes an explicit epistemic taxonomy:
+**Formal Definition:**  
+An *Event* is a transient, instantaneous physical occurrence captured at the hardware, kernel, or network boundary of a host at effective event time $t_e$:
+$$e = \langle \text{event\_id}, \text{type}, \text{payload}, t_e, \text{collector\_ctx} \rangle$$
+where:
+*   $\text{event\_id} \in \text{UUIDv4}$: Locally unique identifier generated at capture.
+*   $\text{type} \in \Sigma_{\text{event}}$: Event type identifier (e.g., `PROCESS_EXEC`, `SOCKET_CONNECT`, `FILE_UNLINK`, `BPF_PROG_LOAD`, `PACKET_DROP`).
+*   $\text{payload}$: Raw event arguments captured from kernel memory registers or packet buffers.
+*   $t_e \in \mathbb{R}^+$: Effective event timestamp sampled from local monotonic clock counters.
+*   $\text{collector\_ctx} = \langle \text{host\_id}, \text{probe\_type}, \text{kernel\_ver}, \text{seq\_num} \rangle$: Execution context of the capturing sensor.
 
-```
-Telemetry Stream (O0) ──► Raw Observation ──► Evidence Fact (O2)
-                                                    │
-                                                    ├──► Direct Assertion
-                                                    ├──► Derived Security State
-                                                    ├──► Epistemic Absence
-                                                    └──► Revocation / Invalidation
-```
+**Epistemic Nature & Lifespan:**  
+An event is volatile and fleeting. It exists in kernel ring buffers (e.g., eBPF `BPF_MAP_TYPE_RINGBUF`) or collector memory before ingestion. It is unverified raw stimulus.
 
-1.  **Observation Fact:** An uninterpreted, cryptographically signed measurement of physical reality emitted by a sensor at time $t_e$ (e.g., *"Process 4217 invoked `execve` on binary `/bin/sh`"*). Facts are immutable.
-2.  **Direct Assertion:** A claim made by an analytical component assigning a security attribute to an entity (e.g., *"Workload $W$ is compromised"*). Assertions carry explicit provenance and credibility ratings.
-3.  **Derived State:** A higher-order state variable computed from multiple assertions via formal fusion rules (e.g., Problem 3's dependency metrics or Problem 4's expected availability loss). Derived state inherits the union of all predecessor provenance.
-4.  **Epistemic Absence:** The explicit representation that an observation has **not** been received within a bounded window. Absence is a first-class state, never to be confused with a confirmation of health.
-5.  **Invalidation / Revocation:** An explicit tombstone declaring that an assertion, credential, or evidence source is compromised or factually false.
+**Why an Event is NOT a Fact:**  
+An event has **no cryptographic integrity**, carries **no entity attribution guarantee**, and has not passed ingestion admission checks. A compromised kernel module or rogue process can manufacture synthetic events in memory. An event becomes a *Fact* only after admission validation, canonical serialization, and cryptographic DSSE envelope wrapping.
 
----
-
-### 2.3 The Four Foundational Epistemic Axioms
-
-To prevent unjustified confidence and authority escalation, Problem 6 formalizes four foundational epistemic axioms:
-
-#### Axiom 1: State Convergence Does Not Imply Epistemic Corroboration
-$$\boxed{ \text{Support}(v) = N_{\text{eff}}(\text{OriginalSources}) \perp M_{\text{replicas}} }$$
-A fact or assertion does **not** become more credible merely because gossip protocols have replicated it across $M$ peer nodes. Replicas store identical evidence; they do not corroborate it. The mathematical evidence weight remains strictly bounded by Problem 2's continuous independent support $N_{\text{eff}}$.
-
-#### Axiom 2: Epistemic Absence Non-Equivalence to Benign State
-$$\boxed{ \text{Unknown} \neq \text{False} \quad \iff \quad \text{NoObservation}(X) \neq \text{Benign}(X) }$$
-The lack of an alert from a host sensor may indicate that the host is healthy, or it may indicate that the host has suffered network isolation, kernel freeze, or sensor termination by rootkit. The state engine represents missing data as **Uncertainty Mass** $u > 0$, never as verified health.
-
-#### Axiom 3: Temporal Staleness Non-Equivalence to Retraction
-$$\boxed{ \text{Stale} \neq \text{Current} \quad \text{and} \quad \text{Stale} \neq \text{False} }$$
-When an observation exceeds its validity horizon, it decays into $\mathbf{STALE}$. A stale observation cannot be consumed as current truth by Problem 4, but it must not be silently deleted from the ledger, as its historical presence is vital for detecting slow-burning APT campaigns.
-
-#### Axiom 4: Unresolved Conflict Non-Equivalence to Resolution
-$$\boxed{ \text{Conflicting} \neq \text{Resolved} }$$
-If Sensor A reports $W = \mathbf{HEALTHY}$ and Sensor B reports $W = \mathbf{COMPROMISED}$, the state engine must not execute an arithmetic average or silent majority vote. The state variable must transition to $\mathbf{CONFLICT}$, retaining both mutually exclusive claims along with an explicit **Conflict Mass Metric** ($m_{\text{conflict}} \in [0, 1]$).
+**Semantic Safety Metadata Required for Distributed Operation:**
+1.  **Hardware Monotonic Counter ($\tau_{\text{mono}}$):** Nanosecond counter immune to NTP step adjustments, paired with wall-clock reference $t_{\text{wall}}$.
+2.  **Sensor Monotonic Sequence Number ($\text{seq}_{\text{sensor}}$):** Strictly increasing 64-bit integer per probe to detect dropped events or ring buffer overflow.
+3.  **Sensor Binary / eBPF Digest ($\text{digest}_{\text{probe}}$):** Cryptographic hash of the loaded eBPF bytecode to verify instrumentation integrity.
 
 ---
 
-### 2.4 The Formal Typed State Variable Schema
+#### 2.4.2 Primitive 2: Fact ($f$) — Immutable, Attributed Evidence Object
 
-Every security state variable maintained in $S_t$ must conform to the formal `StateVariable` schema:
+**Formal Definition:**  
+A *Fact* is an authenticated, tamper-evident Evidence Object ($O_2$ from Problem 1) asserting that event $e$ physically occurred on entity incarnation $\langle T_{\text{uid}}, g \rangle$ as observed by an authentic sensor:
+$$f = \langle \text{fact\_id}, T_{\text{uid}}, g, e, \text{signer\_spiffe\_id}, \sigma_{\text{DSSE}}, t_o, \text{bundle\_digest} \rangle$$
+where:
+*   $\text{fact\_id} = \text{SHA256}(\text{CanonicalDSSEEnvelope})$: Globally unique cryptographic content identifier.
+*   $T_{\text{uid}} \in \text{UUIDv4}$: Immutable entity identifier to which the observation is bound.
+*   $g \in \mathbb{N}_{\ge 0}$: Entity incarnation generation counter at observation time.
+*   $e$: The underlying physical event payload.
+*   $\text{signer\_spiffe\_id} \in \text{URI}$: Cryptographic identity of the observing sensor (e.g., `spiffe://cluster.local/ns/kargus/sa/sensor-node-12`).
+*   $\sigma_{\text{DSSE}}$: Cryptographic digital signature (Ed25519 / ECDSA P-256) over the Dead Simple Signing Envelope (DSSE).
+*   $t_o \in \mathbb{R}^+$: Sensor observation timestamp when the DSSE envelope was signed.
+*   $\text{bundle\_digest}$: Cryptographic digest of the active SPIFFE trust bundle used to validate $\sigma_{\text{DSSE}}$.
 
-$$\text{StateVariable} = \langle \text{VarID}, \text{EntityRef}, \text{Value}, \text{BiTemporalIndex}, \text{ProvenanceSet}, \text{FreshnessBound}, \text{ConflictDescriptor}, \text{EpistemicStatus} \rangle$$
+**Epistemic Nature & Lifespan:**  
+A fact is **strictly append-only and permanently immutable**. Historical occurrences cannot be rewritten.
+
+**Distributed Semantics under Adversity:**  
+A fact can be *contradicted* by subsequent facts, but it cannot be erased. If a sensor node is subsequently discovered to be compromised or Byzantine:
+$$\boxed{ \text{Sensor Compromise} \implies \text{Demote Fact Epistemic Weight} \quad (\text{NEVER Delete Fact from History}) }$$
+The historical reality that *"Sensor S emitted signed assertion f at time t_o"* remains an immutable historical truth. The state reconstruction engine updates the downstream *epistemic status* and *assessment*, but leaves the fact ledger untouched for forensics and auditability.
+
+**Semantic Safety Metadata Required for Distributed Operation:**
+1.  **DSSE Envelope with Cryptographic Digest:** Fully conforms to Problem 1 $O_2$ specification; prevents in-transit tampering.
+2.  **Entity-Incarnation Binding ($\langle T_{\text{uid}}, g \rangle$):** Binds the fact strictly to generation $g$; prevents cross-generation pollution ($T_{32}$).
+3.  **Observation Timestamp with Dispersion Envelope ($t_o \pm \epsilon_{\text{disp}}$):** Captures local clock dispersion from NTP/PTP synchronizers.
+4.  **Trust Domain Anchor:** SPIFFE trust domain identifier preventing cross-cluster key confusion.
+
+---
+
+#### 2.4.3 Primitive 3: Assertion ($a$) — Subjective, Defeasible Agent Claim
+
+**Formal Definition:**  
+An *Assertion* is a subjective claim, status label, or derived property attributed to an entity incarnation $\langle T_{\text{uid}}, g \rangle$ by an analytical agent, controller, or peer node:
+$$a = \langle \text{assert\_id}, T_{\text{uid}}, g, \text{attr\_key}, \text{val}, \text{agent\_id}, \sigma_a, \text{dot}, \mathcal{P}_{\text{refs}}, \mathcal{T} \rangle$$
+where:
+*   $\text{assert\_id} \in \text{UUIDv4}$: Unique identifier of the assertion claim.
+*   $\text{attr\_key} \in \text{String}$: The attribute being asserted (e.g., `network.quarantine_status`, `runtime.anomaly_label`).
+*   $\text{val} \in \mathcal{V}$: The asserted attribute value.
+*   $\text{agent\_id} \in \text{URI}$: SPIFFE identity of the asserting analytical component.
+*   $\sigma_a$: Cryptographic signature of the asserting agent.
+*   $\text{dot} = \langle \text{node\_id}, c \rangle$: Causal dot from a Dotted Version Vector (DVV), where $c$ is a monotonic counter.
+*   $\mathcal{P}_{\text{refs}} \subset \mathcal{F}$: Set of supporting fact IDs from which this assertion was derived.
+*   $\mathcal{T} = \langle t_e, t_o, t_r, t_p, t_v \rangle$: Full 5-point temporal coordinate.
+
+**Epistemic Nature & Lifespan:**  
+An assertion is **defeasible, versioned, and supersedable**. It represents an agent's claim based on its localized knowledge horizon.
+
+**Why an Assertion is NOT a Fact:**  
+A fact records an authenticated physical observation; an assertion records an agent's interpretation or operational state claim. Two honest, non-Byzantine agents with asymmetric visibility can produce conflicting assertions simultaneously:
+$$\text{Agent}_1 \implies \text{Assert}(T, \mathbf{ACTIVE}) \quad \parallel \quad \text{Agent}_2 \implies \text{Assert}(T, \mathbf{UNREACHABLE})$$
+Neither assertion is fraudulent; both reflect genuine local perspectives.
+
+**Distributed Semantics under Adversity:**
+*   **Causal Supersession:** If assertion $a_2$ causally dominates $a_1$ ($a_1 \prec a_2$ via DVV), $a_2$ supersedes $a_1$.
+*   **Concurrent Conflict:** If $a_1 \parallel a_2$ and $a_1.\text{val} \neq a_2.\text{val}$, neither overwrites the other. The conflict is explicitly preserved in the state variable's conflict descriptor $\mathcal{C}$.
+
+**Semantic Safety Metadata Required for Distributed Operation:**
+1.  **Causal Dot $\langle \text{node\_id}, c \rangle$ & Causal Context ($\mathcal{V}_{\text{causal}}$):** Enables causal comparison without requiring total ordering or vulnerable wall clocks.
+2.  **Antecedent Fact Provenance ($\mathcal{P}_{\text{refs}}$):** Hashes of all facts justifying the claim, enabling upstream verification.
+3.  **Validity Expiration Horizon ($t_v$):** Wall-clock threshold after which the assertion automatically transitions to $\mathbf{STALE}$.
+
+---
+
+#### 2.4.4 Primitive 4: Assessment ($\alpha$) — Epistemic Belief Distribution
+
+**Formal Definition:**  
+An *Assessment* is a synthesized epistemic belief distribution over a mutually exclusive and exhaustive frame of discernment $\Theta$, derived from a collection of facts and assertions via formal evidential fusion (Subjective Logic):
+$$\alpha = \langle \text{assess\_id}, T_{\text{uid}}, g, \Theta, \omega_{\Theta}, N_{\text{eff}}, \mathcal{P}_{\text{deriv}}, t_p, t_v, \text{policy\_ver} \rangle$$
+where:
+*   $\Theta = \{ \mathbf{BENIGN}, \mathbf{SUSPICIOUS}, \mathbf{COMPROMISED} \}$: The frame of discernment.
+*   $\omega_{\Theta} = \langle \mathbf{b}, u, \mathbf{a} \rangle$: Subjective Logic opinion where:
+    $$\sum_{\theta \in \Theta} b(\theta) + u = 1, \quad b(\theta) \ge 0, \quad u \ge 0, \quad \sum_{\theta \in \Theta} a(\theta) = 1$$
+    *   $\mathbf{b}$: Belief vector across the hypotheses in $\Theta$.
+    *   $u$: Epistemic uncertainty mass representing ignorance or lack of evidence.
+    *   $\mathbf{a}$: Base rate prior distribution.
+*   $N_{\text{eff}} \in [1, \infty)$: Continuous effective independent sensor support calculated via Problem 2 ($\mathcal{I}$-weighted).
+*   $\mathcal{P}_{\text{deriv}}$: Cryptographic digest of the derivation DAG detailing the fusion operation.
+*   $t_p \in \mathbb{R}^+$: Processing timestamp when the assessment was synthesized.
+*   $t_v \in \mathbb{R}^+$: Assessment validity expiration threshold.
+*   $\text{policy\_ver} \in \text{String}$: Active authorization and classification policy version.
+
+**Epistemic Nature & Lifespan:**  
+An assessment is **dynamic and ephemeral**. It is subject to continuous **epistemic uncertainty decay**. In the absence of fresh evidence, belief mass decays toward total uncertainty ($u \to 1.0$) according to an exponential half-life parameter $\tau_{1/2}$:
+$$b(t) = b_0 \cdot e^{-\frac{t - t_p}{\tau_{1/2}}}, \quad u(t) = 1 - \sum_{\theta} b_{\theta}(t)$$
+
+**Why an Assessment is NOT an Assertion:**  
+An assertion is a single agent's discrete claim; an assessment is a mathematically principled multi-source synthesis that explicitly bounds uncertainty ($u$) and independent corroboration ($N_{\text{eff}}$), strictly preventing Sybil amplification.
+
+**Semantic Safety Metadata Required for Distributed Operation:**
+1.  **Independent Support Metric ($N_{\text{eff}}$):** Guarantees that confidence cannot increase through duplicate gossip packets ($T_{28}$).
+2.  **Epistemic Uncertainty Mass ($u$):** Ensures that unobserved entities evaluate to high uncertainty rather than benign health.
+3.  **Derivation DAG Digest ($\text{hash}(\mathcal{P}_{\text{deriv}})$):** Cryptographically binds the exact evidence graph consumed.
+4.  **Policy Generation Anchor ($\text{policy\_ver}$):** Invalidates the assessment if the underlying classification rules change.
+
+---
+
+#### 2.4.5 Primitive 5: Relationship ($r$) — Incarnation-Bound Directed Topology Edge
+
+**Formal Definition:**  
+A *Relationship* is a directed, typed edge in the dependency, communication, or causal topology connecting two specific entity incarnations:
+$$r = \langle \text{rel\_id}, \langle T_{\text{src}}, g_{\text{src}} \rangle, \langle T_{\text{dst}}, g_{\text{dst}} \rangle, \text{rel\_type}, \mathbf{w}, \Phi(D), \mathcal{T}, \mathcal{P}_{\text{edge}} \rangle$$
+where:
+*   $\langle T_{\text{src}}, g_{\text{src}} \rangle$: Fully qualified source entity UID and incarnation generation.
+*   $\langle T_{\text{dst}}, g_{\text{dst}} \rangle$: Fully qualified destination entity UID and incarnation generation.
+*   $\text{rel\_type} \in \{ \text{SYNCHRONOUS\_RPC}, \text{ASYNC\_QUEUE}, \text{SHARED\_STORAGE}, \text{CO\_LOCATED\_NODE}, \text{IDENTITY\_SHARED} \}$.
+*   $\mathbf{w} \in \mathbb{R}^+$: Operational weight (e.g., call frequency, bandwidth).
+*   $\Phi(D) = \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$: Certified tripartite metric bounds from Problem 3.
+*   $\mathcal{T} = \langle t_e, t_o, t_r, t_p, t_v \rangle$: Temporal coordinate of edge existence.
+*   $\mathcal{P}_{\text{edge}}$: Cryptographic provenance set of network telemetry verifying the relationship.
+
+**Epistemic Nature & Lifespan:**  
+A relationship is **dynamic, versioned, and strictly incarnation-bound**.
+
+**The Incarnation Continuity Invariant:**  
+```
+           Generation g_dst                         Generation g_dst + 1
+┌────────────────────────────────────┐       ┌────────────────────────────────────┐
+│      Pod Target (Instance 1)       │       │      Pod Target (Instance 2)       │
+│         UID: u_dst, Gen: 1         │       │         UID: u_dst, Gen: 2         │
+└─────────────────▲──────────────────┘       └─────────────────▲──────────────────┘
+                  │                                            │
+                  │ Edge r_1                                   │ Edge r_1 DOES NOT ATTACH!
+                  │ (Active)                                   │ (Transitions to EXPIRED)
+                  │                                            │
+┌─────────────────┴──────────────────┐                         │ Fresh Edge r_2 required!
+│        Pod Source (Client)         │                         │
+│         UID: u_src, Gen: 1         │─────────────────────────┘
+└────────────────────────────────────┘
+```
+If $T_{\text{dst}}$ terminates and restarts into generation $g_{\text{dst}} + 1$, the edge $r$ **does NOT automatically attach to the new incarnation**. It transitions to $\mathbf{DANGLING}$ or $\mathbf{EXPIRED}$. A new relationship edge $r'$ must be established by fresh evidence referencing generation $g_{\text{dst}} + 1$. This eliminates Threat $T_{32}$ (Reincarnation Target Collision).
+
+**Semantic Safety Metadata Required for Distributed Operation:**
+1.  **Dual-Incarnation Endpoints ($\langle T_{\text{src}}, g_{\text{src}} \rangle \to \langle T_{\text{dst}}, g_{\text{dst}} \rangle$):** Prevents stale blast-radius calculations across pod restarts.
+2.  **Tripartite Metric Bounds ($\Phi(D)$):** Guarantees certified information rate, failure probability, and structural uncertainty bounds.
+3.  **Active Lifetime Bounds ($[t_e, t_v]$):** Bounds the temporal validity of the topological link.
+
+---
+
+#### 2.4.6 Primitive 6: State Variable ($\mathbf{v}$) — Typed 10-Tuple Architecture
+
+**Formal Definition:**  
+A *State Variable* is the foundational unit of addressable state within the 7-layer ontology. It represents a typed, versioned property of an entity incarnation maintaining its current value(s), temporal coordinates, conflict descriptor, and cryptographic provenance:
+$$\boxed{ \mathbf{v} = \langle \text{var\_id}, \text{layer}, T_{\text{uid}}, g, \text{attr\_key}, \text{Val}, \mathcal{T}, \mathcal{P}, \mathcal{C}, \mathcal{E} \rangle }$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        STATE VARIABLE (v) 10-TUPLE ARCHITECTURE                        │
+├──────────────────┬─────────────────────────────┬───────────────────────────────────────┤
+│ Field            │ Formal Type                 │ Operational & Semantic Purpose        │
+├──────────────────┼─────────────────────────────┼───────────────────────────────────────┤
+│ 1. var_id        │ UUIDv4                      │ Globally unique state variable ID.    │
+│ 2. layer         │ Enum[7 Layers]              │ Semantic layer in 7-layer ontology.   │
+│ 3. entity_uid    │ UUIDv4                      │ Target entity identifier.             │
+│ 4. generation    │ uint64                      │ Monotonic incarnation counter.        │
+│ 5. attr_key      │ String                      │ Canonical attribute identifier.       │
+│ 6. Val           │ Domain(layer)               │ Strongly typed layer payload.         │
+│ 7. T             │ 5-Point Temporal Coordinate │ ⟨t_e, t_o, t_r, t_p, t_v, ε_disp⟩     │
+│ 8. P             │ Set[SHA256 Digest]          │ Direct antecedent evidence hashes.    │
+│ 9. C             │ Conflict Descriptor         │ ⟨is_conflicted, m_conflict, V_compete⟩│
+│ 10. E            │ Epistemic Status Tag        │ Enum[FACT, ASSERTION, DERIVED, ...]   │
+└──────────────────┴─────────────────────────────┴───────────────────────────────────────┘
+```
+
+**Layer-Specific Value Domains ($\mathcal{V}_{\text{layer}}$):**
+*   $\mathcal{V}_{\text{IDENTITY}}$: Structured identity descriptors linking cgroup UUID, SPIFFE URI, Pod UID, and image digests.
+*   $\mathcal{V}_{\text{DECLARED}}$: Specification trees representing intended configurations (e.g., replica count, allowed ingress CIDRs, RBAC rules).
+*   $\mathcal{V}_{\text{OBSERVED}}$: Empirical measurements captured by eBPF probes (e.g., active socket 5-tuples, syscall frequency, CPU burst).
+*   $\mathcal{V}_{\text{PROVENANCE}}$: Cryptographic verification paths, DSSE digest chains, and in-toto link attestations.
+*   $\mathcal{V}_{\text{ASSESSMENT}}$: Subjective Logic opinion tuples $\omega_{\Theta} = \langle \mathbf{b}, u, \mathbf{a} \rangle$ and certified risk bounds.
+*   $\mathcal{V}_{\text{OPERATIONAL}}$: Dependency graph adjacency records and metric tuples $\Phi(D) = \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$.
+*   $\mathcal{V}_{\text{ENFORCEMENT}}$: Active containment tokens ($O_5$), reservation locks, and kernel execution receipts ($O_6$).
+
+**Conflict Preservation Mechanism:**  
+Unlike a standard database key or CRDT that overwrites or arbitrarily picks a winner, a state variable preserves conflicting concurrent updates:
+$$\mathcal{C} = \langle \text{is\_conflicted} \in \mathbb{B}, \, m_{\text{conflict}} \in [0, 1], \, \mathcal{V}_{\text{competing}} \subset \mathcal{V}_{\text{layer}} \rangle$$
+When concurrent assertions arrive ($a_1 \parallel a_2$) with different values, $\text{is\_conflicted} \leftarrow \mathbf{true}$, competing values are preserved in $\mathcal{V}_{\text{competing}}$, and conflict mass $m_{\text{conflict}}$ is updated. Downstream consumers are immediately alerted to epistemic discord.
+
+---
+
+#### 2.4.7 Primitive 7: State Snapshot ($S(t, \Delta)$) — Bounded Parameterized Evaluation Slice
+
+**Formal Definition:**  
+A *State Snapshot* is an immutable, point-in-time evaluated projection of the composite state graph for semantic query time $t$ over an observation lookback window $\Delta$ at processing time $t_p$:
+$$\boxed{ S(t, \Delta) = \langle t, \Delta, t_p, \mathcal{G}(V, E), \mathcal{M}_{\text{root}}, \Sigma_{\text{active}}, \mathcal{K}_{\text{conflicts}} \rangle }$$
+where:
+*   $t \in \mathbb{R}^+$: Target semantic evaluation moment.
+*   $\Delta \in \mathbb{R}^+$: Bounded lookback horizon window ($[t - \Delta, t]$).
+*   $t_p \in \mathbb{R}^+$: Processing timestamp when the snapshot was computed.
+*   $V$: The set of active, valid state variables satisfying the bi-temporal query:
+    $$V = \{ \mathbf{v} \mid \mathbf{v}.\mathcal{T}.t_e \in [t - \Delta, t] \;\land\; \mathbf{v}.\mathcal{T}.t_r \le t_p \;\land\; \mathbf{v}.\mathcal{T}.t_v \ge t \}$$
+*   $E$: The set of valid generation-consistent relationship edges:
+    $$E = \{ r \mid r.\mathcal{T}.t_e \in [t - \Delta, t] \;\land\; r.\text{endpoints} \subset V \}$$
+*   $\mathcal{M}_{\text{root}} \in \text{SHA256}$: Cryptographic Merkle root digest over the canonical serialization of all elements in $V$ and $E$.
+*   $\Sigma_{\text{active}}$: The set of active containment reservations and capabilities in flight.
+*   $\mathcal{K}_{\text{conflicts}} = \{ \mathbf{v} \in V \mid \mathbf{v}.\mathcal{C}.\text{is\_conflicted} = \mathbf{true} \}$: Active conflict set.
+
+**Operational Semantics & Consumption Boundary:**  
+Downstream systems—specifically the **Problem 4 Counterfactual Engine** and the **Problem 5 Authorization Gate**—**ONLY consume State Snapshots $S(t, \Delta)$**. They NEVER read mutable state variables directly.
+
+**Non-Destructive Historical Snapshot Replay:**  
+```
+Time tp_1: Initial Evaluation Slice computed
+┌────────────────────────────────────────────────────────┐
+│ Snapshot S(t0, Δ) @ tp_1                               │
+│ Merkle Root: 0x8a3f...                                 │  ──► Consumed by Problem 4 to issue
+│ State: Pod B = BENIGN, Uncertainty u = 0.4             │      Containment Proposal O4
+└────────────────────────────────────────────────────────┘
+                           │
+                           ▼ (Wall-clock advances; Delayed Evidence E_late arrives at tp_2)
+┌────────────────────────────────────────────────────────┐
+│ Snapshot S(t0, Δ) @ tp_1 REMAINS IMMUTABLE IN AUDIT!   │  ──► Permanent historical audit proof
+├────────────────────────────────────────────────────────┤
+│ NEW Snapshot S'(t0, Δ) @ tp_2 COMPUTED                 │
+│ Merkle Root: 0xc49b...                                 │  ──► Triggers re-evaluation without
+│ State: Pod B = COMPROMISED, Conflict mass = 0.8        │      corrupting historical ledger
+└────────────────────────────────────────────────────────┘
+```
+If delayed evidence arrives at $t_p' > t_p$ referencing $t_e \in [t - \Delta, t]$, the state engine generates a *new* snapshot $S'(t, \Delta) \text{ at } t_p'$. Historical snapshot $S(t, \Delta) \text{ at } t_p$ remains permanently immutable in the audit ledger. This guarantees that past containment decisions ($O_6$) can be replayed and verified exactly as the system observed them at that historical instant.
+
+---
+
+#### 2.4.8 Universal Semantic Safety Metadata Matrix
+
+The following matrix defines the exact metadata requirements and operational behaviors across all seven primitives:
+
+```
+┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                       UNIVERSAL SEMANTIC SAFETY METADATA MATRIX                                       │
+├──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┬──────────────┤
+│ Safety Field │ 1. Event (e) │ 2. Fact (f)  │ 3. Assert (a)│ 4. Assess (α)│ 5. Rel (r)   │ 6. Var (v)   │ 7. Snap (S)  │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Target UID   │ Optional     │ MANDATORY    │ MANDATORY    │ MANDATORY    │ MANDATORY    │ MANDATORY    │ Graph Root   │
+│ & Generation │ (Host local) │ ⟨T_uid, g⟩   │ ⟨T_uid, g⟩   │ ⟨T_uid, g⟩   │ Dual ⟨T, g⟩  │ ⟨T_uid, g⟩   │ Merkle Root  │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Causal Dot / │ Probe local  │ Immutable    │ MANDATORY    │ Derived from │ DVV dot on   │ DVV dot set  │ Snapshot Seq │
+│ Vector (DVV) │ sequence num │ Fact Digest  │ ⟨node_id, c⟩ │ Provenance   │ edge version │ per layer    │ + Epoch      │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Crypto Sig / │ None         │ MANDATORY    │ MANDATORY    │ Synthesizer  │ Topology     │ Merkle leaf  │ Root Merkle  │
+│ DSSE Envelope│ (Raw buffer) │ DSSE (O2)    │ Agent Sig    │ Signature    │ Agent Sig    │ digest       │ Digest       │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ 5-Point Time │ t_e only     │ t_e, t_o     │ Full 5-point │ t_p, t_v     │ t_e, t_o, t_v│ Full 5-point │ Evaluation t,│
+│ Coordinate   │              │ ± ε_disp     │ coordinate   │ (Epistemic)  │              │ ± ε_disp     │ Δ, proc t_p  │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Conflict     │ Overwritten  │ Appended     │ Preserved in │ Fused via    │ Competing    │ Explicit     │ Active       │
+│ Strategy     │ in ringbuf   │ immutable DAG│ Conflict Des.│ Subj. Logic  │ edge weights │ Conflict Des.│ Conflict Set │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Epistemic    │ None         │ Permanent    │ Monotonic    │ Exponential  │ Edge TTL     │ Stale tag    │ Fixed per    │
+│ Decay Mode   │ (Discarded)  │ Historical   │ until t_v    │ uncertainty u│ decay        │ beyond t_v   │ (t, Δ, t_p)  │
+├──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┼──────────────┤
+│ Mutability   │ Volatile /   │ Strictly     │ Defeasible / │ Dynamic /    │ Dynamic /    │ Dynamic /    │ Strictly     │
+│ Lifecycle    │ Ephemeral    │ Append-Only  │ Versioned    │ Continuous   │ Versioned    │ Versioned    │ Immutable    │
+└──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────┴──────────────┘
+```
+
+---
+
+### 2.5 The 5-Point Temporal Coordinate System & Clock Dispersion Bounds
+
+Distributed systems operating under adversary conditions cannot rely on a single wall-clock timestamp. K-ARGUS defines an explicit **5-Point Temporal Coordinate System**:
+
+$$\boxed{ \text{TemporalCoordinate} = \langle t_e, t_o, t_r, t_p, t_v, \epsilon_{\text{disp}} \rangle }$$
+
+```
+   te: Event Occurs            to: Sensor Observes         tr: Ingestion Broker Receives
+─────────┼───────────────────────────┼───────────────────────────┼────────────────────────► Time
+         │                           │                           │
+   Physical syscall            Kernel eBPF probe           Network transit
+   executed at source          records telemetry           reaches message queue
+                                                                 │
+                                                                 ▼
+                                                           tp: Engine Processes S(t, Δ)
+                                                                 │
+                                                                 ▼
+                                                           tv: Validity Expires (TTL)
+```
+
+1.  **$t_e$ (Effective Event Time):** When the physical event took place on the source entity (measured by source hardware counter / raw monotonic clock).
+2.  **$t_o$ (Observation Time):** When the monitoring agent (e.g., eBPF probe or audit daemon) captured and enveloped the event.
+3.  **$t_r$ (Receive / Ingestion Time):** When the event entered the distributed ingestion buffer or broker.
+4.  **$t_p$ (Processing Time):** When the state reconstruction engine $\mathcal{R}$ processed the event and updated $S_t$.
+5.  **$t_v$ (Validity Expiration Time):** The wall-clock threshold beyond which the assertion becomes $\mathbf{STALE}$.
+6.  **$\epsilon_{\text{disp}}$ (Clock Dispersion Bound):** Bounded clock synchronization uncertainty derived from local NTP/PTP root dispersion:
+    $$\Delta t_{\text{true}} \in [t_o - \epsilon_{\text{disp}}, \, t_o + \epsilon_{\text{disp}}]$$
+
+#### 2.5.1 Bi-Temporal State Indexing
+To support historical queries, forensics, and non-destructive late updates, K-ARGUS state variables are indexed across two independent temporal axes:
+*   **Event-Time Axis ($t_e$):** When the occurrence physically took place in the monitored environment.
+*   **Processing-Time Axis ($t_p$):** When the state reconstruction engine learned about the occurrence.
+
+An assertion is valid in event time over interval $[t_e^{\text{start}}, t_e^{\text{end}}]$ and was believed by the system in processing time over interval $[t_p^{\text{recorded}}, t_p^{\text{superseded}}]$.
+
+---
+
+### 2.6 The Six Cardinal Anti-Inflation Invariants
+
+To guarantee that distributed state reconstruction never produces unjustified authority, false confidence, or phantom corroboration, K-ARGUS enforces six cardinal invariants:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        THE SIX CARDINAL ANTI-INFLATION INVARIANTS                      │
+├───────────────────────────────────┬────────────────────────────────────────────────────┤
+│ Invariant Principle               │ Formal Mathematical & Operational Constraint       │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 1. No Epistemic Inflation         │ State convergence across replicas does NOT imply   │
+│                                   │ epistemic correctness: Convergence ≠ Truth.        │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 2. No Silent Staleness Masking    │ Stale state cannot masquerade as current reality:  │
+│                                   │ Stale ≠ Current and Stale ≠ False.                 │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 3. No Identity Reuse Across Gens  │ Recreated workloads with recycled names get new    │
+│                                   │ UIDs and generations: TargetUID_1 ≠ TargetUID_2.   │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 4. No Conflict Erasure            │ Contradictory observations must preserve conflict  │
+│                                   │ mass: Conflicting ≠ Resolved (No silent LWW).      │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 5. No Replication Corroboration   │ Gossip replication count M carries ZERO evidence   │
+│                                   │ weight: Support(v) = Neff(Sources) ⊥ M_replicas.   │
+├───────────────────────────────────┼────────────────────────────────────────────────────┤
+│ 6. No Inferred Authorization      │ Observed or declared state cannot grant execution  │
+│                                   │ authority: State ≠ Capability (Problem 5 gate).    │
+└───────────────────────────────────┴────────────────────────────────────────────────────┘
+```
+
+---
+
+### 2.7 Formal JSON Schemas for Ontological Primitives
+
+#### 2.7.1 Entity Identity Descriptor Schema (`EntityIdentity`)
 
 ```json
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "KArgusStateVariable",
-  "description": "Formally typed state variable maintained within the distributed security state St",
+  "title": "KArgusEntityIdentity",
+  "description": "Cryptographically stable identity descriptor linking cloud-native layers",
+  "type": "object",
+  "required": [
+    "entity_uid",
+    "generation",
+    "trust_domain",
+    "spiffe_id",
+    "k8s_context",
+    "kernel_context",
+    "supply_chain_context"
+  ],
+  "properties": {
+    "entity_uid": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "trust_domain": { "type": "string" },
+    "spiffe_id": { "type": "string", "format": "uri" },
+    "k8s_context": {
+      "type": "object",
+      "required": ["cluster_id", "namespace", "pod_name", "pod_uid", "resource_version"],
+      "properties": {
+        "cluster_id": { "type": "string" },
+        "namespace": { "type": "string" },
+        "pod_name": { "type": "string" },
+        "pod_uid": { "type": "string", "format": "uuid" },
+        "resource_version": { "type": "string" }
+      }
+    },
+    "kernel_context": {
+      "type": "object",
+      "required": ["cgroup_uuid", "pidfd_birth_time_ns", "host_id"],
+      "properties": {
+        "cgroup_uuid": { "type": "string" },
+        "pidfd_birth_time_ns": { "type": "integer" },
+        "host_id": { "type": "string" }
+      }
+    },
+    "supply_chain_context": {
+      "type": "object",
+      "required": ["image_digest", "slsa_build_provenance_digest"],
+      "properties": {
+        "image_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "slsa_build_provenance_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+      }
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.2 Event Schema (`SecurityEvent`)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityEvent",
+  "description": "Transient point-in-time physical occurrence captured at sensor probe",
+  "type": "object",
+  "required": ["event_id", "type", "t_effective_ns", "collector_context", "payload"],
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid" },
+    "type": { "type": "string" },
+    "t_effective_ns": { "type": "integer" },
+    "collector_context": {
+      "type": "object",
+      "required": ["host_id", "probe_type", "kernel_version", "seq_num"],
+      "properties": {
+        "host_id": { "type": "string" },
+        "probe_type": { "type": "string", "enum": ["EBPF_TRACEPOINT", "EBPF_KPROBE", "LSM_HOOK", "NETFILTER", "AUDITD"] },
+        "kernel_version": { "type": "string" },
+        "seq_num": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "payload": { "type": "object" }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.3 Fact Schema (`SecurityFact` / $O_2$ Evidence Object)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityFact",
+  "description": "Immutable, DSSE-wrapped verified evidence object bound to entity incarnation",
+  "type": "object",
+  "required": [
+    "fact_id",
+    "entity_uid",
+    "generation",
+    "event",
+    "signer_spiffe_id",
+    "dsse_envelope",
+    "t_observed_ns",
+    "clock_dispersion_ns",
+    "bundle_digest"
+  ],
+  "properties": {
+    "fact_id": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "entity_uid": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "event": { "$ref": "#/definitions/KArgusSecurityEvent" },
+    "signer_spiffe_id": { "type": "string", "format": "uri" },
+    "dsse_envelope": {
+      "type": "object",
+      "required": ["payloadType", "payload", "signatures"],
+      "properties": {
+        "payloadType": { "type": "string", "const": "application/vnd.kargus.evidence.v1+json" },
+        "payload": { "type": "string", "contentEncoding": "base64" },
+        "signatures": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["keyid", "sig"],
+            "properties": {
+              "keyid": { "type": "string" },
+              "sig": { "type": "string", "contentEncoding": "base64" }
+            }
+          }
+        }
+      }
+    },
+    "t_observed_ns": { "type": "integer" },
+    "clock_dispersion_ns": { "type": "integer", "minimum": 0 },
+    "bundle_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.4 Assertion Schema (`SecurityAssertion`)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityAssertion",
+  "description": "Subjective, versioned claim attributed to an entity incarnation with causal dot",
+  "type": "object",
+  "required": [
+    "assert_id",
+    "entity_uid",
+    "generation",
+    "attr_key",
+    "value",
+    "agent_spiffe_id",
+    "signature",
+    "causal_dot",
+    "provenance_facts",
+    "temporal_coordinate"
+  ],
+  "properties": {
+    "assert_id": { "type": "string", "format": "uuid" },
+    "entity_uid": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "attr_key": { "type": "string" },
+    "value": {},
+    "agent_spiffe_id": { "type": "string", "format": "uri" },
+    "signature": { "type": "string", "contentEncoding": "base64" },
+    "causal_dot": {
+      "type": "object",
+      "required": ["node_id", "counter"],
+      "properties": {
+        "node_id": { "type": "string" },
+        "counter": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "provenance_facts": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+    },
+    "temporal_coordinate": {
+      "type": "object",
+      "required": ["t_effective_ns", "t_observed_ns", "t_receive_ns", "t_process_ns", "t_valid_ns"],
+      "properties": {
+        "t_effective_ns": { "type": "integer" },
+        "t_observed_ns": { "type": "integer" },
+        "t_receive_ns": { "type": "integer" },
+        "t_process_ns": { "type": "integer" },
+        "t_valid_ns": { "type": "integer" }
+      }
+    }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.5 Assessment Schema (`SecurityAssessment`)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityAssessment",
+  "description": "Synthesized Subjective Logic belief distribution over hypotheses frame",
+  "type": "object",
+  "required": [
+    "assess_id",
+    "entity_uid",
+    "generation",
+    "frame_of_discernment",
+    "opinion",
+    "n_eff_support",
+    "derivation_dag_digest",
+    "t_process_ns",
+    "t_valid_ns",
+    "policy_version"
+  ],
+  "properties": {
+    "assess_id": { "type": "string", "format": "uuid" },
+    "entity_uid": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "frame_of_discernment": {
+      "type": "array",
+      "items": { "type": "string" },
+      "minItems": 2
+    },
+    "opinion": {
+      "type": "object",
+      "required": ["belief_vector", "uncertainty", "base_rates"],
+      "properties": {
+        "belief_vector": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+        },
+        "uncertainty": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "base_rates": {
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+        }
+      }
+    },
+    "n_eff_support": { "type": "number", "minimum": 1.0 },
+    "derivation_dag_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "t_process_ns": { "type": "integer" },
+    "t_valid_ns": { "type": "integer" },
+    "policy_version": { "type": "string" }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.6 Relationship Schema (`SecurityRelationship`)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityRelationship",
+  "description": "Incarnation-bound directed topology edge connecting two entity generations",
+  "type": "object",
+  "required": [
+    "rel_id",
+    "src_entity",
+    "dst_entity",
+    "rel_type",
+    "operational_weight",
+    "tripartite_metrics",
+    "temporal_coordinate",
+    "provenance_digest"
+  ],
+  "properties": {
+    "rel_id": { "type": "string", "format": "uuid" },
+    "src_entity": {
+      "type": "object",
+      "required": ["entity_uid", "generation"],
+      "properties": {
+        "entity_uid": { "type": "string", "format": "uuid" },
+        "generation": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "dst_entity": {
+      "type": "object",
+      "required": ["entity_uid", "generation"],
+      "properties": {
+        "entity_uid": { "type": "string", "format": "uuid" },
+        "generation": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "rel_type": {
+      "type": "string",
+      "enum": ["SYNCHRONOUS_RPC", "ASYNC_QUEUE", "SHARED_STORAGE", "CO_LOCATED_NODE", "IDENTITY_SHARED"]
+    },
+    "operational_weight": { "type": "number", "minimum": 0.0 },
+    "tripartite_metrics": {
+      "type": "object",
+      "required": ["r_info", "c_fail", "u_structure"],
+      "properties": {
+        "r_info": { "type": "number", "minimum": 0.0 },
+        "c_fail": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+        "u_structure": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+      }
+    },
+    "temporal_coordinate": {
+      "type": "object",
+      "required": ["t_effective_ns", "t_valid_ns"],
+      "properties": {
+        "t_effective_ns": { "type": "integer" },
+        "t_valid_ns": { "type": "integer" }
+      }
+    },
+    "provenance_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+  },
+  "additionalProperties": false
+}
+```
+
+#### 2.7.7 Security State Variable Schema (`SecurityStateVariable`)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityStateVariable",
+  "description": "Formally typed 10-tuple state variable maintained within 7-layer ontology",
   "type": "object",
   "required": [
     "variable_id",
-    "dimension",
+    "layer",
     "entity_uid",
-    "entity_generation",
+    "generation",
+    "attr_key",
     "value",
-    "bi_temporal_index",
+    "temporal_coordinate",
     "provenance_set",
-    "freshness_status",
     "conflict_descriptor",
     "epistemic_status"
   ],
   "properties": {
-    "variable_id": {
+    "variable_id": { "type": "string", "format": "uuid" },
+    "layer": {
       "type": "string",
-      "format": "uuid",
-      "description": "Unique identifier for this specific state variable instance"
+      "enum": ["IDENTITY", "DECLARED", "OBSERVED", "PROVENANCE", "ASSESSMENT", "OPERATIONAL", "ENFORCEMENT"]
     },
-    "dimension": {
-      "type": "string",
-      "enum": ["ASSET", "TRUST", "DEPENDENCY", "EVIDENCE", "THREAT", "ACTION", "POLICY", "FRESHNESS"]
-    },
-    "entity_uid": {
-      "type": "string",
-      "description": "Immutable UUID of target entity (e.g. Pod UID, cgroup UUID)"
-    },
-    "entity_generation": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "Optimistic concurrency incarnation watermark of the entity"
-    },
-    "value": {
-      "description": "Arbitrary typed payload corresponding to the state dimension"
-    },
-    "bi_temporal_index": {
+    "entity_uid": { "type": "string", "format": "uuid" },
+    "generation": { "type": "integer", "minimum": 0 },
+    "attr_key": { "type": "string" },
+    "value": {},
+    "temporal_coordinate": {
       "type": "object",
-      "required": ["event_time_ns", "receive_time_ns", "processing_time_ns"],
+      "required": ["t_effective_ns", "t_observed_ns", "t_receive_ns", "t_process_ns", "t_valid_ns", "clock_dispersion_ns"],
       "properties": {
-        "event_time_ns": { "type": "integer", "description": "Timestamp te at source" },
-        "receive_time_ns": { "type": "integer", "description": "Timestamp tr at ingestion" },
-        "processing_time_ns": { "type": "integer", "description": "Timestamp tp at state evaluation" }
+        "t_effective_ns": { "type": "integer" },
+        "t_observed_ns": { "type": "integer" },
+        "t_receive_ns": { "type": "integer" },
+        "t_process_ns": { "type": "integer" },
+        "t_valid_ns": { "type": "integer" },
+        "clock_dispersion_ns": { "type": "integer", "minimum": 0 }
       }
     },
     "provenance_set": {
       "type": "array",
-      "items": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
-      "description": "Array of SHA256 digests of predecessor Evidence Objects (O2)"
-    },
-    "freshness_status": {
-      "type": "string",
-      "enum": ["REALTIME", "DECAYING", "STALE", "EXPIRED"]
+      "items": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
     },
     "conflict_descriptor": {
       "type": "object",
-      "required": ["has_conflict", "conflict_mass", "competing_values"],
+      "required": ["is_conflicted", "conflict_mass", "competing_values"],
       "properties": {
-        "has_conflict": { "type": "boolean" },
+        "is_conflicted": { "type": "boolean" },
         "conflict_mass": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
         "competing_values": { "type": "array", "items": { "type": "object" } }
       }
@@ -341,30 +1087,76 @@ $$\text{StateVariable} = \langle \text{VarID}, \text{EntityRef}, \text{Value}, \
 }
 ```
 
+#### 2.7.8 State Snapshot Schema (`SecurityStateSnapshot` / $S(t, \Delta)$)
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KArgusSecurityStateSnapshot",
+  "description": "Immutable evaluation slice exposed to Problem 4 counterfactual engine",
+  "type": "object",
+  "required": [
+    "snapshot_id",
+    "evaluation_time_ns",
+    "lookback_window_ns",
+    "processing_time_ns",
+    "merkle_root_digest",
+    "state_variable_count",
+    "relationship_count",
+    "active_conflict_count",
+    "signer_spiffe_id",
+    "signature"
+  ],
+  "properties": {
+    "snapshot_id": { "type": "string", "format": "uuid" },
+    "evaluation_time_ns": { "type": "integer" },
+    "lookback_window_ns": { "type": "integer", "minimum": 1 },
+    "processing_time_ns": { "type": "integer" },
+    "merkle_root_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "state_variable_count": { "type": "integer", "minimum": 0 },
+    "relationship_count": { "type": "integer", "minimum": 0 },
+    "active_conflict_count": { "type": "integer", "minimum": 0 },
+    "signer_spiffe_id": { "type": "string", "format": "uri" },
+    "signature": { "type": "string", "contentEncoding": "base64" }
+  },
+  "additionalProperties": false
+}
+```
+
 ---
 
-### 2.5 State 1 Invariants (`P6.1-01` to `P6.1-14`)
+### 2.8 State 1 Formal Invariants (`P6.1-01` to `P6.1-24`)
 
-*   **`P6.1-01` (8-Tuple State Completeness):** The distributed security state must be explicitly partitioned into the eight formal dimensions: $S_{\text{asset}}, S_{\text{trust}}, S_{\text{dep}}, S_{\text{evid}}, S_{\text{threat}}, S_{\text{action}}, S_{\text{policy}}, S_{\text{fresh}}$.
-*   **`P6.1-02` (Bi-Temporal State Indexing):** Every state variable must record both event time ($t_e$) and processing time ($t_p$). Discarding event time or substituting receive time is strictly forbidden.
-*   **`P6.1-03` (Epistemic Non-Inflation under Gossip):** The support metric of a state variable must depend strictly on the continuous independent evidence support $N_{\text{eff}}$ of the original sources, invariant to peer gossip count ($M$).
-*   **`P6.1-04` (Absence Non-Equivalence to Benign):** Unobserved entities must evaluate to non-zero uncertainty mass ($u > 0$); lack of observations must never be recorded as verified operational health.
-*   **`P6.1-05` (Staleness Preservation):** Expiration of telemetry freshness transitions the state variable to $\mathbf{STALE}$, preventing consumption by Problem 4 without erasing the audit record.
-*   **`P6.1-06` (Explicit Conflict Preservation):** Unreconciled contradictory assertions must be preserved as $\mathbf{CONFLICT}$ with explicit conflict mass; silent overwrite or arithmetic averaging is banned.
-*   **`P6.1-07` (Immutable Target Incarnation Binding):** Every state variable must bind to an immutable `entity_uid` and monotonic `entity_generation`. Telemetry from generation $g$ cannot attach to generation $g' > g$.
+*   **`P6.1-01` (Seven-Layer State Completeness):** The distributed security state must strictly maintain seven distinct semantic layers: Identity, Declared, Observed, Provenance, Assessment, Operational, and Enforcement.
+*   **`P6.1-02` (Five-Point Temporal Coordinate):** Every state variable must record its complete 5-point temporal coordinate $\langle t_e, t_o, t_r, t_p, t_v \rangle$ alongside clock dispersion bound $\epsilon_{\text{disp}}$. Discarding event time or substituting receive time is strictly forbidden.
+*   **`P6.1-03` (Epistemic Non-Inflation under Gossip):** Evidence support for any state variable depends strictly on the continuous independent support $N_{\text{eff}}$ of the original sources; gossip replication count $M$ carries zero corroboration weight.
+*   **`P6.1-04` (Absence Non-Equivalence to Benign):** Unobserved entities must evaluate to non-zero uncertainty mass ($u > 0$); lack of telemetry must never be recorded as verified operational health.
+*   **`P6.1-05` (Staleness Preservation):** When wall-clock time passes $t_v$, the state variable transitions to $\mathbf{STALE}$. Stale state is preserved in the audit log but blocked from counterfactual consumption.
+*   **`P6.1-06` (Conflict Preservation):** Contradictory assertions must be preserved as $\mathbf{CONFLICT}$ with explicit conflict mass; silent overwrite via Last-Write-Wins (LWW) is strictly prohibited.
+*   **`P6.1-07` (Immutable Target Incarnation Binding):** Every state variable must bind to an immutable `entity_uid` and monotonic generation counter $g$. Telemetry from generation $g$ cannot attach to $g' > g$.
 *   **`P6.1-08` (Transitive Provenance Traceability):** Derived state variables must maintain cryptographic references to all predecessor Evidence Objects ($O_2$) from which they were calculated.
-*   **`P6.1-09` (Decoupled Consistency Planes):** Different state dimensions must enforce distinct consistency models suited to their operational safety requirements; monolithic global consensus is prohibited.
-*   **`P6.1-10` (Tombstone Immortality against Resurfacing):** An entity marked with a deletion tombstone cannot be resurrected by late-arriving telemetry bearing an older or equal generation counter.
-*   **`P6.1-11` (Non-Destructive Historical Corrections):** Late-arriving evidence modifies the processing-time state snapshot ($t_p$) without retroactively altering audited historical snapshots ($t_p'$).
-*   **`P6.1-12` (Strict Type Validation on State Ingestion):** Ingested telemetry must pass formal JSON schema validation and cryptographic signature verification before mutating any dimension of $S_t$.
-*   **`P6.1-13` (Conflict Mass Bounding):** If a target entity's conflict mass exceeds threshold $\tau_{\text{conflict}} = 0.5$, automated high-impact containment ($E4$–$E5$) must be blocked by the runtime shield.
-*   **`P6.1-14` (Monotonic Epoch Progression):** Policy ($S_{\text{policy}}$) and authority ($S_{\text{trust}}$) states must strictly enforce monotonic epoch progression; updates bearing older epochs must be rejected.
+*   **`P6.1-09` (Decoupled Consistency Planes):** Different state dimensions must enforce distinct consistency models suited to their operational safety requirements; monolithic global consensus is banned.
+*   **`P6.1-10` (Tombstone Immortality):** An entity marked with a deletion tombstone cannot be resurrected by late-arriving telemetry bearing an older or equal generation counter.
+*   **`P6.1-11` (Non-Destructive Historical Snapshots):** Late-arriving evidence modifies processing-time state snapshot ($t_p'$) without retroactively altering audited historical snapshots ($t_p$).
+*   **`P6.1-12` (Conflict Mass Bounding):** If a target entity's conflict mass exceeds threshold $\tau_{\text{conflict}} = 0.5$, automated high-impact containment ($E4$–$E5$) must be blocked by the runtime shield.
+*   **`P6.1-13` (Cross-Domain Identity Coherence):** The entity identity must preserve explicit mappings across Kubernetes Pod UIDs, cgroup UUIDs, Linux `pidfd` descriptors, and SPIFFE SVIDs.
+*   **`P6.1-14` (Declared vs Observed Drift Separation):** Discrepancies between Declared State and Observed State must be recorded as operational drift, distinct from adversarial compromise.
+*   **`P6.1-15` (Policy Version Provenance Binding):** All authorization and assessment state variables must bind the active policy version under which they were generated.
+*   **`P6.1-16` (No Inferred Execution Authority):** The presence of a high-confidence compromise assessment in $S_{\text{assess}}$ does not confer execution authority; authority requires a Problem 5 capability.
+*   **`P6.1-17` (Dynamic Bounded State Representation):** State exposed to downstream engines must be parameterized as $S(t, \Delta)$, representing the best-supported state within lookback window $\Delta$.
+*   **`P6.1-18` (Supply-Chain Non-Equivalence to Runtime):** Software build provenance (SLSA/in-toto) certifies static build integrity; it must never be treated as runtime behavioral proof.
+*   **`P6.1-19` (Event Ephemerality and Admission Gate):** Raw events ($e$) cannot be ingested directly into the state graph; they must be admitted, verified, and enveloped into Facts ($f$).
+*   **`P6.1-20` (Historical Fact Permanence):** Verified facts ($f$) are permanently immutable. Discovery of sensor compromise updates downstream assessment weights but never deletes historical facts.
+*   **`P6.1-21` (Assertion Causal Doting):** Every assertion must carry a valid causal dot $\langle \text{node\_id}, c \rangle$ within a Dotted Version Vector to distinguish causal supersession from concurrent conflict without total ordering.
+*   **`P6.1-22` (Assessment Evidential Fusion):** Assessments must be computed via formal evidential fusion (Subjective Logic) bound to $N_{\text{eff}}$, preserving explicit uncertainty mass $u$.
+*   **`P6.1-23` (Incarnation-Bound Topology Edges):** Relationship edges ($r$) must bind strictly to source and destination generation counters; reincarnation of an endpoint terminates the edge.
+*   **`P6.1-24` (Snapshot Merkle Integrity):** State snapshots $S(t, \Delta)$ must be sealed with a Merkle root digest over all active state variables and relationship edges, signed by the evaluating engine.
 
 ---
 
 ## 3. Next Research States in Problem 6
 
-With State 1 (State Ontology & Typed Security State) formalized, Problem 6 advances through its sequential research roadmap:
+With State 1 (P6.1-A Formal State Ontology, Seven Primitives, Schemas, and Invariants) formalized, Problem 6 advances through its sequential research roadmap:
 
 *   **State 2 (P6.2): Temporal Semantics, Watermarks, and Late-Arriving Telemetry** (Formalizing event time vs processing time, out-of-order latency bounds, and late-data handling).
 *   **State 3 (P6.3): Ephemeral Workload Identity, Generation Continuity, and Incarnation Bumping** (Binding state to Pod UIDs, cgroup UUIDs, and handling rapid restart churn).
@@ -375,3 +1167,4 @@ With State 1 (State Ontology & Typed Security State) formalized, Problem 6 advan
 *   **State 8 (P6.8): Byzantine-Resilient State Reconstruction and Anti-Equivocation** (Constraining compromised authenticated nodes using Blocklace causal structures and outlier filters).
 *   **State 9 (P6.9): Deterministic Merge Operators and Memory Bounding / Compaction** (Join-semilattices, causal DAG pruning, and state compaction algorithms).
 *   **State 10 (P6.10): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$) & Master Protocol Freeze** (Formal interface contract to Problem 4 and master invariants).
+
