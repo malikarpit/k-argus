@@ -30,7 +30,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
 | **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
-| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families + 7 Facets, Claim-Based Model, 5 Temporal Dimensions, 4-Valued Order, State Frontier $F_S$, 5D Identity ($LID, IID, RID, SE, CryptoID$), 53 Invariants (`P6.1`, `P6.2`, `P6.3`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.3.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
+| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families + 7 Facets, Claim-Based Model, 5 Temporal Dims, 4-Valued Order, 5D Identity, Conflict Classes C0–C4, 7D Freshness Vector $\Phi$, 86 Invariants (`P6.1`–`P6.5`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.5.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
@@ -268,23 +268,50 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 
 ### Problem 6 Granular Status Breakdown (Active Frontier)
 ```text
-├── STATE 1: STATE ONTOLOGY & TYPED SECURITY STATE (P6.1)
-│   ├── The 8-Tuple Security State Model (S_asset, S_trust, S_dep, S_evid, ...)   🟢 FORMALIZED v0.1
-│   ├── Epistemic Taxonomy: Fact vs Assertion vs Derived vs Absence vs Tombstone 🟢 FORMALIZED v0.1
-│   ├── 4 Foundational Epistemic Axioms (Convergence ≠ Corroboration, ...)       🟢 FORMALIZED v0.1
-│   ├── Formal StateVariable JSON Schema & Bi-Temporal Indexing <te, tr, tp>     🟢 FORMALIZED v0.1
-│   └── 14 State Ontology Invariants (P6.1-01 to P6.1-14)                        🟢 FORMALIZED v0.1
+├── STATE 1: STATE ONTOLOGY & CLAIM-BASED SEMANTICS (P6.1)       🟢 FROZEN (v0.1.0, 24 Invariants)
+│   ├── The 8 Semantic Object Families & 7 Orthogonal Facets
+│   ├── DevSecOps Drift Model: Drift ≠ Compromise
+│   ├── Multidimensional State: State(x) = ⟨Ix, Dx, Ox, Px, Ax, Rx, Xx⟩
+│   └── 8 Draft 2020-12 JSON Schemas & Invariants P6.1-01 to P6.1-24
+│
+├── STATE 2: TEMPORAL & CAUSAL STATE SEMANTICS (P6.2)             🟢 FROZEN (v0.2.0, 12 Invariants)
+│   ├── 5 Temporal Dimensions ⟨te, to, tr, tp, tc⟩ & Validity V = [ts, tf)
+│   ├── 3-Tier Ordering & 4-Valued Relation (BEFORE, AFTER, INCOMPARABLE, UNKNOWN)
+│   ├── State Temporal Frontier FS & Compensating Sagas
+│   └── Invariants P6.2-01 to P6.2-12
+│
+├── STATE 3: IDENTITY, INCARNATION, GENERATION & VERSION (P6.3)   🟢 FROZEN (v0.3.0, 17 Invariants)
+│   ├── 5D Identity: LID ≠ IID ≠ RID ≠ SE ≠ CryptoID
+│   ├── Linux Kernel Anchor: ⟨HostID, BootUUID, cgroup_uuid, pidfd_birth⟩
+│   ├── Incarnation Risk Isolation vs Logical Risk Accumulation
+│   └── Invariants P6.3-01 to P6.3-17
+│
+├── STATE 4: CONFLICT, SUPERSESSION & INVALIDATION (P6.4)         🟢 FROZEN (v0.4.0, 17 Invariants)
+│   ├── Conflict ≠ Winner Selection (Rejection of Universal LWW)
+│   ├── 5 Primary Conflict Classes: C0, C1, C2, C3, C4
+│   ├── Supersession ≠ Invalidation (Historical Validity vs Usability)
+│   ├── Conflict Mass mc Descriptor & Bounded Siblings (K ≤ 16)
+│   ├── Dual Output: Immutable History Ht vs Operational Projection Pt
+│   └── Invariants P6.4-01 to P6.4-17
+│
+├── STATE 5: FRESHNESS, STALENESS & MISSINGNESS (P6.5)            🟢 FROZEN (v0.5.0, 16 Invariants)
+│   ├── Freshness ≠ Age; Missing ≠ Benign; NoObservation ≠ NegativeObservation
+│   ├── 8 Kinds of "Nothing": ABSENT, NOT_OBSERVED, UNKNOWN, STALE, EXPIRED, GAP, PARTITIONED, REVOKED
+│   ├── 7D Freshness Vector Φ = ⟨Ft, Fcov, Fid, Frev, Fpolicy, Fdep, Fsrc⟩
+│   ├── Query-Scoped Point-of-Use Evaluation Fresh(S, Q, t) ⟺ Φ ⊨ R(Q)
+│   ├── Uncertainty Expansion in Problem 4 & Monotonic Authority Degradation in Problem 5
+│   └── Invariants P6.5-01 to P6.5-16
+│
+├── STATE 6: REPLICATION, CONVERGENCE & TIERED CONSISTENCY (P6.6) 🟡 ACTIVE RESEARCH FRONTIER
+│   ├── Architectural Evaluation: Event Sourcing vs CRDTs vs SMR/PBFT vs Raft
+│   ├── 4-Plane Tiered Consistency Architecture
+│   ├── Delta-CRDT Merge Operators Preserving Conflict Mass
+│   └── Anti-Entropy Sync, Gossip Bounds & Partition Tolerance
 │
 ├── REMAINING RESEARCH STATES:
-│   ├── State 2 (P6.2): Temporal Semantics, Watermarks & Late-Arriving Telemetry ⚪ QUEUED
-│   ├── State 3 (P6.3): Ephemeral Workload Identity & Incarnation Bumping        ⚪ QUEUED
-│   ├── State 4 (P6.4): Deduplication, Idempotence & Multi-Source Derivation     ⚪ QUEUED
-│   ├── State 5 (P6.5): Conflict Semantics, Contradiction Resolution & Algebra   ⚪ QUEUED
-│   ├── State 6 (P6.6): Missingness, Censorship Detection & Bounded Staleness    ⚪ QUEUED
-│   ├── State 7 (P6.7): Tiered Consistency Models & Convergence Guarantees       ⚪ QUEUED
-│   ├── State 8 (P6.8): Byzantine-Resilient Reconstruction & Anti-Equivocation   ⚪ QUEUED
-│   ├── State 9 (P6.9): Deterministic Merge Operators & State Graph Compaction   ⚪ QUEUED
-│   └── State 10 (P6.10): State Exposition Interface to Counterfactual Engine    ⚪ QUEUED
+│   ├── State 7 (P6.7): Byzantine-Resilient Reconstruction & Anti-Equivocation ⚪ QUEUED
+│   ├── State 8 (P6.8): State Exposition Interface to Counterfactual Engine (St → Problem 4) ⚪ QUEUED
+│   └── State 9 (P6.9): Master Protocol Freeze, Mathematical Summary & Bounds ⚪ QUEUED
 ```
 
 ---
@@ -299,7 +326,7 @@ Core_Problems/
 ├── 03_Problem_3_Dependency_Metric_Projection.md                  <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
 ├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
 ├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
-├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.1] Secure Distributed Security-State Reconstruction
+├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.5.0] Secure Distributed Security-State Reconstruction
 ├── 07_Problem_7_Graph_Reachability_Simulation.md                 <-- [QUEUED] Topology blast radius
 ├── 08_Problem_8_Multi_Objective_Optimization.md                  <-- [QUEUED] Response scoring
 ├── 09_Problem_9_Target_Side_Revalidation.md                      <-- [QUEUED] Safe actuation protocol

@@ -1,7 +1,7 @@
 # Problem 6: Secure Distributed Security-State Reconstruction and Convergence
 
 **Document ID:** PROB-06  
-**Specification Version:** `0.3.0` (Active Research Frontier — States 1, 2, and 3 Complete: Ontology, Temporal, and Identity Semantics Frozen)  
+**Specification Version:** `0.5.0` (Active Research Frontier — States 1 to 5 Complete: Ontology, Temporal, Identity, Conflict, and Freshness Semantics Frozen)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`  
 **Dependencies:** 
@@ -1574,26 +1574,432 @@ $$\boxed{ \text{Target} = \langle \text{Scope}, \, \text{Kind}, \, LID, \, IID, 
 
 ---
 
-## 5. Next Research Frontier: State 4 (P6.4 Conflict, Supersession, and Invalidation Semantics) and Roadmap
+## 5. State 4: P6.4 — Conflict, Supersession, and Invalidation Semantics
 
-With **State 1 (P6.1 State Ontology)**, **State 2 (P6.2 Temporal Semantics)**, and **State 3 (P6.3 Identity Semantics)** formalized and conceptually frozen, Problem 6 advances to its core algorithmic challenge:
+### 5.1 The Core Principle: Conflict is Not "Winner Selection"
 
-$$\boxed{ \textbf{State 4 (P6.4): Conflict, Supersession, and Invalidation Semantics} }$$
+In naive distributed architectures, conflicting updates are collapsed via simplistic heuristics such as Last-Write-Wins (LWW) or highest source ID. In an adversarial, security-critical runtime, **forcing a single winner creates catastrophic vulnerabilities**: an attacker with a forward-skewed clock permanently suppresses alarms, or a partition clobbers authentic evidence.
 
-### 5.1 The Core Research Question for P6.4
-When two valid, authenticated, correctly identified state claims disagree:
-1.  **Supersession:** When does claim $C_2$ causally or temporally supersede claim $C_1$?
-2.  **Coexistence:** Under what conditions do contradictory claims remain simultaneously valid across different observation scopes or horizons?
-3.  **Invalidation:** How does the revocation of an evidence source or trust bundle propagate through downstream state claims?
-4.  **Preserved Conflict:** When must the system declare an **unresolvable conflict**, record explicit conflict mass ($m_{\text{conflict}} \in [0, 1]$), and block automated interventions?
+K-ARGUS establishes that conflict is not a binary decision to pick a winner:
+$$\boxed{ C_1, C_2 \longrightarrow \text{Relationship}(C_1, C_2) \longrightarrow \text{ResolutionPolicy} \longrightarrow \text{StateProjection} }$$
 
-### 5.2 Sequential Research Roadmap across States 4 through 10
-*   **State 4 (P6.4): Conflict Semantics, Contradiction Resolution, and Invalidation Algebra** (Formal algebra for Supersedes, Conflicts, Coexists, and Invalidates) ← **ACTIVE NEXT RESEARCH TARGET**.
-*   **State 5 (P6.5): Deduplication, Idempotence, and Multi-Source Provenance DAGs** (Eliminating gossip duplicate inflation and tracking transitive derivation trees).
-*   **State 6 (P6.6): Missingness, Censorship Detection, and Bounded Staleness** (Modeling silent nodes, network partitions, and bounded staleness metrics).
-*   **State 7 (P6.7): Tiered Consistency Models and Convergence Guarantees** (Mapping each state dimension to local, causal, bounded-stale, or linearizable consistency).
-*   **State 8 (P6.8): Byzantine-Resilient State Reconstruction and Anti-Equivocation** (Constraining compromised authenticated nodes using Blocklace causal structures and outlier filters).
-*   **State 9 (P6.9): Deterministic Merge Operators and Memory Bounding / Compaction** (Join-semilattices, causal DAG pruning, and state compaction algorithms).
-*   **State 10 (P6.10): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$) & Master Protocol Freeze** (Formal interface contract to Problem 4 and master invariants).
+When two claims appear contradictory:
+$$\text{Claim}_1: X = \mathbf{HEALTHY} \quad \text{vs} \quad \text{Claim}_2: X = \mathbf{COMPROMISED}$$
+There are **six distinct semantic explanations**:
+1.  **Case A (Temporal Succession):** $X = \mathbf{HEALTHY} \in [10{:}00, 10{:}05)$ and $X = \mathbf{COMPROMISED} \in [10{:}05, 10{:}10)$. There is zero conflict; the physical state legitimately transitioned over time.
+2.  **Case B (Delayed Observation):** Both claims concern the exact same time interval, but one arrived late over a congested link. This is a genuine distributed state conflict.
+3.  **Case C (Asymmetric Scopes):** Claim 1 asserts $X$ is healthy from the host kernel perspective; Claim 2 asserts $X$ is compromised from an external network IDS perspective. Both claims coexist simultaneously because they describe different observation predicates.
+4.  **Case D (Different Incarnations):** Claim 1 applies to $X_{g=1}$ (terminated Pod instance); Claim 2 applies to $X_{g=2}$ (recreated Pod instance). There is zero conflict.
+5.  **Case E (Revocation):** Claim 1 was signed by a sensor whose key was subsequently revoked. Claim 1 is invalidated and removed from current operational usability.
+6.  **Case F (Unresolved Contradiction):** Both claims remain validly attributed, correctly scoped, and overlapping, with no causal dominance. The state engine **MUST PRESERVE THIS CONFLICT AS UNRESOLVED**:
+    $$\boxed{ \text{Resolve}(C_1, C_2) = \mathbf{UNRESOLVED} }$$
+
+---
+
+### 5.2 Cross-Domain Technical Grounding
+
+*   **Kubernetes Concurrency vs Security Truth:** Kubernetes uses `resourceVersion` for optimistic locking (HTTP 409 Conflict) and Server-Side Apply for field ownership. However:
+    $$\boxed{ \text{ConcurrencyConflict} \neq \text{TruthConflict} \quad \text{and} \quad \text{FieldOwnership} \neq \text{OwnerOfTruth} }$$
+    An agent owning an observation field in Kubernetes does not make its contents ground truth in physical reality.
+*   **Git Three-Way Merge:** Git compares $\text{Base}, A, B$. Disjoint property changes merge cleanly; overlapping incompatible modifications are explicitly flagged as unresolved conflicts. K-ARGUS adopts explicit conflict retention rather than pretending all security state merges cleanly.
+*   **Riak Dotted Version Vectors & Siblings:** Riak uses Dotted Version Vectors (DVV) to distinguish causal descendants ($C_1 \prec C_2$) from concurrent claims ($C_1 \parallel C_2$). When concurrent claims exist, Riak preserves them as siblings.
+*   **Causal Dominance is NOT Truth:**
+    $$\boxed{ C_1 \prec C_2 \;\not\Longrightarrow\; \text{Truth}(C_2) }$$
+    If an attacker compromises a host at $t_2$, the attacker's false claim $C_2$ causally succeeds the honest claim $C_1$, but $C_2$ is not true.
+*   **Rejection of Last-Write-Wins (LWW):** DynamoDB uses LWW for eventually consistent tables. In security state, LWW enables Threat $T_{29}$ (attacker clock manipulation) and Threat $T_{30}$ (silent overwrite of compromise alerts). LWW is banned for security assertions.
+
+---
+
+### 5.3 The Five Primary Conflict Classes
+
+K-ARGUS formally classifies pairs of competing claims into five distinct semantic outcomes:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE FIVE CONFLICT CLASSES                              │
+├───────────────┬──────────────────────────────┬─────────────────────────────────────────┤
+│ Class         │ Formal Algebraic Relation    │ Operational Semantics & State Action    │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C0 Compatible │ Compatible(C_A, C_B)         │ Both claims coexist without friction    │
+│               │                              │ (e.g., disjoint attributes or scopes).  │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C1 Superseded │ C_old ≺ C_new                │ C_new is an established successor of    │
+│               │                              │ C_old; C_old becomes historical.        │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C2 Concurrent │ C_A ∥ C_B                    │ Both claims apply to the same slot but   │
+│               │                              │ have no causal order. Preserved as      │
+│               │                              │ competing siblings in V_competing.      │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C3 Invalidated│ Invalidate(C, t)             │ An authoritative condition revokes the  │
+│               │                              │ claim. Historical record preserved;     │
+│               │                              │ current usability set to false.         │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C4 Unresolved │ Resolve(C_A, C_B) =          │ Contradictory claims cannot be reconciled│
+│               │ UNRESOLVED                   │ by policy. Escalates conflict mass m_c. │
+└───────────────┴──────────────────────────────┴─────────────────────────────────────────┘
+```
+
+---
+
+### 5.4 Supersession vs Invalidation: The Fundamental Distinction
+
+A foundational rule of K-ARGUS is that **supersession and invalidation are distinct operations**:
+
+```
+           SUPERSESSION (C_old ≺ C_new)                      INVALIDATION (Revocation of C)
+┌───────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ • A newer, valid value replaces an older one. │   │ • An authoritative revocation condition acts │
+│ • Example: DesiredReplicas = 3 becomes 5.     │   │   on a previously accepted claim.             │
+│ • C_old was valid in past; C_new valid now.   │   │ • Example: Sensor signing key compromised.    │
+│ • HistoricalValidity = True                   │   │ • HistoricalValidity = True (It happened!)    │
+│ • CurrentUsability(C_old) = False             │   │ • CurrentUsability(C) = False (Do not trust!) │
+└───────────────────────────────────────────────┘   └───────────────────────────────────────────────┘
+```
+
+$$\boxed{ \text{HistoricalValidity} \neq \text{CurrentUsability} }$$
+
+#### Invalidation NEVER Erases Historical Evidence
+$$\boxed{ \text{Invalidation NEVER Erases Historical Evidence} }$$
+When a sensor key is revoked, the state engine does **not** delete historical observations. It records:
+$$\text{Claim } C \implies \text{status} = \mathbf{INVALIDATED}, \quad \text{reason} = \text{KEY\_COMPROMISE}, \quad t_{\text{inval}} = t_{\text{revoke}}$$
+Erasing historical telemetry would corrupt the audit trail and prevent post-incident forensics.
+
+#### Explicit Revocation Scopes
+A revocation descriptor must explicitly define its target scope:
+$$\text{RevocationScope} \in \{ \text{Claim}, \, \text{EvidenceSource}, \, \text{Assessment}, \, \text{Credential}, \, \text{Capability}, \, \text{Entity}, \, \text{Generation}, \, \text{PolicyVersion}, \, \text{AuthorityEpoch} \}$$
+
+---
+
+### 5.5 Bounded Siblings and Conflict Mass as First-Class State
+
+To prevent Threat $T_{40}$ (*State Graph Explosion*) where an adversary manufactures millions of synthetic concurrent claims to trigger out-of-memory panics (as seen in Riak sibling explosions), K-ARGUS enforces a **Conflict Cardinality Budget**:
+
+$$\text{SiblingCount}(v) \le K_{\text{max\_siblings}} \quad (\text{Default } K = 16)$$
+$$\text{Cost}_{\text{conflict}}(T) \le B_{\text{conflict}}$$
+
+When the conflict budget is exceeded:
+$$\boxed{ \text{Budget Exceeded} \;\Longrightarrow\; \text{StateProjection} \leftarrow \mathbf{UNRESOLVED} + \mathbf{DEGRADED\_MODE} }$$
+The state engine halts sibling accumulation, caps memory usage, sets conflict mass $m_{\text{conflict}} = 1.0$, and notifies the runtime shield to fail closed.
+
+#### Conflict Mass Descriptor
+Conflict is maintained as a first-class state descriptor:
+$$\mathcal{C} = \langle \text{ConflictCount}, \, \text{ConflictTypes}, \, \text{ConflictScope}, \, \text{ConflictAge}, \, \text{ConflictSources}, \, m_{\text{conflict}} \rangle$$
+An anomalous spike in conflict mass ($m_{\text{conflict}} > 0.5$) triggers automated containment holds without guessing a winner.
+
+---
+
+### 5.6 Anti-Pattern: Rejection of "Trusted Source Wins"
+
+$$\boxed{ \text{HigherSourceTrust} \;\not\Longrightarrow\; \text{AutomaticallyCorrectClaim} }$$
+If Sensor A (trust score 0.95) asserts $X = \mathbf{BENIGN}$ while Sensor B (trust score 0.70) asserts $X = \mathbf{COMPROMISED}$, the state engine **does not** automatically pick Sensor A. Sensor A may be network-blind, stale, or experiencing eBPF filter drops, while Sensor B has direct kernel syscall tracepoint visibility. Trust scores shape Subjective Logic fusion; they do not erase semantic conflict.
+
+---
+
+### 5.7 Typed Conflict Algebra & The 10-Step Resolution Pipeline
+
+Conflict resolution is strictly type-dependent:
+*   **Set-Valued Attributes (e.g., observed IP connections):** Merge via Set Union ($\cup$).
+*   **Monotonic Counters (e.g., packet drops, invocation counts):** Merge via Monotonic Max or Addition ($\max(c_1, c_2)$).
+*   **Lifecycle States (e.g., Pod phases):** Merge via Valid State-Machine Transitions ($\mathbf{PENDING} \to \mathbf{RUNNING} \to \mathbf{TERMINATED}$). Invalid backwards transitions are rejected as stale.
+*   **Security Assessments (e.g., threat posture):** Preserve competing opinions in $\mathcal{V}_{\text{competing}}$, trigger evidential fusion (Subjective Logic).
+*   **Revocation / Tombstones:** Merge via Monotonic Invalidation ($\mathbf{INVALIDATED} \sqcup \mathbf{ACTIVE} = \mathbf{INVALIDATED}$).
+
+```
+                             THE 10-STEP RESOLUTION PIPELINE
+                                            │
+     1. Bind(C) ────────────────────────────┼──► Resolves Entity Incarnation UID & gen
+     2. TemporalValid(C) ───────────────────┼──► Verifies 5-point temporal interval
+     3. HistoryRel(C, C_existing) ──────────┼──► Identifies stream epoch & sequence
+     4. ScopePredicate(C) ──────────────────┼──► Matches semantic property slot
+     5. ValidityCheck(C) ───────────────────┼──► Verifies signature & revocation status
+     6. CausalRelation(C_i, C_j) ───────────┼──► Checks DVV causal dots (prec vs parallel)
+     7. Classify(C_i, C_j) ─────────────────┼──► Maps to C0, C1, C2, C3, or C4
+     8. Resolve_schema(C_i, C_j) ───────────┼──► Applies typed algebra (Set, Counter, FSM)
+     9. AppendHistory(C) ───────────────────┼──► Writes immutable claim to audit ledger H_t
+    10. MaterializeProjection(S_t) ─────────┴──► Computes usable operational projection P_t
+```
+
+---
+
+### 5.8 Dual Output Architecture: Immutable History vs Operational Projection
+
+The conflict engine maintains two strictly decoupled representations:
+
+$$\boxed{ \text{Immutable History } H_t \quad \text{vs} \quad \text{Operational Projection } P_t = \text{Resolve}(H_t, \text{Policy}_t) }$$
+
+The set of active, usable claims for semantic slot $x$ at time $t$ is:
+$$U_x(t) = \{ c \in H_x(t) \mid \text{Valid}(c, t) = 1 \;\land\; \neg\exists c' [c' \succ_{\text{super}} c] \;\land\; \neg\text{Invalidated}(c, t) \}$$
+*   If $|U_x(t)| = 1$: Projection is $\mathbf{RESOLVED}$ ($P_x(t) = c.\text{value}$).
+*   If $|U_x(t)| > 1$: Projection is $\mathbf{CONTESTED}$ ($P_x(t) = \mathbf{UNRESOLVED}$, $\mathcal{V}_{\text{competing}} = U_x(t)$).
+
+---
+
+### 5.9 State 4 Conflict Invariants (`P6.4-01` to `P6.4-17`)
+
+*   **`P6.4-01` (No Universal Winner):** There is no globally valid Last-Write-Wins (LWW) resolver for K-ARGUS security state.
+*   **`P6.4-02` (Causal Dominance Non-Truth):** Causal succession does not prove epistemic truth: $C_1 \prec C_2 \not\implies \text{Truth}(C_2)$.
+*   **`P6.4-03` (Classification Precedes Resolution):** Competing claims must be classified into a formal conflict class (C0–C4) before any merge rule is applied.
+*   **`P6.4-04` (Schema-Specific Conflict Algebra):** State fields must resolve conflicts according to their declared schema algebra (set, counter, FSM, belief mass).
+*   **`P6.4-05` (Concurrent Claim Preservation):** Concurrent claims ($C_1 \parallel C_2$) must be preserved as competing siblings rather than arbitrarily discarded.
+*   **`P6.4-06` (Explicit Supersession Basis):** A claim supersedes another only under an explicit semantic rule (causal dominance, valid FSM transition, or generation bump).
+*   **`P6.4-07` (Historical Permanence under Invalidation):** Authoritative invalidation changes current usability to false, but never deletes the claim from historical history.
+*   **`P6.4-08` (Invalidation-Expiry Decoupling):** Temporal expiration ($t_v$) and authoritative invalidation (revocation) are distinct, decoupled operations.
+*   **`P6.4-09` (Tombstone Immortality):** Deletion tombstones must prevent stale historical telemetry from resurrecting terminated workloads.
+*   **`P6.4-10` (Preservation of the Unknown):** Unresolvable contradictions must evaluate to $\mathbf{UNRESOLVED}$ or $\mathbf{UNKNOWN}$, never an arbitrary coin-flip winner.
+*   **`P6.4-11` (Replication Non-Resolution):** The number of gossip peers holding an assertion carries zero weight in resolving a conflict.
+*   **`P6.4-12` (Source Trust Non-Resolution):** Higher source trust scores do not automatically select a winning claim during semantic conflict.
+*   **`P6.4-13` (Identity Precedence):** Claims referencing different incarnation generations are not in conflict, regardless of identical human-readable names.
+*   **`P6.4-14` (Resource-Bounded Conflict Resolution):** Sibling accumulation and conflict processing costs must be strictly bounded ($K_{\text{max\_siblings}}$) to prevent DoS.
+*   **`P6.4-15` (History-Projection Separation):** The state engine must maintain immutable observation history ($H_t$) separately from the materialized operational projection ($P_t$).
+*   **`P6.4-16` (Monotonic Security Invalidation):** Once authority or evidence is invalidated, stale replicas cannot silently restore its validity.
+*   **`P6.4-17` (Action Conflict Isolation):** Competing action proposals must be resolved through Problem 5's authorization state machine, never by generic state merge logic.
+
+---
+
+## 6. State 5: P6.5 — Freshness, Staleness, and Missingness Semantics
+
+### 6.1 The Core Principle: Freshness is Not Age
+
+In naive telemetry systems, freshness is calculated as a single scalar age: $\text{Age}(c, t) = t - t_{\text{observed}}$.  
+**This abstraction fails in adversarial security environments:**
+*   A Kubernetes desired replica count observed 60 seconds ago is operationally fresh.
+*   A Linux kernel process execution tracepoint observed 3 seconds ago may already be dangerously stale during a fast multi-stage exploit.
+*   A sensor sending heartbeats every second may be alive, but silently dropping syscall telemetry.
+
+Therefore, K-ARGUS formalizes:
+$$\boxed{ \text{Freshness} \neq f(\text{Age}) }$$
+$$\boxed{ \text{Freshness} = f(\text{Age}, \, \text{Volatility}, \, \text{Coverage}, \, \text{Source Liveness}, \, \text{Revision}, \, \text{Identity}, \, \text{Validity}, \, \text{Revocation Freshness}) }$$
+
+---
+
+### 6.2 Three Freshness Concepts in Cloud-Native Systems
+
+Synthesizing Kubernetes watch bookmarks, OpenTelemetry event models, and stream-processing watermarks:
+1.  **$\text{Freshness}_{\text{object}}$:** How recently the underlying entity physically changed.
+2.  **$\text{Freshness}_{\text{stream}}$:** How far the local consumer has caught up with the provider's change stream.
+3.  **$\text{Freshness}_{\text{history}}$:** Whether the history buffer is intact without HTTP 410 Gone compaction gaps.
+
+$$\boxed{ \text{Version} \neq \text{Time} \neq \text{Freshness} }$$
+A claim can carry revision version 10,000 but be completely stale if the consumer missed subsequent security updates.
+
+---
+
+### 6.3 Missingness Semantics: The Eight Kinds of "Nothing"
+
+A central vulnerability in runtime security is treating absence of telemetry as proof of health.  
+K-ARGUS establishes two foundational invariants:
+$$\boxed{ \text{NoObservation} \;\not\Longrightarrow\; \text{NegativeObservation} \quad \text{and} \quad \text{Missing} \;\not\Longrightarrow\; \text{Benign} }$$
+
+When the state engine has no current telemetry for entity $X$, it classifies the condition into one of **eight explicit semantic states**:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              THE EIGHT KINDS OF "NOTHING"                              │
+├───────────────────┬────────────────────────────────────────────────────────────────────┤
+│ Semantic State    │ Formal Operational Meaning                                         │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 1. ABSENT         │ Verified proof of non-existence (e.g., cgroup directory deleted,   │
+│                   │ container runtime emits authenticated termination exit code).      │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 2. NOT_OBSERVED   │ Sensor probe operational and healthy, but no event was generated.  │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 3. UNKNOWN        │ Insufficient telemetry to determine presence or absence.           │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 4. STALE          │ Telemetry exists, but exceeds the query's freshness requirement Δ. │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 5. EXPIRED        │ Explicit validity interval V = [t_s, t_f) has elapsed.            │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 6. GAP            │ Explicit observation gap detected in sequence stream: [t_1, t_2). │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 7. PARTITIONED    │ Sensor node or network route is unreachable / timed out.           │
+├───────────────────┼────────────────────────────────────────────────────────────────────┤
+│ 8. REVOKED        │ Telemetry arrived, but its signing authority has been invalidated. │
+└───────────────────┴────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 6.4 Observation Completeness vs Gaps
+
+A consumer that missed events during a network partition must not pretend it has continuous history:
+$$\text{Coverage} = [t_0, t_1] \cup [t_2, t_3], \quad \text{Gap} = [t_1, t_2)$$
+
+```
+     10:00: Telemetry OK           10:01 - 10:04: Network Partition           10:05: Reconnected
+───────────┼────────────────────────────────────┼─────────────────────────────────────┼──────────► Time
+           │                                    │                                     │
+     Observed Benign                    ATTACK OCCURS IN GAP!                  Telemetry resumes:
+                                      (Attacker steals keys)                    Reports Benign
+                                                                                      │
+                                                                                      ▼
+                                            ┌──────────────────────────────────────────────────┐
+                                            │ NAIVE SYSTEM: "Last known was benign, latest is  │
+                                            │ benign, so target is HEALTHY!" ──► FATAL BREACH! │
+                                            ├──────────────────────────────────────────────────┤
+                                            │ K-ARGUS: CoverageGap = [10:01, 10:05)            │
+                                            │ State = UNKNOWN_DUE_TO_GAP (Shield blocks action)│
+                                            └──────────────────────────────────────────────────┘
+```
+
+Gaps must **never** be filled with inferred benign state.
+
+---
+
+### 6.5 The Multidimensional Freshness Vector ($\Phi$)
+
+K-ARGUS strictly rejects compressing freshness into a single scalar score ($F \in [0, 1]$). A single number destroys explainability: a score of `0.85` does not tell the authorization engine whether the timestamp is 2 seconds old or the revocation list is 3 hours expired.
+
+Freshness is represented as an explicit **7-dimensional vector**:
+
+$$\boxed{ \Phi(C, t, Q) = \langle F_t, \, F_{\text{cov}}, \, F_{\text{id}}, \, F_{\text{rev}}, \, F_{\text{policy}}, \, F_{\text{dep}}, \, F_{\text{src}} \rangle }$$
+
+1.  **$F_t$ (Temporal Freshness):** Observation age relative to volatility ($\Delta t = t - t_o$).
+2.  **$F_{\text{cov}}$ (Coverage Freshness):** Completeness of required sensor paths ($\text{Complete}, \text{Partial}, \text{Gap}$).
+3.  **$F_{\text{id}}$ (Identity Freshness):** Status of target entity incarnation binding ($\mathbf{EXACT}, \mathbf{AMBIGUOUS}, \mathbf{INVALIDATED}$).
+4.  **$F_{\text{rev}}$ (Revocation Freshness):** Elapsed time since the active revocation list / CRL / SPIFFE bundle was synced.
+5.  **$F_{\text{policy}}$ (Policy Freshness):** Verification that the applied policy matches the current authorization epoch.
+6.  **$F_{\text{dep}}$ (Dependency Freshness):** Age and stability of the upstream dependency graph $\Phi(D)$.
+7.  **$F_{\text{src}}$ (Source Health):** Heartbeat liveness and buffer saturation of the capturing sensor probe.
+
+---
+
+### 6.6 Query-Scoped Freshness Predicate: Point-of-Use Evaluation
+
+Freshness is evaluated **at the point of use** against the specific requirements of the consuming query or action:
+
+$$\boxed{ \text{Fresh}(S, Q, t) \iff \Phi(S, t, Q) \models \mathcal{R}(Q) }$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        ACTION-ASYMMETRIC FRESHNESS REQUIREMENTS                        │
+├──────────────────────────┬─────────────────────────────┬───────────────────────────────┤
+│ Consuming Operation (Q)  │ Required Freshness Bounds   │ Action upon Freshness Failure │
+├──────────────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ UI Dashboard Render      │ F_t ≤ 30s, F_cov = Partial  │ Render with "Stale" indicator │
+├──────────────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ Anomaly Correlation (P4) │ F_t ≤ 5s, F_cov = Complete  │ Widen counterfactual          │
+│                          │                             │ uncertainty set M_t           │
+├──────────────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ Low-Impact Action (E1)   │ F_t ≤ 5s, F_rev ≤ 60s       │ Require local re-check        │
+├──────────────────────────┼─────────────────────────────┼───────────────────────────────┤
+│ Destructive Action (E5)  │ F_t ≤ 1s, F_cov = Complete, │ STRICT EXECUTION REJECTION    │
+│ (Kill Pod / Cgroup Drop) │ F_rev = Live, F_id = EXACT  │ (Target PEP Shield Blocks)    │
+└──────────────────────────┴─────────────────────────────┴───────────────────────────────┘
+```
+
+#### Dual Temporal Gate: Proposal Time vs Execution Time
+$$\text{Safety} \iff \text{FreshAtProposal}(t_{\text{prop}}) \;\land\; \text{FreshAtExecution}(t_{\text{exec}})$$
+A capability ($O_5$) minted under fresh state becomes invalid if the target state stales before execution.
+
+---
+
+### 6.7 State Freshness State Machine
+
+Every state variable transitions across an explicit 4-stage lifecycle:
+
+$$\mathbf{FRESH} \xrightarrow[\Delta t > \tau_{\text{warn}}]{} \mathbf{AGING} \xrightarrow[\Delta t > \tau_{\text{stale}}]{} \mathbf{STALE} \xrightarrow[t > t_v]{} \mathbf{EXPIRED}$$
+*   **$\mathbf{FRESH}$:** Meets all query requirements $\mathcal{R}(Q)$.
+*   **$\mathbf{AGING}$:** Approaching freshness horizon; triggers background telemetry refresh.
+*   **$\mathbf{STALE}$:** Fails high-impact execution requirements; remains usable for low-risk analytical queries.
+*   **$\mathbf{EXPIRED}$:** Validity interval $V$ ended; unusable without full resynchronization.
+*   **Orthogonal Transitions:** Invalidation immediately forces $\mathbf{INVALIDATED}$; sequence gaps force $\mathbf{UNKNOWN\_DUE\_TO\_GAP}$.
+
+---
+
+### 6.8 Integration with Problem 4 (Counterfactual Engine) and Problem 5 (PEP Gate)
+
+1.  **Counterfactual Uncertainty Expansion (Problem 4):**  
+    Problem 4 simulates future worlds $P(S_{t+1} \mid S_t, \text{do}(A))$. When freshness degrades:
+    $$\mathcal{M}_t = \mathcal{M}(S_t, \, \Phi_t)$$
+    $$\boxed{ \text{Degraded Freshness / Coverage} \;\Longrightarrow\; \text{Widen Counterfactual Uncertainty Set } \mathcal{M}_t }$$
+    Poor freshness forces Problem 4 to account for a broader set of worst-case adversarial futures, preventing aggressive containment under stale visibility.
+2.  **Monotonic Authority Degradation (Problem 5):**
+    $$\boxed{ \text{Coverage} \downarrow \;\lor\; \text{Freshness} \downarrow \;\Longrightarrow\; \text{PermittedActionSet} \not\uparrow }$$
+    Loss of visibility must **never** expand autonomous execution authority. If freshness fails, the Target PEP admission gate ($\Phi_{\text{admit}}$) blocks actuation.
+
+---
+
+### 6.9 Partition Recovery & Resynchronization Protocol
+
+When a partitioned sensor node reconnects, K-ARGUS executes a strict 7-step resynchronization workflow:
+
+```
+    Node Reconnects ──► 1. Authenticate SPIFFE Credential & Trust Bundle
+                            │
+                            ▼
+                        2. Verify StreamEpoch & Sequence Continuity
+                            │
+                            ▼
+                        3. Calculate Coverage Gap [t_disconnect, t_reconnect)
+                            │
+                            ▼
+                        4. Replay Buffered Telemetry if Retained by Sensor
+                            │
+                            ▼
+                        5. Mark Unbuffered Intervals as EXPLICIT GAPS
+                            │
+                            ▼
+                        6. Recompute State Projections & Invalidate Stale Views
+                            │
+                            ▼
+                        7. Transition from DEGRADED to NORMAL Operation
+```
+
+Reconnection does not automatically restore freshness; unbuffered gaps remain permanently marked as $\mathbf{UNKNOWN\_DUE\_TO\_GAP}$.
+
+---
+
+### 6.10 State 5 Freshness Invariants (`P6.5-01` to `P6.5-16`)
+
+*   **`P6.5-01` (Age Non-Equivalence to Freshness):** Freshness cannot be determined solely from elapsed wall-clock time; volatility and coverage are mandatory factors.
+*   **`P6.5-02` (Unknown Non-Equivalence to Benign):** Absence of observation cannot be recorded as benign operational health without an authoritative completeness proof.
+*   **`P6.5-03` (Stale State Transparency):** Stale state must never silently masquerade as current reality; it must carry its explicit freshness vector $\Phi$.
+*   **`P6.5-04` (Query-Scoped Freshness Evaluation):** State freshness must be evaluated at the point of use against the specific requirements $\mathcal{R}(Q)$ of the consuming action.
+*   **`P6.5-05` (Multidimensional Freshness Vector):** Freshness must be maintained as a 7-dimensional vector $\Phi$; compression into a single scalar score is prohibited.
+*   **`P6.5-06` (Liveness Non-Equivalence to Observability):** A sensor probe emitting heartbeats does not prove that it has successfully observed all kernel security events.
+*   **`P6.5-07` (Coverage Non-Equivalence to Truth):** Complete observation coverage across sensor paths does not prove that the reported observations are truthful.
+*   **`P6.5-08` (Frontier Non-Finality):** A State Temporal Frontier ($F_{S, Q}$) represents a bounded progress horizon; it does not guarantee the absence of late-arriving telemetry.
+*   **`P6.5-09` (Typed Missingness Semantics):** Missing observations must distinguish between non-occurrence, packet drop, delay, partition, compaction, and revocation.
+*   **`P6.5-10` (Explicit Gap Retention):** Telemetry gaps resulting from partitions or buffer overflow must be explicitly recorded; interpolating benign state is prohibited.
+*   **`P6.5-11` (Monotonic Authority Degradation):** Degradation of observation freshness or coverage must never expand permitted autonomous action authority.
+*   **`P6.5-12` (Mandatory Revocation Freshness):** High-impact containment execution requires live, synchronized revocation state; cached revocation lists past TTL are rejected.
+*   **`P6.5-13` (Identity Freshness Independence):** Recent telemetry referencing an obsolete entity incarnation generation is strictly stale and unusable.
+*   **`P6.5-14` (Non-Destructive Projection Revision):** Late evidence arriving after a gap modifies the current state projection, but cannot rewrite historical containment receipts ($O_6$).
+*   **`P6.5-15` (Mandatory Resynchronization on Reconnection):** Partition reconnection does not automatically restore freshness; missing intervals must be audited and reconciled.
+*   **`P6.5-16` (Action-Asymmetric Usability):** Stale state may remain usable for background analytics and auditing while being strictly blocked from high-impact containment.
+
+---
+
+## 7. Next Research Frontier: State 6 (P6.6 Replication, Convergence, and Consistency Models) and Roadmap
+
+With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, and **State 5 (P6.5 Freshness)** formalized and frozen across 86 invariants, Problem 6 reaches the core distributed convergence architecture:
+
+$$\boxed{ \textbf{State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models} }$$
+
+### 7.1 The Architectural Investigation for P6.6
+State 6 addresses the central question deliberately postponed until semantic clarity was achieved:  
+*How does K-ARGUS replicate and converge state across nodes without violating security invariants?*
+
+The research must evaluate:
+1.  **Why Monolithic Consistency Fails:** Why applying a single consistency model (pure CRDTs, pure Raft/PBFT, or pure Event Sourcing) across the entire 7-layer ontology fails.
+2.  **Tiered Consistency Planes:** Mapping different state layers to appropriate distributed primitives:
+    *   *Linearizable / Strict Serializability:* Revocation tombstones, capability replay caches, reservation locks.
+    *   *Causal Consistency with Dotted Version Vectors:* Topology graphs, operational relationships, entity identity mappings.
+    *   *Bounded-Staleness Streaming:* High-frequency metric counters, resource telemetry, eBPF probe observations.
+    *   *Append-Only Cryptographic Event Ledgers:* Evidence objects ($O_2$), historical fact chains.
+3.  **Conflict-Free Convergence vs Epistemic Truth:** Designing delta-state CRDT merge operators that converge deterministically while preserving conflict mass ($m_{\text{conflict}}$) rather than erasing dissent.
+4.  **Network Partition and Gossip Convergence:** Gossip protocol bounds, anti-entropy sync, and Sybil-proof message propagation.
+
+### 7.2 Updated Sequential Research Roadmap
+*   **State 1 (P6.1): Formal State Ontology & Claim-Based Semantics** 🟢 **FROZEN** (24 Invariants).
+*   **State 2 (P6.2): Temporal and Causal State Semantics** 🟢 **FROZEN** (12 Invariants).
+*   **State 3 (P6.3): Identity, Incarnation, Generation, and Version Semantics** 🟢 **FROZEN** (17 Invariants).
+*   **State 4 (P6.4): Conflict, Supersession, and Invalidation Semantics** 🟢 **FROZEN** (17 Invariants).
+*   **State 5 (P6.5): Freshness, Staleness, and Missingness Semantics** 🟢 **FROZEN** (16 Invariants).
+*   **State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models** 🟡 **ACTIVE RESEARCH TARGET**.
+*   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** (Blocklace causal structures and outlier filters).
+*   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)**.
+*   **State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds**.
+
 
 
