@@ -1,8 +1,8 @@
 # Problem 4: Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection
 
 **Document ID:** PROB-04  
-**Specification Version:** `2.0.0` (Master Specification: Conceptually Frozen Specification — States 1 through 8 Complete)  
-**Status:** **🟢 RESOLVED & CONCEPTUALLY FROZEN (VERSION 2.0.0)**  
+**Specification Version:** `2.1.0` (Master Specification: Evolved with State 8 / P6.8 Action Uncertainty Sets — P4.1 Robust Multi-Path Consequence Propagation Frozen)  
+**Status:** **🟡 ACTIVE RESEARCH EVOLUTION (VERSION 2.1.0 — P4.1 Frozen, P4.2 Active)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -1435,4 +1435,243 @@ Problem 4 is finalized with:
 
 ---
 
-$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY AND CONCEPTUALLY FROZEN AS VERSION 2.0.0.}}$$
+## 13. Evolution Phase: P4.1 — Robust Multi-Path Consequence Propagation over Uncertain Dependency Graphs
+
+### 13.1 The Paradigm Shift: Reachability Is Not Realized Impact
+
+In the legacy architecture (ALG-07 / ALG-09), blast-radius estimation relied on a naive graph reachability heuristic:
+$$\text{Contain Pod } B \quad\longrightarrow\quad \text{Delete Node } B \text{ from } G \quad\longrightarrow\quad \text{Run BFS } O(V + E) \quad\longrightarrow\quad \text{Blast Radius}$$
+
+**That model is fundamentally rejected and superseded in P4.1.**  
+With Problem 6 (State 8, `P6.8`) providing the **Action Uncertainty Set** $\Omega_t(A)$, Problem 4 no longer receives a static dependency graph. It receives a joint set of admissible states, models, and disturbances.
+
+Furthermore, **graph reachability does not equal realized impact**:
+$$\boxed{ \text{Reachability} \neq \text{Impact} \quad \text{and} \quad \text{Graph Adjacency} \neq \text{Counterfactual Causation} }$$
+
+A dependency edge $X \to Y$ can represent radically different operational semantics:
+*   $X \xrightarrow{\text{requires}} Y$: Total hard outage if $Y$ fails ($AND$ failure logic).
+*   $X \xrightarrow{\text{optionally}} Y$: Minor telemetry or feature degradation; core transaction path survives.
+*   $X \xrightarrow{\text{replicates}} Y$: Redundancy relationship; severing $X$ may actually shield $Y$ during active compromise.
+*   $X \xrightarrow{\text{failover}} Y$: Automatic failover path; impact is zero unless $Y$ is also exhausted.
+
+A simple structural BFS cannot distinguish between an immediate business outage and an optional cache miss (`P4.1-01`, `P4.1-02`).
+
+---
+
+### 13.2 Typed Dynamic Dependency System ($G_t$)
+
+K-ARGUS formalizes dependencies as a **Typed Dynamic Dependency System**:
+
+$$\boxed{ G_t = \langle V_t, \, E_t, \, \tau, \, \rho, \, \kappa \rangle }$$
+
+Where every edge $e_{ij} \in E_t$ is a fully typed semantic tuple:
+$$e_{ij} = \langle i, \, j, \, \text{Type}, \, \text{Direction}, \, \text{ValidityInterval}, \, \text{Capacity}, \, \text{Latency}, \, \text{FailureSemantics}, \, \text{RecoveryMode} \rangle$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              TYPED EDGE SEMANTIC CLASSES                               │
+├─────────────────┬──────────────────────────────────────────────────────────────────────┤
+│ Edge Class      │ Counterfactual Operational Meaning                                   │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 1. REQUIRES     │ Hard dependency: upstream failure induces downstream failure.        │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 2. OPTIONAL     │ Soft dependency: upstream failure degrades performance; SLO intact.  │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 3. REDUNDANT    │ Parallel active-active pool: failure absorbed by peer capacity.      │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 4. FAILOVER     │ Standby path: failure absorbed after failover latency window Δt_fail.│
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 5. CAPACITY     │ Proportional load: failure reduces throughput; queue overflow risk.  │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 6. DATA_FLOW    │ Unidirectional data stream: integrity risk propagates; uptime intact.│
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 7. CONTROL      │ Management-plane edge: affects reconfiguration, not runtime serving. │
+└─────────────────┴──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 13.3 Node Aggregation Operators ($\phi_v$): Deterministic Logical Dependencies
+
+To compute downstream state transitions without arbitrary scalar approximations, every node $v \in V_t$ executes a typed **Aggregation Operator** $\phi_v$:
+
+$$x_v(t+1) = \phi_v\left( \left\{ T_e(x_u(t), e, A, \omega) \right\}_{e \in \text{In}(v)} \right)$$
+
+Where $T_e$ is the edge transmission operator and $\phi_v$ implements explicit systems logic:
+
+1.  **AND-Dependency (Hard Serial Chain):**
+    $$x_v = \bigwedge_{u \in \text{Required}(v)} x_u \quad \Longrightarrow \quad \text{Failure}(v) = \bigvee_{u \in \text{Required}(v)} \text{Failure}(u)$$
+2.  **OR-Dependency (Parallel Redundancy / Primary-Replica):**
+    $$x_v = \bigvee_{u \in \text{Redundant}(v)} x_u \quad \Longrightarrow \quad \text{Failure}(v) = \bigwedge_{u \in \text{Redundant}(v)} \text{Failure}(u)$$
+3.  **$k$-of-$n$ Dependency (Quorum / Service Pool):**
+    $$x_v = \mathbf{1}\left[ \sum_{u \in \text{Pool}(v)} x_u \ge k \right]$$
+4.  **Capacity-Throttled Dependency:** Downstream fails only if total active upstream capacity falls below current ingress rate $\lambda_v(t)$.
+
+---
+
+### 13.4 Common-Cause Failure Decomposition & Rejection of Universal Noisy-OR
+
+#### 13.4.1 The Common-Cause Multiplier
+If Service $A$ and Service $B$ both depend on a shared storage controller, power domain, or Kubernetes CNI plugin $C_{\text{shared}}$, assuming independence is disastrous:
+$$P(\text{Fail}_A \land \text{Fail}_B) \;\gg\; P(\text{Fail}_A) \times P(\text{Fail}_B)$$
+
+K-ARGUS explicitly decomposes component failures across latent **Common-Cause Factors**:
+$$F_i = f_i(C_1, \, C_2, \, \dots, \, C_m, \, Z_i)$$
+Where $C_k$ are shared infrastructure failure factors and $Z_i$ is independent component noise (`P4.1-04`, `P4.1-05`).
+
+#### 13.4.2 Rejection of Universal Noisy-OR
+Legacy Bayesian graph tools assume:
+$$\text{Impact}(v) = 1 - \prod_{u \in \text{In}(v)} (1 - P_{uv})$$
+**P4.1 strictly restricts Noisy-OR:** Noisy-OR mathematically assumes independent causal mechanisms. In cloud-native microservices with shared kernels, co-located cgroups, and shared network switches, Noisy-OR fails to capture $AND$-chains, $k$-of-$n$ quorums, or cascade amplifications (`P4.1-06`).
+
+---
+
+### 13.5 The Tripartite Stage Pipeline
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        THE TRIPARTITE CONSEQUENCE PIPELINE                             │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                        │
+│   STAGE R: REACHABILITY SCREENING                                                      │
+│   ┌────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Computes Candidate Impact Set R_A = Slice(G_t, Target, H_A)                  │   │
+│   │ • Identifies which entities could potentially be affected within horizon H_A.  │   │
+│   └───────────────────────────────────────┬────────────────────────────────────────┘   │
+│                                           │ Structural Subgraph Slice G_A              │
+│                                           ▼                                            │
+│   STAGE P: DYNAMIC PROPAGATION                                                         │
+│   ┌────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Injects action intervention: X'_t0 = Effect(X_t0, A)                         │   │
+│   │ • Simulates time-respecting propagation: X_{t+1} = Φ_G(X_t, A, ω)              │   │
+│   │ • Evaluates typed node aggregation φ_v (AND, OR, k-of-n, Capacity).            │   │
+│   └───────────────────────────────────────┬────────────────────────────────────────┘   │
+│                                           │ State Trajectory X_{t:t+H_A}               │
+│                                           ▼                                            │
+│   STAGE C: CONSEQUENCE VECTOR & CERTIFICATION                                         │
+│   ┌────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Computes typed multi-dimensional vector:                                     │   │
+│   │   Y_A = ⟨Availability, Security, Latency, Integrity, RecoveryTime⟩             │   │
+│   │ • Extracts robust bounds: R_A^+ = sup Y_A(ω), B_A^- = inf B_sec(ω)             │   │
+│   │ • Mints tamper-evident Consequence Certificate (CC_A).                         │   │
+│   └────────────────────────────────────────────────────────────────────────────────┘   │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+$$\boxed{ \text{Reachability} \;\xrightarrow{\text{Slice}}\; \text{Propagation} \;\xrightarrow{\text{Simulate}}\; \text{Consequence} }$$
+
+---
+
+### 13.6 Minimal Cut Sets vs Naive Path Sums
+
+When multiple paths exist between an intervention target $A$ and critical service $D$:
+```
+          ┌──► Service B ──┐
+Target A ─┤                ├──► Critical Service D
+          └──► Service C ──┘
+```
+Summing path impacts double-counts node $D$. K-ARGUS evaluates availability via **Minimal Cut Sets**:
+$$\mathcal{C}_D = \{ C_1, \, C_2, \, \dots, \, C_m \}$$
+Where each $C_k$ is a minimal set of component failures sufficient to disconnect $D$:
+$$\text{Outage}(D) = \bigvee_{C_k \in \mathcal{C}_D} \left( \bigwedge_{u \in C_k} \text{Failure}(u) \right)$$
+This prevents double-counting while preserving topological redundancy.
+
+---
+
+### 13.7 Dynamic Propagation and Feedback Loop Dynamics
+
+When microservice dependency graphs contain cycles ($A \to B \to C \to A$, e.g., retry storms, circuit breakers, and load-shedding loops):
+$$\boxed{ \text{Cycle} \;\neq\; \text{Graph Error} \quad \Longrightarrow \quad \text{Dynamic Propagation Semantics Required} }$$
+
+K-ARGUS evaluates cyclic systems as dynamic receding-horizon state transitions:
+$$X_{t+1} = F(X_t, \, A, \, W_t) \quad \text{for } t \in [t_0, \, t_0 + H_A]$$
+Action evaluations must include the **Recovery Horizon** ($\Delta_{\text{recovery}}$): a 30-second cgroup freeze that triggers automated failover within 5 seconds has a drastically different consequence profile than permanent termination (`P4.1-09`, `P4.1-10`).
+
+---
+
+### 13.8 The Robust Consequence Propagation ($RCP$) Algorithm
+
+```text
+Algorithm: RCP (Robust Consequence Propagation)
+Input: Dynamic Graph G_t, Action Uncertainty Set Ω_t(A), Candidate Action A, Horizon H_A
+Output: Consequence Certificate CC_A
+
+1. G_A ← ExtractSoundSubgraphSlice(G_t, Target(A), H_A)
+2. PreservedUncertainty ← RetainSymbolicIntervals(Ω_t(A))
+3. X_t0 ← ApplyActionEffect(G_A.state, Effect(A))
+4. For each time step t ∈ [t0, t0 + H_A]:
+     For each node v ∈ G_A:
+       IncomingSignals ← { T_e(X_u(t), e, A, ω) | e = (u, v) ∈ In(v) }
+       X_v(t+1) ← EvaluateAggregation(φ_v, IncomingSignals)
+     If ConvergedOrTerminal(X_{t+1}): Break
+5. Y_A(ω) ← IntegrateTrajectoryMetrics(X_{t0:t0+H_A})
+6. R_A^+ ← SupOverScenarios(Y_A.unsafe_cost, Ω_t(A))
+7. B_A^- ← InfOverScenarios(Y_A.security_benefit, Ω_t(A))
+8. AssuranceClass ← DetermineAssuranceLevel(Exact, Symbolic, Scenario, Bounded)
+9. Return ConsequenceCertificate CC_A = ⟨A, H_A, G_A, R_A^+, B_A^-, AssuranceClass, Coverage⟩
+```
+
+---
+
+### 13.9 The Consequence Certificate ($CC_A$) Data Contract
+
+Every simulation produces a typed, verifiable **Consequence Certificate**:
+
+$$\boxed{ CC_A = \langle \text{Action}, \, H_A, \, G_A, \, \Omega_t(A), \, Y_A^-, \, Y_A^+, \, R_A^+, \, B_A^-, \, \text{Assurance}, \, \text{Coverage} \rangle }$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              CONSEQUENCE ASSURANCE LEVELS                              │
+├─────────────────┬──────────────────────────────────────────────────────────────────────┤
+│ Assurance Class │ Operational Semantics & Autonomy Gate Boundary                       │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 1. CERTIFIED    │ Hard constraints formally proven over all ω ∈ Ω_t(A). Eligible for   │
+│                 │ autonomous execution (E1–E5).                                        │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 2. BOUNDED      │ Conservative symbolic bounds computed; provably safe under model.    │
+│                 │ Eligible for medium-impact autonomous execution (E1–E3).             │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 3. EMPIRICAL    │ Scenario-sampled evaluation; statistical confidence only.            │
+│                 │ Restricted to RECOMMENDATION / SOC operator confirmation.            │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 4. INCOMPLETE   │ Unresolved topology gaps or missing common-cause variables remain.    │
+│                 │ STRICTLY PROHIBITED FROM AUTONOMOUS CONTAINMENT (ESCALATE).          │
+└─────────────────┴──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 13.10 P4.1 Formal Invariants (`P4.1-01` to `P4.1-16`)
+
+*   **`P4.1-01` (Reachability Non-Equivalence to Impact):** Graph reachability only identifies candidate propagation regions; it must never be reported as realized blast radius.
+*   **`P4.1-02` (Mandatory Dependency Typing):** Consequence propagation must respect typed edge semantics (Requires, Optional, Redundant, Failover, Capacity).
+*   **`P4.1-03` (No Universal Aggregation Operator):** Node aggregation must distinguish between AND, OR, $k$-of-$n$, capacity throttling, and dynamic failovers.
+*   **`P4.1-04` (Multiple Path Non-Independence):** Multiple paths in a dependency graph must preserve shared intermediate nodes and common-cause infrastructure.
+*   **`P4.1-05` (Explicit Common-Cause Representation):** Shared failure mechanisms (shared host, CNI, storage plane) must be modeled as common latent factors, not independent probabilities.
+*   **`P4.1-06` (No Universal Noisy-OR Assumption):** Noisy-OR aggregation may only be applied where causal mechanism independence is structurally verified.
+*   **`P4.1-07` (Temporal Edge Validity):** Propagation can only traverse an edge while the current simulation timestamp falls within the edge's temporal validity interval $\tau_e$.
+*   **`P4.1-08` (Action-Specific Transition Semantics):** Different containment actions (freeze, kill, rate-limit, Netlink isolate) must inject distinct state transition effects $Effect(A)$.
+*   **`P4.1-09` (Dynamic Cyclic Evaluation):** Dependency cycles must be evaluated as dynamic state transitions over time, never discarded as structural graph errors.
+*   **`P4.1-10` (Recovery Horizon Inclusion):** Consequence evaluation horizons must span the full containment and recovery duration $H_A = [t_0, t_0 + \Delta_A]$.
+*   **`P4.1-11` (Preservation of $\Omega_t(A)$ Uncertainty):** Consequence propagation must evaluate across the Action Uncertainty Set $\Omega_t(A)$; collapsing to point estimates is prohibited.
+*   **`P4.1-12` (Estimate Non-Equivalence to Certified Bound):** Empirical scenario samples or neural graph estimates must never masquerade as certified safety bounds.
+*   **`P4.1-13` (Mandatory Assurance Declaration):** Every consequence evaluation must declare its explicit assurance class (Certified, Bounded, Empirical, Incomplete).
+*   **`P4.1-14` (Fail-Closed Computational Bounds):** If propagation bound calculation exceeds CPU/memory budgets, the evaluation must output $\mathbf{UNKNOWN}$ or $\mathbf{ESCALATE}$.
+*   **`P4.1-15` (Identical Counterfactual Baseline):** All candidate actions and the no-action baseline ($A_0$) must be evaluated across identical admissible scenarios.
+*   **`P4.1-16` (Sound Subgraph Slicing):** Action subgraph extraction must prove that no potentially consequential dependency path is omitted ($\gamma(G_A) \supseteq G_t^{\text{consequential}}$).
+
+---
+
+### 13.11 Next Research Frontier: P4.2 — Scalable Robust Propagation and Bound Computation
+
+With P4.1 conceptually frozen, the next hard computational challenge is:  
+**How does K-ARGUS compute conservative propagation bounds on large graphs containing typed dependencies, common-cause failures, thresholds, and cycles without combinatorial explosion over $\Omega_t(A)$?**
+
+The upcoming research pass for **P4.2** evaluates:
+1.  **Symbolic Interval & Abstract Interpretation Methods:** Propagating interval boxes across dynamic aggregation operators.
+2.  **Factor Graph & Minimal-Cut Approximations:** Polynomial-time bounds on network reliability cuts.
+3.  **Branch-and-Bound Scenario Certification:** Efficient pruning of worst-case adversarial disturbance paths.
+
+---
+
+$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY EVOLVED TO VERSION 2.1.0 (P4.1 FROZEN, P4.2 ACTIVE)}}$$

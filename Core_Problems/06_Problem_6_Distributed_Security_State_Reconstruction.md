@@ -1,7 +1,7 @@
 # Problem 6: Secure Distributed Security-State Reconstruction and Convergence
 
 **Document ID:** PROB-06  
-**Specification Version:** `0.7.0` (Active Research Frontier — States 1 to 7 Complete: Ontology, Temporal, Identity, Conflict, Freshness, Tiered Replication, and Byzantine Reconstruction Frozen)  
+**Specification Version:** `0.8.0` (Active Research Frontier — States 1 to 8 Complete: Ontology, Temporal, Identity, Conflict, Freshness, Tiered Replication, Byzantine Reconstruction, and Counterfactual Projection Interface Frozen)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`  
 **Dependencies:** 
@@ -2516,19 +2516,156 @@ Quarantining a Byzantine node strips its ability to escalate autonomous action a
 
 ---
 
-## 9. Next Research Frontier: State 8 (P6.8 State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)) and Roadmap
+## 9. State 8: P6.8 — Uncertainty-Preserving Projection into the Counterfactual Model
 
-With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, **State 5 (P6.5 Freshness)**, **State 6 (P6.6 Tiered Replication)**, and **State 7 (P6.7 Byzantine Reconstruction)** formalized and frozen across **122 invariants**, Problem 6 reaches its penultimate phase:
+### 9.1 The Bridge: Why Naive $\mathcal{S}_t \to P4$ Projection Fails
 
-$$\boxed{ \textbf{State 8 (P6.8): State Exposition Interface to Counterfactual Engine } (S_t \longrightarrow \text{Problem 4}) }$$
+State 7 provided K-ARGUS with its foundational epistemic object: the **Admissible State Set** $\mathcal{S}_t$, representing all concrete system states consistent with available evidence, temporal validity, conflict classifications, and Byzantine constraints.
 
-### 9.1 The Architectural Investigation for P6.8
-State 8 resolves how the set-valued admissible state $\mathcal{S}_t$, multidimensional freshness vector $\Phi$, conflict mass $m_{\text{conflict}}$, and Byzantine support intervals $\Sigma_t$ are exposed to Problem 4's counterfactual evaluation engine:
-1.  **Mathematical Coupling Without Double-Counting:** How the admissible state set $\mathcal{S}_t$ directly defines the counterfactual uncertainty envelope $\mathcal{M}_t$ in Problem 4 without double-counting observation variance.
-2.  **Projection Contract ($\Pi_Q(\mathcal{S}_t)$):** Defining the typed projection interface consumed by Problem 4's simulation rollouts.
-3.  **State Snapshot Isolation:** Ensuring counterfactual policy search operates on a deterministic, temporally consistent point-in-time snapshot.
+However, passing $\mathcal{S}_t$ directly into Problem 4's counterfactual simulation engine ($P(S_{t+1} \mid S_t, \text{do}(A))$) introduces a fatal flaw if treated naively:
+$$\boxed{ \text{State Uncertainty} \;+\; \text{Model Uncertainty} \;+\; \text{Disturbance Uncertainty} }$$
+A counterfactual intervention does not merely evaluate across an uncertain current state $s \in \mathcal{S}_t$; it also contends with:
+1.  **Structural Graph Uncertainty:** Uncertain dependency edges and missing topology links.
+2.  **Causal Transition Uncertainty:** Uncalibrated propagation probabilities and stale model parameters.
+3.  **Adversarial / Disturbance Uncertainty:** Strategic attacker reactions and stochastic environmental noise.
 
-### 9.2 Updated Sequential Research Roadmap
+#### The Double-Counting Trap
+In naive probabilistic architectures, an analyst might observe evidence $E$, compute $P(\text{Compromised}) = 0.8$ and $P(\text{Edge Exists}) = 0.9$, and multiply them ($0.8 \times 0.9 = 0.72$) as though they were independent random variables.  
+**K-ARGUS strictly prohibits this:** because both assertions derive from shared provenance, sensors, and network links (Problems 2 & 3), multiplying probabilities double-counts uncertainty and fabricates ungrounded precision.
+
+#### Theoretical Grounding
+*   **Robust POMDPs (Osogami 2015):** Rather than assuming a single known transition kernel, robust Partially Observable Markov Decision Processes evaluate policies against an uncertainty set of transition/observation models.
+*   **Distributionally Robust Optimization (DRO):** Ambiguity sets over probability distributions are optimized against worst-case realization.
+*   **Imprecise Probability Theory:** Sets of probability measures (credal sets) represent epistemic ignorance without manufacturing scalar priors.
+
+---
+
+### 9.2 The Action-Relevant Projection Function ($\mathcal{P}_t(Q, A)$)
+
+The counterfactual engine does not need the complete, global cluster state to evaluate a surgical intervention. K-ARGUS introduces the **Action-Relevant Projection**:
+
+$$\boxed{ \mathcal{P}_t(Q, A) = \alpha_{Q, A}(\mathcal{S}_t) }$$
+
+Where $\alpha_{Q, A}$ is an action-specific abstraction function that slices out only the state dimensions relevant to candidate action $A$ and safety query $Q$:
+*   Target entity identity, incarnation UID, and generation (`P6.3`).
+*   Direct and indirect dependency edges reachable from the target within the action horizon $H_A$.
+*   Failure semantics of reachable nodes (redundancy, failovers, and critical SLO paths).
+*   Active freshness horizons ($V_A$) and revocation statuses.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                        SOUNDNESS VS PRECISION IN ACTION PROJECTION                     │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ 1. Sound Over-Approximation (Safety Requirement):                                      │
+│    γ(𝒫_t(Q, A)) ⊇ RelevantStates(𝒮_t, Q, A)                                            │
+│    The projection may be conservative, but it MUST NEVER silently omit a plausible     │
+│    admissible dangerous scenario (P6.8-04).                                            │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ 2. Action-Relevant Precision (Utility Requirement):                                    │
+│    Crude over-approximation (e.g., expanding every dependency to [0, 1]) causes        │
+│    permanent containment paralysis (ESCALATE). Projection must preserve tight bounds   │
+│    for supported structural relationships (P6.8-05).                                   │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 9.3 The Action Uncertainty Set ($\Omega_t(A)$)
+
+K-ARGUS formally defines the central mathematical object bridging Problem 6 into Problem 4: the **Action Uncertainty Set** $\Omega_t(A)$.
+
+$$\boxed{ \Omega_t(A) = \left\{ (s, \, m, \, \theta, \, P_W, \, w_{\text{adv}}) \;\middle|\; \begin{aligned} &s \in \mathcal{S}_t^A, \; m \in \mathcal{M}_t^A, \; \theta \in \Theta_t^A, \; P_W \in \mathcal{P}_W, \; w_{\text{adv}} \in \mathcal{W}_{\text{adv}}, \\ &C_t(s, m, \theta, P_W, w_{\text{adv}}), \; \text{Fresh}_t(s, A), \; \text{GenerationValid}(s, A) \end{aligned} \right\} }$$
+
+Where:
+*   $s \in \mathcal{S}_t^A$: Admissible current state slice.
+*   $m \in \mathcal{M}_t^A$: Admissible structural/causal graph model.
+*   $\theta \in \Theta_t^A$: Admissible transition parameters.
+*   $P_W \in \mathcal{P}_W$: Validated stochastic disturbance distribution.
+*   $w_{\text{adv}} \in \mathcal{W}_{\text{adv}}$: Strategic adversarial action choice.
+*   $C_t(\dots)$: Explicit compatibility constraints binding state to model (eliminates impossible combinations).
+
+$$\boxed{ \Omega_t(A) \;\neq\; \mathcal{S}_t \times \mathcal{M}_t \times \Theta_t \times \mathcal{W}_t \quad (\text{Constrained Joint Set; Prevents Double-Counting}) }$$
+
+#### Separation of Uncertainty Types
+1.  **Epistemic / Model Uncertainty $\to$ Sets / Credal Ambiguity:** Evaluated over admissible bounded sets; never forced into a scalar prior.
+2.  **Aleatory Disturbance $\to$ Probability (Where Justified):** Calibrated noise distributions $P_W$ model stochastic packet drops.
+3.  **Adversarial Choice $\to$ Worst-Case Supremum ($\sup$):** Strategic attacker moves are optimized adversarially, not modeled as random noise.
+
+---
+
+### 9.4 Robust Safety and Security Consequence Bounds
+
+Under $\Omega_t(A)$, Problem 4 evaluates interventions against worst-case safety envelopes and conservative security benefits:
+
+#### 1. Robust Unsafe Consequence ($R_A^+$)
+$$R_A^+ = \sup_{\omega \in \Omega_t(A)} R_A(\omega) = \sup_{(s, m, \theta) \in \Omega_t(A)} \sup_{P_W \in \mathcal{P}_W(s, m, \theta)} P_W(U_A \mid \text{do}(A))$$
+
+#### 2. Conservative Security Benefit ($B_A^-$)
+$$B_A^- = \inf_{\omega \in \Omega_t(A)} B_{\text{sec}}(A, \omega)$$
+
+#### 3. Same-Baseline Comparison Against No-Action ($A_0$)
+To prevent comparing an intervention under pessimistic assumptions against an optimistic no-action baseline, both are evaluated over the identical uncertainty set $\Omega_t$:
+
+$$\Delta B_A^- = \inf_{\omega \in \Omega_t(A)} \left[ B(A, \omega) - B(A_0, \omega) \right]$$
+$$\Delta H_A^+ = \sup_{\omega \in \Omega_t(A)} \left[ H_{\text{avail}}(A, \omega) - H_{\text{avail}}(A_0, \omega) \right]$$
+
+An action is admitted to the **Feasible Action Set** $\mathcal{F}_t$ if and only if hard safety constraints hold across all admissible worlds:
+
+$$\boxed{ \mathcal{F}_t = \left\{ A \;\middle|\; R_A^+ \le \epsilon, \; \Delta B_A^- \ge B_{\text{min}}, \; \text{Preconditions}(A), \; \text{Fresh}(A) \right\} }$$
+
+Preference ranking and Pareto optimization (LMORL from Problem 4) operate strictly within $\mathcal{F}_t$.
+
+---
+
+### 9.5 Temporal Validity Horizons ($V_A$) & Target Revalidation Gate
+
+Because operational state evolves dynamically, an action projection carries an explicit **Validity Horizon**:
+
+$$\boxed{ V_A = f(\Phi_t, \, \text{Volatility}, \, \text{ActionTTL}) }$$
+
+If the elapsed time between projection generation and target-side execution admission exceeds $V_A$:
+
+$$t_{\text{execute}} - t_{\text{projection}} > V_A \;\Longrightarrow\; \boxed{\mathbf{PROJECTION\_EXPIRED}}$$
+
+Execution is blocked by the Target PEP gate ($\Phi_{\text{admit}}$ from Problem 5), forcing a re-evaluation of $\Omega_t(A)$.
+
+---
+
+### 9.6 State 8 Counterfactual Projection Invariants (`P6.8-01` to `P6.8-18`)
+
+*   **`P6.8-01` (No Point-State Collapse):** An uncertain admissible state set $\mathcal{S}_t$ must never be collapsed into a single point estimate before counterfactual simulation.
+*   **`P6.8-02` (Joint Uncertainty Representation):** State, model, parameter, and disturbance uncertainties must be maintained as a jointly constrained set $\Omega_t(A)$.
+*   **`P6.8-03` (No Independent Uncertainty Multiplication):** Uncertainty variables sharing evidence provenance must not be multiplied as independent random variables.
+*   **`P6.8-04` (Sound Action Projection):** The action-relevant projection $\mathcal{P}_t(Q, A)$ must contain every admissible state scenario relevant to the safety inquiry ($\gamma(\mathcal{P}_t) \supseteq \mathcal{S}_t$).
+*   **`P6.8-05` (Action-Relevant Precision):** Projections must be constructed with sufficient structural precision to avoid false containment paralysis (`ESCALATE`).
+*   **`P6.8-06` (Query- and Action-Specific Slicing):** The projection function $\alpha_{Q, A}$ slices only the subgraph and state slots relevant to candidate action $A$.
+*   **`P6.8-07` (Causal Status Preservation):** Correlation, topological dependency, structural lineage, and interventional causal status ($do(A)$) must remain distinct.
+*   **`P6.8-08` (Identical Baseline Evaluation):** Candidate interventions and the no-action baseline ($A_0$) must be evaluated across the identical uncertainty set $\Omega_t(A)$.
+*   **`P6.8-09` (Worst-Case Epistemic Safety Constraints):** Hard safety constraints (SLO violations, catastrophic cascade) must be satisfied under the worst-case supremum $R_A^+ \le \epsilon$.
+*   **`P6.8-10` (Probabilistic Rigor):** A calibrated scalar probability must not be manufactured from evidentiary support scores without formal distribution justification.
+*   **`P6.8-11` (Aleatory vs Epistemic Separation):** Stochastic noise is modeled conditionally via $P_W$; epistemic ignorance over models and states remains set-valued.
+*   **`P6.8-12` (Adversarial Non-Stochasticity):** Strategic attacker actions must be evaluated via worst-case optimization, not modeled as random environmental noise.
+*   **`P6.8-13` (Staleness Uncertainty Expansion):** Stale or missing telemetry expands the uncertainty envelope $\Omega_t(A)$; it cannot directly imply maliciousness or health.
+*   **`P6.8-14` (Bounded Validity Horizon):** Every action projection carries a strict validity horizon $V_A$; expired projections must be recomputed before actuation.
+*   **`P6.8-15` (Evidentiary Independence Authority):** Problem 4 directly consumes P2/P3 Support Certificates; it is prohibited from inventing secondary independence metrics.
+*   **`P6.8-16` (No ML-to-Authority Bypass):** Machine-learned graph predictions can inform model hypotheses ($\hat{M} \in \mathcal{M}_t$), but cannot independently authorize containment.
+*   **`P6.8-17` (Observation Actions as First-Class Interventions):** Information-gathering actions ($A_{\text{obs}}$) consume time and resources and must satisfy their own safety envelopes.
+*   **`P6.8-18` (Fail-Closed Computational Limits):** If computing $\Omega_t(A)$ exceeds resource bounds, the engine must return $\mathbf{UNKNOWN}$ or $\mathbf{ESCALATE}$, never an optimistic assumption of safety.
+
+---
+
+## 10. Next Research Frontier: State 9 (P6.9 Master Protocol Freeze, Mathematical Summary, and Empirical Bounds) and Roadmap
+
+With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, **State 5 (P6.5 Freshness)**, **State 6 (P6.6 Tiered Replication)**, **State 7 (P6.7 Byzantine Reconstruction)**, and **State 8 (P6.8 Counterfactual Projection)** formalized and frozen across **140 invariants**, Problem 6 reaches its final consolidation:
+
+$$\boxed{ \textbf{State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds} }$$
+
+### 10.1 The Deliverables for P6.9
+1.  **End-to-End Master State Reconstruction Protocol:** Unified algorithmic pseudocode executing Stages 1 through 10 across all 4 planes.
+2.  **Complete Mathematical Equation Summary:** Consolidating all formal operators ($\sqcup_{\delta\text{-EMVR}}, \Phi, \mathcal{S}_t, N_{\text{BR}}^{-}, \Omega_t(A)$).
+3.  **Empirical Benchmark Envelope & Complexity Bounds:** Proof of polynomial tractability ($O(\log N)$ gossip, $O(V+E)$ slicing, bounded $K_{\text{max\_siblings}}$).
+
+### 10.2 Updated Sequential Research Roadmap
 *   **State 1 (P6.1): Formal State Ontology & Claim-Based Semantics** 🟢 **FROZEN** (24 Invariants).
 *   **State 2 (P6.2): Temporal and Causal State Semantics** 🟢 **FROZEN** (12 Invariants).
 *   **State 3 (P6.3): Identity, Incarnation, Generation, and Version Semantics** 🟢 **FROZEN** (17 Invariants).
@@ -2536,8 +2673,9 @@ State 8 resolves how the set-valued admissible state $\mathcal{S}_t$, multidimen
 *   **State 5 (P6.5): Freshness, Staleness, and Missingness Semantics** 🟢 **FROZEN** (16 Invariants).
 *   **State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models** 🟢 **FROZEN** (18 Invariants).
 *   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** 🟢 **FROZEN** (18 Invariants).
-*   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)** 🟡 **ACTIVE RESEARCH TARGET**.
-*   **State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds**.
+*   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)** 🟢 **FROZEN** (18 Invariants).
+*   **State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds** 🟡 **ACTIVE RESEARCH TARGET**.
+
 
 
 

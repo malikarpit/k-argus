@@ -28,9 +28,9 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 1** | **Evidence Object Semantics & Canonical DSSE Schema** | 7-Stage pipeline ($O_0$–$O_6$), Real DSSE Envelope, Decoupled Provenance Architecture, Invariants `INV-E01` to `INV-E07`, Guardrails G-01 & G-02 | 🟢 **RESOLVED & FROZEN (v2.1)** | [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) |
 | **Problem 2** | **Mathematical Definition of "Independent Evidence"** | Authoritative Hybrid Model (Semantic Assurance + Continuous $N_{\text{eff}}$), Non-PSD Safety Proof, Higham Rejection, Sybil-Proof Hypothesis Scoping $\mathcal{E}(H, T, P, \Delta t)$, Invariants `INV-IND-01` to `INV-IND-11` | 🟢 **RESOLVED & FROZEN (v2.1)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
 | **Problem 3** | **Projection of Dependency Vector to Metric Space** | Tripartite Projection $\Phi(X) \to \langle R^{\text{info}}, C^{\text{fail}}, U \rangle$, Observation Redundancy ($\rho^{\text{obs}}$) vs Incremental Info ($G_{j \mid i}$), Reliability GDM Reference, Fail-Closed Sparse Identity $Q^+$, Invariants `INV-PROJ-01` to `INV-PROJ-18` | 🟢 **RESOLVED & FROZEN (v2.0)** | [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md) |
-| **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t = \langle G_t, X_t, C_t, \Theta_t, \Pi_t \rangle$, 8 Typed Aggregators, Uncertainty Sets $\mathcal{P}_A$, 3-Gate Shield, LMORL Pareto Optimization, Runtime Shielding, 96 Granular + 23 Master Invariants | 🟢 **RESOLVED & FROZEN (v2.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
+| **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t$, $\Omega_t(A)$ Joint Scenarios, Robust Consequence Propagation ($RCP$), Minimal Cuts, Consequence Certificates $CC_A$, 16 Invariants (`P4.1`) | 🟡 **ACTIVE EVOLUTION (v2.1.0 — P4.1 Frozen, P4.2 Active)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
-| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families, 5D Identity, Conflict Classes C0–C4, 7D Freshness $\Phi$, 4-Plane Consistency, $\mathcal{S}_t$ Admissible States, $N_{\text{BR}}^{-}$, 122 Invariants (`P6.1`–`P6.7`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.7.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
+| **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families, 5D Identity, Conflict Classes C0–C4, 7D Freshness $\Phi$, 4-Plane Consistency, $\mathcal{S}_t$ Admissible States, $N_{\text{BR}}^{-}$, Action Uncertainty Set $\Omega_t(A)$, 140 Invariants (`P6.1`–`P6.8`) | 🟡 **ACTIVE RESEARCH FRONTIER (v0.8.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
 | **Problem 7** | **Deterministic Graph Reachability vs Counterfactual Claims** | Formalizing blast-radius calculation; stripping ungrounded Bayesian claims to deterministic topology reachability | ⚪ *Queued* | `07_Problem_7_Graph_Reachability_Simulation.md` |
 | **Problem 8** | **Multi-Objective Response Scoring & Deadlock Prevention** | Formulation of $\mathcal{S}(A) = \alpha \Delta \text{Sec} - \beta \text{Cost} - \gamma \text{Irrev}$; bounding containment to prevent self-inflicted outages | ⚪ *Queued* | `08_Problem_8_Multi_Objective_Optimization.md` |
 | **Problem 9** | **Target-Side Revalidation Protocol & Bounded Actuation** | Capability token verification, nonce replay cache, and local cgroup v2 / Netlink actuators (Tiers E0–E5) | ⚪ *Queued* | `09_Problem_9_Target_Side_Revalidation.md` |
@@ -318,13 +318,32 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Scoped Source Lifecycle (ACTIVE → SUSPECT → EQUIVOCATING → QUARANTINED)
 │   └── Invariants P6.7-01 to P6.7-18
 │
-├── STATE 8: STATE EXPOSITION INTERFACE TO COUNTERFACTUAL ENGINE (P6.8)  🟡 ACTIVE RESEARCH FRONTIER
-│   ├── Mathematical Coupling Without Double-Counting (𝒮_t → 𝓜_t)
-│   ├── Projection Contract Π_Q(𝒮_t) for Counterfactual Rollouts
-│   └── Point-in-Time Snapshot Isolation for Pareto Policy Search
+├── STATE 8: STATE EXPOSITION INTERFACE TO COUNTERFACTUAL ENGINE (P6.8)  🟢 FROZEN (v0.8.0, 18 Invariants)
+│   ├── Mathematical Coupling Without Double-Counting (Action Uncertainty Set Ω_t(A))
+│   ├── Sound Action-Relevant Projection Function P_t(Q, A) = α_{Q,A}(𝒮_t)
+│   ├── Robust Worst-Case Safety Bounds R_A^+ & Conservative Benefit B_A^-
+│   ├── Same-Baseline Evaluation against No-Action A_0
+│   └── Invariants P6.8-01 to P6.8-18
 │
 ├── REMAINING RESEARCH STATES:
-│   └── State 9 (P6.9): Master Protocol Freeze, Mathematical Summary & Bounds ⚪ QUEUED
+│   └── State 9 (P6.9): Master Protocol Freeze, Mathematical Summary & Bounds 🟡 ACTIVE RESEARCH TARGET
+```
+
+---
+
+### Problem 4 Evolution Breakdown (Post-P6 Synchronization)
+```text
+├── EVOLUTION PHASE 2: CONSEQUENCE PROPAGATION OVER UNCERTAIN GRAPHS (P4.1) 🟢 FROZEN (v2.1.0, 16 Invariants)
+│   ├── Reachability ≠ Impact & Adjacency ≠ Counterfactual Causation
+│   ├── Typed Dynamic Dependency System G_t = ⟨Vt, Et, τ, ρ, κ⟩ (Requires, Optional, Redundant, Failover, Capacity)
+│   ├── Typed Node Aggregation Operators ϕ_v (AND, OR, k-of-n, Capacity)
+│   ├── Common-Cause Failure Decomposition Fi = fi(C, Zi) & Rejection of Universal Noisy-OR
+│   ├── Minimal Cut Sets vs Naive Path Sums & Cyclic Feedback Dynamics
+│   ├── Robust Consequence Propagation (RCP) Algorithm & Consequence Certificate CC_A
+│   └── Invariants P4.1-01 to P4.1-16
+│
+└── NEXT RESEARCH FRONTIER:
+    └── Subproblem 4.2 (P4.2): Scalable Robust Propagation and Bound Computation 🟡 ACTIVE RESEARCH TARGET
 ```
 
 ---
@@ -337,9 +356,9 @@ Core_Problems/
 ├── 01_Problem_1_Evidence_Object_Semantics.md                     <-- [FROZEN v2.1] The atomic Evidence Object
 ├── 02_Problem_2_Independence_Definition.md                       <-- [FROZEN v2.1] Scoped Independence Assurance & Continuous Neff
 ├── 03_Problem_3_Dependency_Metric_Projection.md                  <-- [FROZEN v2.0] Tripartite Projection, Certified Bounds & Dual Diversity
-├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v2.0] Counterfactual Action Evaluation & Bounded Selection
+├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [ACTIVE v2.1.0] Counterfactual Action Evaluation & Bounded Selection
 ├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Enforcement
-├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.7.0] Secure Distributed Security-State Reconstruction
+├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [ACTIVE v0.8.0] Secure Distributed Security-State Reconstruction
 ├── 07_Problem_7_Graph_Reachability_Simulation.md                 <-- [QUEUED] Topology blast radius
 ├── 08_Problem_8_Multi_Objective_Optimization.md                  <-- [QUEUED] Response scoring
 ├── 09_Problem_9_Target_Side_Revalidation.md                      <-- [QUEUED] Safe actuation protocol
