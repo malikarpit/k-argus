@@ -1,7 +1,7 @@
 # Problem 6: Secure Distributed Security-State Reconstruction and Convergence
 
 **Document ID:** PROB-06  
-**Specification Version:** `0.1.0` (Active Research Frontier — State 1: State Ontology Complete)  
+**Specification Version:** `0.3.0` (Active Research Frontier — States 1, 2, and 3 Complete: Ontology, Temporal, and Identity Semantics Frozen)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`  
 **Dependencies:** 
@@ -1154,17 +1154,446 @@ To guarantee that distributed state reconstruction never produces unjustified au
 
 ---
 
-## 3. Next Research States in Problem 6
+## 3. State 2: P6.2 — Temporal and Causal State Semantics
 
-With State 1 (P6.1-A Formal State Ontology, Seven Primitives, Schemas, and Invariants) formalized, Problem 6 advances through its sequential research roadmap:
+### 3.1 The First Principle: There is No Single "Time" in K-ARGUS
 
-*   **State 2 (P6.2): Temporal Semantics, Watermarks, and Late-Arriving Telemetry** (Formalizing event time vs processing time, out-of-order latency bounds, and late-data handling).
-*   **State 3 (P6.3): Ephemeral Workload Identity, Generation Continuity, and Incarnation Bumping** (Binding state to Pod UIDs, cgroup UUIDs, and handling rapid restart churn).
-*   **State 4 (P6.4): Deduplication, Idempotence, and Multi-Source Provenance Graphs** (Eliminating gossip duplicate inflation and tracking transitive derivation trees).
-*   **State 5 (P6.5): Conflict Semantics, Contradiction Resolution, and Invalidation Algebra** (Formal algebra for Supersedes, Conflicts, Coexists, and Invalidates).
+In a distributed cloud-native security mesh spanning multiple nodes, kernels, network fabrics, and asynchronous control planes, **there is no single physical or logical "now"**. Telemetry arrives delayed, out-of-order, across unsynchronized local hardware timers, and subject to potential clock manipulation by compromised hosts.
+
+K-ARGUS establishes that every temporal statement must be evaluated across **five distinct temporal dimensions**:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE FIVE TEMPORAL DIMENSIONS                                     │
+├─────────────────────┬───────────────────────────┬────────────────────────────────────────────────┤
+│ Temporal Coordinate │ Semantic Name             │ Physical / Operational Meaning                 │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 1. t_e              │ Event / Effective Time    │ When the physical occurrence occurred at source│
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 2. t_o              │ Observation Time          │ When the sensor probe captured & enveloped it  │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 3. t_r              │ Receive / Ingestion Time  │ When the evidence broker received the packet   │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 4. t_p              │ Processing Time           │ When the state reconstruction engine evaluated │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 5. t_c              │ Commit / Decision Time    │ When an actuation or state transition committed│
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ V = [t_s, t_f)      │ Validity Interval         │ Time span during which a claim is meant to hold│
+└─────────────────────┴───────────────────────────┴────────────────────────────────────────────────┘
+```
+
+$$\boxed{ t_e \neq t_o \neq t_r \neq t_p \neq t_c }$$
+
+Under no circumstances may the state engine silently substitute one temporal coordinate for another. Silently substituting receive time ($t_r$) for event time ($t_e$) would invert physical causality, allowing an attacker who delays an alert to appear to have acted after the containment occurred.
+
+---
+
+### 3.2 The Fallacy of Naive Timestamp Comparison
+
+Suppose two observations arrive from different nodes:
+$$\text{Node A}: \text{Timestamp } 10{:}00{:}01 \implies \text{process.exec}(/bin/sh)$$
+$$\text{Node B}: \text{Timestamp } 10{:}00{:}00 \implies \text{network.connect}(192.168.1.50)$$
+
+Can the state engine conclude that $\text{connect} \prec \text{exec}$?  
+**Mathematically and operationally: NO.**
+
+As established by Lamport (1978), physical distributed clocks suffer from uncalibrated drift, asymmetric latency, and NTP jitter. A simple wall-clock comparison ($t_A < t_B$) does **not** establish causal precedence:
+$$\boxed{ \text{Timestamp}(A) < \text{Timestamp}(B) \;\not\Longrightarrow\; A \prec B }$$
+
+Adopting Last-Write-Wins (LWW) based on wall clocks creates Threat $T_{29}$ (*Forward Clock Timestamp Hijack*), where an attacker on a compromised node injects telemetry with timestamp $t + 1\text{ hour}$, permanently clobbering alarms from honest sensors.
+
+---
+
+### 3.3 The Three-Tier Ordering Hierarchy
+
+To establish safe, defensible temporal ordering, K-ARGUS defines a three-tier ordering hierarchy:
+
+```
+                          TEMPORAL ORDERING HIERARCHY
+                                       │
+     ┌─────────────────────────────────┼─────────────────────────────────┐
+     ▼                                 ▼                                 ▼
+1. LOCAL STREAM ORDER            2. EXPLICIT CAUSAL ORDER          3. PHYSICAL INTERVAL ORDER
+  (stream_epoch, sequence)         (Lamport Partial Order /           ([t_min, t_max] with
+   Deterministic & Infallible       PROV Generation Constraints)       Dispersion Envelopes)
+```
+
+#### 3.3.1 Tier 1: Local Stream Sequence Order ($\prec_{\text{local}}$)
+Within an authenticated observation stream emitted by a single sensor daemon:
+$$\langle \text{epoch}, s_i \rangle \prec_{\text{local}} \langle \text{epoch}, s_j \rangle \iff s_i < s_j$$
+*   Sequence numbers are strictly monotonic 64-bit integers.
+*   When a sensor crashes or reboots, it increments its $\text{stream\_epoch}$ ($Epoch_{\text{new}} > Epoch_{\text{old}}$), resetting sequence counters to 0 without ambiguity. Sequence numbers across different epochs are strictly incomparable.
+
+#### 3.3.2 Tier 2: Explicit Causal Order ($\prec_{\text{causal}}$)
+If Event A causally influenced Event B through explicit message passing, shared state mutation, or derivation:
+$$e_A \prec_{\text{causal}} e_B$$
+*   **W3C Trace Context Grounding:** Application headers (`traceparent`) convey reported application lineage. However, application-level lineage is not physical proof of causality:
+    $$\boxed{ \text{ReportedLineage} \;\not\Longrightarrow\; \text{GroundTruthCausality} }$$
+    An attacker can forge or strip trace headers. Trace context establishes reported lineage ($C_2$), but not in-kernel ground-truth causality ($C_4$).
+*   **W3C PROV Constraint Ordering:** Provenance relations enforce immutable structural ordering: an entity's creation strictly precedes its usage, and an entity's destruction strictly succeeds its usage.
+
+#### 3.3.3 Tier 3: Physical Time Intervals with Bounded Uncertainty ($\prec_{\text{physical}}$)
+Every reported observation timestamp carries a certified clock dispersion bound $\epsilon_{\text{disp}}$ derived from local root NTP/PTP dispersion:
+$$T(e) = [t_o - \epsilon_{\text{disp}}, \, t_o + \epsilon_{\text{disp}}]$$
+Precedence in physical time is valid **if and only if** the confidence intervals do not intersect:
+$$e_1 \prec_{\text{physical}} e_2 \iff (t_o(e_1) + \epsilon_{\text{disp}}(e_1)) < (t_o(e_2) - \epsilon_{\text{disp}}(e_2))$$
+If $T(e_1) \cap T(e_2) \neq \emptyset$, physical time alone **cannot** establish order. The ordering must evaluate to $\mathbf{UNKNOWN}$.
+
+---
+
+### 3.4 The 4-Valued Ordering Relation
+
+K-ARGUS strictly rejects forcing distributed events into a total order. The comparison operator between any two events $e_i, e_j$ is formally four-valued:
+
+$$\boxed{ \text{Order}(e_i, e_j) \in \{ \mathbf{BEFORE}, \, \mathbf{AFTER}, \, \mathbf{INCOMPARABLE}, \, \mathbf{UNKNOWN} \} }$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                               THE 4-VALUED ORDERING RELATION                           │
+├────────────────┬───────────────────────────────────────────────────────────────────────┤
+│ Ordering State │ Formal Meaning & Operational Consequence                              │
+├────────────────┼───────────────────────────────────────────────────────────────────────┤
+│ BEFORE         │ e_i provably precedes e_j via local sequence, causal DAG, or disjoint │
+│                │ physical intervals: e_i ≺ e_j.                                        │
+├────────────────┼───────────────────────────────────────────────────────────────────────┤
+│ AFTER          │ e_j provably precedes e_i: e_j ≺ e_i.                                 │
+├────────────────┼───────────────────────────────────────────────────────────────────────┤
+│ INCOMPARABLE   │ Provably concurrent: both causal contexts are known, but neither      │
+│                │ causally dominates the other (e_i ∥ e_j in partial order).            │
+├────────────────┼───────────────────────────────────────────────────────────────────────┤
+│ UNKNOWN        │ Insufficient metadata: overlapping physical intervals with no causal  │
+│                │ linkage. Prevents manufacturing false causal dependencies.            │
+└────────────────┴───────────────────────────────────────────────────────────────────────┘
+```
+
+#### Cardinal Distinction: Concurrent $\neq$ Unknown
+$$\boxed{ \mathbf{CONCURRENT} \neq \mathbf{UNKNOWN} }$$
+*   $\mathbf{INCOMPARABLE}$ ($\mathbf{CONCURRENT}$) means the system possesses complete causal vectors for both events, proving that neither influenced the other.
+*   $\mathbf{UNKNOWN}$ means the system lacks sufficient metadata to determine whether an influence occurred. Downstream counterfactual simulations in Problem 4 must preserve this ambiguity rather than assuming independence.
+
+---
+
+### 3.5 Causal Assurance Hierarchy ($C_0$ to $C_4$)
+
+To enforce the provenance non-escalation rule, causal assertions carry an explicit assurance tier:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              CAUSAL ASSURANCE HIERARCHY                                │
+├───────────────┬──────────────────────────────┬─────────────────────────────────────────┤
+│ Tier Level    │ Formal Label                 │ Evidential Basis & Integrity Level      │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C0            │ No Causal Information        │ Uncorrelated observations from peers.   │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C1            │ Time-Compatible Only         │ Disjoint physical clock intervals only; │
+│               │                              │ no transmission mechanism established.  │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C2            │ Reported Lineage             │ Application-supplied metadata (W3C      │
+│               │                              │ Trace Context, HTTP traceparent header).│
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C3            │ Protocol-Derived Link        │ Network transport telemetry (e.g., TCP  │
+│               │                              │ SYN/ACK sequence handshake pairing).    │
+├───────────────┼──────────────────────────────┼─────────────────────────────────────────┤
+│ C4            │ Strongly Verified In-Kernel  │ eBPF tracepoint capturing direct parent │
+│               │                              │ clone/fork/exec or Unix domain socket.  │
+└───────────────┴──────────────────────────────┴─────────────────────────────────────────┘
+```
+
+---
+
+### 3.6 Malicious and Byzantine Clock Defense
+
+A compromised sensor node can craft arbitrary timestamps:
+$$\text{Compromised Sensor} \implies t_{\text{reported}} = \text{yesterday} \quad \lor \quad t_{\text{reported}} = \text{tomorrow}$$
+
+Therefore, K-ARGUS establishes:
+$$\boxed{ \text{SignedTimestamp} \;\not\Longrightarrow\; \text{TrustedTimestamp} }$$
+A cryptographic signature proves the *origin and payload integrity* of a message; it does **not** prove that the sensor's physical clock was synchronized or honest.
+
+**The Multi-Timestamp Invariant:**  
+Every observation records both its reported observation time $t_o$ and the ingestion broker's local arrival timestamp $t_r$. If $|t_o - t_r| > \Delta t_{\text{drift\_max}}$:
+1.  The observation is tagged with an anomalous clock-skew descriptor.
+2.  Its temporal ordering grade is demoted to $\mathbf{UNKNOWN}$ for cross-node physical comparisons.
+3.  Its local sequence order within its own stream epoch remains valid.
+
+---
+
+### 3.7 The State Temporal Frontier ($F_S$)
+
+In stream processing (e.g., Apache Flink), watermarks advance progress through event time based on the slowest input stream: $W = \min_i \{ W_i \}$. In an adversarial security system, however:
+*   A compromised or partitioned node could permanently halt, pinning $W = 0$ and paralyzing the entire cluster.
+*   Conversely, advancing watermarks arbitrarily risks dropping late evidence of slow, multi-stage APT attacks.
+
+K-ARGUS formalizes the **State Temporal Frontier ($F_S$)**:
+$$\boxed{ F_S = \langle t_{\text{frontier}}, \text{Scope}, \mathcal{S}_{\text{active}}, \mathcal{S}_{\text{silent}}, \text{Coverage}, \text{Uncertainty} \rangle }$$
+*   $t_{\text{frontier}}$: Semantic event-time horizon through which the active sources $\mathcal{S}_{\text{active}}$ have provided complete telemetry.
+*   $\mathcal{S}_{\text{silent}}$: Set of partitioned or silent sensor streams that have lagged behind.
+*   $\text{Coverage} \in [0, 1]$: Ratio of reporting topology nodes.
+*   $\text{Uncertainty} \in [0, 1]$: Bounded epistemic risk reflecting missing nodes.
+
+A temporal frontier expresses **coverage and progress**, NOT an absolute guarantee that no future events with $t_e \le t_{\text{frontier}}$ will ever arrive.
+
+---
+
+### 3.8 Late Evidence and Historical Action Immutability
+
+When delayed evidence $e_{\text{late}}$ arrives with $t_e \le t_{\text{frontier}}$:
+1.  **State Projection Update:** The current state projection $S(t, \Delta)$ is recomputed, updating assessments and conflict descriptors.
+2.  **Historical Action Immutability:** An executed physical containment action ($O_6$) **CANNOT BE RETROACTIVELY ERASED OR REWRITTEN**:
+    $$\boxed{ \text{ActionOccurred}(a, t_c) \text{ is Permanently Immutable} }$$
+
+```
+    t0: Exploit Occurs          t1: Partial Evidence          t2: Isolation Executed
+─────────┼───────────────────────────┼───────────────────────────┼────────────────────────► Time
+                                     │                           │
+                               Assessment High              Capability O5 Minted;
+                               Compromise                   IPTables Quarantine Dropped
+                                                                 │
+                                                                 ▼ (t3: Delayed Evidence arrives)
+                                                            t3: Proves Target was Innocent!
+                                                                 │
+                                                                 ▼
+                               ┌────────────────────────────────────────────────────────┐
+                               │ 1. Historical receipt O6 REMAINS PERMANENTLY INTACT    │
+                               │ 2. Audit ledger records "Intervention Under Assessment"│
+                               │ 3. State engine generates Compensating Saga (Problem 5)│
+                               │ 4. Target quarantine lifted with audited explanation   │
+                               └────────────────────────────────────────────────────────┘
+```
+
+Late evidence triggers **Compensating Sagas** ($O_6$), but never alters historical reality.
+
+---
+
+### 3.9 State 2 Temporal Invariants (`P6.2-01` to `P6.2-12`)
+
+*   **`P6.2-01` (Local Stream Sequence Determinism):** Events within the same stream epoch and authenticated producer have a strictly deterministic local order: $(e, s_1) \prec_{\text{local}} (e, s_2) \iff s_1 < s_2$.
+*   **`P6.2-02` (Explicit Causal Monotonicity):** An event $e_A$ causally precedes $e_B$ ($e_A \prec_{\text{causal}} e_B$) only if an explicit causal dependency, parent message reference, or derivation edge exists.
+*   **`P6.2-03` (Physical Clock Interval Precedence):** Physical timestamp precedence $e_1 \prec_{\text{physical}} e_2$ requires non-overlapping confidence intervals: $(t_o(e_1) + \epsilon_{\text{disp}}(e_1)) < (t_o(e_2) - \epsilon_{\text{disp}}(e_2))$.
+*   **`P6.2-04` (No Manufactured Total Order):** Concurrent ($e_1 \parallel e_2$) or indeterminate events must never be assigned causal precedence by storage-layer sorting keys or database row order.
+*   **`P6.2-05` (Entity Generation Scoping):** An event timestamped during entity generation $g$ applies strictly to generation $g$ and carries zero validity for $g' \neq g$.
+*   **`P6.2-06` (Stream Epoch Isolation):** Sequence numbers are valid only within their stream epoch. When a sensor restarts, it must bump its stream epoch.
+*   **`P6.2-07` (Five-Dimension Temporal Separation):** Event time ($t_e$), observation time ($t_o$), receive time ($t_r$), processing time ($t_p$), and commit time ($t_c$) must never be substituted for one another.
+*   **`P6.2-08` (Historical Action Immutability):** Late-arriving telemetry may update current state projections, but can never alter or erase historical containment receipts ($O_6$).
+*   **`P6.2-09` (Frontier Non-Absoluteness):** A State Temporal Frontier ($F_S$) represents processing progress and coverage; it does not guarantee the absence of late-arriving evidence.
+*   **`P6.2-10` (Temporal Order Non-Equivalence to Causation):** Demonstrating that $t_e(e_1) < t_e(e_2)$ does not prove that $e_1$ caused $e_2$ ($e_1 \prec_t e_2 \not\implies e_1 \to e_2$).
+*   **`P6.2-11` (Causal Non-Equivalence to Evidence Redundancy):** A causal link between events does not imply that their evidence sources are dependent under Problem 2 ($N_{\text{eff}}$).
+*   **`P6.2-12` (Signed Timestamp Non-Truth):** A digital signature certifies message authorship and integrity, not physical clock veracity.
+
+---
+
+## 4. State 3: P6.3 — Identity, Incarnation, Generation, and Version Semantics
+
+### 4.1 The Fundamental Problem: Identity Overload in Cloud-Native Systems
+
+In modern Kubernetes and containerized infrastructure, traditional systems overload "identity" into a single name or database ID. This creates catastrophic vulnerabilities in security state reconstruction:
+*   **Recycled Names:** Pod `payment-api-7b8c` crashes and is re-created with the same name, IP, and namespace. If telemetry from the old instance attaches to the new instance, an innocent workload is quarantined ($T_{32}$).
+*   **Recycled PIDs:** Linux process IDs wrap around rapidly under high-fork workloads. An eBPF probe referencing PID `4128` may inadvertently target a completely different binary started milliseconds later.
+*   **Rebooted Nodes:** A physical host reboots, generating identical hardware IDs but a new kernel session.
+*   **Sensor Restarts:** A monitoring agent reboots and resets its sequence counter to 0.
+
+To solve this, K-ARGUS decomposes identity across **five strictly decoupled dimensions**:
+
+$$\boxed{ \text{LogicalIdentity } (LID) \neq \text{ObjectIncarnation } (IID) \neq \text{DesiredRevision } (RID) \neq \text{StreamEpoch } (SE) \neq \text{CryptoPrincipal } (CryptoID) }$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE FIVE IDENTITY DIMENSIONS                                     │
+├─────────────────────┬───────────────────────────┬────────────────────────────────────────────────┤
+│ Identity Layer      │ Formal Identifier         │ Operational & Semantic Meaning                 │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 1. Logical Identity │ LID (e.g., SPIFFE URI)    │ Enduring workload / service concept across time│
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 2. Incarnation      │ IID (e.g., Pod UID,       │ Concrete, physical runtime occurrence          │
+│                     │ cgroup + pidfd birth time)│ bounded by creation and termination            │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 3. Revision         │ RID (e.g., K8s gen,       │ Specification / configuration generation of the│
+│                     │ Git commit digest)        │ workload's desired state                       │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 4. Stream Epoch     │ SE (uint64 monotonic)     │ Lifecycle instance of the observing sensor     │
+├─────────────────────┼───────────────────────────┼────────────────────────────────────────────────┤
+│ 5. Crypto Principal │ CryptoID (Trust Domain,   │ Cryptographic identity and credential bundle   │
+│                     │ SVID, Certificate Digest) │ used for authentication                        │
+└─────────────────────┴───────────────────────────┴────────────────────────────────────────────────┘
+```
+
+---
+
+### 4.2 Names as Non-Authoritative Aliases
+
+Human-readable names (`payment-api`, `payments.default.svc.cluster.local`, `pod/worker-0`) are **aliases**, not historical identities:
+$$\boxed{ \text{Name} \;\not\Longrightarrow\; \text{HistoricalIdentity} }$$
+
+*   A name may be reused after an object is deleted.
+*   During rolling deployments, multiple distinct runtime incarnations simultaneously share the exact same service name.
+*   A name can never serve as a primary key in state reconstruction or capability authorization.
+
+---
+
+### 4.3 Ambiguity Preservation & Identity Assurance States
+
+When an observation arrives, the state engine executes an entity resolution mapping $\mathcal{B}(e \to E)$. If the observation lacks sufficient cryptographic or kernel descriptors to identify a unique entity incarnation:
+$$\boxed{ \text{UnableToUniquelyBind} \;\Longrightarrow\; \text{DoNotInventIdentity} }$$
+
+The binding status must be classified into one of five explicit assurance states:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                              IDENTITY ASSURANCE STATES                                 │
+├───────────────┬────────────────────────────────────────────────────────────────────────┤
+│ State         │ Formal Meaning & Operational Rule                                      │
+├───────────────┼────────────────────────────────────────────────────────────────────────┤
+│ EXACT         │ Authoritative, immutable 1-to-1 binding (e.g., Linux pidfd birth time, │
+│               │ Kubernetes Pod UID, container cgroup UUID). Required for E4–E5 actions.│
+├───────────────┼────────────────────────────────────────────────────────────────────────┤
+│ DERIVED       │ Binding proven through an unbroken, authenticated chain of mappings.   │
+├───────────────┼────────────────────────────────────────────────────────────────────────┤
+│ PROBABLE      │ Strong statistical evidence, but lacks unique cryptographic anchor.    │
+├───────────────┼────────────────────────────────────────────────────────────────────────┤
+│ AMBIGUOUS     │ Multiple live runtime entities match the telemetry attributes.        │
+│               │ Preserved as uncertainty; automated containment is blocked.            │
+├───────────────┼────────────────────────────────────────────────────────────────────────┤
+│ UNKNOWN       │ Insufficient telemetry to bind to any entity.                          │
+└───────────────┴────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 4.4 Linux Runtime Identity Grounding
+
+At the Linux kernel boundary, traditional identifiers are ephemeral and vulnerable to reuse:
+$$\boxed{ \text{PID} \neq \text{ProcessIdentity} \quad \text{and} \quad \text{cgroup\_path} \neq \text{ContainerIdentity} }$$
+
+To achieve $\mathbf{EXACT}$ assurance at the runtime layer, K-ARGUS binds process identity to a 4-tuple immutable kernel anchor:
+$$\text{ProcessIdentityAnchor} = \langle \text{HostID}, \, \text{BootUUID}, \, \text{cgroup\_uuid}, \, \text{pidfd\_birth\_time\_ns} \rangle$$
+*   **`BootUUID`:** Sourced from `/proc/sys/kernel/random/boot_id`; guarantees that host reboots invalidate all prior local process identities.
+*   **`pidfd_birth_time_ns`:** Sourced from `pidfd_open(2)` / kernel task structure; ensures that even if a PID wraps around in microseconds, the birth timestamp distinguishes the new process from the old process.
+
+---
+
+### 4.5 Three Revision States: Desired vs Observed vs Actual
+
+To eliminate the conflation between declared intent and running code, K-ARGUS tracks three distinct revision states for every logical workload:
+
+```
+                      REVISION DRIFT HIERARCHY
+                                 │
+            ┌────────────────────┼────────────────────┐
+            ▼                    ▼                    ▼
+     R_D: DESIRED         R_O: OBSERVED        R_A: ACTUAL
+     (GitOps Spec /       (Kubelet API         (In-Memory Kernel
+      K8s Generation)      observedGeneration)  Binary Hash)
+```
+
+1.  **$R_D$ (Desired Revision):** The declared configuration in Git / Kubernetes manifests.
+2.  **$R_O$ (Observed Revision):** The revision that the control plane believes it has deployed (`status.observedGeneration`).
+3.  **$R_A$ (Applied / Actual Revision):** The actual in-memory executable hash and environment variables verified by kernel eBPF probes.
+
+**DevSecOps Drift Invariant:**  
+$$\text{Drift} \iff (R_D \neq R_O) \;\lor\; (R_O \neq R_A)$$
+Operational drift represents a discrepancy in the software lifecycle; it is explicitly logged as configuration drift, distinct from adversarial compromise.
+
+---
+
+### 4.6 The Cross-System Identity Mapping Graph
+
+Because cloud-native systems operate across multiple distinct identity namespaces, K-ARGUS maintains an explicit, versioned **Identity Mapping Graph**:
+
+$$\boxed{ \text{MapsTo}(A, B, [t_{\text{start}}, t_{\text{end}})) \quad \text{with status } \in \{ \mathbf{VERIFIED}, \mathbf{SUPPORTED}, \mathbf{AMBIGUOUS}, \mathbf{UNKNOWN}, \mathbf{INVALIDATED} \} }$$
+
+```
+   Logical Workload (LID: spiffe://prod/payment)
+          │
+          │ has-incarnation
+          ▼
+   Runtime Instance (IID: k8s-pod-uid-4a8f)
+          │
+          ├── hosts ──────────────► Linux Process (pidfd_birth: 1728394012948)
+          ├── runs ───────────────► Container (cgroup_uuid: c9f1-88ab)
+          ├── executes ───────────► Container Image (sha256:4a0e...)
+          │                                │
+          │                                │ produced-by
+          │                                ▼
+          │                         SLSA Build Provenance (sha256:91bc...)
+          │
+          └── presents ───────────► SPIFFE SVID (Cert Digest: sha256:d81e...)
+```
+
+Every mapping edge carries its own cryptographic provenance, sensor attribution, and temporal validity interval $[t_{\text{start}}, t_{\text{end}})$. When a container terminates, its mapping transitions to $\mathbf{INVALIDATED}$, preventing historical telemetry from attaching to recycled PIDs.
+
+---
+
+### 4.7 Generation Risk Isolation vs Logical Risk Propagation
+
+A foundational question in distributed security state reconstruction is:  
+*If Pod Incarnation 1 is compromised and replaced by Pod Incarnation 2, does Incarnation 2 inherit the compromise status?*
+
+K-ARGUS establishes two complementary rules:
+
+#### Rule 1: Incarnation Risk Isolation (Anti-Contamination)
+$$\boxed{ \text{SecurityState}(IID_1) \;\not\Longrightarrow\; \text{SecurityState}(IID_2) }$$
+A newly scheduled pod incarnation starts with a clean behavioral assessment. It does **not** inherit malware flags, socket bans, or execution restrictions placed on the terminated incarnation. This prevents permanent rolling-update contamination.
+
+#### Rule 2: Logical Risk Propagation (Supply-Chain / Deployment Tracking)
+If incarnations $IID_1, IID_2, IID_3$ from the same deployment repeatedly exhibit compromise:
+$$\text{Risk}_{\text{logical}}(LID) \propto \sum_{k} \text{CompromiseCount}(IID_k)$$
+The higher-level *Logical Workload* ($LID$) and *Deployment* accumulate risk. This signals that the vulnerability lies in the container image, configuration, or supply-chain artifact ($R_D$), justifying a cluster-level deployment rollback rather than endless pod-level restarts.
+
+---
+
+### 4.8 Capability Target Binding ($O_5$)
+
+In Problem 5, execution capabilities ($O_5$) authorize containment interventions. In light of P6.3, capability target binding is strictly formalized:
+
+$$\boxed{ \text{Target} = \langle \text{Scope}, \, \text{Kind}, \, LID, \, IID, \, RID, \, \text{AuthorityEpoch} \rangle }$$
+
+*   A capability issued for incarnation $IID_1$ **cannot** be executed against incarnation $IID_2$.
+*   If an actuation request reaches a target PEP after a pod restart, the target PEP admission gate ($\Phi_{\text{admit}}$ from Problem 5) detects $IID_{\text{current}} \neq IID_{\text{capability}}$ and immediately rejects execution with a `TARGET_INCARNATION_MISMATCH` receipt ($O_6$).
+
+---
+
+### 4.9 State 3 Identity Invariants (`P6.3-01` to `P6.3-17`)
+
+*   **`P6.3-01` (Name Non-Authority):** Human-readable names are non-authoritative locators; they can never establish historical entity identity.
+*   **`P6.3-02` (Explicit Namespace Scoping):** Every identifier must be interpreted within an explicit, authenticated namespace and trust domain.
+*   **`P6.3-03` (Logical vs Incarnation Separation):** A logical workload ($LID$) and a concrete runtime instance ($IID$) are distinct entities and must never share the same identifier.
+*   **`P6.3-04` (Revision vs Incarnation Separation):** A desired-state configuration change ($RID$) does not automatically imply a new runtime incarnation ($IID$).
+*   **`P6.3-05` (Stream Epoch vs Workload Separation):** A sensor's stream epoch ($SE$) identifies the monitoring daemon's lifecycle, not the observed workload's lifecycle.
+*   **`P6.3-06` (Cryptographic Principal vs Runtime Separation):** A SPIFFE credential proves identity within a trust domain; it does not prove which physical runtime incarnation holds it without an explicit binding.
+*   **`P6.3-07` (Attribute Non-Equivalence to Identity):** Two entities sharing identical attributes (image, namespace, port, labels) remain distinct runtime incarnations.
+*   **`P6.3-08` (Explicit Cross-System Mapping):** Mappings between Kubernetes UIDs, Linux cgroups, process PIDs, and SPIFFE IDs must be maintained as explicit graph edges.
+*   **`P6.3-09` (Mapping Provenance and Validity):** Every identity mapping edge must carry cryptographic provenance and an explicit temporal validity interval $[t_{\text{start}}, t_{\text{end}})$.
+*   **`P6.3-10` (Incarnation Evidence Isolation):** Telemetry referencing incarnation $I_1$ cannot attach to incarnation $I_2$.
+*   **`P6.3-11` (Historical Binding Immutability):** An identity mapping verified for a historical interval cannot be rewritten by subsequent telemetry.
+*   **`P6.3-12` (Ambiguity Preservation):** Telemetry that cannot be uniquely resolved must be marked $\mathbf{AMBIGUOUS}$ or $\mathbf{UNKNOWN}$; guessing or synthesizing IDs is strictly prohibited.
+*   **`P6.3-13` (Exact Binding Required for Containment):** Automated high-impact containment ($E4$–$E5$) requires verified $\mathbf{EXACT}$ target incarnation binding.
+*   **`P6.3-14` (Incarnation Risk Non-Inheritance):** Behavioral compromise state on a terminated incarnation does not automatically transfer to a newly scheduled incarnation.
+*   **`P6.3-15` (Logical Risk Accumulation):** Repeated compromise across multiple incarnations of the same logical workload elevates logical and deployment risk.
+*   **`P6.3-16` (Scoped Version Comparison):** Versions and generations can only be compared within their defined resource namespace and semantic versioning grammar.
+*   **`P6.3-17` (Identity Non-Equivalence to Behavioral Trust):** A valid cryptographic identity proves authenticated membership under its authority model; it does not prove benign runtime behavior.
+
+---
+
+## 5. Next Research Frontier: State 4 (P6.4 Conflict, Supersession, and Invalidation Semantics) and Roadmap
+
+With **State 1 (P6.1 State Ontology)**, **State 2 (P6.2 Temporal Semantics)**, and **State 3 (P6.3 Identity Semantics)** formalized and conceptually frozen, Problem 6 advances to its core algorithmic challenge:
+
+$$\boxed{ \textbf{State 4 (P6.4): Conflict, Supersession, and Invalidation Semantics} }$$
+
+### 5.1 The Core Research Question for P6.4
+When two valid, authenticated, correctly identified state claims disagree:
+1.  **Supersession:** When does claim $C_2$ causally or temporally supersede claim $C_1$?
+2.  **Coexistence:** Under what conditions do contradictory claims remain simultaneously valid across different observation scopes or horizons?
+3.  **Invalidation:** How does the revocation of an evidence source or trust bundle propagate through downstream state claims?
+4.  **Preserved Conflict:** When must the system declare an **unresolvable conflict**, record explicit conflict mass ($m_{\text{conflict}} \in [0, 1]$), and block automated interventions?
+
+### 5.2 Sequential Research Roadmap across States 4 through 10
+*   **State 4 (P6.4): Conflict Semantics, Contradiction Resolution, and Invalidation Algebra** (Formal algebra for Supersedes, Conflicts, Coexists, and Invalidates) ← **ACTIVE NEXT RESEARCH TARGET**.
+*   **State 5 (P6.5): Deduplication, Idempotence, and Multi-Source Provenance DAGs** (Eliminating gossip duplicate inflation and tracking transitive derivation trees).
 *   **State 6 (P6.6): Missingness, Censorship Detection, and Bounded Staleness** (Modeling silent nodes, network partitions, and bounded staleness metrics).
 *   **State 7 (P6.7): Tiered Consistency Models and Convergence Guarantees** (Mapping each state dimension to local, causal, bounded-stale, or linearizable consistency).
 *   **State 8 (P6.8): Byzantine-Resilient State Reconstruction and Anti-Equivocation** (Constraining compromised authenticated nodes using Blocklace causal structures and outlier filters).
 *   **State 9 (P6.9): Deterministic Merge Operators and Memory Bounding / Compaction** (Join-semilattices, causal DAG pruning, and state compaction algorithms).
 *   **State 10 (P6.10): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$) & Master Protocol Freeze** (Formal interface contract to Problem 4 and master invariants).
+
 
