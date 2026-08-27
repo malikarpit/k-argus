@@ -1,7 +1,7 @@
 # Problem 6: Secure Distributed Security-State Reconstruction and Convergence
 
 **Document ID:** PROB-06  
-**Specification Version:** `0.6.0` (Active Research Frontier — States 1 to 6 Complete: Ontology, Temporal, Identity, Conflict, Freshness, and Tiered Replication Frozen)  
+**Specification Version:** `0.7.0` (Active Research Frontier — States 1 to 7 Complete: Ontology, Temporal, Identity, Conflict, Freshness, Tiered Replication, and Byzantine Reconstruction Frozen)  
 **Status:** **ACTIVE RESEARCH FRONTIER**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`  
 **Dependencies:** 
@@ -2236,29 +2236,309 @@ When network partitions divide a cluster into isolated partitions $\Pi_A$ and $\
 
 ---
 
-## 8. Next Research Frontier: State 7 (P6.7 Byzantine-Resilient State Reconstruction and Anti-Equivocation) and Roadmap
+## 8. State 7: P6.7 — Byzantine-Resilient State Reconstruction and Anti-Equivocation
 
-With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, **State 5 (P6.5 Freshness)**, and **State 6 (P6.6 Tiered Replication)** formalized and frozen across 104 invariants, Problem 6 advances to its penultimate research challenge:
+### 8.1 The Tripartite Distinction: Consistency vs Integrity vs Epistemic Reconstruction
 
-$$\boxed{ \textbf{State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation} }$$
+The central challenge of Byzantine state reconstruction is not merely solving classical Byzantine consensus (making replicas agree on a value despite faulty nodes). In runtime security, **consensus gives agreement about a value; it does not establish that the value is factually true in physical reality**:
 
-### 8.1 The Architectural Investigation for P6.7
-State 7 investigates the adversarial scenario where state producers are not merely partitioned or slow, but **actively compromised or malicious**:
-1.  **Byzantine Equivocation:** A compromised sensor sends contradictory observations ($X = \mathbf{BENIGN}$ to Node A, $X = \mathbf{COMPROMISED}$ to Node B) to induce split-brain response actions.
-2.  **Causal DAG Poisoning & Blocklace Structures:** How to structure causal evidence DAGs (inspired by Narwhal, Tusk, and Blocklace literature) so that equivocation generates self-evident cryptographic proofs of misbehavior.
-3.  **Outlier Telemetry Filtering:** Multi-sensor outlier rejection without majority voting pitfalls (bridging continuous $N_{\text{eff}}$ from Problem 2).
-4.  **Adversarial State Graph Pruning:** Formal rules for safely isolating Byzantine nodes from the gossip mesh without disrupting honest convergence.
+$$\boxed{ \text{Replica Agreement} \;\not\Longrightarrow\; \text{Epistemic Truth} }$$
 
-### 8.2 Updated Sequential Research Roadmap
+Byzantine State-Machine Replication (BFT-SMR, e.g., PBFT, HotStuff) ensures that honest replicas transition through identical states given identical inputs, but if the inputs themselves are fabricated or collusive telemetry, BFT-SMR faithfully replicates the malicious lie across every node.
+
+K-ARGUS decomposes Byzantine state processing into three distinct orthogonal layers:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                          THE THREE PROBLEMS OF BYZANTINE STATE PROCESSING                              │
+├──────────────────────────┬──────────────────────────────────────┬──────────────────────────────────────┤
+│ Problem Layer            │ Core Architectural Question          │ Primary Distributed / Cryptographic  │
+│                          │                                      │ Mechanism                            │
+├──────────────────────────┼──────────────────────────────────────┼──────────────────────────────────────┤
+│ 1. Consistency           │ Did distributed replicas receive the │ Causal replication, Byzantine        │
+│                          │ same validated history and messages? │ Reliable Broadcast (BRB), BFT-SMR.   │
+├──────────────────────────┼──────────────────────────────────────┼──────────────────────────────────────┤
+│ 2. Integrity             │ Did a specific source behave consis- │ Digital signatures, sequence numbers,│
+│                          │ tently with its declared protocol?   │ hash chains, equivocation proofs.    │
+├──────────────────────────┼──────────────────────────────────────┼──────────────────────────────────────┤
+│ 3. Epistemic             │ What physical operational state is   │ Dependency analysis (P2/P3), bounded │
+│    Reconstruction        │ justified by all available evidence? │ support, admissible state sets 𝒮_t.  │
+└──────────────────────────┴──────────────────────────────────────┴──────────────────────────────────────┘
+```
+
+The first two are classical distributed-systems problems. **The third is the load-bearing K-ARGUS security problem.** K-ARGUS strictly forbids equating consensus agreement with evidentiary truth (`P6.7-02`).
+
+---
+
+### 8.2 Taxonomy of Byzantine Behaviors in Security Telemetry
+
+K-ARGUS formally models and defends against six distinct adversarial behaviors exhibited by compromised state producers:
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE SIX BYZANTINE PRODUCER BEHAVIORS                                   │
+├──────────────────────┬──────────────────────────────────────┬──────────────────────────────────────────┤
+│ Byzantine Behavior   │ Concrete Attack Mechanism            │ K-ARGUS Defense & Architectural Contract │
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B1. Fabrication      │ A compromised sensor signs a false   │ Authentication ≠ Truth (P6.7-01). Signa- │
+│                      │ alert: "Workload X is compromised".  │ tures prove authorship, not ground truth.│
+│                      │                                      │ Claim requires independent corroboration.│
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B2. Replay           │ An attacker resends an authentic,    │ Historical Validity ≠ Current Usability  │
+│                      │ signed observation from 7 days ago   │ (P6.7-05). Target incarnation check      │
+│                      │ to trigger false containment.        │ (P6.3) and Freshness Vector Φ (P6.5).    │
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B3. Selective        │ An attacker intentionally withholds  │ Missingness ≠ Malice (P6.7-06). In asyn- │
+│     Omission         │ critical breach telemetry (events    │ chronous networks (FLP theorem), omis-   │
+│                      │ 104–106) and reports 107.            │ sion defaults to Coverage Gap, not guilt.│
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B4. Equivocation     │ A producer signs incompatible values │ Cryptographic Equivocation Proofs (P6.7- │
+│                      │ for the same protocol slot: e_A to   │ 04). Generates non-repudiable misbehavior│
+│                      │ Node 1, e_B to Node 2 (split-brain). │ evidence; instantly quarantines source.  │
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B5. Collusion /      │ Multiple compromised nodes sign the  │ Collusion ≠ Independence (P6.7-08). Con- │
+│     Sybil Swarm      │ exact same false claim to outvote    │ sumes continuous Neff and tripartite     │
+│                      │ honest sensors in naive quorums.     │ projection Φ(D) from Problems 2 and 3.   │
+├──────────────────────┼──────────────────────────────────────┼──────────────────────────────────────────┤
+│ B6. Resource / Flood │ An adversary floods 10^6 validly     │ Bounded Byzantine CRDTs & Quotas (P6.7-  │
+│     Exhaustion       │ signed updates to exhaust memory and │ 15). Valid message ≠ unbounded processing│
+│                      │ force state graph panics.            │ entitlement; rate limits cap influence.  │
+└──────────────────────┴──────────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+---
+
+### 8.3 Signed Causal Hash Chains and Cryptographic Equivocation Proofs
+
+#### 8.3.1 Canonical Source Stream Record Structure
+To make equivocation mathematically provable and non-repudiable, every observation emitted by a sensor probe is structured as a cryptographically signed causal link:
+
+$$\boxed{ x_i = \langle \text{SourceID}, \, \text{StreamEpoch}, \, \text{Sequence}, \, \text{EntityGeneration}, \, \text{PrevDigest}, \, \text{PayloadDigest}, \, \text{Payload}, \, \sigma_{\text{source}} \rangle }$$
+
+Where:
+*   $\text{PrevDigest} = \text{Hash}(x_{i-1})$ anchors each record to its strict causal antecedent.
+*   $\sigma_{\text{source}} = \text{Sign}_{SK_{\text{source}}}(\text{Canonicalize}(\langle \text{SourceID}, \dots, \text{PayloadDigest} \rangle))$.
+
+```
+      Honest Unforked Stream:
+      ┌────────────────┐       ┌────────────────┐       ┌────────────────┐
+      │ Seq: 91        │◄──────│ Seq: 92        │◄──────│ Seq: 93        │
+      │ PrevDigest: h90│       │ PrevDigest: h91│       │ PrevDigest: h92│
+      └────────────────┘       └────────────────┘       └────────────────┘
+
+      Byzantine Fork (Equivocation):
+                               ┌────────────────┐ (Sent to Node B)
+                               │ Seq: 92A (X)   │
+                               │ PrevDigest: h91│
+      ┌────────────────┐      ┌┴────────────────┘
+      │ Seq: 91        │◄─────┤
+      │ PrevDigest: h90│      └┬────────────────┐
+      └────────────────┘       │ Seq: 92B (Y)   │
+                               │ PrevDigest: h91│ (Sent to Node C)
+                               └────────────────┘
+```
+
+#### 8.3.2 Cryptographic Equivocation Proof ($\text{EP}$)
+An **Equivocation Proof** for source $P$ at stream sequence $k$ is formally defined as:
+
+$$\boxed{ \text{EP}(P, k) = \{ x_a, \, x_b \} }$$
+
+Satisfying four strict verification predicates:
+1.  **Identity Matching:** $x_a.\text{SourceID} = x_b.\text{SourceID} = P \land x_a.\text{StreamEpoch} = x_b.\text{StreamEpoch}$.
+2.  **Sequence Collision:** $x_a.\text{Sequence} = x_b.\text{Sequence} = k$.
+3.  **Payload Incompatibility:** $\text{Hash}(x_a) \neq \text{Hash}(x_b)$.
+4.  **Cryptographic Authenticity:** $\text{VerifySig}(x_a, PK_P) = \mathbf{TRUE} \land \text{VerifySig}(x_b, PK_P) = \mathbf{TRUE}$.
+
+Upon detecting $\text{EP}(P, k)$, the proof is packaged into a DSSE envelope ($O_2$) and disseminated via Plane 3 linearizable gossip. It constitutes **mathematically undeniable proof of Byzantine misbehavior**.
+
+---
+
+### 8.4 Rejection of Robust Numerical Aggregation as General State Engine
+
+A tempting shortcut in distributed systems is adopting statistical Byzantine-robust aggregation (e.g., coordinate-wise median, trimmed mean, Krum, geometric median, Bulyan).  
+**K-ARGUS explicitly rejects statistical aggregation as the foundation for security state reconstruction:**
+
+1.  **Heterogeneous Structural Ontology:** K-ARGUS state consists of typed discrete entities: cgroups, process trees, cryptographic capability nonces, policy epochs, and graph dependency edges. These cannot be mapped to continuous IID Gaussian random vectors.
+2.  **Failure under Asymmetric Attacks:** Statistical estimators assume an underlying benign distribution with bounded variance. In advanced persistent threats (APTs), compromised sensors deliberately inject correlated, time-lagged structural mutations that completely bypass median and trimmed-mean bounds.
+3.  **Scope of Robust Aggregation:** Coordinate-wise median is strictly restricted to low-level continuous metrics (e.g., smoothing CPU usage or packet counters in Plane 4); it is **strictly prohibited from deciding behavioral security states** (e.g., determining whether a workload is compromised).
+
+---
+
+### 8.5 The Central Conceptual Breakthrough: The Admissible State Set ($\mathcal{S}_t$)
+
+Rather than attempting to force incomplete, conflicting, and Byzantine telemetry into a single, fictitious global state $S_t$, **K-ARGUS reconstructs a set of mathematically admissible states**:
+
+$$\boxed{ \mathcal{S}_t = \text{AdmissibleStates}\left( H_t, \, \mathcal{B}_t, \, \Phi_t, \, \Gamma_t, \, \Theta_t \right) }$$
+
+Where:
+*   $H_t$ is the validated immutable history up to time $t$ (Plane 1).
+*   $\mathcal{B}_t = \{ B \subseteq \text{Sources} \mid |B| \le f \}$ is the set of permitted Byzantine source configurations under fault bound $f$.
+*   $\Phi_t$ is the multidimensional Freshness Vector (State 5).
+*   $\Gamma_t$ is the replication and causal context (State 6).
+*   $\Theta_t$ is the structural dependency and provenance model from Problems 2 and 3.
+
+```
+       Available Telemetry:
+       • Sensor A: Workload X Compromised (Valid Sig)
+       • Sensor B: Workload X Benign      (Valid Sig)
+       • Sensor C: Network Trace Missing  (Gap [t1, t2])
+                               │
+                               ▼
+       ┌──────────────────────────────────────────────────────────────┐
+       │ NAIVE PARADIGMS: Force a Single Winner                       │
+       │ • Last-Write-Wins: Pick Sensor B because timestamp is newer  │
+       │ • Majority Voting: Coin flip / Stale quorum                  │
+       │ ──► RESULTS IN FATAL BLIND SPOTS OR FALSE CONTAINMENT!       │
+       ├──────────────────────────────────────────────────────────────┤
+       │ K-ARGUS ADMISSIBLE STATE SET:                                │
+       │                ┌────────────────────────────┐                │
+       │                │  𝒮_t = { S_compromised,    │                │
+       │                │          S_benign_in_gap } │                │
+       │                └──────────────┬─────────────┘                │
+       │                               │                              │
+       │    Preserves Dissent: Fed directly to Problem 4's            │
+       │    counterfactual uncertainty envelope 𝓜_t!                  │
+       └──────────────────────────────────────────────────────────────┘
+```
+
+#### Set-Valued State Projections
+For any security query or property $q$ evaluated against $\mathcal{S}_t$:
+
+$$V_t(q) = \{ q(S) \mid S \in \mathcal{S}_t \}$$
+
+For binary security properties ($q \in \{0, 1\}$):
+*   **Case A ($V_t(q) = \{ 1 \}$):** The property holds in **all** admissible states $\implies \mathbf{CONFIRMED}$.
+*   **Case B ($V_t(q) = \{ 0 \}$):** The property fails in **all** admissible states $\implies \mathbf{REFUTED}$.
+*   **Case C ($V_t(q) = \{ 0, 1 \}$):** Available evidence is consistent with both hypotheses $\implies \boxed{\mathbf{CONTESTED} \;/\; \mathbf{UNKNOWN}}$.
+
+$$\boxed{ \text{State Reconstruction Must Preserve Unresolved Alternatives Rather Than Manufacture Certainty} }$$
+
+---
+
+### 8.6 Byzantine Support Bounds and Support Intervals
+
+#### 8.6.1 Lower Bound on Byzantine Support ($N_{\text{BR}}^{-}$)
+When evaluating proposition $q$, naive systems count signatures ($3 > 1$). K-ARGUS bridges the continuous independent support metric ($N_{\text{eff}}$) from Problem 2 across all allowable Byzantine failure assignments $\mathcal{B}_t$:
+
+$$\boxed{ N_{\text{BR}}^{-}(q) = \min_{B \in \mathcal{B}_t} N_{\text{eff,low}}(q \mid \text{Sources} \setminus B) }$$
+
+**Interpretation:** $N_{\text{BR}}^{-}(q)$ calculates the minimum independent evidentiary support that survives even if an adversary strategically controls the worst-case subset of $f$ Byzantine sources. If $N_{\text{BR}}^{-}(q) = 0$, the system has **zero robust independent support** for $q$, preventing autonomous high-impact containment.
+
+#### 8.6.2 Support Intervals ($\Sigma_t$)
+Rather than computing a single pseudo-probability, the state engine maintains explicit **support intervals**:
+
+$$\Sigma_t(q) = [L_t(q), \, U_t(q)] \subseteq [0, 1]$$
+
+Where $L_t(q)$ is the conservative lower support bound and $U_t(q)$ is the maximum plausible support. An interval of $[0.0, 1.0]$ represents **extreme epistemic ignorance**, not a $50\%$ probability.
+
+---
+
+### 8.7 Scoped Byzantine Source Lifecycle & Quarantine Semantics
+
+To prevent cascading false accusations while neutralizing malicious actors, K-ARGUS defines an explicit **5-stage source status lifecycle**:
+
+$$\mathbf{ACTIVE} \xrightarrow[\text{Anomalies}]{} \mathbf{SUSPECT} \xrightarrow[\text{Equivocation Proof}]{\text{EP}(P, k)} \mathbf{EQUIVOCATING} \xrightarrow[\text{Plane 3 Barrier}]{} \mathbf{QUARANTINED} \xrightarrow[\text{Key Rotation}]{} \mathbf{RECOVERED}$$
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 SCOPED SOURCE STATUS MODEL                             │
+├─────────────────┬──────────────────────────────────────────────────────────────────────┤
+│ Status          │ Operational Semantics & Enforcement Boundary                         │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 1. ACTIVE       │ Fully operational; telemetry eligible for evidential fusion.         │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 2. SUSPECT      │ Telemetry exhibits sequence skips, clock skew, or high conflict mass;│
+│                 │ triggers increased verification audits without revoking authority.   │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 3. EQUIVOCATING │ Cryptographically proven fork EP(P, k) verified; immediately halted. │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 4. QUARANTINED  │ TrustEffect(P) = 0; prohibited from expanding execution authority.  │
+│                 │ HISTORICAL TELEMETRY IS PRESERVED for forensic audit trails.         │
+├─────────────────┼──────────────────────────────────────────────────────────────────────┤
+│ 5. RECOVERED    │ Workload re-attested under fresh SPIFFE SVID and new StreamEpoch.    │
+└─────────────────┴──────────────────────────────────────────────────────────────────────┘
+```
+
+#### The Quarantine Invariant: Data $\neq$ Authority
+$$\boxed{ \text{Quarantine}(P) \;\Longrightarrow\; \text{TrustEffect}(P) = 0 \quad \text{while} \quad \text{HistoricalValue}(P) \ge 0 }$$
+Quarantining a Byzantine node strips its ability to escalate autonomous action authority, but **never deletes its past observations from Plane 1 ($H_t$)**. The Byzantine data remains essential for post-incident timeline reconstruction and contradiction mapping.
+
+---
+
+### 8.8 The 10-Stage Byzantine State Reconstruction Algorithm
+
+```
+                             THE 10-STAGE BR-STATE-RECONSTRUCT PIPELINE
+                                                 │
+    Incoming Object (o) ─────────────────────────┼──► 1. Authenticate Signature & DSSE Envelope
+                                                 │
+                         2. Scope & Target Identity Binding (P6.3: LID, IID, Generation)
+                                                 │
+                         3. Freshness & Staleness Evaluation (P6.5: 7D Vector Φ)
+                                                 │
+                         4. Replay & Incarnation Verification (Reject stale epoch/seq)
+                                                 │
+                         5. Equivocation Fork Detection (Match against local stream log)
+                                                 │
+                         6. Append Valid Object to Immutable Ledger H_t (Plane 1)
+                                                 │
+                         7. Update Conflict & Lineage Graph (P6.4: C0–C4 Conflict Classes)
+                                                 │
+                         8. Transition Source State (Flag SUSPECT or QUARANTINED if EP found)
+                                                 │
+                         9. Recompute P2/P3 Independent Support (N_BR^-(q) across f faults)
+                                                 │
+                        10. Materialize Admissible State Set 𝒮_t ──► Fed to Problem 4!
+```
+
+---
+
+### 8.9 State 7 Byzantine Invariants (`P6.7-01` to `P6.7-18`)
+
+*   **`P6.7-01` (Authentication Non-Equivalence to Truth):** A cryptographically valid signature authenticates source authorship; it does not establish ground truth.
+*   **`P6.7-02` (Consistency Non-Equivalence to Truth):** Agreement across Byzantine consensus replicas proves state synchronization; it does not prove that the synchronized state is factually correct.
+*   **`P6.7-03` (Equivocation Evidentiary Requirement):** A producer cannot be declared equivocating without an explicit cryptographic equivocation proof $\text{EP}(P, k)$ containing two conflicting signed records for the same stream slot.
+*   **`P6.7-04` (Monotonic Equivocation Proof Retention):** Once an equivocation proof is verified, it is permanently recorded in Plane 1 ($H_t$); it can never be deleted or superseded.
+*   **`P6.7-05` (Replay Invalidation of Current State):** Historical validity of an observation does not confer current-state validity; telemetry referencing terminated incarnations cannot influence active workloads.
+*   **`P6.7-06` (Missingness Non-Equivalence to Malice):** Missing telemetry resulting from network partitions, packet drops, or crash-delays must evaluate to observation gaps, not malicious omission, without an explicit protocol proof.
+*   **`P6.7-07` (Scoped Byzantine Attribution):** Protocol violations affect authority strictly within their defined stream epoch and scope; global entity deletion based on local stream faults is prohibited.
+*   **`P6.7-08` (Collusion Non-Equivalence to Independence):** Multiple Byzantine sources emitting identical claims do not increase evidential support without verified structural independence from Problem 2.
+*   **`P6.7-09` (Evidentiary Independence Authority):** Evidential independence must be evaluated through Problems 2 and 3; the Byzantine reconstruction layer is prohibited from inventing ad-hoc independence metrics.
+*   **`P6.7-10` (Unresolved Conflict Preservation):** Contradictory claims from competing sources must be preserved in the admissible state set $\mathcal{S}_t$ rather than arbitrarily resolved via tie-breaking heuristics.
+*   **`P6.7-11` (First-Class Preservation of the Unknown):** Insufficient or contested telemetry must evaluate to $\mathbf{UNKNOWN}$ or $\mathbf{CONTESTED}$; coercing uncertainty into binary true/false is strictly banned.
+*   **`P6.7-12` (Historical Ledger Immutability):** Operational state projections ($P_t$) may adapt to new evidence, but the underlying historical evidence ledger ($H_t$) is immutable and append-only.
+*   **`P6.7-13` (Replication Non-Escalation of Weight):** The number of gossip peers holding a copy of an evidence object does not increase its epistemic weight or independence score.
+*   **`P6.7-14` (Quarantine Non-Destruction of Forensics):** Quarantining a compromised source strips its execution authority ($\text{TrustEffect} = 0$), but preserves its telemetry in $H_t$ for audit trails.
+*   **`P6.7-15` (Bounded Byzantine Resource Consumption):** Well-formedness of signed messages does not confer unbounded processing rights; per-source rate limits and conflict budgets strictly constrain adversarial influence.
+*   **`P6.7-16` (Set-Valued Admissible State Representation):** Under partial, conflicting, or Byzantine visibility, reconstructed state must be represented as the set of all admissible states $\mathcal{S}_t$.
+*   **`P6.7-17` (Causality Explicit Proof Requirement):** Temporal precedence or cryptographic sequence numbers do not establish physical causality without explicit structural evidence.
+*   **`P6.7-18` (Target State Authoritative Gate):** Distributed Byzantine state reconstruction influences action proposals ($O_4$), but target-side hardware admission ($\Phi_{\text{admit}}$ from Problem 5) remains the final authoritative gate.
+
+---
+
+## 9. Next Research Frontier: State 8 (P6.8 State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)) and Roadmap
+
+With **State 1 (P6.1 Ontology)**, **State 2 (P6.2 Temporal)**, **State 3 (P6.3 Identity)**, **State 4 (P6.4 Conflict)**, **State 5 (P6.5 Freshness)**, **State 6 (P6.6 Tiered Replication)**, and **State 7 (P6.7 Byzantine Reconstruction)** formalized and frozen across **122 invariants**, Problem 6 reaches its penultimate phase:
+
+$$\boxed{ \textbf{State 8 (P6.8): State Exposition Interface to Counterfactual Engine } (S_t \longrightarrow \text{Problem 4}) }$$
+
+### 9.1 The Architectural Investigation for P6.8
+State 8 resolves how the set-valued admissible state $\mathcal{S}_t$, multidimensional freshness vector $\Phi$, conflict mass $m_{\text{conflict}}$, and Byzantine support intervals $\Sigma_t$ are exposed to Problem 4's counterfactual evaluation engine:
+1.  **Mathematical Coupling Without Double-Counting:** How the admissible state set $\mathcal{S}_t$ directly defines the counterfactual uncertainty envelope $\mathcal{M}_t$ in Problem 4 without double-counting observation variance.
+2.  **Projection Contract ($\Pi_Q(\mathcal{S}_t)$):** Defining the typed projection interface consumed by Problem 4's simulation rollouts.
+3.  **State Snapshot Isolation:** Ensuring counterfactual policy search operates on a deterministic, temporally consistent point-in-time snapshot.
+
+### 9.2 Updated Sequential Research Roadmap
 *   **State 1 (P6.1): Formal State Ontology & Claim-Based Semantics** 🟢 **FROZEN** (24 Invariants).
 *   **State 2 (P6.2): Temporal and Causal State Semantics** 🟢 **FROZEN** (12 Invariants).
 *   **State 3 (P6.3): Identity, Incarnation, Generation, and Version Semantics** 🟢 **FROZEN** (17 Invariants).
 *   **State 4 (P6.4): Conflict, Supersession, and Invalidation Semantics** 🟢 **FROZEN** (17 Invariants).
 *   **State 5 (P6.5): Freshness, Staleness, and Missingness Semantics** 🟢 **FROZEN** (16 Invariants).
 *   **State 6 (P6.6): Replication, Convergence, and Tiered Consistency Models** 🟢 **FROZEN** (18 Invariants).
-*   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** 🟡 **ACTIVE RESEARCH TARGET**.
-*   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)**.
+*   **State 7 (P6.7): Byzantine-Resilient State Reconstruction and Anti-Equivocation** 🟢 **FROZEN** (18 Invariants).
+*   **State 8 (P6.8): State Exposition Interface to Counterfactual Engine ($S_t \to \text{Problem 4}$)** 🟡 **ACTIVE RESEARCH TARGET**.
 *   **State 9 (P6.9): Master Protocol Freeze, Mathematical Summary, and Empirical Bounds**.
+
 
 
 
