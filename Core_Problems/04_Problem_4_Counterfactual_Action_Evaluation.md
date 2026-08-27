@@ -1,8 +1,8 @@
 # Problem 4: Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection
 
 **Document ID:** PROB-04  
-**Specification Version:** `2.1.0` (Master Specification: Evolved with State 8 / P6.8 Action Uncertainty Sets — P4.1 Robust Multi-Path Consequence Propagation Frozen)  
-**Status:** **🟡 ACTIVE RESEARCH EVOLUTION (VERSION 2.1.0 — P4.1 Frozen, P4.2 Active)**  
+**Specification Version:** `2.2.0` (Master Specification: Evolved with State 8 / P6.8 Action Uncertainty Sets — P4.1 Typed Consequence Propagation and P4.2 Scalable Bound Computation Frozen)  
+**Status:** **🟡 ACTIVE RESEARCH EVOLUTION (VERSION 2.2.0 — P4.1 & P4.2 Frozen, P4.3 Active)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -1662,16 +1662,309 @@ $$\boxed{ CC_A = \langle \text{Action}, \, H_A, \, G_A, \, \Omega_t(A), \, Y_A^-
 
 ---
 
-### 13.11 Next Research Frontier: P4.2 — Scalable Robust Propagation and Bound Computation
+---
 
-With P4.1 conceptually frozen, the next hard computational challenge is:  
-**How does K-ARGUS compute conservative propagation bounds on large graphs containing typed dependencies, common-cause failures, thresholds, and cycles without combinatorial explosion over $\Omega_t(A)$?**
+## 14. Evolution Phase: P4.2 — Scalable Robust Propagation and Bound Computation
 
-The upcoming research pass for **P4.2** evaluates:
-1.  **Symbolic Interval & Abstract Interpretation Methods:** Propagating interval boxes across dynamic aggregation operators.
-2.  **Factor Graph & Minimal-Cut Approximations:** Polynomial-time bounds on network reliability cuts.
-3.  **Branch-and-Bound Scenario Certification:** Efficient pruning of worst-case adversarial disturbance paths.
+### 14.1 The Computational Dilemma: Combinatorial Explosion vs Real-Time Deadlines
+
+With State 8 of Problem 6 (`P6.8`) formalizing the **Action Uncertainty Set** $\Omega_t(A)$, and Section 13 (`P4.1`) establishing typed dynamic consequence propagation over $G_t$, Problem 4 faces its core computational challenge:
+
+$$\Omega_t(A) \subseteq \mathcal{S}_t^A \times \mathcal{M}_t^A \times \Theta_t^A \times \mathcal{P}_W \times \mathcal{W}_{\text{adv}}$$
+
+In a distributed cloud-native mesh, a candidate containment action slice $G_A = \text{Slice}(G_t, \text{Target}(A), H_A)$ routinely contains 20–50 nodes with 10–25 uncertain relationship edges, uncalibrated latency parameters, stochastic disturbance bounds, and adversarial disturbance moves.
+*   If $|\Omega_t(A)|$ is evaluated by naive brute-force combinatorial scenario enumeration, evaluating $2^{20} \approx 10^6$ scenarios takes minutes to hours.
+*   However, autonomous cyber-containment (e.g., cgroup freeze, iptables socket quarantine) operates under a strict real-time deadline:
+    $$\Delta t_{\text{decision}} \le 100\text{ to } 250\text{ ms}$$
+*   Furthermore, K-ARGUS requires a **certified upper bound on risk** ($R_A^+ \le \epsilon$) and a **conservative lower bound on security benefit** ($B_A^- \ge B_{\text{min}}$). An empirical average or Monte Carlo estimate is fundamentally insufficient for safety-critical autonomous actuation (`P4.1-12`).
+
+Therefore, P4.2 answers:  
+**How can K-ARGUS compute conservative, certified propagation bounds on multi-path graphs with common-cause failures and feedback loops in polynomial time ($\le 100\text{ ms}$) without combinatorial explosion over $\Omega_t(A)$?**
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                             THE TRACTABILITY / SOUNDNESS TENSION                                 │
+├─────────────────────────┬───────────────────────────┬────────────────────────────────────────────┤
+│ Strategy                │ Computational Complexity  │ Fatal Failure Mode in Safety Autonomy      │
+├─────────────────────────┼───────────────────────────┼────────────────────────────────────────────┤
+│ 1. Exhaustive Scenario  │ O(2^k · |V| · H_A)        │ Combinatorial explosion; timeouts;         │
+│    Enumeration          │ Exponential in |Ω_t(A)|   │ misses 250ms cyber-containment deadline.   │
+├─────────────────────────┼───────────────────────────┼────────────────────────────────────────────┤
+│ 2. Unbounded Interval   │ O(|V_A| + |E_A|)          │ The "Wrapping Effect" (wrapping problem);  │
+│    Abstract Interp.     │ Ultra-fast (linear)       │ dependency loss yields spurious ESCALATE.  │
+├─────────────────────────┼───────────────────────────┼────────────────────────────────────────────┤
+│ 3. Exact Minimal Cut    │ NP-hard (Provan & Ball)   │ Intractable network reliability polynomial;│
+│    Enumeration          │ Combinatorial in paths    │ pushes P6 explosion directly into P4.      │
+├─────────────────────────┼───────────────────────────┼────────────────────────────────────────────┤
+│ 4. Uncalibrated ML      │ O(1) inference            │ Estimates are NOT bounds; optimistic errors│
+│    Surrogate / GNN      │ Sub-millisecond           │ authorize catastrophic outages (P4.1-12).  │
+├─────────────────────────┼───────────────────────────┼────────────────────────────────────────────┤
+│ 5. K-ARGUS 4-Tier       │ O(|V_A| + |E_A|) best     │ Sound, certified, adaptive, and            │
+│    Hybrid Architecture  │ O(B · (|V_A| + |E_A|)) worst│ fail-closed with bounded real-time timeout.│
+└─────────────────────────┴───────────────────────────┴────────────────────────────────────────────┘
+```
 
 ---
 
-$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY EVOLVED TO VERSION 2.1.0 (P4.1 FROZEN, P4.2 ACTIVE)}}$$
+### 14.2 Method 1: Symbolic Abstract Interpretation on Typed Systems ($\mathcal{L}_{\text{box}}$)
+
+To achieve guaranteed $O(|V_A| + |E_A|)$ propagation, K-ARGUS maps the dynamic dependency graph into an **Interval Box Abstract Domain** $\mathcal{L}_{\text{box}}$ grounded in formal abstract interpretation (Cousot & Cousot 1977).
+
+#### 14.2.1 The Abstract State Domain
+For each node $v \in V_A$, the concrete state vector $X_v(t) \in [0, 1]^d$ is abstracted into an interval box:
+$$\hat{X}_v(t) = [\underline{x}_v(t), \, \overline{x}_v(t)] \subseteq [0, 1]^d$$
+Where the $d$ dimensions correspond to the typed consequence vector:
+$$\hat{X}_v = \langle [\underline{\text{Avail}}, \overline{\text{Avail}}], \, [\underline{\text{Sec}}, \overline{\text{Sec}}], \, [\underline{\text{Lat}}, \overline{\text{Lat}}], \, [\underline{\text{Integ}}, \overline{\text{Integ}}], \, [\underline{\text{Cap}}, \overline{\text{Cap}}] \rangle$$
+
+#### 14.2.2 Abstract Edge Transmission Operator ($\hat{T}_e$)
+For an edge $e = (u, v)$ with uncertain propagation probability or transmission condition:
+$$\hat{T}_e([\underline{x}_u, \overline{x}_u], e, A) = [\underline{T}_e(\underline{x}_u), \, \overline{T}_e(\overline{x}_u)]$$
+By monotonicity of the underlying physical transmission functions ($x_1 \le x_2 \implies T_e(x_1) \le T_e(x_2)$), interval bounds propagate soundly.
+
+#### 14.2.3 Abstract Node Aggregators ($\hat{\phi}_v$)
+The typed node aggregators from P4.1 are lifted to operate over intervals:
+1.  **AND-Aggregator (Hard Serial Dependency):**
+    $$\underline{x}_v = \min_{u \in \text{Req}(v)} \underline{x}_u, \quad \overline{x}_v = \min_{u \in \text{Req}(v)} \overline{x}_u$$
+2.  **OR-Aggregator (Parallel Redundancy / Active-Replica):**
+    $$\underline{x}_v = \max_{u \in \text{Red}(v)} \underline{x}_u, \quad \overline{x}_v = \max_{u \in \text{Red}(v)} \overline{x}_u$$
+3.  **$k$-of-$n$ Quorum Aggregator:**
+    Let $\underline{x}_{(1)} \le \underline{x}_{(2)} \le \dots \le \underline{x}_{(n)}$ be the sorted lower bounds of input signals, and $\overline{x}_{(1)} \le \dots \le \overline{x}_{(n)}$ be the sorted upper bounds.
+    $$\underline{x}_v = \underline{x}_{(n - k + 1)}, \quad \overline{x}_v = \overline{x}_{(n - k + 1)}$$
+4.  **Capacity Aggregator:**
+    $$\hat{C}_{\text{avail}}(v) = \left[ \max\left(0, \, \sum_{u} \underline{C}_u - \overline{\lambda}_v\right), \, \max\left(0, \, \sum_{u} \overline{C}_u - \underline{\lambda}_v\right) \right]$$
+
+#### 14.2.4 Soundness Guarantee & The Wrapping Problem
+*   **Soundness Theorem:**  
+    $$\forall \omega \in \Omega_t(A), \; \forall t \in [t_0, t_0 + H_A]: \quad X_v^\omega(t) \in \hat{X}_v(t)$$
+    *Proof:* By induction on topological step $t$ and monotonicity of $\hat{\phi}_v$ and $\hat{T}_e$ across the complete lattice $\mathcal{L}_{\text{box}}$. $\blacksquare$
+*   **The Wrapping Problem / Over-Approximation Trap:**  
+    Suppose a single target $A$ feeds both $B$ and $C$, which subsequently recombine at $D$ ($A \to B \to D$ and $A \to C \to D$). In pure interval abstract interpretation, inputs $B$ and $C$ at node $D$ are treated as algebraically independent intervals, ignoring their shared derivation from $A$.  
+    This correlation loss widens $[\underline{x}_D, \overline{x}_D]$ excessively, falsely reporting catastrophic risk ($R_A^+ > \epsilon$) and triggering unnecessary human escalation (`ESCALATE`).
+
+---
+
+### 14.3 Method 2: Dominant Minimal Cut Sets & Factor Graph Approximations
+
+To resolve the wrapping problem on reconvergent topologies without paying exponential costs, K-ARGUS integrates **Dominant Minimal Cut Sets** and **Factor Graph Bounding**.
+
+```
+                       RECONVERGENT TOPOLOGY RESOLUTION
+                                     Target A
+                                     │      │
+                           ┌─────────┘      └─────────┐
+                           ▼                          ▼
+                       Service B                  Service C
+                           │                          │
+                           └─────────┐      ┌─────────┘
+                                     ▼      ▼
+                                 Service D (AND)
+```
+
+#### 14.3.1 Dominant Minimal Cut Extraction via Max-Flow
+Exact minimal cut set enumeration is NP-hard (Provan & Ball 1983). However, availability catastrophic failures are dominated by the smallest and most probable cuts:
+1.  **Cut Extraction:** Using Edmonds-Karp / Dinic's Max-Flow algorithm ($O(|V_A| \cdot |E_A|^2)$), K-ARGUS identifies the $K_{\text{cut}}$ smallest-capacity cut sets $\mathcal{C}_{\text{dom}}(D) = \{ C_1, C_2, \dots, C_K \}$ separating target $A$ from critical business sink $D$.
+2.  **Esary-Proschan Upper Bound (1963):** For coherent binary-state reliability systems, the unreliability across dominant cut sets is bounded:
+    $$\text{Pr}(\text{Disconnect}(D)) \le 1 - \prod_{k=1}^K \left( 1 - \text{Pr}\left( \bigwedge_{u \in C_k} \text{Fail}(u) \right) \right) + \text{RemainderBound}(\mathcal{C} \setminus \mathcal{C}_{\text{dom}})$$
+3.  **Conservative Remainder Bounding:** The unexamined cut residual $\mathcal{C} \setminus \mathcal{C}_{\text{dom}}$ is upper-bounded using the minimum cut capacity $c_{\text{min}}$ of remaining paths:
+    $$\text{RemainderBound} \le \min\left(1.0, \, \frac{\sum_{e \notin \mathcal{C}_{\text{dom}}} \text{Cap}(e)}{c_{\text{min}}}\right)$$
+
+#### 14.3.2 Factor Graphs for Latent Common Causes
+When components $B$ and $C$ share a latent common cause $C_{\text{shared}}$ (e.g., co-located on the same physical host or sharing a storage controller):
+*   $C_{\text{shared}}$ is modeled explicitly as a bipartite factor node in a factor graph $\mathcal{G}_{\text{factor}}$.
+*   Conditioned on $C_{\text{shared}} = 0$ (normal) vs $C_{\text{shared}} = 1$ (faulted), the downstream paths become conditionally independent.
+*   Total failure probability is bounded via total probability over the latent factor's certified interval bound:
+    $$\text{Pr}(\text{Fail}_D) \le \text{Pr}(C_{\text{shared}} = 1) \cdot 1.0 + \text{Pr}(C_{\text{shared}} = 0) \cdot \text{Pr}(\text{Fail}_D \mid C_{\text{shared}} = 0)$$
+This eliminates arbitrary correlation multipliers while preserving rigorous upper bounds (`P4.1-05`, `P4.2-05`).
+
+---
+
+### 14.4 Method 3: Adaptive Scenario Branch-and-Bound ($\text{ABB}$)
+
+When interval abstract interpretation and dominant cut sets leave the decision ambiguous ($\underline{R}_A \le \epsilon < \overline{R}_A$), K-ARGUS deploys **Adaptive Scenario Branch-and-Bound** ($\text{ABB}$).
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                   ADAPTIVE BRANCH-AND-BOUND OVER ACTION UNCERTAINTY SET Ω_t(A)                   │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│                                    Root Box Ω_t(A)                                               │
+│                                  [R_lower, R_upper]                                              │
+│                                           │                                                      │
+│                                           ▼ Split along max-sensitivity dimension j*             │
+│                     ┌─────────────────────┴─────────────────────┐                                │
+│                     ▼                                           ▼                                │
+│               Sub-Box Ω^(1)                               Sub-Box Ω^(2)                          │
+│             [R_lower^(1), R_upper^(1)]                  [R_lower^(2), R_upper^(2)]               │
+│                     │                                           │                                │
+│           ┌─────────┴─────────┐                       ┌─────────┴─────────┐                      │
+│           ▼                   ▼                       ▼                   ▼                      │
+│     R_upper^(1) ≤ ε     R_lower^(1) > ε         R_upper^(2) ≤ ε     R_lower ≤ ε < R_upper        │
+│    ┌───────────────┐   ┌───────────────┐       ┌───────────────┐   ┌─────────────────────┐       │
+│    │ PRUNE: SAFE   │   │ PRUNE: UNSAFE │       │ PRUNE: SAFE   │   │ REFINE / QUEUE      │       │
+│    │ Leaf Certified│   │ ABORT ACTION! │       │ Leaf Certified│   │ Split next variable │       │
+│    └───────────────┘   └───────────────┘       └───────────────┘   └─────────────────────┘       │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### 14.4.1 Sensitivity-Guided Branching
+Rather than splitting uncertain variables uniformly, $\text{ABB}$ calculates the first-order sensitivity of the consequence bound with respect to each uncertain parameter $\omega_j \in \Omega_t(A)$:
+$$j^\star = \arg\max_{j} \left( \left| \frac{\partial \overline{R}_A}{\partial \omega_j} \right| \cdot \text{width}(\Omega_j) \right)$$
+The sub-box is bisected along dimension $j^\star$, yielding two tighter sub-domains $\Omega^{(1)}$ and $\Omega^{(2)}$.
+
+#### 14.4.2 Pruning Rules & Early Abort
+For each sub-box $\Omega^{(k)}$, fast Interval Abstract Interpretation calculates $[\underline{R}^{(k)}, \overline{R}^{(k)}]$:
+1.  **Safety Pruning (Certified Safe Leaf):**
+    $$\overline{R}^{(k)} \le \epsilon \;\Longrightarrow\; \text{Leaf } \Omega^{(k)} \text{ is Guaranteed Safe; Prune from Search}$$
+    No further bisection is required for this entire volume of the uncertainty set.
+2.  **Violation Pruning (Certified Unsafe Subtree - Immediate Abort):**
+    $$\underline{R}^{(k)} > \epsilon \;\Longrightarrow\; \exists \omega \in \Omega^{(k)}: R_A(\omega) > \epsilon \;\Longrightarrow\; \boxed{\mathbf{ACTION\_REJECTED}}$$
+    If even the lower bound of a sub-box violates the safety threshold, the candidate action $A$ is provably unsafe in at least one admissible scenario. The entire $\text{ABB}$ search terminates immediately, rejecting $A$ ($A \notin \mathcal{F}_t$) without exploring the remainder of the tree.
+3.  **Active Queue (Refinement):**
+    If $\underline{R}^{(k)} \le \epsilon < \overline{R}^{(k)}$, the sub-box is placed in a max-priority queue sorted by $\overline{R}^{(k)}$ descending.
+
+#### 14.4.3 Termination Guarantees
+$\text{ABB}$ operates under strict execution guards:
+*   $\text{MaxBranches} = 64$
+*   $\text{TimeoutBudget} = 50\text{ ms}$
+
+If all active leaves are pruned safe within budget, the action is certified:
+$$\boxed{ R_A^+ = \max_{k \in \text{Leaves}} \overline{R}^{(k)} \le \epsilon \;\implies\; \mathbf{CERTIFIED\_SAFE} }$$
+If budget expires with ambiguous leaves remaining, the engine terminates fail-closed with $\mathbf{COMPUTE\_TIMEOUT} \to \mathbf{ESCALATE}$.
+
+---
+
+### 14.5 The 4-Tier Hybrid Architecture ($\mathcal{H}_{\text{bound}}$)
+
+K-ARGUS integrates Methods 1 through 3 into a cohesive, sequential computational hierarchy:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         THE 4-TIER HYBRID BOUND COMPUTATION PIPELINE                             │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   TIER 0: FAST INTERVAL SCREENING (Abstract Interpretation in L_box)                             │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Runtime: ≤ 2 ms | Complexity: O(|V_A| + |E_A|)                                         │   │
+│   │ • Computes global conservative interval: [R_lower, R_upper].                             │   │
+│   │ • If R_upper ≤ ε ∧ B_lower ≥ B_min:                                                      │   │
+│   │   → EMIT CERTIFIED_SAFE immediately! (Bypasses expensive cuts & branching).              │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Ambiguous: R_lower ≤ ε < R_upper               │
+│                                                 ▼                                                │
+│   TIER 1: DOMINANT CUT SET & FACTOR GRAPH BOUNDING                                               │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Runtime: ≤ 15 ms | Complexity: O(|V_A| · |E_A|^2)                                      │   │
+│   │ • Solves Max-Flow min-cuts for reconvergent paths; conditions on common-cause factors.   │   │
+│   │ • Contracts interval width via Esary-Proschan reliability bounds.                         │   │
+│   │ • If tightened R_upper ≤ ε: EMIT BOUNDED_SAFE.                                           │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Still Ambiguous: R_upper > ε                   │
+│                                                 ▼                                                │
+│   TIER 2: ADAPTIVE BRANCH-AND-BOUND (ABB over Ω_t(A))                                            │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Runtime: ≤ 50 ms | Budget: Max 64 branches | Priority queue on sensitivity j*          │   │
+│   │ • Early violation abort: if any sub-box R_lower > ε → REJECT ACTION immediately.         │   │
+│   │ • If all leaves prune safe: EMIT CERTIFIED_SAFE.                                         │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Budget / Timeout (50 ms) Expired               │
+│                                                 ▼                                                │
+│   TIER 3: FAIL-CLOSED ESCALATION & VOLATILITY FALLBACK                                           │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Emit Consequence Certificate CC_A with status COMPUTE_UNKNOWN.                         │   │
+│   │ • Autonomous Execution Gate BLOCKED (E4/E5 blocked).                                     │   │
+│   │ • Generate SOC Operator Recommendation (ESCALATE) with certified ambiguity breakdown.    │   │
+│   └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 14.6 Incremental Recomputation & Projection Caching
+
+To guarantee sub-10ms response times during ongoing cluster operations, K-ARGUS avoids recomputing consequence bounds from scratch on every telemetry packet.
+
+#### 14.6.1 Subgraph Dirty-Marking
+When a telemetry update modifies edge $e = (u, v)$ or node $u$:
+1.  **Dirty Set Extraction:** The downstream cone $\text{Cone}_{\text{down}}(u) = \{ w \in V_t \mid u \rightsquigarrow w \}$ is marked dirty.
+2.  **Localized Interval Re-Propagation:** Only nodes in $\text{Cone}_{\text{down}}(u) \cap V_A$ have their interval boxes $\hat{X}_w$ re-evaluated. Unaffected subgraphs retain their cached interval representations.
+
+#### 14.6.2 Consequence Certificate Caching ($CC_A$)
+A computed Consequence Certificate $CC_A$ is valid and cached for interval $V_A$:
+$$\text{CacheValid}(CC_A) \iff (t_{\text{current}} - t_{\text{eval}} \le V_A) \land (\text{Digest}(G_A) = \text{Digest}_{\text{cached}}) \land (\text{TargetUID} = \text{TargetUID}_{\text{cached}})$$
+
+#### 14.6.3 Invalidation Barriers
+Cached consequence bounds are instantly evicted upon:
+1.  Target workload restart or reincarnation ($IID_{\text{current}} \neq IID_{\text{cached}}$).
+2.  Plane 3 linearizable revocation affecting any sensor or edge in $G_A$.
+3.  Expiration of the Action Validity Horizon $V_A$.
+
+---
+
+### 14.7 Rigorous Evaluation of Scientific Novelty vs Composition
+
+In alignment with the K-ARGUS scientific charter, P4.2 explicitly defines what is novel and what is established literature:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            SCIENTIFIC CITATION & NOVELTY DELINEATION                             │
+├─────────────────────────┬────────────────────────────┬───────────────────────────────────────────┤
+│ Architectural Element   │ Established Research Base  │ Novelty Claim Status                      │
+├─────────────────────────┼────────────────────────────┼───────────────────────────────────────────┤
+│ Abstract Interpretation │ Cousot & Cousot (1977);    │ NO NOVELTY CLAIM: Standard formal methods│
+│ Interval Lattices       │ Miné (2006); Blanchet      │ applied to typed microservice DAGs.       │
+├─────────────────────────┼────────────────────────────┼───────────────────────────────────────────┤
+│ Minimal Cut Sets &      │ Esary & Proschan (1963);   │ NO NOVELTY CLAIM: Standard network        │
+│ Reliability Bounds      │ Provan & Ball (1983)       │ reliability engineering mathematics.      │
+├─────────────────────────┼────────────────────────────┼───────────────────────────────────────────┤
+│ Branch-and-Bound over   │ Land & Doig (1960);        │ NO NOVELTY CLAIM: Classical global        │
+│ Uncertainty Sets        │ Floudas (2000); Bemporad   │ optimization with sensitivity bisection.  │
+├─────────────────────────┼────────────────────────────┼───────────────────────────────────────────┤
+│ Four-Tier Bound         │ Unique K-ARGUS Systems     │ GENUINE ARCHITECTURAL CONTRIBUTION:       │
+│ Composition & Shielding │ Architecture Synthesis     │ Sound composition bridging Byzantine      │
+│                         │                            │ distributed state (P6), action ambiguity  │
+│                         │                            │ sets Ω_t(A), and target PEP admission (P5)│
+└─────────────────────────┴────────────────────────────┴───────────────────────────────────────────┘
+```
+
+The genuine contribution of K-ARGUS is not the invention of a new NP-hard graph algorithm; it is the **principled composition** that guarantees:
+$$\boxed{ \text{Sound Over-Approximation} + \text{Polynomial Real-Time Bounds} + \text{Fail-Closed Safety Autonomy} }$$
+
+---
+
+### 14.8 P4.2 Formal Invariants (`P4.2-01` to `P4.2-16`)
+
+*   **`P4.2-01` (Interval Soundness Invariant):** The interval box abstract domain $\mathcal{L}_{\text{box}}$ must contain every admissible concrete consequence trajectory: $\forall \omega \in \Omega_t(A), X_v^\omega(t) \in \hat{X}_v(t)$.
+*   **`P4.2-02` (Monotonic Lattice Aggregation):** Abstract aggregators $\hat{\phi}_v$ must be monotonic with respect to interval inclusion: $\hat{X}_1 \sqsubseteq \hat{X}_2 \implies \hat{\phi}_v(\hat{X}_1) \sqsubseteq \hat{\phi}_v(\hat{X}_2)$.
+*   **`P4.2-03` (Polynomial Linear Complexity of Tier 0):** Tier 0 interval screening must execute in $O(|V_A| + |E_A|)$ time and complete within $\le 5\text{ ms}$.
+*   **`P4.2-04` (Dominant Cut Upper Bounding):** Unexamined minimal cuts in Tier 1 must be bounded by a conservative upper residual bound; cuts must never be ignored.
+*   **`P4.2-05` (Factor Graph Common-Cause Conditioning):** Shared failure mechanisms must be modeled as factor conditioning variables, never multiplied as independent probabilities.
+*   **`P4.2-06` (Immediate Violation Abort):** In Adaptive Branch-and-Bound, if any sub-box evaluates to $\underline{R}^{(k)} > \epsilon$, the action must be rejected immediately without completing the tree.
+*   **`P4.2-07` (Safety Pruning Soundness):** A sub-box $\Omega^{(k)}$ may only be pruned as safe if its upper bound strictly satisfies $\overline{R}^{(k)} \le \epsilon$.
+*   **`P4.2-08` (Strict Real-Time Deadline Guard):** The total computation across Tiers 0, 1, and 2 must not exceed the hard real-time budget $\Delta t_{\text{budget}} = 100\text{ ms}$.
+*   **`P4.2-09` (Fail-Closed Timeout Escalation):** If $\Delta t_{\text{budget}}$ expires with unresolved ambiguous leaves, the engine must return $\mathbf{COMPUTE\_TIMEOUT} \to \mathbf{ESCALATE}$; assuming safety is prohibited.
+*   **`P4.2-10` (Max Branch Limit Enforcement):** The branch-and-bound queue is capped at $N_{\text{max\_branches}} = 64$; exceeding the cap triggers fail-closed termination.
+*   **`P4.2-11` (Sensitivity-Guided Bisection):** Branching dimensions in Tier 2 must be chosen via first-order sensitivity bisection, not arbitrary or random selection.
+*   **`P4.2-12` (Incremental Slice Integrity):** Subgraph dirty-marking must invalidate the complete downstream dependency cone of any modified node or edge.
+*   **`P4.2-13` (Incarnation Invalidation of Cache):** Any restart or reincarnation of a target entity instantly purges cached Consequence Certificates for that target.
+*   **`P4.2-14` (No Uncalibrated Surrogate Authority):** Machine-learned graph neural networks or heuristic approximations must never directly authorize autonomous containment.
+*   **`P4.2-15` (Deterministic Explainability Receipt):** Every Consequence Certificate must record the highest tier executed, leaf count, active bounds, and bounding assumptions.
+*   **`P4.2-16` (Master Spec Evolution Freeze):** Changes to the 4-tier bounding pipeline or abstract lattice operators require a formal specification bump and mathematical proof.
+
+---
+
+### 14.9 Next Research Frontier: P4.3 — Information-Gathering Containment Actions & Epistemic Horizon Extension
+
+With P4.1 (Consequence Propagation) and P4.2 (Scalable Bound Computation) frozen, Problem 4 addresses its final unresolved frontier:  
+**What does K-ARGUS do when no high-impact containment action is safe ($R_A^+ > \epsilon$), but inaction ($A_0$) permits continued attacker movement?**
+
+The upcoming research pass for **P4.3** formalizes:
+1.  **Active Information-Gathering Actions ($A_{\text{obs}}$):** Dynamic tracing expansion (eBPF syscall tracing, targeted network taps, DNS capture) that reduces epistemic uncertainty mass $u \to 0$.
+2.  **Value of Information (VoI) vs Operational Exposure Risk:** Formulating the trade-off between the security exposure of waiting $\Delta t_{\text{obs}}$ versus the safety precision gained.
+3.  **Receding-Horizon Re-Evaluation:** Structuring two-phase containment sagas ($A_{\text{obs}} \to \text{Evaluate} \to A_{\text{contain}}$).
+
+---
+
+$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY EVOLVED TO VERSION 2.2.0 (P4.1 & P4.2 FROZEN, P4.3 ACTIVE)}}$$
+
