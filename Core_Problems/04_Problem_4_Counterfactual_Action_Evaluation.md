@@ -1,8 +1,8 @@
 # Problem 4: Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection
 
 **Document ID:** PROB-04  
-**Specification Version:** `2.2.0` (Master Specification: Evolved with State 8 / P6.8 Action Uncertainty Sets — P4.1 Typed Consequence Propagation and P4.2 Scalable Bound Computation Frozen)  
-**Status:** **🟡 ACTIVE RESEARCH EVOLUTION (VERSION 2.2.0 — P4.1 & P4.2 Frozen, P4.3 Active)**  
+**Specification Version:** `3.0.0` (Master Specification Frozen — Post-P6 Evolution Complete: P4.1 Consequence Semantics, P4.2 Bounded Hybrid Robust Propagation, P4.3 Safety-First Action Selection, and P4.4 Closed-Loop Receding-Horizon Containment Frozen across 68 Post-P6 Invariants + 119 Core Invariants)  
+**Status:** **🟢 FROZEN / PRODUCTION SPECIFICATION (VERSION 3.0.0)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
 **Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/Core_Problems/03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
@@ -1954,17 +1954,414 @@ $$\boxed{ \text{Sound Over-Approximation} + \text{Polynomial Real-Time Bounds} +
 
 ---
 
-### 14.9 Next Research Frontier: P4.3 — Information-Gathering Containment Actions & Epistemic Horizon Extension
+---
 
-With P4.1 (Consequence Propagation) and P4.2 (Scalable Bound Computation) frozen, Problem 4 addresses its final unresolved frontier:  
-**What does K-ARGUS do when no high-impact containment action is safe ($R_A^+ > \epsilon$), but inaction ($A_0$) permits continued attacker movement?**
+## 15. Evolution Phase: P4.3 — Robust Multi-Objective Action Selection Under Safety Constraints
 
-The upcoming research pass for **P4.3** formalizes:
-1.  **Active Information-Gathering Actions ($A_{\text{obs}}$):** Dynamic tracing expansion (eBPF syscall tracing, targeted network taps, DNS capture) that reduces epistemic uncertainty mass $u \to 0$.
-2.  **Value of Information (VoI) vs Operational Exposure Risk:** Formulating the trade-off between the security exposure of waiting $\Delta t_{\text{obs}}$ versus the safety precision gained.
-3.  **Receding-Horizon Re-Evaluation:** Structuring two-phase containment sagas ($A_{\text{obs}} \to \text{Evaluate} \to A_{\text{contain}}$).
+### 15.1 Retiring the Linear Utility Score
+
+In legacy containment systems (ALG-07, ALG-09), action selection collapsed competing objectives into an ad-hoc weighted scalar score:
+$$\text{Score}(A) = \alpha \cdot \Delta \text{Security} - \beta \cdot \text{Cost}_{\text{avail}} - \gamma \cdot \text{Irreversibility}$$
+
+**P4.3 formally and permanently retires this formulation.**  
+A weighted linear sum suffers from the fatal defect of **compensatory failure**: if an action offers an exceptionally high security benefit ($\alpha \Delta \text{Security} \gg 0$), the linear sum allows it to override a catastrophic availability failure ($\beta \text{Cost}_{\text{avail}}$) that violates core business Service Level Objectives (SLOs). In mission-critical cloud infrastructure, **catastrophic availability violations cannot be compensated by surplus security**.
+
+Literature in constrained multi-objective control and runtime assurance (ScienceDirect 2020; arXiv:2110.03506) confirms that when objectives have strict semantic priorities, **lexicographic constrained optimization** is the only mathematically defensible paradigm.
 
 ---
 
-$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY EVOLVED TO VERSION 2.2.0 (P4.1 & P4.2 FROZEN, P4.3 ACTIVE)}}$$
+### 15.2 The Four-Phase Decision Pipeline
+
+Action selection is strictly decomposed into four sequential, decoupled filtration operations:
+
+$$\boxed{ \text{Feasibility Filter} \;\longrightarrow\; \text{Assurance Filter} \;\longrightarrow\; \text{Robust Pareto Filter} \;\longrightarrow\; \text{Minimal Sufficient Containment} }$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         P4.3 FOUR-PHASE ACTION SELECTION PIPELINE                                │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   INPUT: Admissible Candidate Action Set 𝒜_t = {A_0 (No-Action), A_1, A_2, ..., A_n}            │
+│   Each action accompanied by Consequence Certificate CC_A = ⟨R_A^+, B_A^-, H_A^+, I_A, Q_A⟩      │
+│                                           │                                                      │
+│                                           ▼                                                      │
+│   PHASE 1: HARD SAFETY FEASIBILITY FILTER                                                        │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Evaluate hard safety constraints across ALL ω ∈ Ω_t(A):                                │   │
+│   │   R_security^+(A) ≤ ε_sec  ∧  H_avail^+(A) ≤ ε_avail  ∧  R_cascade^+(A) ≤ ε_casc         │   │
+│   │ • Verify target validity: TargetValid ∧ Fresh(A) ∧ Preconditions(A).                     │   │
+│   │ • Yields Feasible Action Set: ℱ_t = {A ∈ 𝒜_t | ∀k: g_k(A) ≤ 0}.                         │   │
+│   └───────────────────────────────────────┬──────────────────────────────────────────────────┘   │
+│                                           │ If ℱ_t = ∅ → Emit SAFE_HOLD / ESCALATE               │
+│                                           ▼                                                      │
+│   PHASE 2: ASSURANCE & VOLATILITY GATING                                                         │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Enforce action-class assurance floor: Q_A ⪰ Q_min(Tier(A)).                            │   │
+│   │ • Destructive actions (E4/E5) require CERTIFIED; E1/E2 accept BOUNDED.                   │   │
+│   │ • Filter out under-certified proposals: ℱ_t^Q = {A ∈ ℱ_t | Q_A ⪰ Q_min(A)}.              │   │
+│   └───────────────────────────────────────┬──────────────────────────────────────────────────┘   │
+│                                           │                                                      │
+│                                           ▼                                                      │
+│   PHASE 3: SECURITY SUFFICIENCY & ROBUST PARETO FILTER                                           │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Enforce minimum incident security threshold: B_A^- ≥ β_req.                            │   │
+│   │ • Filter dominated candidates: A ≻_R B iff A is no worse in all secondary dimensions     │   │
+│   │   and strictly superior in at least one.                                                 │   │
+│   │ • Yields Non-Dominated Robust Pareto Set: 𝒫_t = Pareto(ℱ_t^sec).                         │   │
+│   └───────────────────────────────────────┬──────────────────────────────────────────────────┘   │
+│                                           │                                                      │
+│                                           ▼                                                      │
+│   PHASE 4: MINIMAL SUFFICIENT CONTAINMENT (LEXICOGRAPHIC PREFERENCE)                             │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ • Prevent overreaction: once security sufficiency β_req is satisfied, surplus           │   │
+│   │   containment carries ZERO marginal value.                                               │   │
+│   │ • Lexicographic minimization of operational disruption:                                 │   │
+│   │   A* = argmin_{A ∈ 𝒫_t} ⟨H_avail^+(A), I_A (Irreversibility), C_A (Cost), O_A (ObsLoss)⟩  │   │
+│   │ • Apply Action Hysteresis against active action A_{t-1}.                                 │   │
+│   └───────────────────────────────────────┬──────────────────────────────────────────────────┘   │
+│                                           │                                                      │
+│                                           ▼                                                      │
+│   OUTPUT: Certified Action Proposal (O_4) + ActionSelectionCertificate (ASC_A)                  │
+│           Verdict ∈ { EXECUTE, RECOMMEND, ESCALATE, REJECT, SAFE_HOLD }                          │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 15.3 Candidate Action Space ($\mathcal{A}_t$) & Baseline Inaction ($A_0$)
+
+The candidate set $\mathcal{A}_t$ is never restricted to containment actions; it explicitly includes:
+$$A_0 = \mathbf{No\_Action}$$
+Inaction $A_0$ is evaluated across the **identical Action Uncertainty Set** $\Omega_t$:
+$$\Delta B_A^- = \inf_{\omega \in \Omega_t} \left[ R_{\text{sec}}(A_0, \omega) - R_{\text{sec}}(A, \omega) \right]$$
+$$\Delta H_A^+ = \sup_{\omega \in \Omega_t} \left[ H_{\text{avail}}(A, \omega) - H_{\text{avail}}(A_0, \omega) \right]$$
+
+This same-baseline requirement (`P4.3-03`) prevents the optimizer from evaluating containment under pessimistic assumptions while evaluating inaction under optimistic assumptions.
+
+---
+
+### 15.4 Defeating the Dependency-Induction Attack
+
+A critical vulnerability in automated containment is the **Dependency-Induction Attack**:  
+*An attacker intentionally establishes artificial network connections between a compromised pod and high-criticality services (e.g., Billing Database), forcing the counterfactual engine to calculate an astronomical availability cost ($H_A^+ \to \infty$) and paralyzing containment.*
+
+K-ARGUS neutralizes this attack via two structural defenses:
+1.  **Security Sufficiency Precedence:** Availability harm can make an action infeasible if a hard SLO is breached, but it **cannot override hard security requirements** (`P4.3-09`). If all containment actions breach availability constraints, the system enters `SAFE_HOLD` or `ESCALATE`—it never concludes that the attacker is benign.
+2.  **Provenance-Gated Dependency Assurance:** Every dependency edge carries provenance from Problems 2 and 3. An edge reported only by the target pod carries zero independent support ($N_{\text{eff}} \approx 0$). The counterfactual engine treats it as uncertain:
+    $$\text{Dependency} \in \{ \mathbf{PRESENT}, \mathbf{ABSENT} \}$$
+    Both scenarios are evaluated in $\Omega_t(A)$, preventing attacker-fabricated edges from unilaterally dictating availability bounds.
+
+---
+
+### 15.5 Minimal Sufficient Containment Principle
+
+In cybersecurity incident response, an action that terminates an entire namespace achieves high security, but inflicts unacceptable self-inflicted damage.
+
+K-ARGUS establishes the **Minimal Sufficient Containment Principle**:
+$$\boxed{ \text{Achieve required security containment } (\beta_{\text{req}}) \text{ with the minimum justified operational disruption} }$$
+
+Once an action satisfies $B_A^- \ge \beta_{\text{req}}$, further security gains are demoted. Selection minimizes operational impact across an explicit lexicographic priority order:
+$$A^\star = \text{LexMin}_{\pi} \left( H_{\text{avail}}^+(A), \, I_A, \, C_A, \, O_A^+ \right) \quad \text{for } A \in \mathcal{P}_t$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            LEXICOGRAPHIC PRIORITY DIMENSIONS (π)                                 │
+├───────┬────────────────────────────┬─────────────────────────────────────────────────────────────┤
+│ Priority│ Dimension                  │ Operational Rationale                                       │
+├───────┼────────────────────────────┼─────────────────────────────────────────────────────────────┤
+│ 1     │ H_avail^+ (Availability)   │ Protect core business uptime and SLO transaction paths.     │
+├───────┼────────────────────────────┼─────────────────────────────────────────────────────────────┤
+│ 2     │ I_A (Irreversibility)      │ Prefer reversible controls (cgroup freeze E2) over          │
+│       │                            │ permanent destruction (SIGKILL E4).                         │
+├───────┼────────────────────────────┼─────────────────────────────────────────────────────────────┤
+│ 3     │ O_A^+ (Observability Loss) │ Avoid blinding security sensors; preserve forensic taps.    │
+├───────┼────────────────────────────┼─────────────────────────────────────────────────────────────┤
+│ 4     │ C_A (Execution Overhead)   │ Minimize cluster CPU, network churn, and restart latency.   │
+└───────┴────────────────────────────┴─────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 15.6 The Action Selection Certificate ($ASC_A$) Contract
+
+Every decision produces an auditable, machine-readable **Action Selection Certificate**:
+
+$$\boxed{ ASC_A = \langle \mathcal{A}_t, \, \mathcal{F}_t, \, \text{RejectedReasons}, \, \mathcal{P}_t, \, A^\star, \, \text{Verdict}, \, \text{HysteresisMargin}, \, \text{PolicyVersion} \rangle }$$
+
+```json
+{
+  "certificate_id": "asc-9481a-20261008-0012",
+  "target": { "lid": "spiffe://prod/payment", "iid": "pod-uid-4a8f", "generation": 14 },
+  "candidate_count": 5,
+  "rejections": [
+    { "action": "SIGKILL_POD", "reason": "HARD_CONSTRAINT_VIOLATION", "detail": "H_avail^+ (0.42) > epsilon_avail (0.10)" },
+    { "action": "NETLINK_ISOLATE", "reason": "INSUFFICIENT_ASSURANCE", "detail": "Q_A (BOUNDED) < Q_min (CERTIFIED)" }
+  ],
+  "feasible_set": ["NO_ACTION", "CGROUP_FREEZE_30S", "DYNAMIC_RATE_LIMIT"],
+  "security_requirement_beta": 0.50,
+  "pareto_optimal_set": ["CGROUP_FREEZE_30S"],
+  "selected_action": "CGROUP_FREEZE_30S",
+  "verdict": "EXECUTE",
+  "rationale": "MINIMAL_SUFFICIENT_CONTAINMENT",
+  "metrics": {
+    "security_benefit_bound": [0.58, 0.85],
+    "availability_harm_bound": [0.01, 0.04],
+    "irreversibility_score": 0.15,
+    "assurance_class": "CERTIFIED"
+  }
+}
+```
+
+---
+
+### 15.7 Handling the Empty Feasible Set: Safe-Hold Semantics
+
+When $\mathcal{F}_t = \emptyset$ (no action satisfies all hard constraints):
+$$\boxed{ \mathcal{F}_t = \emptyset \;\not\Longrightarrow\; \text{Execute Unsafe Action} }$$
+
+The engine emits one of three formal fallback states:
+1.  **`ESCALATE`:** Human SOC operator intervention required immediately.
+2.  **`RECOMMEND(A_obs)`:** Issue an active observation probe ($A_{\text{obs}}$) to reduce epistemic uncertainty.
+3.  **`SAFE_HOLD`:** Freeze current escalation; maintain existing bounded controls; deny new high-privilege credentials; await policy resolution.
+
+---
+
+### 15.8 P4.3 Formal Invariants (`P4.3-01` to `P4.3-16`)
+
+*   **`P4.3-01` (Safety Before Preference):** Hard safety constraints are non-negotiable; no secondary utility score can override a violated safety constraint ($g_k(A) > 0 \implies A \notin \mathcal{F}_t$).
+*   **`P4.3-02` (Zero Utility Compensation):** Catastrophic availability or cascade harm cannot be compensated by surplus security benefit.
+*   **`P4.3-03` (Identical Baseline Universe):** All candidate actions and $A_0$ must be evaluated over the identical Action Uncertainty Set $\Omega_t$.
+*   **`P4.3-04` (Feasibility Distinct from Preference):** Being feasible ($A \in \mathcal{F}_t$) does not imply being preferred ($A \in \mathcal{P}_t$).
+*   **`P4.3-05` (Robust Pareto Pruning):** An action strictly dominated across secondary objectives must be pruned from final selection.
+*   **`P4.3-06` (Minimal Sufficient Containment):** Surplus security above $\beta_{\text{req}}$ carries zero preference weight over operational harm.
+*   **`P4.3-07` (Assurance as Admission Gate):** Assurance class ($Q_A$) cannot be converted into a continuous scalar probability multiplier.
+*   **`P4.3-08` (Dependency Provenance Gating):** Unverified or target-reported dependencies cannot unilaterally force inaction.
+*   **`P4.3-09` (No Attack-Induced Security Waiver):** Artificially induced operational costs cannot waive hard security requirements.
+*   **`P4.3-10` (Preservation of Incomparability):** Incomparable actions in $\mathcal{P}_t$ must be resolved via declared policy order, never synthetic random weights.
+*   **`P4.3-11` (Decision Hysteresis Guard):** Replacing an active action $A_{t-1}$ requires a margin $\Delta^\star > 0$, preventing chatter.
+*   **`P4.3-12` (Safety Overrides Hysteresis):** Newly detected safety violations bypass hysteresis and trigger immediate modification.
+*   **`P4.3-13` (Current Action Inclusion):** Action evaluation must incorporate the operational state of active intervention $A_{t-1}$.
+*   **`P4.3-14` (Observation Action Qualification):** Information-gathering actions ($A_{\text{obs}}$) must satisfy hard safety constraints.
+*   **`P4.3-15` (Proposal Authority Boundary):** Verdict `EXECUTE` produces an action proposal ($O_4$); it confers zero execution authority.
+*   **`P4.3-16` (First-Class Safe-Hold State):** An empty feasible set must emit `SAFE_HOLD` or `ESCALATE`; executing unsafe actions is prohibited.
+
+---
+
+## 16. Evolution Phase: P4.4 — Closed-Loop Receding-Horizon Containment and Post-Action Reassessment
+
+### 16.1 The Supervisory Feedback Controller Paradigm
+
+A cyber-containment intervention cannot be executed as a one-shot command:
+$$S_t \longrightarrow A_t \longrightarrow \mathbf{DONE} \quad (\text{Fundamentally Defective Paradigm})$$
+
+Cloud environments are dynamic, partially observable, and adversarial:
+*   Workload incarnations restart or migrate ($IID_1 \to IID_2$).
+*   Network connections drop, rendering execution receipts ambiguous.
+*   The adversary pivots to alternative vectors upon detecting containment.
+*   Containment TTLs expire, requiring planned recovery or extension.
+
+P4.4 formulates containment as a **Receding-Horizon Supervisory Closed-Loop Controller**:
+
+$$\boxed{ A_{t+1}^\star = \pi\left( K_{t+1}, \, A_t, \, ER_t, \, \text{Policy}_t \right) }$$
+
+Where:
+*   $K_t$: Reconstructed distributed state knowledge from Problem 6.
+*   $A_t$: Currently active containment action.
+*   $ER_t$: Execution receipt from Problem 5 ($O_6$).
+*   $\text{Policy}_t$: Active containment and safety policy.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            THE COMPLETE K-ARGUS CLOSED LOOP                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │                        PROBLEM 6: DISTRIBUTED STATE RECONSTRUCTION                       │   │
+│   │   • Evaluates telemetry streams (Plane 4), CRDT joins (Plane 2), CRL barriers (Plane 3)  │   │
+│   │   • Emits Admissible State Set 𝒮_t and Action-Relevant Uncertainty Set Ω_t(A)            │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Ω_t(A)                                         │
+│                                                 ▼                                                │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │                    PROBLEM 4.2: BOUNDED HYBRID ROBUST PROPAGATION (BHRP)                 │   │
+│   │   • 4-Tier Hybrid Bounding: Interval Box → Dominant Cuts → Branch-and-Bound              │   │
+│   │   • Emits Consequence Certificate CC_A = ⟨R_A^+, B_A^-, H_A^+, Assurance⟩                │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ CC_A Certificates                              │
+│                                                 ▼                                                │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │              PROBLEM 4.3: ROBUST MULTI-OBJECTIVE ACTION SELECTION (RMBAS)                │   │
+│   │   • Feasibility → Assurance → Robust Pareto → Minimal Sufficient Containment             │   │
+│   │   • Emits Action Proposal O_4 + Selection Certificate ASC_A                              │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Proposal O_4                                   │
+│                                                 ▼                                                │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │                   PROBLEM 5: CAPABILITY-BOUNDED AUTHORIZATION & ACTUATION                │   │
+│   │   • Zone 3 Mints Capability O_5; Target PEP evaluates Admission Gate Φ_admit              │   │
+│   │   • Hardware Actuator executes containment; Mints Enforcement Receipt O_6 (ER_t)        │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │ Execution Result O_6 + Sensor Telemetry O_0    │
+│                                                 ▼                                                │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │            PROBLEM 4.4: POST-ACTION REASSESSMENT & EVENT-TRIGGERED SUPERVISOR            │   │
+│   │   • Audits Commit vs Postcondition vs Security Outcome                                   │   │
+│   │   • Event Triggers (T1–T10) detect drift, expiry, or failure                             │   │
+│   │   • Evaluates Compensating Recovery Actions (A_recover = Compensate(A))                  │   │
+│   │   • Feeds telemetry diffs BACK into Problem 6!                                           │   │
+│   └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+### 16.2 Tripartite Action Outcome Verification
+
+P4.4 strictly decouples execution reporting into three distinct verification tiers:
+
+$$\boxed{ \text{Actuation Committed } (O_6) \;\not\Longrightarrow\; \text{Postcondition Satisfied } (Post_A) \;\not\Longrightarrow\; \text{Security Objective Achieved} }$$
+
+1.  **Tier 1: Actuation Committed (`COMMITTED`):** Target PEP confirms the kernel syscall executed (`cgroup.freeze = 1`). Proves actuator receipt, NOT system state.
+2.  **Tier 2: Postcondition Satisfied (`POSTCONDITION_SATISFIED`):** Out-of-band telemetry confirms target behavior transitioned (CPU throttling verified, outbound TCP connections dropped).
+3.  **Tier 3: Security Objective Achieved (`SECURITY_OBJECTIVE_ACHIEVED`):** Threat activity has ceased; incident risk $R_{\text{sec}}$ drops below acceptable threshold.
+
+If an action reports `COMMITTED` but telemetry fails to confirm `POSTCONDITION_SATISFIED` within deadline $\Delta t_{\text{verify}}$, the supervisor transitions to `EXECUTION_ANOMALY` and triggers an immediate safety replan (`P4.4-03`, `P4.4-04`).
+
+---
+
+### 16.3 The 10 Event-Trigger Classes ($T_1$ to $T_{10}$)
+
+To avoid wasteful continuous recomputation while guaranteeing real-time responsiveness, P4.4 utilizes an **Event-Triggered Reassessment Architecture**:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                 THE 10 EVENT TRIGGER CLASSES                                     │
+├───────┬──────────────────────────────┬───────────────────────────────────────────────────────────┤
+│ ID    │ Trigger Name                 │ Event Condition & Operational Action                      │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T1    │ New Evidence Cluster         │ Fresh P2/P3 Support Certificate changes hypothesis support│
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T2    │ State Divergence             │ Plane 2 detects significant CRDT delta on critical state  │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T3    │ Freshness Expiration         │ Telemetry crosses Action Validity Horizon V_A             │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T4    │ Target Incarnation Mismatch  │ Target Pod UID / pidfd birth time restarts (IID changed)  │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T5    │ Topology Mutation            │ Dependency edge added/deleted in action slice G_A         │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T6    │ Execution Anomaly            │ PEP reports UNKNOWN, FAILED, or timeout on postcondition  │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T7    │ Safety Bound Crossing        │ Consequence bound R_A^+ drifts across policy threshold ε  │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T8    │ Action TTL Expiry            │ Containment lease Δt_lease expires; requires renewal/stop │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T9    │ Recovery Threshold Reached   │ Risk falls below θ_off for sustained dwell time T_stable  │
+├───────┼──────────────────────────────┼───────────────────────────────────────────────────────────┤
+│ T10   │ Periodic Heartbeat           │ Maximum supervisory epoch Δt_max_reassess expires         │
+└───────┴──────────────────────────────┴───────────────────────────────────────────────────────────┘
+```
+
+Triggers are strictly scoped: a CPU metric drift updates only local numerical bounds; it does **not** trigger a cluster-wide graph recomputation (`P4.4-09`).
+
+---
+
+### 16.4 Recovery as a First-Class Counterfactual Action
+
+In naive systems, recovery is treated as an automatic "undo" command. In K-ARGUS, **there is no magical rollback**:
+$$\boxed{ A_{\text{recover}} = \text{Compensate}(A) \quad (\text{Evaluated as a New Interventional Action}) }$$
+
+Unfreezing a workload ($A_{\text{unfreeze}}$) alters runtime state: it re-enables socket connections, processes queued requests, and re-exposes dependencies.  
+Therefore, **recovery must independently pass P4.2 consequence bounding and P4.3 action selection** under the *current* state $\Omega_{t_{\text{recover}}}$:
+$$\text{Safe}(A, t_0) \;\not\Longrightarrow\; \text{Safe}(\text{Compensate}(A), t_1)$$
+
+---
+
+### 16.5 Asymmetric Hysteresis & Anti-Chatter Guards
+
+To prevent containment oscillation (rapid freeze $\leftrightarrow$ unfreeze cycling):
+1.  **Dual Thresholds:** Containment activates at risk $r_t \ge \theta_{\text{on}}$ ($0.80$), but recovery requires risk falling below $\theta_{\text{off}}$ ($0.40$).
+2.  **Asymmetric Temporal Rates:**
+    $$\boxed{ T_{\text{escalate}} \ll T_{\text{deescalate}} }$$
+    *   *Escalation:* Instantaneous ($\le 10\text{ ms}$) upon detecting newly validated threat evidence.
+    *   *De-escalation / Recovery:* Requires sustained stability for dwell time $T_{\text{stable}} \ge 30\text{ s}$.
+3.  **Emergency Safety Precedence:** Safety violations bypass all hysteresis timers (`P4.4-07`).
+
+---
+
+### 16.6 The Containment Episode Ledger
+
+Closed-loop supervision groups sequential actions into an auditable **Containment Episode**:
+$$\boxed{ \mathcal{E} = \langle \text{EpisodeID}, \, \text{Hypothesis}, \, S_{t_0}, \, \{A_k\}, \, \{ER_k\}, \, \{Post_k\}, \, \text{Outcome}, \, A_{\text{recover}} \rangle }$$
+
+The episode ledger provides unbroken provenance tracing from initial alarm to verified recovery:
+$$\text{Why Selected } \longrightarrow \text{Why Authorized } \longrightarrow \text{What Committed } \longrightarrow \text{What Observed } \longrightarrow \text{Why Recovered}$$
+
+---
+
+### 16.7 P4.4 Formal Invariants (`P4.4-01` to `P4.4-20`)
+
+*   **`P4.4-01` (Continuous Reassessment):** Active containment actions remain under continuous supervisory reassessment against evolving state $K_t$.
+*   **`P4.4-02` (Prediction Non-Equivalence to Observation):** A simulated counterfactual effect cannot be treated as an observed enforcement result.
+*   **`P4.4-03` (Commit Non-Equivalence to Effect):** Actuator commitment (`COMMITTED`) does not imply postcondition satisfaction (`POSTCONDITION_SATISFIED`).
+*   **`P4.4-04` (Effect Non-Equivalence to Security Victory):** Achieving physical postconditions does not prove the threat objective has been mitigated.
+*   **`P4.4-05` (Recovery as Independent Action):** Compensating recovery actions must pass full P4 consequence bounding and P5 authorization.
+*   **`P4.4-06` (Capability Renewal Non-Equivalence to Action Renewal):** Expired capability tokens cannot be renewed without re-evaluating the underlying action in P4.
+*   **`P4.4-07` (Safety Precedence Over Hysteresis):** Emergent safety violations immediately bypass anti-chatter dwell times.
+*   **`P4.4-08` (Asymmetric Temporal Dynamics):** Escalation response must be faster than de-escalation: $T_{\text{escalate}} \ll T_{\text{deescalate}}$.
+*   **`P4.4-09` (Trigger Scoping):** Event triggers initiate scoped reassessments; they do not authorize unconstrained cluster recomputations.
+*   **`P4.4-10` (Minimum Inter-Event Separation):** Non-emergency reassessments are rate-limited ($\Delta t \ge \Delta t_{\text{min}}$) to defeat Zeno oscillation attacks.
+*   **`P4.4-11` (Active Action Persistence):** Insignificant preference fluctuations do not replace a currently effective containment action.
+*   **`P4.4-12` (Hard Invalidity Overrides Persistence):** If an active action becomes hard-unsafe ($R_A^+ > \epsilon$), persistence is immediately revoked.
+*   **`P4.4-13` (Target Reincarnation Invalidation):** Any target incarnation restart immediately terminates active containment authority for that target.
+*   **`P4.4-14` (State Feedback Exclusivity to P6):** Post-action observations return to Problem 6; P4 is prohibited from maintaining a competing state engine.
+*   **`P4.4-15` (Prediction Error Model Degradation):** Consecutive prediction errors $|\hat{Y}_t - Y_t| > \delta$ demote model assurance ($Q_A \to \mathbf{DEGRADED}$).
+*   **`P4.4-16` (Mandatory Recovery Verification):** An episode cannot transition to `COMPLETED` until post-recovery health is verified by sensors.
+*   **`P4.4-17` (Explicit Ambiguous Execution):** Ambiguous execution outcomes evaluate to $\mathbf{UNKNOWN}$; guessing success or failure is banned.
+*   **`P4.4-18` (First-Class Safe-Hold State):** If no safe continuation exists, the supervisor enforces an explicit `SAFE_HOLD`.
+*   **`P4.4-19` (Learning Non-Authority):** Post-action empirical learning can calibrate future model bounds, but cannot modify current execution authority.
+*   **`P4.4-20` (Episode History Non-Authority):** Historical episode records cannot serve as autonomous authorization for new containment actions.
+
+---
+
+## 17. Problem 4 Master Specification Freeze Declaration (Version 3.0.0)
+
+With the completion of **P4.1 (Consequence Semantics)**, **P4.2 (Bounded Hybrid Robust Propagation)**, **P4.3 (Safety-First Action Selection)**, and **P4.4 (Closed-Loop Receding-Horizon Containment)**, **Problem 4 is officially, comprehensively, and permanently FROZEN.**
+
+Problem 4 has evolved from a naive, static blast-radius calculator into a **bounded, uncertainty-aware, safety-constrained, receding-horizon supervisory controller**.
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                           PROBLEM 4 MASTER SPECIFICATION FREEZE MATRIX                           │
+├──────────────┬─────────────────────────────────────────────────────┬──────────────┬──────────────┤
+│ Phase        │ Semantic & Computational Scope                      │ Invariants   │ Status       │
+├──────────────┼─────────────────────────────────────────────────────┼──────────────┼──────────────┤
+│ Core Model   │ Dynamic State Tuple S_t, LMORL Multi-Objective Core │ 96 Granular  │ 🟢 FROZEN    │
+│ Master Guard │ System-Wide Governance, 3-Gate Pipeline, Shielding  │ 23 Master    │ 🟢 FROZEN    │
+│ P4.1         │ Typed Dynamic Consequence Semantics, Minimal Cuts   │ P4.1-01..16  │ 🟢 FROZEN    │
+│ P4.2         │ Bounded Hybrid Robust Propagation (BHRP Pipeline)   │ P4.2-01..16  │ 🟢 FROZEN    │
+│ P4.3         │ Robust Multi-Objective Action Selection (RMBAS)     │ P4.3-01..16  │ 🟢 FROZEN    │
+│ P4.4         │ Closed-Loop Receding-Horizon Containment (CRHC)     │ P4.4-01..20  │ 🟢 FROZEN    │
+├──────────────┴─────────────────────────────────────────────────────┼──────────────┼──────────────┤
+│ TOTAL PROBLEM 4 FORMAL INVARIANTS                                  │ 187          │ 🟢 FROZEN    │
+└────────────────────────────────────────────────────────────────────┴──────────────┴──────────────┘
+```
+
+$$\boxed{\textbf{PROBLEM 4 IS OFFICIALLY COMPLETE AND FROZEN AS VERSION 3.0.0}}$$
+
+---
+
+## 18. Next Research Frontier: Problem 7 — End-to-End Safety Composition and System Invariants
+
+With Problems 1 through 6 fully specified and frozen, K-ARGUS reaches its most critical theoretical proving ground:
+$$\boxed{ P1 \;\longrightarrow\; P2 \;\longrightarrow\; P3 \;\longrightarrow\; P6 \;\longrightarrow\; P4 \;\longrightarrow\; P5 }$$
+
+Problem 7 answers:  
+**Do the security guarantees painstakingly established in Problems 1 through 6 survive composition, or does their integration accidentally reintroduce the very assumptions each problem eliminated?**
+
+The immediate next research pass begins with:
+$$\boxed{ \textbf{P7.1 — End-to-End Epistemic Non-Escalation} }$$
+*Can any transformation—replication, fusion, state reconstruction, projection, counterfactual simulation, optimization, capability issuance, or recovery—accidentally make weak, stale, or untrusted information appear stronger than its original evidentiary status?*
+
 
