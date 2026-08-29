@@ -286,21 +286,268 @@ $$\forall j_1, j_2 \in \mathcal{J}: \quad \left( \text{Depth}(\delta_1) > \text{
 
 ---
 
-### 2.8 The Admissibility Projection ($A_C$): Defeasible Gating & Selective Invalidation
+### 2.8 The Admissibility Layer ($A_C$): Support Environments, Paraconsistent Projection, and Adapted ATMS Semantics
 
-The Admissibility Projection $A_C: \mathcal{P}(\mathcal{J}) \to \mathcal{P}(\mathcal{J})$ filters derived claims to determine their active operational usability:
+#### 2.8.1 The Paradigm Shift: Support vs Admissibility
+K-ARGUS establishes a foundational architectural principle:
+$$\boxed{ \textbf{K-ARGUS Does Not Resolve Conflicting Claims into a Single "Truth"} }$$
 
-$$\boxed{ A_C(Y) = \{ j \in Y \mid \text{Admissible}_C(j) = \mathbf{TRUE} \} }$$
+In an asynchronous, partially observable distributed system subject to Byzantine actors, two authentic, cryptographically valid, independently generated observations may assert contradictory propositions:
+$$E_a \Longrightarrow q \quad (\text{Peer } A \text{ reports workload is malicious}) \qquad \text{and} \qquad E_b \Longrightarrow \neg q \quad (\text{Peer } B \text{ reports workload is nominal})$$
 
-A claim record $j = \langle \phi, \delta, \Omega, \lambda, \upsilon, \tau, \sigma, \kappa \rangle$ is admissible if and only if all operational predicates hold:
-$$\text{Admissible}_C(j) \iff (\upsilon = \mathbf{VALID}) \land (t_{\text{now}} \in \tau) \land (\sigma \sqsubseteq \sigma_{\text{live}}) \land (\text{Epoch}(\lambda) = \text{Epoch}_{\text{active}}) \land (\mathcal{P}_{\delta}|_{\mathbf{ActiveSources}} \neq 0)$$
+A naive security system attempts to immediately "restore consistency" by choosing a winner and deleting the other. In Byzantine environments, this is fatal: an attacker can induce the engine to discard genuine alarms.
 
-1.  **Algebraic Selective Invalidation:** When an upstream evidence source $e_k$ is quarantined or revoked, its boolean variable in the lineage polynomial is set to zero ($x_{e_k} \to 0$):
-    $$\mathcal{P}_{\text{claim}} \big|_{x_{e_k} = 0} = (0 \cdot x_{e_2} \cdot x_{M_1}) + (x_{e_3} \cdot x_{M_2}) = x_{e_3} \cdot x_{M_2} \neq 0$$
-    *   **Surviving Independent Path:** If $\mathcal{P}|_{x_{e_k}=0} \neq 0$, independent alternative derivation path $e_3$ preserves claim validity (`P7.1-13`).
-    *   **Status Eviction:** If $\mathcal{P}|_{x_{e_k}=0} = 0$, the claim's operational status transitions to $\upsilon = \mathbf{INVALIDATED}$, and $A_C$ evicts it from active use.
-2.  **Stale Policy Epoch Eviction:** If cluster containment policy advances from Epoch 7 to Epoch 8, claims derived under Epoch 7 remain preserved in immutable history ($Cl^{\text{hist}}$) but are marked $\upsilon = \mathbf{RECOMPUTE}$ and evicted by $A_C$ from $Cl^{\text{now}}$ (`P7.1-14`).
-3.  **Conflict Mass Suppression:** If concurrent sibling observations generate conflict mass $m_c > \theta_{\text{conflict}}$ in Plane 2, $\upsilon$ transitions to $\mathbf{UNRESOLVED}$, preventing downstream action selection from presuming nominal state (`P7.2-04`).
+Instead, drawing inspiration from **Assumption-Based Truth Maintenance Systems (ATMS)** (de Kleer 1986) and **Paraconsistent Logic** (da Costa, Belnap), K-ARGUS separates logical support from operational admissibility:
+*   $\mathsf{Supp}_C(q)$: The set of all valid derivations supporting claim $q$.
+*   $\mathsf{Adm}_C(d)$: A dynamic predicate determining whether derivation $d$ is currently admissible in context $C$.
+
+We define the active operational justification of claim $q$:
+$$\boxed{ J_C(q) = \{ d \in \mathsf{Supp}_C(q) \mid \mathsf{Adm}_C(d) = \mathbf{TRUE} \} }$$
+
+The engine does not assert "$q$ is true"; it asserts:
+$$\textbf{“There currently exist these admissible derivations for } q \textbf{ and these for } \neg q\textbf{.”}$$
+
+---
+
+#### 2.8.2 Support Environments ($Env(d)$) and Rich Basis Elements
+Every derivation $d$ carries its explicit **Support Environment** $Env(d)$:
+$$\boxed{ Env(d) = \{ b_1, b_2, \dots, b_n \} }$$
+where each $b_i$ is a structured basis element:
+$$b_i = \langle \text{ID}, \text{Kind}, \text{Scope}, \text{Generation}, \text{Validity}, \text{Lineage}, \text{Role} \rangle$$
+spanning:
+1.  **Evidence IDs:** Specific DSSE-signed telemetry tokens ($O_2$).
+2.  **Policy Lineage:** Pinned appraisal policy ID and epoch ($\Pi_{\text{containment}}, \text{Epoch}_7$).
+3.  **Model Lineage:** Analytical surrogate model version ($M_{12}$).
+4.  **Target Incarnation Binding:** Live kernel incarnation UID, `pidfd`, and cgroup inode.
+5.  **Freshness Constraints:** Hardware monotonic validity intervals $\tau$.
+6.  **Dependence Assumptions:** Scoped independence certificates $SC(q)$.
+
+When an upstream basis item $b_k$ becomes invalid (e.g. sensor quarantined, $x_{b_k} \to 0$):
+*   Only derivations containing $b_k$ in their environment are affected: $\mathsf{Adm}_C(d) = \mathbf{FALSE}$.
+*   If an alternative derivation $d_2$ exists such that $b_k \notin Env(d_2)$, then $d_2$ survives:
+    $$\mathsf{Supp}_C(q) = \{ d_1, d_2 \}, \quad b_k \in Env(d_1), \; b_k \notin Env(d_2) \implies J_C'(q) = \{ d_2 \}$$
+*   **Minimal Invalidation Propagation:** The conclusion does not disappear merely because one derivation failed (`P7.1-22`).
+*   **Audit Preservation:** Historical derivation remains permanently recorded in the immutable audit ledger; invalidation alters current operational usability only (`P7.1-14`).
+
+---
+
+#### 2.8.3 The Three Disjoint Graphs: Derivation, Dependency, and Incompatibility
+A common error in provenance systems is conflating computational lineage with dependency and physical conflict. K-ARGUS maintains three strictly distinct graph structures:
+$$\boxed{ \mathcal{G}_{\text{derivation}} \;\neq\; \mathcal{G}_{\text{material\_dep}} \;\neq\; \mathcal{G}_{\text{incompatible}} }$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            THE THREE DISJOINT SYSTEM GRAPHS                                      │
+├───────────────────────┬─────────────────────────────────┬────────────────────────────────────────┤
+│ Graph Structure       │ Formal Domain                   │ Operational Semantics                  │
+├───────────────────────┼─────────────────────────────────┼────────────────────────────────────────┤
+│ 1. Derivation Graph   │ D: (Basis, Rules) → Claim       │ Historical Proof Object: How was this  │
+│    (𝒢_deriv)          │ Edges: Inference rule steps r   │ proposition computed from inputs?      │
+├───────────────────────┼─────────────────────────────────┼────────────────────────────────────────┤
+│ 2. Material Dependency│ M: Claim → Basis Items          │ Operational Liveness: Which objects    │
+│    Graph (𝒢_dep)      │ Edges: Material assumptions b   │ must remain valid for usability?       │
+├───────────────────────┼─────────────────────────────────┼────────────────────────────────────────┤
+│ 3. Incompatibility    │ K: Set of assumption subsets    │ Physical Impossibility (Nogoods):      │
+│    Graph (𝒢_incomp)   │ Edges: Mutually exclusive bases │ Which combinations cannot co-exist?    │
+└───────────────────────┴─────────────────────────────────┴────────────────────────────────────────┘
+```
+
+---
+
+#### 2.8.4 Decoupling Incompatibility from Claim Contradiction
+In classical ATMS, inconsistent environments are termed *nogoods* and removed from labels. In K-ARGUS, we establish a critical distinction:
+$$\boxed{ \textbf{Nogood } (\text{Logically Impossible Environment}) \;\neq\; \textbf{Contradiction } (\text{Conflicting Observations}) }$$
+
+1.  **Environment Incompatibility ($\mathsf{Incompatible}_C(E)$ — True Nogood):**  
+    An environment is incompatible if its assumptions are physically or logically mutually exclusive under the domain model.
+    $$\text{Example: } E = \{ \text{TargetGeneration}=44, \; \text{TargetGeneration}=45 \} \quad \text{for a single container incarnation}$$
+    Incompatible environments are strictly excluded from the support space (`P7.1-31`).
+2.  **Claim Contradiction ($\mathsf{Contradictory}(q, \neg q)$):**  
+    Derivations supporting contradictory claims ($d_1 \Rightarrow q$ and $d_2 \Rightarrow \neg q$) do **not** make their underlying environments nogoods (`P7.1-30`). Both derivations remain admissible in the support space, and the contradiction is exposed to downstream decision engines as an explicit conflict state.
+
+---
+
+#### 2.8.5 Minimal Support Antichains ($\mathcal{L}_C(q)$)
+To prevent combinatorial explosion of redundant proof paths, the support label $\mathcal{L}_C(q)$ is defined as the **subset-minimal antichain** of supporting environments:
+$$\boxed{ \mathcal{L}_C(q) = \operatorname{Min}_{\subseteq} \left\{ Env(d) \mid d \in \mathsf{Supp}_C(q) \land \mathsf{Adm}_C(d) = \mathbf{TRUE} \right\} }$$
+
+*   **Redundancy Pruning:** If $E_1 \subset E_2$ and both support $q$, environment $E_2$ is pruned: $E_2$ adds unnecessary dependencies without increasing deductive power (`P7.1-32`).
+*   **Antichain Property:** $\forall E_i, E_j \in \mathcal{L}_C(q), \; E_i \not\subset E_j \land E_j \not\subset E_i$.
+
+---
+
+#### 2.8.6 Bounded Computation & Sound Partiality
+Generating complete minimal support labels is NP-hard in the general case (equivalent to minimal hitting set problems). High-consequence security systems must respect strict execution budgets ($\Delta t \le 100\text{ ms}$).
+
+K-ARGUS establishes a formal **Three-Tier Support Status**:
+1.  **Complete Support ($L^*(q)$):** The complete set of all minimal support environments has been fully enumerated.
+2.  **Sound Partial Support ($\widehat{L}(q)$):** An enumerated subset of valid minimal supports: $\widehat{L}(q) \subseteq L^*(q)$. Every reported environment is sound, but additional unenumerated paths may exist.
+3.  **Compute-Limited / Unknown:** Computational budget exhausted before certifying soundness. Emits `UNKNOWN` $\to$ `SAFE_HOLD`.
+
+$$\boxed{ \textbf{The Sound Partiality Invariant (P7.1-29)} }$$
+$$\widehat{L}(q) \subseteq L^*(q) \qquad \text{and} \qquad \left( \widehat{L}(q) = \emptyset \;\not\Longrightarrow\; L^*(q) = \emptyset \right)$$
+Incomplete computation can reduce completeness, but must **never compromise soundness**. Running out of solver time cannot be interpreted as evidence that no threat exists!
+
+---
+
+#### 2.8.7 The 8-Predicate Admissibility Decomposition ($Adm_C(d)$)
+The operational admissibility of any derivation $d$ is evaluated as a strict conjunction of eight domain predicates:
+
+$$\boxed{ Adm_C(d) = Auth_d \land Fresh_d \land Scope_d \land Id_d \land Policy_d \land Model_d \land Dep_d \land Conflict_d }$$
+
+1.  **$Auth_d$ (Authorized Mechanism):** The rule $r$ or issuer of $d$ is licensed within active cryptographic trust anchors.
+2.  **$Fresh_d$ (Temporal Validity):** Hardware monotonic clock $t_{\text{mono}} \in \tau_d$; no expired telemetry.
+3.  **$Scope_d$ (Environmental Scope):** Target entity matches active cluster namespace and node topology.
+4.  **$Id_d$ (Kernel Identity Binding):** Live kernel anchors (`pidfd`, statx birth time, cgroup inode) match ground truth.
+5.  **$Policy_d$ (Policy Epoch Match):** $\text{Epoch}(\lambda) = \text{Epoch}_{\text{active}}$; stale policy derivations evicted.
+6.  **$Model_d$ (Model Validity):** Surrogate models remain within declared error calibration boundaries ($|\hat{Y} - Y| \le \delta$).
+7.  **$Dep_d$ (Material Liveness):** Upstream evidence variable evaluation in the lineage polynomial is non-zero ($\mathcal{P}_d \neq 0$).
+8.  **$Conflict_d$ (Conflict Immunity):** Derivation is not subordinated by an authorized policy-bound priority rule.
+
+---
+
+#### 2.8.8 Paraconsistent Operational Claim Projection ($Proj_C(q)$)
+For any security-relevant proposition $q$, we define the directional support indicators:
+$$S_C^+(q) = \begin{cases} 1 & \text{if } \exists d \in \mathsf{Supp}_C(q) \text{ s.t. } Adm_C(d) = \mathbf{TRUE} \\ 0 & \text{otherwise} \end{cases}$$
+$$S_C^-(q) = \begin{cases} 1 & \text{if } \exists d \in \mathsf{Supp}_C(\neg q) \text{ s.t. } Adm_C(d) = \mathbf{TRUE} \\ 0 & \text{otherwise} \end{cases}$$
+
+The operational status of claim $q$ is the paraconsistent pair:
+$$\boxed{ Status_C(q) = \left( S_C^+(q), \; S_C^-(q) \right) \in \{ (0,0), (1,0), (0,1), (1,1) \} }$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            PARACONSISTENT OPERATIONAL PROJECTION MATRIX                          │
+├──────────────┬──────────────────┬─────────────────────────────────┬──────────────────────────────┤
+│ Status Pair  │ Semantic State   │ Operational Interpretation      │ Permitted Autonomous Action  │
+├──────────────┼──────────────────┼─────────────────────────────────┼──────────────────────────────┤
+│ (0, 0)       │ UNKNOWN          │ Absence of Admissible Support   │ FORBIDDEN → Epistemic Probe  │
+│              │ (Incomplete)     │ (Missing, Stale, Partitioned)   │ (Absence ≠ Benign Health!)   │
+├──────────────┼──────────────────┼─────────────────────────────────┼──────────────────────────────┤
+│ (1, 0)       │ SUPPORTED        │ Uncontradicted Evidence of Harm │ Full Autonomous Eligibility  │
+│              │                  │ (Candidate for Containment)     │ (Subject to P4 Consequence)  │
+├──────────────┼──────────────────┼─────────────────────────────────┼──────────────────────────────┤
+│ (0, 1)       │ REFUTED          │ Uncontradicted Evidence of Norm │ Containment FORBIDDEN        │
+│              │                  │ (Nominal Health Certified)      │ (Maintain Baseline Service)  │
+├──────────────┼──────────────────┼─────────────────────────────────┼──────────────────────────────┤
+│ (1, 1)       │ CONFLICTING      │ Admissible Contradiction        │ Autonomous E3/E4/E5 FORBIDDEN│
+│              │ (Belnap Both)    │ (Sensors Disagree / Byzantine)  │ → SAFE_HOLD / ESCALATE       │
+└──────────────┴──────────────────┴─────────────────────────────────┴──────────────────────────────┘
+```
+
+The master operational projection record emitted to downstream decision engines is:
+$$\boxed{ Proj_C(q) = \left\langle \mathcal{L}_C(q), \; \mathcal{L}_C(\neg q), \; Complete_C(q), \; Conflict_C(q) \right\rangle }$$
+
+*   **Absence Is Not Negation (`P7.1-23`):** $Status_C(q) = (0,0)$ must never be interpreted as $\neg q$. Absence of telemetry indicates network fog, crash, or silence—not nominal health.
+*   **Explicit Negative Support Required (`P7.1-24`):** Support for $\neg q$ requires an explicit derivation proof object; it cannot arise from the mere failure to observe $q$.
+*   **Policy-Bound Priorities (`P7.1-25`):** Rule precedence $r_1 \succ r_2$ must stem from an authorized, cryptographically versioned policy source $\text{AuthorizedPriority}_C(r_1, r_2, \pi)$.
+
+---
+
+#### 2.8.9 Well-Founded Security Support & Anti-Circularity
+In security inference, self-referential justification loops represent a critical vulnerability:
+$$A \Longrightarrow B \quad \text{and} \quad B \Longrightarrow A$$
+If accepted naively, an engine could conclude $A$ solely from $A$ via circular reasoning.
+
+K-ARGUS enforces **Well-Founded Derivation Grounding** (`P7.1-33`):
+$$\boxed{ Cycle \;\neq\; Proof }$$
+Every admissible security derivation $d$ must ground in a finite base of verified non-derived observations ($X_{\text{base}} \subset O_0$), or satisfy an explicitly authorized, monotonic fixed-point policy. Circular derivation loops evaluate to nil in the lineage polynomial and contribute zero support mass.
+
+---
+
+#### 2.8.10 Orthogonality of Support Environments and Scenario Spaces
+$$\boxed{ \textbf{Support Environment } Env(d) \;\;\neq\;\; \textbf{Action Scenario Space } \Omega(d) }$$
+*   $Env(d)$ answers: *"What specific evidence, policies, and models must be assumed for this derivation to be valid?"*
+*   $\Omega(d)$ answers: *"What set of concrete physical system states and adversarial choices remain compatible with this derivation?"*
+*   A derivation may have a compact, singular support environment $Env(d) = \{ E_1 \}$ while exhibiting a vast, uncertain scenario space $\text{Vol}(\Omega) \gg 0$ due to unobserved downstream dependency paths (`P7.1-34`).
+
+---
+
+#### 2.8.11 Decoupling Support Disjointness from Evidentiary Independence
+$$\boxed{ Env(d_1) \cap Env(d_2) = \emptyset \;\not\Longrightarrow\; \text{Independent}(d_1, d_2) }$$
+Two derivations may possess completely disjoint syntactic support environments ($Env(d_1) = \{ \text{Sensor}_A \}$, $Env(d_2) = \{ \text{Sensor}_B \}$), yet share a common-cause physical network tap, upstream time source, or hypervisor host.
+
+P7 strictly preserves the distinctness of support environments, but **delegates continuous evidentiary independence evaluation entirely to P2/P3 ($N_{\text{eff}}$)** (`P7.1-35`). P7 never manufactures statistical independence from graph separation.
+
+---
+
+#### 2.8.12 Formal Soundness & Bounded Completeness Theorems
+
+$$\boxed{ \textbf{Theorem 7.1-F (P7.1 Soundness of Admissible Support)} }$$
+$$\forall q \in \mathcal{Q}, \; \forall E \in \mathcal{L}_C(q): \quad E \models_C q$$
+*Proof.* Every environment $E \in \mathcal{L}_C(q)$ is generated through the finite application of inference Rules 1–4, where each rule is proven sound under declared appraisal policy $\Pi_C$, every model $M_C$ satisfies its contract, and the admissibility predicate $Adm_C(E)$ certifies active operational validity. Therefore, every reported environment is genuinely sufficient to derive $q$. $\blacksquare$
+
+$$\boxed{ \textbf{Theorem 7.1-G (P7.1 Bounded Completeness & Sound Partiality)} }$$
+$$\begin{aligned}
+ComputeComplete_C(q) = \mathbf{TRUE} &\implies \mathcal{L}_C(q) = MinimalSupport_C(q) \\
+ComputeComplete_C(q) = \mathbf{FALSE} &\implies \widehat{\mathcal{L}}_C(q) \subseteq MinimalSupport_C(q) \quad \land \quad \left( \widehat{\mathcal{L}}_C(q) = \emptyset \;\not\implies\; MinimalSupport_C(q) = \emptyset \right)
+\end{aligned}$$
+*Proof.* When combinatorial resource bounds $\mathcal{B}$ are exceeded, the engine halts enumeration and flags $ComputeComplete = \mathbf{FALSE}$. Soundness guarantees that all emitted environments belong to the minimal support set. The fail-closed status gate maps non-certified completeness to `UNKNOWN`, preventing computational exhaustion attacks from disabling security containment. $\blacksquare$
+
+---
+
+#### 2.8.13 Formal Structure of Support Environments & The P2/P3 Evidentiary Interface
+
+To eliminate syntactic ambiguity and prevent conflation with downstream continuous metrics, every support environment $E \in \mathcal{L}_C(q)$ is formally defined as a set of structured basis items:
+$$\boxed{ E = \{ b_1, b_2, \dots, b_m \} }$$
+where each $b_k$ is a typed 7-tuple:
+$$\boxed{ b_k = \langle \text{id}_k, \; \text{kind}_k, \; \text{scope}_k, \; \text{generation}_k, \; \tau_k, \; \text{lineage}_k, \; \text{role}_k \rangle }$$
+with domains:
+1.  **$\text{id}_k \in \mathcal{I}$:** Globally unique cryptographic identifier (e.g., SHA-256 digest of signed DSSE envelope or model manifest).
+2.  **$\text{kind}_k \in \{ \text{Observation}, \text{PolicyEpoch}, \text{ModelContract}, \text{TargetIncarnation}, \text{IndependenceCert}, \text{ExplicitAssumption} \}$:** Typed category of the basis item.
+3.  **$\text{scope}_k = \langle \text{ClusterID}, \text{NodeID}, \text{Namespace}, \text{PodUID} \rangle$:** Spatial execution boundary over which $b_k$ is licensed.
+4.  **$\text{generation}_k \in \mathbb{N}$:** Monotonic incarnation epoch of the monitored workload entity.
+5.  **$\tau_k = [t_{\text{start}}, t_{\text{end}}] \subset \mathbb{R}^+$:** Hardware-clock validity interval outside of which $b_k$ transitions to `STALE`.
+6.  **$\text{lineage}_k \in \mathcal{P}_{\text{prov}}$:** Positional Boolean polynomial in $\text{PosBool}[X_E, X_M, X_\Pi]$ representing the item's upstream provenance.
+7.  **$\text{role}_k \in \{ \text{BasisEvidence}, \text{SurrogatePrior}, \text{AppraisalRule}, \text{QuorumAnchor} \}$:** Functional role played in the derivation graph.
+
+##### Coupling with P2/P3 Without Semantic Duplication
+K-ARGUS strictly partitions responsibility between the discrete epistemic structure (P7) and continuous evidentiary metrics (P2/P3):
+$$\boxed{ \begin{aligned}
+\textbf{P7 Responsibilities:} &\quad \text{Preserves discrete derivation DAG } \mathcal{G}_{\text{deriv}}, \text{ minimal antichains } \mathcal{L}_C(q), \text{ and } Status_C(q) \\
+\textbf{P2/P3 Responsibilities:} &\quad \text{Evaluates quantitative independence } N_{\text{eff}}, \text{ failure diversity } N_{\text{div}}^{\text{fail}}, \text{ and metric projection } \Phi(D)
+\end{aligned} }$$
+
+*   **Attachment Protocol:** Each support environment $E_i \in \mathcal{L}_C(q)$ is annotated with its scenario compatibility set $\Omega(E_i) \subseteq \mathcal{S}_t$ and its P2 continuous independence certificate $SC(E_i)$.
+*   **No Synthetic Independence:** P7 never infers statistical independence from disjoint environments ($Env(d_1) \cap Env(d_2) = \emptyset \not\implies \text{Independent}(d_1, d_2)$).
+*   **Delegated Belief Evaluation:** Downstream consequence simulators (P4) query P3 with the tuple $\langle q, \mathcal{L}_C(q), \mathcal{L}_C(\neg q) \rangle$. P3 computes the effective support strength:
+    $$Support(q \mid \mathcal{L}_C(q)) = f_{\text{P3}}\left( \bigcup_{E \in \mathcal{L}_C(q)} \Omega(E), \; N_{\text{eff}}(\mathcal{L}_C(q)) \right)$$
+    P7 neither duplicates the calculation of $N_{\text{eff}}$ nor collapses multiple environments into a scalar probability.
+
+---
+
+#### 2.8.14 End-to-End Transformation Composition Law & Inductive Soundness Theorem
+
+Every stage in the K-ARGUS reasoning and enforcement pipeline is a state transformation $T_i$ operating on the 5-tuple epistemic state:
+$$\boxed{ T_i: (\mathcal{L}_i, \Omega_i, \sigma_i, \tau_i, \Pi_i) \longrightarrow (\mathcal{L}_{i+1}, \Omega_{i+1}, \sigma_{i+1}, \tau_{i+1}, \Pi_{i+1}) }$$
+where $\mathcal{L}$ is the support antichain, $\Omega$ is the scenario space, $\sigma$ is the target scope, $\tau$ is the temporal horizon, and $\Pi$ is the active policy epoch.
+
+##### Four Necessary and Sufficient Composition Conditions
+A sequence of transformations $T_1, T_2, \dots, T_n$ preserves end-to-end operational soundness if and only if every adjacent pair $(T_k, T_{k+1})$ satisfies:
+1.  **Context Precondition Compatibility:**  
+    $$Assume(T_{k+1}) \subseteq Produce(T_k) \cap Preserve(T_k)$$
+    The inputs required by stage $k+1$ are guaranteed to be produced or preserved by stage $k$.
+2.  **Scope Monotonic Non-Expansion (Spatial Confinement):**  
+    $$\sigma_{k+1} \subseteq \sigma_k$$
+    No downstream transformation can expand the blast radius or authority scope beyond its upstream inputs (`P7.1-09`).
+3.  **Freshness Monotonic Intersection (Temporal Confinement):**  
+    $$\tau_{k+1} \subseteq \tau_k \quad \iff \quad [t_{\text{start}}^{k+1}, t_{\text{end}}^{k+1}] \subseteq [t_{\text{start}}^k, t_{\text{end}}^k]$$
+    A derived conclusion cannot outlive the earliest expiration of its supporting basis items (`P7.1-08`).
+4.  **Uncertainty Over-Approximation Soundness (Abstract Interpretation Preservation):**  
+    $$T_k(\gamma(\hat{x})) \subseteq \gamma(\widehat{T}_k(\hat{x}))$$
+    The concrete physical states under transformation are strictly over-approximated by the abstract scenario set, preventing optimistic risk omission (`P7.1-21`, `P7.1-36`).
+
+$$\boxed{ \textbf{Theorem 7.1-H (Inductive Soundness Preservation under Pipeline Composition)} }$$
+$$\left( \bigwedge_{k=1}^n \text{Sound}(T_k) \quad \land \quad \bigwedge_{k=1}^{n-1} \text{Compatible}(T_k, T_{k+1}) \right) \;\Longrightarrow\; \text{Sound}\left( T_n \circ T_{n-1} \circ \dots \circ T_1 \right)$$
+
+*Proof by Mathematical Induction on Pipeline Length $n$:*
+*   **Base Case ($n = 1$):** By premise, $T_1$ satisfies $\text{Sound}(T_1)$ under its appraisal contract $\Pi_1$. Every emitted environment in $\mathcal{L}_1(q)$ satisfies $E \models_C q$ (Theorem 7.1-F). The base case holds trivially.
+*   **Inductive Hypothesis ($n = m$):** Assume that the composite transformation $\mathcal{T}_m = T_m \circ \dots \circ T_1$ is sound: $\forall q \in \mathcal{Q}, \; \forall E \in \mathcal{L}_m(q): E \models_C q$, with scope $\sigma_m \subseteq \sigma_1$, temporal window $\tau_m \subseteq \tau_1$, and conservative scenario bound $\Omega_m \supseteq \text{TrueScenarios}$.
+*   **Inductive Step ($n = m + 1$):** Consider $\mathcal{T}_{m+1} = T_{m+1} \circ \mathcal{T}_m$.
+    1.  By Condition 1 ($\text{Compatible}(T_m, T_{m+1})$), the precondition $Assume(T_{m+1})$ is satisfied by the guaranteed outputs of $\mathcal{T}_m$.
+    2.  By Condition 2 and 3, $\sigma_{m+1} \subseteq \sigma_m \subseteq \sigma_1$ and $\tau_{m+1} \subseteq \tau_m \subseteq \tau_1$. Thus, spatial and temporal confinement hold transitively.
+    3.  By Condition 4, $\mathcal{T}_{m+1}$ preserves abstract interpretation sound over-approximation: no physical threat scenarios are discarded.
+    4.  By Theorem 7.1-F and the soundness of $T_{m+1}$, every newly derived environment $E_{m+1} \in \mathcal{L}_{m+1}(q)$ is derived through valid rules from environments $E_m \in \mathcal{L}_m(q')$. Since each $E_m$ is sound by the inductive hypothesis and Rule application preserves validity (Theorem 7.1-A), $E_{m+1} \models_C q$.
+    5.  Therefore, $\mathcal{T}_{m+1}$ is sound. By induction, the composition of any finite sequence of sound, compatible transformations is universally sound. $\blacksquare$
 
 ---
 
@@ -426,7 +673,7 @@ This contract schema forms the formal interface specification for **Subproblem 7
 
 ---
 
-### 2.13 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-21`)
+### 2.13 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-36`)
 
 *   **`P7.1-01` (No Unjustified Epistemic Escalation):** An architectural transformation may increase justified claim strength if and only if the output claim resides strictly within the declared closure $D_C(T_{\text{deriv}}(X)) \subseteq Cl_C(X, \Pi_C, M_C)$ under a valid appraisal contract.
 *   **`P7.1-02` (Rejection of Global Trust Scalar):** Epistemic status cannot be collapsed into a single scalar score or total order; it is strictly evaluated as a claim-scoped justification preorder $x \preceq_{C, q} y$.
@@ -449,6 +696,21 @@ This contract schema forms the formal interface specification for **Subproblem 7
 *   **`P7.1-19` (Two-Stage Justification Operator):** Epistemic justification is evaluated as $J_C(X) = A_C(D_C(X))$, strictly separating monotonic derivation $D_C$ from non-monotonic operational admissibility $A_C$.
 *   **`P7.1-20` (Proof-Object Derivation Calculus):** Every derived claim must be backed by a verified derivation proof object $\delta = \langle r, \text{Inputs}, \text{Dependencies}, \text{PolicyEpoch}, \text{ModelVersion}, \text{Context}, \text{Limitations} \rangle$ derived via Rules 1–4.
 *   **`P7.1-21` (Orthogonality of Justification and Uncertainty):** Justification depth and scenario space volume are orthogonal; transformations must preserve uncertainty over-approximation ($T(\gamma(\hat{x})) \subseteq \gamma(\widehat{T}(\hat{x}))$) rather than collapsing ambiguity into confidence.
+*   **`P7.1-22` (Alternative-Support Preservation):** Invalidation of an upstream basis element $b_k$ in derivation $d_1$ does not invalidate claim $q$ if another admissible derivation $d_2$ independently supports it with $b_k \notin Env(d_2)$.
+*   **`P7.1-23` (Unknown Preservation):** The operational status $Status_C(q) = (0,0)$ indicates absence of admissible support, not negative support ($q = \mathbf{FALSE}$); absence of telemetry must never be presumed as nominal workload health.
+*   **`P7.1-24` (Explicit Negative Support):** Support for $\neg q$ requires an explicit, verified derivation proof object; it cannot arise implicitly or vacuously from the failure to observe $q$.
+*   **`P7.1-25` (Policy-Bound Priorities):** Defeasible rule precedence $r_1 \succ r_2$ must be governed by an authorized, cryptographically versioned policy source $\text{AuthorizedPriority}_C(r_1, r_2, \pi)$; self-asserted rule priorities are rejected.
+*   **`P7.1-26` (Support / Truth Separation):** An admissible derivation establishes justified contextual support under stated assumptions; it does not prove factual physical ground truth.
+*   **`P7.1-27` (Support / Independence Separation):** Disjoint support environments ($Env(d_1) \cap Env(d_2) = \emptyset$) do not imply evidential independence; statistical independence is governed exclusively by P2/P3 ($N_{\text{eff}}$).
+*   **`P7.1-28` (Support / Uncertainty Separation):** Combining multiple valid justifications does not imply independent reduction of scenario uncertainty; $\Omega(d_1, d_2)$ must be evaluated under P3/P6 compatibility constraints.
+*   **`P7.1-29` (Sound Partiality under Bounded Computation):** When computational resource bounds $\mathcal{B}$ truncate support label enumeration, all emitted environments must remain sound ($\widehat{\mathcal{L}}_C(q) \subseteq MinimalSupport_C(q)$); failure to enumerate all paths yields `UNKNOWN`, never negative confirmation.
+*   **`P7.1-30` (Decoupling Contradiction from Nogoods):** Admissible derivations supporting contradictory claims ($d_1 \Rightarrow q$ and $d_2 \Rightarrow \neg q$) do not constitute an impossible environment; both derivations are preserved in the support space, producing operational status $(1,1)$.
+*   **`P7.1-31` (Explicit Incompatibility):** An environment is classified as a nogood and pruned if and only if its assumptions represent physically or logically impossible domain realizations (e.g., conflicting target generations for a single entity).
+*   **`P7.1-32` (Minimal Support Antichains):** Support labels retain only subset-minimal environments ($\mathcal{L}_C(q) = \operatorname{Min}_{\subseteq} \{ Env(d) \}$); redundant superset environments ($E_1 \subset E_2$) are pruned to minimize dependency exposure.
+*   **`P7.1-33` (Well-Founded Security Support):** Security derivations must be well-founded and ground in non-derived verified observations; cyclic justification loops ($A \Rightarrow B \Rightarrow A$) evaluate to nil and cannot self-manufacture support mass.
+*   **`P7.1-34` (Support Environment ≠ Scenario Space):** A support environment $Env(d)$ specifies what dependencies must hold; the scenario space $\Omega(d)$ specifies what physical states remain compatible; these sets must not be conflated.
+*   **`P7.1-35` (P2/P3 Evidentiary Authority):** P7 preserves support structure and derivation lineage, but delegates quantitative continuous support and diversity evaluation strictly to P2 ($N_{\text{eff}}$) and P3 ($\Phi(D)$).
+*   **`P7.1-36` (Uncertainty Invariance under Derivation):** An analytical derivation rule or surrogate model cannot silently convert set-valued scenario uncertainty $\Omega_t$ into deterministic certainty without explicit measurement corroboration.
 
 ---
 
@@ -847,7 +1109,7 @@ $$\Psi_{\text{composed}} = \Psi_{\text{epistemic}} \land \Psi_{\text{unresolved}
 
 ### 6.3 Comprehensive System-Wide Invariant Traceability Matrix
 
-With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **491 Formal Invariants** across all seven core problems:
+With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **506 Formal Invariants** across all seven core problems:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -861,14 +1123,14 @@ With the formalization of Problem 7, the entire theoretical and architectural fo
 │ P4    │ Counterfactual Action Evaluation & Feedback (BHRP, RMBAS)│ 187       │ v3.0.0 FROZEN     │
 │ P5    │ Capability-Bounded Authorization & PEP Admission (Φadmit)│ 25        │ v2.0 FROZEN       │
 │ P6    │ Distributed State Reconstruction (4 Planes, ⊔_δ-EMVR, Ωt)│ 158       │ v1.0.0 FROZEN     │
-│ P7    │ End-to-End Safety Composition & Master System Invariants │ 85        │ v0.3.0 ACTIVE     │
+│ P7    │ End-to-End Safety Composition & Master System Invariants │ 100       │ v0.3.0 ACTIVE     │
 ├───────┴──────────────────────────────────────────────────────────┼───────────┼───────────────────┤
-│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 491       │ SYSTEM ACTIVE     │
+│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 506       │ SYSTEM ACTIVE     │
 └──────────────────────────────────────────────────────────────────┴───────────┴───────────────────┘
 ```
 
-#### Detailed Problem 7 Invariant Breakdown (85 Invariants):
-*   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-21` (21 Invariants)
+#### Detailed Problem 7 Invariant Breakdown (100 Invariants):
+*   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-36` (36 Invariants)
 *   **P7.2: No Unsafe Action from Unresolved State:** `P7.2-01` to `P7.2-16` (16 Invariants)
 *   **P7.3: Target-Side Authority Independence & Race Immunity:** `P7.3-01` to `P7.3-16` (16 Invariants)
 *   **P7.4: Partition Safety & Byzantine Partition Isolation:** `P7.4-01` to `P7.4-16` (16 Invariants)
@@ -936,7 +1198,7 @@ With the completion and formal verification of **Problem 7: End-to-End Safety Co
 │   [PROB-05] Capability-Bounded Authorization & Enforcement (v2.0 Frozen, 25 Invariants)          │
 │   │ Token Lattice O5, Attenuation, Target PEP Gatekeeper Φadmit, Execution Ledger O6             │
 │   ▼                                                                                              │
-│   [PROB-07] End-to-End Safety Composition & Master Invariants (v1.0.0 Frozen, 80 Invariants)     │
+│   [PROB-07] End-to-End Safety Composition & Master Invariants (v1.0.0 Frozen, 100 Invariants)    │
 │   │ Theorems 7.1–7.5, Cross-Layer Non-Escalation, Partition Safety, Master Invariant Registry    │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
