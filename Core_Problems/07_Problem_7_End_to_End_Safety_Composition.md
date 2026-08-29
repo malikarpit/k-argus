@@ -1,8 +1,8 @@
 # Problem 7: End-to-End Safety Composition, Cross-Layer Non-Escalation, and System Invariants
 
 **Document ID:** PROB-07  
-**Specification Version:** `1.0.0` (Master Specification Frozen — Complete Compositional Proof across 80 Formal Invariants)  
-**Status:** **🟢 FROZEN / PRODUCTION SPECIFICATION**  
+**Specification Version:** `0.2.0` (Active Research Frontier — Subproblem P7.1: Contextual Justification & Hybrid Epistemic Algebra Active)  
+**Status:** **🟡 ACTIVE RESEARCH TARGET**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/Core_Problems/07_Problem_7_End_to_End_Safety_Composition.md`  
 **Dependencies:** 
 - [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/Core_Problems/01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, decoupled provenance, $O_2$ evidence objects)
@@ -88,96 +88,335 @@ $$\boxed{ \mathcal{P}_{\text{pipeline}} = P_1 \xrightarrow[\text{DSSE}]{O_2} P_2
 
 ---
 
-## 2. Subproblem 7.1: End-to-End Epistemic Non-Escalation
+## 2. Subproblem 7.1: No Unjustified Epistemic Escalation & Contextual Justification Algebra
 
-### 2.1 The Cardinal Principle: Conservation of Evidentiary Weight
+### 2.1 The Cardinal Principle: Forbidding Unjustified Strengthening
 
 A foundational vulnerability in multi-tier AI and distributed security systems is **epistemic escalation**:  
 *A piece of evidence begins as a low-assurance, uncorroborated, or noisy observation, but through successive layers of mathematical aggregation, state reconstruction, surrogate modeling, and scoring, it is inadvertently treated as high-confidence fact.*
 
-K-ARGUS establishes the **Master Theorem of Epistemic Non-Escalation**:
+However, formulating this restriction as a naive monotonic decrease:
+$$\text{Strength}(\text{Output}) \le \text{Strength}(\text{Input})$$
+is **fundamentally incorrect and architecturally destructive**.
 
-$$\boxed{ \textbf{Theorem 7.1 (Epistemic Monotonicity / Conservation of Evidentiary Mass)} }$$
-$$\forall X, \; \forall k \in \{1, \dots, 5\}: \quad \text{Assurance}(P_{k+1}(X)) \preceq \text{Assurance}(P_k(X))$$
+In distributed systems and security architectures, transformations legitimately and routinely derive stronger semantic conclusions from lower-level inputs through trusted appraisal. As established by the **IETF RATS Architecture (RFC 9334)**:
+1.  An **Attester** collects raw, unverified hardware/software measurements (**Evidence**).
+2.  A **Verifier** appraises this Evidence against an explicit, trusted **Appraisal Policy** and reference values to produce an **Attestation Result**.
+3.  A **Relying Party** evaluates the Attestation Result against its own **Relying Party Policy** to make an authorization decision.
 
-No architectural transformation—neither gossip replication, CRDT joins, Subjective Logic fusion, state projection, counterfactual simulation, Pareto optimization, nor capability minting—may increase the intrinsic epistemic authority of an assertion beyond the support verified at its origin (`INV-COMP-01`).
+The resulting Attestation Result can legitimately assert semantic propositions (e.g. "Workload $X$ booted in a known-good cryptographic state") that the raw evidence (a raw TPM quote) did not assert on its own. The appraisal process legitimately creates new epistemic status through an authorized transformation.
+
+Therefore, **P7.1 does not forbid epistemic strengthening**.  
+P7.1 forbids:
+$$\boxed{ \textbf{Epistemic Strengthening Without a Justified Transformation} }$$
 
 ---
 
-### 2.2 Analysis Across the Six Architectural Transformations
+### 2.2 The Contextual Justification Preorder ($J_C(x)$ and $\preceq_C$)
+
+#### 2.2.1 Why a Single Scalar or Global Lattice Fails
+In naive trust systems, objects are assigned a scalar score $T(x) \in [0,1]$. This is rejected because provenance and credibility are multidimensional:
+*   **Object A:** Kernel-origin, nanosecond-fresh, target-pinned, but lacks remote corroboration.
+*   **Object B:** Remote-origin, multi-peer corroborated, but older and from a broader network scope.
+
+Neither is universally "stronger." Object A is authoritative for *local process identity*; Object B is authoritative for *cluster-wide behavioral anomalies*.
+
+Furthermore, a global lattice $x \sqsubseteq y$ fails because two objects may be mutually incomparable, and because legitimate appraisal creates newly derived claims that are not simple upper bounds of input labels.
+
+#### 2.2.2 The Contextual Justification Closure $J_C(x)$
+Instead of asking "How trusted is object $x$?", K-ARGUS asks:
+$$\textbf{“Which claims are justified by object } x \textbf{ under evaluation context } C\textbf{?”}$$
+
+We define the **Evaluation Context** as a 5-tuple:
+$$\boxed{ C = \langle H, Z, F, Q, \Pi \rangle }$$
+where:
+*   $H \in \mathcal{H}$: The specific threat or operational hypothesis under evaluation.
+*   $Z \in \mathcal{Z}$: The environmental operational state (network topology, cluster deployment).
+*   $F \in \mathcal{F}_{\text{threat}}$: The declared failure and threat model (e.g., $f < n/3$ Byzantine nodes).
+*   $Q \in \mathcal{Q}$: The specific claim or query being answered.
+*   $\Pi \in \mathbf{Policies}$: The active, cryptographically pinned appraisal policy.
+
+We define the **Justified Claim Set** $J_C(x)$:
+$$J_C(x) = \{ \phi \in \mathcal{L}_{\text{claims}} \mid x \text{ justifies proposition } \phi \text{ under context } C \}$$
+
+#### 2.2.3 The Contextual Justification Preorder
+We define the contextual relation $\preceq_C$ over epistemic objects:
+$$\boxed{ x \preceq_C y \iff J_C(x) \subseteq J_C(y) }$$
+
+*   $x \preceq_C y$ means $y$ justifies at least all claims that $x$ justifies in context $C$.
+*   If $J_C(x) \not\subseteq J_C(y)$ and $J_C(y) \not\subseteq J_C(x)$, the objects are **contextually incomparable** ($x \not\preceq_C y \land y \not\preceq_C x$).
+*   This relation is a **preorder** (reflexive and transitive), not a total order.
+
+---
+
+### 2.3 Transformation Typology: Representation-Preserving vs Derivational
+
+K-ARGUS partitions all architectural transformations $T$ into two disjoint classes:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                            EPISTEMIC NON-ESCALATION AUDIT MATRIX                                 │
-├───────┬──────────────────────────────┬──────────────────────────────┬────────────────────────────┤
-│ Stage │ Transformation               │ Potential Escalation Vector  │ K-ARGUS Structural Barrier │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T1    │ Epidemic Gossip & SMR Sync   │ Gossiping peer count         │ Replicas prove storage, NOT│
-│       │ (P6 Plane 4 & 2)             │ mistaken for corroboration.  │ truth; Neff unaffected.    │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T2    │ CRDT Join & Conflict Merger  │ Merging concurrent claims    │ Sibling retention (K≤16);  │
-│       │ (⊔_δ-EMVR in P6.6)           │ collapses uncertainty mass.  │ explicit conflict mass mc. │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T3    │ Projection into Ω_t(A)       │ Unobserved state converted   │ Sound over-approximation;  │
-│       │ (P6.8 Action Uncertainty Set)│ into convenient point prior. │ set-valued ambiguity sets. │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T4    │ Consequence Propagation      │ ML surrogate / GNN estimates │ Estimates ≠ Bounds;        │
-│       │ (BHRP in P4.2)               │ masquerade as safety proofs. │ 4-tier certified lattice.  │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T5    │ Action Selection & Scoring   │ High security benefit trades │ Lexicographic priority;    │
-│       │ (RMBAS in P4.3)              │ away catastrophic SLO harm.  │ zero utility compensation. │
-├───────┼──────────────────────────────┼──────────────────────────────┼────────────────────────────┤
-│ T6    │ Capability Minting & PEP     │ Proposal O_4 directly opens  │ Decoupled Zone 3 authority;│
-│       │ Admission (CR²A in P5)       │ kernel execution gate.       │ target PEP local gate Φ.   │
-└───────┴──────────────────────────────┴──────────────────────────────┴────────────────────────────┘
+│                            K-ARGUS TRANSFORMATION CLASSIFICATION MATRIX                          │
+├───────────────────────────────────┬─────────────────────────────────┬────────────────────────────┤
+│ Transformation Class              │ Operations Included             │ Formal Justification Rule  │
+├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
+│ 1. Representation-Preserving      │ Serialization, Caching, Gossip  │ Strict Non-Expansion:      │
+│    Transformations                │ Transport, Format Conversions   │ JC(T(x)) ⊆ JC(x)           │
+│    (T_rep)                        │ (P1 Ingestion, P6 Epidemic Sync)│ (Modulo rep: JC(T(x)) = JC)│
+├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
+│ 2. Derivational Transformations   │ Appraisal, State Reconstruction,│ Sound Closure Containment: │
+│    (T_deriv)                      │ Counterfactual Simulation       │ JC(T(X)) ⊆ ClC(X, Π_T, M_T)│
+│                                   │ (P2 Neff, P6.8 Ωt, P4.2 BHRP)   │                            │
+└───────────────────────────────────┴─────────────────────────────────┴────────────────────────────┘
 ```
 
-#### 2.2.1 Transformation 1: Gossip Replication $\neq$ Epistemic Weight ($P6 \to P2$)
-If 100 gossip peers in Plane 4 forward a telemetry packet $e$, a naive system might treat this as 100 votes of confidence.  
-**K-ARGUS Rule:** Gossip replication measures *data availability*, not *evidential truth*. The number of gossip hops or holding replicas has zero effect on continuous independent support $N_{\text{eff}}$ (`INV-COMP-02`).
+#### 2.3.1 Representation-Preserving Transformations ($T_{\text{rep}}$)
+Operations such as gossiping a telemetry packet across Plane 4, storing an evidence envelope in a local cache, or deserializing CBOR to an in-memory struct must not increase justified claim strength:
+$$\boxed{ J_C(T_{\text{rep}}(x)) \subseteq J_C(x) }$$
+Under canonical, faithful representations, this holds with equality: $J_C(T_{\text{rep}}(x)) = J_C(x)$.
 
-#### 2.2.2 Transformation 2: Conflict Preservation $\neq$ Resolution to Truth ($P6.4 \to P6.6$)
-When two authentic sensors disagree ($X = \mathbf{HEALTHY}$ vs $X = \mathbf{COMPROMISED}$):  
-**K-ARGUS Rule:** The delta-CRDT $\sqcup_{\delta\text{-EMVR}}$ preserves both claims as concurrent siblings up to $K_{\text{max\_siblings}} = 16$ and retains explicit conflict mass $m_c$. State reconstruction **never selects a winner via LWW or majority voting**.
+#### 2.3.2 Derivational Transformations ($T_{\text{deriv}}$)
+Operations that apply appraisal logic, statistical estimators, dependency projections, or counterfactual simulations may derive new claims. However, all output claims must reside strictly within the **justified semantic closure** of the inputs under the declared appraisal policy $\Pi_T$ and inference model $M_T$:
+$$\boxed{ J_C(T_{\text{deriv}}(X)) \subseteq Cl_C(X, \; \Pi_T, \; M_T) }$$
+where $Cl_C(X, \Pi_T, M_T)$ is the set of all propositions derivable from basis $X$ using approved inference rules in context $C$.
 
-#### 2.2.3 Transformation 3: State Projection Cannot Fabricate Precision ($P6.8 \to P4$)
-When generating the Action Uncertainty Set $\Omega_t(A)$ for an unobserved dependency:  
-**K-ARGUS Rule:** Stale or missing telemetry widens the uncertainty set:
-$$\text{Dependency} \in \{ \mathbf{PRESENT}, \mathbf{ABSENT} \}$$
-Under no circumstances may an unobserved edge be defaulted to $0.0$ or $1.0$ to ease counterfactual simulation.
-
-#### 2.2.4 Transformation 4: Estimates Cannot Masquerade as Certified Bounds ($P4.2 \to P4.3$)
-In Bounded Hybrid Robust Propagation (BHRP):  
-**K-ARGUS Rule:** A neural graph surrogate, Monte Carlo sample, or empirical estimate can inform candidate generation, but **only Tier 0/1/2 certified interval bounds** can produce a `CERTIFIED_SAFE` certificate eligible for high-impact autonomous actuation.
-
-#### 2.2.5 Transformation 5: Utility Optimization Cannot Bypass Hard Safety ($P4.3 \to P5$)
-In Robust Multi-Objective Action Selection (RMBAS):  
-**K-ARGUS Rule:** High security benefit ($B_A^- \gg 0$) carries zero authority to resurrect an action that violates a hard availability constraint ($H_A^+ > \epsilon_{\text{avail}}$). Feasibility strictly precedes preference.
-
-#### 2.2.6 Transformation 6: Action Proposals Do Not Grant Execution Authority ($P4 \to P5$)
-An action proposal $O_4$ with verdict `EXECUTE`:  
-**K-ARGUS Rule:** Is an analytical request emitted by Zone 2. It confers zero kernel execution authority. Execution requires Zone 3 capability token minting ($O_5$) and successful target-side hardware admission ($\Phi_{\text{admit}}$).
+#### 2.3.3 Definition of Unjustified Epistemic Escalation
+An architectural pipeline step commits **Unjustified Epistemic Escalation** if and only if it produces an output claiming validity for propositions outside this closure:
+$$\boxed{ \text{Escalation}(T, X, C) \iff \exists \phi \in J_C(T(X)) \setminus Cl_C(X, \; \Pi_T, \; M_T) }$$
+Any such transformation is an illegal integrity breach (`P7.1-01`).
 
 ---
 
-### 2.3 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-16`)
+### 2.4 Rigorous Evaluation of Candidate Mathematical Formalisms
 
-*   **`P7.1-01` (Master Epistemic Monotonicity):** No architectural pipeline stage may assign higher epistemic authority or assurance grade to an assertion than was established at its origin stage.
-*   **`P7.1-02` (Replication Isolation):** The message fanout, peer count, or gossip replication degree of an evidence object carries zero weight in calculating $N_{\text{eff}}$ or Subjective Logic belief mass.
-*   **`P7.1-03` (CRDT Conflict Non-Collapse):** Epistemic delta-CRDT joins must retain unresolved concurrent claims as explicit siblings; forcing an arbitrary single winner is strictly prohibited.
-*   **`P7.1-04` (Sound Uncertainty Preservation):** Projection into the Action Uncertainty Set $\Omega_t(A)$ must soundly over-approximate all admissible worlds consistent with unresolved evidence ($\gamma(\mathcal{P}_t) \supseteq \mathcal{S}_t$).
-*   **`P7.1-05` (Missingness Non-Equivalence to Benignity):** Absence of telemetry or sensor silence must expand uncertainty envelopes; it must never be interpreted as proof of workload health.
-*   **`P7.1-06` (Estimate Non-Promotion):** Statistical scenario averages, Monte Carlo approximations, or machine-learned predictions must never be promoted to `CERTIFIED` assurance.
-*   **`P7.1-07` (Safety Filter Non-Bypass):** No Pareto ranking, lexicographic preference, or utility weighting may resurrect an action rejected by hard safety feasibility ($\mathcal{F}_t$).
-*   **`P7.1-08` (Analytical Non-Authority):** Zone 2 counterfactual action proposals ($O_4$) carry zero authorization authority; execution capability minting is strictly reserved for Zone 3 ($O_5$).
-*   **`P7.1-09` (Target PEP Local Gating):** Target Policy Enforcement Points must evaluate local admission constraints ($\Phi_{\text{admit}}$) independently of upstream analyzer claims.
-*   **`P7.1-10` (Target Reincarnation Invalidation):** Any target incarnation UID or pidfd birth time mismatch between authorization and execution immediately invalidates execution authority.
-*   **`P7.1-11` (Byzantine Evidence Authority Isolation):** Evidence emitted by a compromised or Byzantine sensor cluster cannot directly generate execution capabilities without independent corroboration ($N_{\text{eff}} \ge N_{\text{min}}$).
-*   **`P7.1-12` (Freshness Monotonic Expiration):** If an evidence object, dependency edge, or state projection crosses its validity horizon $V_A$, all downstream capabilities derived from it expire immediately.
-*   **`P7.1-13` (Provenance Non-Escalation):** A claim derived from lower provenance tiers ($K_0, S_0, M_0$) can never be elevated to higher provenance assurance ($K_4, S_4, M_4$) through derivation chains.
-*   **`P7.1-14` (Compensation Independence):** Reversing or compensating a containment action ($A_{\text{recover}}$) requires fresh current-state evaluation; historical containment justification does not confer recovery authority.
-*   **`P7.1-15` (Fail-Closed Computational Boundary):** If any pipeline component encounters timeouts, memory bounds, or network partitions, the composed pipeline must emit `UNKNOWN` or `ESCALATE`.
-*   **`P7.1-16` (Formal Composition Audit):** All cross-layer interfaces must emit cryptographically verifiable provenance linkages connecting raw evidence $O_0$ to execution receipt $O_6$.
+To choose the mathematical engine for $J_C$ and $Cl_C$, we rigorously evaluate four candidate mathematical frameworks against K-ARGUS's systems requirements:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                             CANDIDATE FORMALISM EVALUATION MATRIX                                │
+├───────────────────────┬───────────────┬───────────────┬────────────────┬────────────────────────┤
+│ Mathematical Candidate│ Contradiction │ Continuous    │ Derivation DAG │ Computational          │
+│ Framework             │ & Conflict mc │ Uncertainty & │ & Invalidation │ Tractability at Scale  │
+├───────────────────────┼───────────────┼───────────────┼────────────────┼────────────────────────┤
+│ 1. Justification Logic│ POOR (Explodes│ POOR (Binary  │ STRONG (Proof  │ MODERATE               │
+│    (Artemov Preorders)│ without para) │ truth values) │ terms t : ϕ)   │ (Closure can blow up)  │
+├───────────────────────┼───────────────┼───────────────┼────────────────┼────────────────────────┤
+│ 2. Product Lattices   │ POOR (Forbids │ MODERATE      │ POOR (Discards │ EXCELLENT              │
+│    (Information Flow) │ creative app.)│ (Box intervals│ input lineage) │ (O(1) label check)     │
+├───────────────────────┼───────────────┼───────────────┼────────────────┼────────────────────────┤
+│ 3. Provenance         │ POOR (Monotone│ POOR (Discrete│ UNRIVALED      │ EXCELLENT              │
+│    Semirings (Green)  │ accumulation) │ polynomial)   │ (PosBool[X])   │ (Polynomial eval P=0)  │
+├───────────────────────┼───────────────┼───────────────┼────────────────┼────────────────────────┤
+│ 4. Belief / Credal    │ UNRIVALED     │ UNRIVALED     │ POOR (Fuses    │ MODERATE               │
+│    Sets (Subjective L)│ (Conflict mc) │ (Opinion ω)   │ numbers away)  │ (Deduction ⊙ heavy)    │
+└───────────────────────┴───────────────┴───────────────┴────────────────┴────────────────────────┘
+```
+
+1.  **Candidate 1 (Partial-Order Justification Logic):**
+    *   *Strength:* Conceptually elegant; models explicit justifications $t : \phi$ and application rules $(s \cdot t) : \psi$.
+    *   *Failure Mode:* Cannot represent continuous uncertainty, failure probabilities, or sensor noise distributions. Collapses into inconsistency under contradictory evidence ($t_1 : \phi \land t_2 : \neg \phi$).
+2.  **Candidate 2 (Complete / Product Lattices):**
+    *   *Strength:* Highly efficient ($O(1)$ comparisons); models capability attenuation on the Authority Plane.
+    *   *Failure Mode:* The "RATS appraisal paradox": a pure integrity lattice requires $L_{\text{out}} \sqsubseteq L_{\text{in}}$. Combining two weakly trusted inputs yields a weakly trusted output ($\text{Low} \sqcup \text{Low} = \text{Low}$). It cannot model legitimate verifier endorsement without ad-hoc declassification escapes, and discards derivation lineage entirely.
+3.  **Candidate 3 (Provenance Semirings $\mathbb{N}[X]$ / $\text{PosBool}[X]$):**
+    *   *Strength:* The gold standard for derivation DAGs and lineage tracking. Setting an invalidated token $x_e = 0$ in polynomial $P(X)$ allows instantaneous, exact invalidation testing ($P|_{x_e=0} \neq 0$). Prevents duplicate counting ($x + x = x$).
+    *   *Failure Mode:* Assumes positive monotone accumulation; cannot express belief cancellation, sensor conflict mass ($m_c$), or probabilistic bounds.
+4.  **Candidate 4 (Belief & Credal Representations / Subjective Logic):**
+    *   *Strength:* Masterfully represents continuous uncertainty ($u$), belief ($b$), disbelief ($d$), and conflict mass ($m_c = b_1 d_2 + d_1 b_2$). Directly matches Problem 2 ($N_{\text{eff}}$) and Problem 6 (Plane 2/4).
+    *   *Failure Mode:* Forgets derivation lineage. A fused opinion $\omega = (0.75, 0.05, 0.20, 0.5)$ does not remember which specific sensor IDs contributed to it. If sensor $S_2$ is later quarantined, surgical excision without raw lineage replay is impossible.
+
+#### Architectural Verdict: The Heterogeneous Justification Algebra ($\mathcal{J}_{\text{ARGUS}}$)
+**No single existing formalism can carry the entire burden alone.**  
+K-ARGUS adopts a hybrid composition:  
+$$\boxed{ \mathcal{J}_{\text{ARGUS}} = \text{PosBool}[X_E, X_M, X_\Pi] \;\bowtie\; \mathcal{O}_{\text{SubjectiveLogic}} \;\bowtie\; \mathcal{L}_{\text{ProductLattice}} }$$
+*   **Lineage & Invalidation Layer:** Provenance Semiring $\text{PosBool}[X]$ tracks the derivation DAG and enables instantaneous polynomial invalidation testing.
+*   **Epistemic Weight Layer:** Subjective Logic Opinion envelopes $\omega = (b, d, u, a, m_c)$ track continuous uncertainty, confidence, and conflict mass.
+*   **Qualification Layer:** Product lattice $\mathcal{L}_{\text{qual}} = \mathcal{L}_{\text{scope}} \times \mathcal{L}_{\text{fresh}} \times \mathcal{L}_{\text{auth}}$ enforces scope containment and temporal horizons.
+
+---
+
+### 2.5 The K-ARGUS Heterogeneous Justification Algebra ($\mathcal{J}_{\text{ARGUS}}$)
+
+#### 2.5.1 The Justification Object ($JObj$)
+Every security-relevant assertion in K-ARGUS is encapsulated as a typed **Justification Object**:
+$$\boxed{ JObj = \langle \mathcal{C}, \mathcal{P}, \omega, \mathcal{S}, \tau, \mathcal{A} \rangle }$$
+where:
+1.  $\mathcal{C} \subset \mathcal{L}_{\text{claims}}$: The explicit set of propositions asserted.
+2.  $\mathcal{P} \in \text{PosBool}[X_E, X_M, X_\Pi]$: The provenance lineage polynomial over base evidence tokens ($X_E$), model versions ($X_M$), and policy versions ($X_\Pi$).
+3.  $\omega = \langle b, d, u, a, m_c \rangle$: The epistemic opinion envelope over $[0,1]^5$ ($b + d + u = 1$).
+4.  $\mathcal{S} \in \mathcal{L}_{\text{scope}}$: The target entity/namespace scope.
+5.  $\tau = [t_{\text{valid}}, t_{\text{exp}}]$: Monotonic temporal validity window.
+6.  $\mathcal{A} \in \{ \mathbf{EMPIRICAL}, \mathbf{BOUNDED}, \mathbf{CERTIFIED} \}$: The verified assurance qualification tier.
+
+#### 2.5.2 Algebraic Invalidation via Polynomial Evaluation
+Let a derived claim $Y$ possess provenance polynomial:
+$$\mathcal{P}_Y = (x_{e_1} \cdot x_{e_2} \cdot x_{M_1}) + (x_{e_3} \cdot x_{M_2})$$
+This records that $Y$ was derived either via the conjunction of evidence $e_1$ and $e_2$ under Model $M_1$, OR independently via evidence $e_3$ under Model $M_2$.
+
+If evidence $e_1$ is compromised or revoked, the system evaluates the lineage polynomial at $x_{e_1} = 0$:
+$$\mathcal{P}_Y \big|_{x_{e_1} = 0} = (0 \cdot x_{e_2} \cdot x_{M_1}) + (x_{e_3} \cdot x_{M_2}) = x_{e_3} \cdot x_{M_2} \neq 0$$
+Because the surviving polynomial is non-zero, **claim $Y$ remains algebraically justified** by its independent alternative derivation path (`P7.1-13`). If all paths evaluate to $0$, operational validity immediately transitions to `INVALIDATED`.
+
+---
+
+### 2.6 The Two-Plane Architecture: Epistemic Plane vs Authority Plane
+
+A critical architectural flaw in automated security tools is **authority laundering**: treating an analytical conclusion as if it were an execution capability.
+
+K-ARGUS establishes strict **Two-Plane Separation**:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            THE TWO-PLANE DECOUPLED ARCHITECTURE                                  │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   EPISTEMIC PLANE (Zone 1 & Zone 2)                                                              │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ Telemetry O0 → Evidence O2 → State Reconstruction 𝒮t → Action Uncertainty Ωt             │   │
+│   │ → Consequence Bounds (P4.2) → Action Proposal O4                                         │   │
+│   │ Governed by: Contextual Justification Preorder (x ⪯C y ⟺ JC(x) ⊆ JC(y))                  │   │
+│   └─────────────────────────────────────────────┬────────────────────────────────────────────┘   │
+│                                                 │                                                │
+│                                                 │ Strict Cryptographic Bridge                    │
+│                                                 │ Policy-Gated Authorization Request             │
+│                                                 ▼                                                │
+│   AUTHORITY PLANE (Zone 3 & Target PEP)                                                          │
+│   ┌──────────────────────────────────────────────────────────────────────────────────────────┐   │
+│   │ Zone 3 Root Key → Capability Minting O5 → Attenuation Lattice ↓O5                        │   │
+│   │ → Target PEP Admission Φadmit → Kernel Actuator Enforcement O6                           │   │
+│   │ Governed by: Capability Attenuation Lattice (a ⪯A b ⟺ Perm(a) ⊆ Perm(b))                 │   │
+│   └──────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+$$\boxed{ \textbf{Theorem 7.1-B (Plane Separation & Decoupled Delegation)} }$$
+$$\forall x \in \text{EpistemicPlane}, \; \forall a \in \text{AuthorityPlane}: \quad \left( x \preceq_C y \;\not\Longrightarrow\; a \preceq_A b \right)$$
+
+No amount of epistemic confidence, Bayesian belief mass, or statistical certainty can manufacture execution authority. Authority requires an explicit, separate capability token minted by Zone 3 and admitted by the target PEP (`P7.1-15`).
+
+---
+
+### 2.7 Promotion Certificates ($PC$) & Transitivity Boundaries
+
+#### 2.7.1 The Promotion Certificate Data Contract ($PC$)
+Any derivational transformation that elevates or produces a new justified proposition must emit a signed **Promotion Certificate**:
+```json
+{
+  "$schema": "https://kargus.net/schemas/v1/promotion-certificate.json",
+  "certificate_id": "pc-7a8f9b2d-4e1c",
+  "claim": {
+    "proposition": "TargetWorkloadCompromised",
+    "entity_id": "spiffe://cluster.local/ns/prod/sa/payment-worker",
+    "generation_uid": "gen-9941a"
+  },
+  "basis": [
+    "urn:kargus:evidence:o2-eBPF-exec-01",
+    "urn:kargus:evidence:o2-net-conn-04"
+  ],
+  "derivation_rule_id": "RULE-RATS-APPRAISE-ANOMALY-07",
+  "appraisal_policy": {
+    "policy_id": "POL-PROD-CONTAINMENT-V4",
+    "policy_version": "4.2.1",
+    "policy_hash": "sha256:d8a1f3..."
+  },
+  "issuer_id": "spiffe://cluster.local/ns/kargus/sa/verifier-node-04",
+  "context": {
+    "hypothesis_id": "H_CONTAINER_ESCAPE",
+    "threat_model": "BFT_N3_F1",
+    "environment_epoch": 104
+  },
+  "lineage_polynomial": "x_e1 * x_e4 * x_m3 * x_p4",
+  "epistemic_opinion": {
+    "belief": 0.88,
+    "disbelief": 0.02,
+    "uncertainty": 0.10,
+    "base_rate": 0.50,
+    "conflict_mass": 0.00
+  },
+  "scope": {
+    "namespace": "prod",
+    "cluster": "us-east-1a",
+    "target_uid": "pod-payment-worker-84d9f"
+  },
+  "validity_window": {
+    "not_before": "2026-10-08T16:00:00Z",
+    "not_after": "2026-10-08T16:00:30Z"
+  },
+  "signatures": [
+    {
+      "key_id": "verifier-04-ed25519",
+      "sig": "MEQCID..."
+    }
+  ]
+}
+```
+
+#### 2.7.2 Contextual Non-Transitivity
+Promotion is strictly context-bound:
+$$\boxed{ \text{Valid}(PC, H_1) \;\not\Longrightarrow\; \text{Valid}(PC, H_2) }$$
+A certificate proving that Workload $X$ exhibits suspicious telemetry under Hypothesis $H_1$ cannot be reused to assert that Workload $X$ must be terminated under containment policy $H_2$. Each derivation requires an explicit, typed rule.
+
+#### 2.7.3 Scope and Freshness Non-Expansion
+1.  **Scope Non-Expansion:** A derived claim cannot widen target or namespace scope:
+    $$\mathcal{S}_{\text{out}} \subseteq \mathcal{S}_{\text{in}}$$
+    A suspicious thread cannot justify quarantining an entire node without an explicit node-level derivation rule.
+2.  **Freshness Monotonic Expiration:** A derived claim cannot outlive the validity of its inputs:
+    $$t_{\text{exp}}(\text{Output}) \le \min_{e \in \text{Basis}} t_{\text{exp}}(e)$$
+    unless the appraisal policy explicitly justifies a longer validity horizon based on static invariants.
+3.  **Replication Non-Escalation:** Gossiping an evidence object across $N$ peers preserves identity:
+    $$J_C(E^{(1)}) = J_C(E^{(2)}) = \dots = J_C(E^{(N)}) = J_C(E)$$
+    Replication increases data availability, not evidentiary weight.
+
+---
+
+### 2.8 Policy as a Privileged First-Class Dependency
+
+Most distributed systems track data dependencies ($X \to Y$). K-ARGUS establishes that **Appraisal Policy and Surrogate Models are First-Class Dependencies**:
+$$\boxed{ \mathsf{Dep}(\text{ActionProposal}) = \mathsf{Dep}_E \cup \mathsf{Dep}_M \cup \mathsf{Dep}_P }$$
+where:
+*   $\mathsf{Dep}_E$: The set of raw evidence objects ($O_2$) used as inputs.
+*   $\mathsf{Dep}_M$: The set of inference models and graph topologies used.
+*   $\mathsf{Dep}_P$: The set of appraisal and authorization policies ($\Pi$) evaluated.
+
+#### Selective Invalidation on Policy Epoch Updates
+If Policy $\Pi_{\text{containment}}$ is updated from Version 4 to Version 5:
+*   The raw evidence objects ($\mathsf{Dep}_E$) **remain historically true and valid**.
+*   The downstream Action Proposals ($O_4$) derived under Version 4 **are immediately marked `REQUIRES_RECOMPUTATION`**.
+*   This decouples historical evidentiary truth from current operational usability (`P7.1-14`).
+
+---
+
+### 2.9 Derivation Invalidation Propagation (Selective Taint & Re-evaluation)
+
+When an upstream evidence object $e_k$ is revoked, quarantined, or found to be Byzantine:
+1.  **Provenance Taint Evaluation:** The system queries the lineage DAG for all objects $Y$ where $x_{e_k} \in \mathsf{Dep}(Y)$.
+2.  **Surviving Justification Recomputation:** For each dependent object $Y$, the system evaluates its provenance polynomial at $x_{e_k} = 0$:
+    *   If $\mathcal{P}_Y|_{x_{e_k} = 0} \neq 0$: The claim survives via redundant independent evidence. The epistemic opinion $\omega_Y$ is recomputed using the surviving basis $J_C(\text{Basis} \setminus \{e_k\})$.
+    *   If $\mathcal{P}_Y|_{x_{e_k} = 0} = 0$: The justification is broken. Operational validity is set to `INVALIDATED`.
+3.  **Cryptographic Anti-Laundering:** Cryptographic signing, envelope wrapping, or SMR replication cannot erase upstream dependencies. An action proposal signed by Zone 2 that depends on an invalidated sensor remains invalid (`P7.1-18`).
+
+---
+
+### 2.10 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-18`)
+
+*   **`P7.1-01` (No Unjustified Epistemic Escalation):** An architectural transformation may increase justified claim strength if and only if the output claim resides strictly within the declared closure $Cl_C(X, \Pi_T, M_T)$ under a valid appraisal contract.
+*   **`P7.1-02` (Rejection of Global Trust Scalar):** Epistemic status cannot be collapsed into a single scalar score or total order; it is strictly evaluated as a context-scoped justification preorder $x \preceq_C y$.
+*   **`P7.1-03` (Claim-Scoped Evaluation):** A claim's justification is evaluated relative to hypothesis $H$, environment $Z$, threat model $F$, query $Q$, and policy $\Pi$.
+*   **`P7.1-04` (Replication Non-Escalation):** Replicas, gossip transmissions, and holding peers represent a single logical evidentiary source; message fanout carries zero weight in calculating $N_{\text{eff}}$ or belief mass.
+*   **`P7.1-05` (Representation Non-Escalation):** Serialization, caching, format conversions, and transport are representation-preserving transformations satisfying $J_C(T_{\text{rep}}(x)) \subseteq J_C(x)$.
+*   **`P7.1-06` (Explicit Promotion):** Any derivational transformation that elevates semantic strength must emit a cryptographically signed Promotion Certificate ($PC$) containing basis, rule, policy, context, and scope.
+*   **`P7.1-07` (Contextual Non-Transitivity):** A derived claim valid under hypothesis $H_1$ carries zero validity under hypothesis $H_2$ without an explicit derivation rule connecting them.
+*   **`P7.1-08` (Freshness Monotonic Non-Expansion):** A derived object cannot outlive the validity window of its supporting inputs without explicit, policy-justified static invariants.
+*   **`P7.1-09` (Scope Monotonic Non-Expansion):** A transformation cannot widen entity, namespace, or cluster scope; $\mathcal{S}_{\text{out}} \subseteq \mathcal{S}_{\text{in}}$.
+*   **`P7.1-10` (Policy as a First-Class Dependency):** The provenance lineage of any derived claim must explicitly record the policy ID and policy version $\Pi$ that authorized its derivation.
+*   **`P7.1-11` (Provenance Is Not Epistemic Truth):** A complete derivation chain proves how a result was derived; it does not prove that the initial physical observation was factually true.
+*   **`P7.1-12` (Derivation Is Not Physical Causality):** Computational lineage in a software graph must not be conflated with physical causal mechanisms in the microservice topology.
+*   **`P7.1-13` (Selective Invalidation via Polynomials):** Upstream evidence invalidation must be evaluated algebraically via lineage polynomials; surviving independent derivations preserve claim validity.
+*   **`P7.1-14` (Separation of Usability from History):** Invalidation revokes operational usability (`INVALIDATED`); it does not erase historical provenance records from the audit ledger.
+*   **`P7.1-15` (Decoupled Epistemic and Authority Planes):** Epistemic justification ($x \preceq_C y$) and execution authority ($a \preceq_A b$) are strictly decoupled; epistemic confidence cannot manufacture execution capabilities.
+*   **`P7.1-16` (Authority Attenuation):** Delegated authority must strictly attenuate parent authority ($Perm(\text{child}) \subseteq Perm(\text{parent}) \cap Perm(\Pi)$).
+*   **`P7.1-17` (No Cross-Context Substitution):** Evidence, state claims, or capabilities from one entity generation, namespace, or policy epoch cannot be substituted for another.
+*   **`P7.1-18` (Cryptographic Anti-Laundering):** Cryptographic signing, DSSE envelope wrapping, or consensus replication cannot erase or bypass epistemic dependency on raw evidence.
 
 ---
 
@@ -590,14 +829,14 @@ With the formalization of Problem 7, the entire theoretical and architectural fo
 │ P4    │ Counterfactual Action Evaluation & Feedback (BHRP, RMBAS)│ 187       │ v3.0.0 FROZEN     │
 │ P5    │ Capability-Bounded Authorization & PEP Admission (Φadmit)│ 25        │ v2.0 FROZEN       │
 │ P6    │ Distributed State Reconstruction (4 Planes, ⊔_δ-EMVR, Ωt)│ 158       │ v1.0.0 FROZEN     │
-│ P7    │ End-to-End Safety Composition & Master System Invariants │ 80        │ v1.0.0 FROZEN     │
+│ P7    │ End-to-End Safety Composition & Master System Invariants │ 82        │ v0.2.0 ACTIVE     │
 ├───────┴──────────────────────────────────────────────────────────┼───────────┼───────────────────┤
-│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 486       │ MASTER FROZEN     │
+│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 488       │ SYSTEM FROZEN     │
 └──────────────────────────────────────────────────────────────────┴───────────┴───────────────────┘
 ```
 
-#### Detailed Problem 7 Invariant Breakdown (80 Invariants):
-*   **P7.1: End-to-End Epistemic Non-Escalation:** `P7.1-01` to `P7.1-16` (16 Invariants)
+#### Detailed Problem 7 Invariant Breakdown (82 Invariants):
+*   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-18` (18 Invariants)
 *   **P7.2: No Unsafe Action from Unresolved State:** `P7.2-01` to `P7.2-16` (16 Invariants)
 *   **P7.3: Target-Side Authority Independence & Race Immunity:** `P7.3-01` to `P7.3-16` (16 Invariants)
 *   **P7.4: Partition Safety & Byzantine Partition Isolation:** `P7.4-01` to `P7.4-16` (16 Invariants)
