@@ -621,19 +621,100 @@ No amount of epistemic confidence, Bayesian belief mass, or statistical certaint
 
 ---
 
-### 2.11 The Cross-Layer Composition Contract Schema ($K_i$)
+### 2.11 The Formal Boundary Contract Calculus ($K_i$) & Semantic Effect Accounting
 
-Every interface between problem layers ($P_1 \to P_2$, $P_2 \to P_3$, $P_3 \to P_6$, $P_6 \to P_4$, $P_4 \to P_5$) is governed by an explicit **Assume/Guarantee Composition Contract**:
-$$\boxed{ K_i = \langle Assume_i, Produce_i, Preserve_i, MayChange_i, Authority_i \rangle }$$
+Local correctness of individual stages $T_1, T_2, \dots, T_n$ does **not** imply automatic end-to-end soundness:
+$$\boxed{ \bigwedge_{i=1}^n \text{Sound}_{\text{local}}(T_i) \;\not\Longrightarrow\; \text{Sound}_{\text{end-to-end}}(T_n \circ \dots \circ T_1) }$$
+Interface theories and compositional verification establish that serial composition fails unless interface assumptions are explicitly mapped and projected across boundaries. K-ARGUS formalizes an explicit boundary contract calculus.
 
+#### 2.11.1 The Semantic State Crossing Boundary $i$ ($S_i$)
+The semantic state crossing interface $i$ between any two pipeline stages is the typed 7-tuple:
+$$\boxed{ S_i = \langle L_i, \; \Omega_i, \; \Lambda_i, \; \Upsilon_i, \; \Tau_i, \; \Sigma_i, \; \Kappa_i \rangle }$$
 where:
-1.  $Assume_i$: Formal preconditions the component requires from upstream stages.
-2.  $Produce_i$: Specific semantic objects generated (e.g., $SC(q), \Phi(D), \Omega_t(A), O_4, O_5$).
-3.  $Preserve_i$: Invariants that must be strictly maintained across the transformation.
-4.  $MayChange_i$: Explicit semantic dimensions the component is licensed to modify.
-5.  $Authority_i \in \{ \mathbf{NONE}, \mathbf{MINT}, \mathbf{ATTENUATE} \}$: Permitted authority capability.
+1.  **$L_i$ (Support Labels):** Subset-minimal antichain of support environments $\mathcal{L}_{C_i}(q) = \operatorname{Min}_{\subseteq} \{ Env(d) \}$.
+2.  **$\Omega_i$ (Uncertainty & Scenarios):** Structured set-valued scenario space $\Omega_i \subseteq \mathcal{S}_t$ over-approximating admissible system states.
+3.  **$\Lambda_i$ (Lineage):** Cryptographically pinned policy epoch and model registry versions $\langle \Pi_{\text{epoch}}, M_{\text{version}} \rangle$.
+4.  **$\Upsilon_i$ (Validity):** Positional Boolean polynomial $\mathcal{P}_{\text{prov}} \in \text{PosBool}[X_E, X_M, X_\Pi]$ encoding material dependency liveness.
+5.  **$\Tau_i$ (Temporal Window):** Hardware monotonic clock validity window $\tau = [t_{\text{start}}, t_{\text{end}}]$ and 7D freshness vector $\vec{\Phi}$.
+6.  **$\Sigma_i$ (Scope & Identity):** Target incarnation binding $\sigma = \langle \text{ClusterID}, \text{NodeID}, \text{Namespace}, \text{PodUID}, \text{pidfd}, \text{cgroup\_inode} \rangle$.
+7.  **$\Kappa_i$ (Assurance Qualification):** Scoped continuous independence certificate $SC(q)$, effective degree of freedom $N_{\text{eff}}$, and failure diversity $N_{\text{div}}^{\text{fail}}$.
 
-This contract schema forms the formal interface specification for **Subproblem 7.2 (Assumption/Guarantee Contract Composition)**.
+#### 2.11.2 The Formal Boundary Contract Tuple ($K_i$)
+Every transformation $T_i: S_i \to S_{i+1}$ is governed by an explicit boundary contract:
+$$\boxed{ K_i = \langle A_i, \; G_i, \; \rho_i, \; \Delta_i, \; \Gamma_i, \; V_i \rangle }$$
+where:
+*   **$A_i$ (Assumptions):** Formal preconditions under which $T_i$ is licensed to operate.
+*   **$G_i$ (Guarantees):** Mathematical properties guaranteed at the output of $T_i$.
+*   **$\rho_i$ (Semantic Mapping):** Explicit morphism mapping input domain concepts into output domain concepts ($\rho_i: \text{Dom}(S_i) \to \text{Dom}(S_{i+1})$).
+*   **$\Delta_i \subseteq \{ E, U, S, F, P, A \}$ (Allowed Semantic Effects):** Formal declaration of which semantic dimensions $T_i$ is licensed to affect:
+    *   $E$ (Epistemic content / claim derivation)
+    *   $U$ (Uncertainty scenario volume)
+    *   $S$ (Scope and target identity)
+    *   $F$ (Freshness and temporal validity)
+    *   $P$ (Policy / model lineage)
+    *   $A$ (Execution authority)
+*   **$\Gamma_i$ (Authority Boundary):** Authority transition constraints ($Auth_{i+1} \preceq Auth_i$ for non-P5 stages; P5 minting requires $\text{AuthorizedIssuer} \land \text{PolicyValid} \land \text{CapabilityBound} \land \text{TargetBound} \land \text{Fresh}$).
+*   **$V_i$ (Validity Conditions):** Temporal monotonicity constraints guaranteeing $\tau_{i+1} \subseteq \tau_i$ and non-expansion of material dependencies.
+
+#### 2.11.3 Three-Valued Contract Compatibility ($Compat$)
+For adjacent stages $T_i$ and $T_{i+1}$, interface compatibility is evaluated through the semantic projection of guarantees into assumptions:
+$$\boxed{ \rho_i(G_i) \models A_{i+1} }$$
+To prevent silent failure modes in distributed environments, compatibility is evaluated under a strict **Three-Valued Logic**:
+$$\boxed{ Compat(K_i, K_{i+1}) \in \{ \mathbf{YES}, \; \mathbf{NO}, \; \mathbf{UNKNOWN} \} }$$
+*   **$\mathbf{YES}$:** $\rho_i(G_i) \models A_{i+1}$ is formally proven and verified.
+*   **$\mathbf{NO}$:** There exists an admissible output under $G_i$ that violates a required precondition in $A_{i+1}$.
+*   **$\mathbf{UNKNOWN}$:** Solvers, theorem provers, or schema validators encounter resource limits, incomplete provenance, or unverified model drift.
+
+$$\boxed{ \textbf{Contract Compatibility Non-Escalation Invariant (P7.1-38)} }$$
+$$Compat(K_i, K_{i+1}) = \mathbf{UNKNOWN} \;\Longrightarrow\; \neg \text{CertifiedCompose}(T_i, T_{i+1}) \;\Longrightarrow\; \text{SAFE\_HOLD}$$
+An unverified boundary contract must **never silently default to compatibility**. Trust by omission is strictly forbidden.
+
+#### 2.11.4 Semantic Effect Accounting Records ($\epsilon_i$)
+To establish complete auditability and prevent covert semantic escalation, every security-relevant transformation $T_i$ produces an immutable **Semantic Effect Record**:
+$$\boxed{ \epsilon_i = \langle T_i, \; \text{InputRef}, \; \text{OutputRef}, \; \Delta_{\text{actual}}, \; r_i, \; \Pi_i, \; M_i, \; \Gamma_{\text{effect}}, \; \tau_{\text{record}} \rangle }$$
+Across a pipeline execution $S_0 \xrightarrow{T_1} S_1 \dots \xrightarrow{T_n} S_n$, the sequence $\vec{\epsilon} = \langle \epsilon_1, \dots, \epsilon_n \rangle$ enables $O(1)$ verification of:
+1.  **Epistemic Escalation Pinpointing:** If claim $q$ appears at stage $k$ without existing at stage $k-1$, $\epsilon_k$ must contain an explicit Promotion Certificate ($PC$) or verified Rule application ($r_k$).
+2.  **Authority Genesis Verification:** If execution authority appears at stage $m$, $\epsilon_m$ must verify a cryptographically valid Zone 3 minting event.
+3.  **Freshness Leak Detection:** Any downstream entity whose validity exceeds upstream inputs is immediately flagged and evicted.
+
+#### 2.11.5 Authority Composition Rule & P5 Attribution
+Authority and epistemic justification follow fundamentally distinct composition rules:
+*   **Non-Authority Stages ($i \neq 5$):**
+    $$\boxed{ Auth_{i+1} \preceq_A Auth_i \quad \lor \quad Auth_{i+1} \equiv Auth_i }$$
+    Epistemic transformations (evidence aggregation, Bayesian inference, scenario bounding) can **never** increase execution permissions.
+*   **Authorization Stage ($P5$):**
+    Authority may be created ($+ \text{Mint}$), but strictly requires the conjunction:
+    $$\boxed{ \text{AuthorizedIssuer}(\text{Zone3}) \;\land\; \text{PolicyValid}(\Pi) \;\land\; \text{CapabilityBound}(\downarrow O_5) \;\land\; \text{TargetBound}(\sigma) \;\land\; \text{Fresh}(\tau) }$$
+    Every authority gain across the entire system must be cryptographically traceable to an authorized P5 issuance or attenuation event (`P7.1-15`, `P7.1-16`).
+
+#### 2.11.6 Temporal Feedback Stratification & Anti-Circularity
+K-ARGUS features closed-loop supervisory control:
+$$P4 \longrightarrow P5 \longrightarrow \text{Execution} \longrightarrow P6 \longrightarrow P4$$
+A naive zero-time cycle ($S_t \to T(S_t) \to S_t$) is dangerous: an action proposal could circularly bootstrap itself into evidential support ("Containment is safe" $\to$ "Proposal says containment will be safe" $\to$ "Assessment confirms containment is safe").
+
+K-ARGUS enforces **Temporal Feedback Stratification (`P7.1-37`)**:
+Feedback across the pipeline is strictly stratified across discrete temporal epochs:
+$$\boxed{ K_t \xrightarrow{A_t} ER_t \xrightarrow[\text{Sensor Telemetry}]{O_0} K_{t+1} }$$
+$$\boxed{ \text{Prediction}_t(A) \;\;\neq\;\; \text{ExecutionResult}_t(ER) \;\;\neq\;\; \text{ObservedOutcome}_{t+1}(O_0) }$$
+1.  **Prediction vs Observation Decoupling:** Consequence simulation $\widehat{\mathcal{Y}}_A$ at time $t$ is an abstract prediction; execution receipt $O_6$ records actuator acknowledgment; state reconstruction at $t+1$ reflects independent kernel telemetry. A prediction can never substitute for observed evidence.
+2.  **Acyclic Epoch Induction:** Each epoch $t$ has an internally acyclic derivation DAG. Feedback from epoch $t$ informs epoch $t+1$ as external telemetry, but can never retroactively justify decisions made in epoch $t$.
+
+#### 2.11.7 The Master 9-Dimensional Invariant Preservation Vector ($\mathcal{I}$)
+End-to-end safety composition is verified against the 9-dimensional invariant vector:
+$$\boxed{ \mathcal{I} = \{ I_E, \; I_D, \; I_U, \; I_S, \; I_F, \; I_P, \; I_V, \; I_A, \; I_C \} }$$
+where:
+*   **$I_E$ (Epistemic Non-Escalation):** $J_{i+1} \subseteq Cl_{C_i}(\rho_i(J_i), \Pi_i, M_i)$.
+*   **$I_D$ (Derivation & Provenance Preservation):** Unbroken DAG and non-zero polynomial $\mathcal{P}_{\text{prov}} \neq 0$.
+*   **$I_U$ (Uncertainty Over-Approximation):** Abstract interpretation sound bounding $T(\gamma(\hat{x})) \subseteq \gamma(\widehat{T}(\hat{x}))$.
+*   **$I_S$ (Scope & Target Confinement):** $\sigma_{i+1} \subseteq \sigma_i$.
+*   **$I_F$ (Freshness Monotonicity):** $\tau_{i+1} \subseteq \tau_i$.
+*   **$I_P$ (Lineage Pinned Integrity):** Stale policy or uncalibrated model evicts admissibility.
+*   **$I_V$ (Dependency-Directed Invalidation):** Retraction is environment-local without erasing historical audit records.
+*   **$I_A$ (Authority Accounting):** Zero unauthorized capability manufacturing.
+*   **$I_C$ (Contract Compatibility):** $\forall i, Compat(K_i, K_{i+1}) = \mathbf{YES}$.
+
+$$\boxed{ \textbf{Theorem 7.1-I (Master End-to-End Compositional Safety Theorem)} }$$
+$$\left( \bigwedge_{i=1}^n ContractSound(T_i) \right) \;\land\; \left( \bigwedge_{i=1}^{n-1} \left[ \rho_i(G_i) \models A_{i+1} \right] \right) \;\land\; \text{StratifiedFeedback} \;\Longrightarrow\; \forall t, \; \mathcal{I}(S_t) \implies \mathcal{I}(S_{t+1})$$
 
 ---
 
@@ -673,7 +754,7 @@ This contract schema forms the formal interface specification for **Subproblem 7
 
 ---
 
-### 2.13 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-36`)
+### 2.13 Formal Invariants for P7.1 (`P7.1-01` to `P7.1-38`)
 
 *   **`P7.1-01` (No Unjustified Epistemic Escalation):** An architectural transformation may increase justified claim strength if and only if the output claim resides strictly within the declared closure $D_C(T_{\text{deriv}}(X)) \subseteq Cl_C(X, \Pi_C, M_C)$ under a valid appraisal contract.
 *   **`P7.1-02` (Rejection of Global Trust Scalar):** Epistemic status cannot be collapsed into a single scalar score or total order; it is strictly evaluated as a claim-scoped justification preorder $x \preceq_{C, q} y$.
@@ -711,6 +792,8 @@ This contract schema forms the formal interface specification for **Subproblem 7
 *   **`P7.1-34` (Support Environment ≠ Scenario Space):** A support environment $Env(d)$ specifies what dependencies must hold; the scenario space $\Omega(d)$ specifies what physical states remain compatible; these sets must not be conflated.
 *   **`P7.1-35` (P2/P3 Evidentiary Authority):** P7 preserves support structure and derivation lineage, but delegates quantitative continuous support and diversity evaluation strictly to P2 ($N_{\text{eff}}$) and P3 ($\Phi(D)$).
 *   **`P7.1-36` (Uncertainty Invariance under Derivation):** An analytical derivation rule or surrogate model cannot silently convert set-valued scenario uncertainty $\Omega_t$ into deterministic certainty without explicit measurement corroboration.
+*   **`P7.1-37` (Temporal Feedback Stratification):** Closed-loop feedback across P4–P6 must cross an explicit temporal epoch boundary ($K_t \to A_t \to ER_t \to K_{t+1}$); no component may rely on a same-epoch derived prediction as retroactive evidentiary justification for its own premise.
+*   **`P7.1-38` (Contract Compatibility Non-Escalation):** Interface contract compatibility $Compat(K_i, K_{i+1}) \in \{ \mathbf{YES}, \mathbf{NO}, \mathbf{UNKNOWN} \}$ must evaluate fail-closed; if compatibility cannot be formally certified ($Compat = \mathbf{UNKNOWN}$), composition is prohibited and the system transitions to `SAFE_HOLD`.
 
 ---
 
@@ -1181,7 +1264,7 @@ $$\Psi_{\text{composed}} = \Psi_{\text{epistemic}} \land \Psi_{\text{unresolved}
 
 ### 6.3 Comprehensive System-Wide Invariant Traceability Matrix
 
-With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **506 Formal Invariants** across all seven core problems:
+With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **508 Formal Invariants** across all seven core problems:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -1195,14 +1278,14 @@ With the formalization of Problem 7, the entire theoretical and architectural fo
 │ P4    │ Counterfactual Action Evaluation & Feedback (BHRP, RMBAS)│ 187       │ v3.0.0 FROZEN     │
 │ P5    │ Capability-Bounded Authorization & PEP Admission (Φadmit)│ 25        │ v2.0 FROZEN       │
 │ P6    │ Distributed State Reconstruction (4 Planes, ⊔_δ-EMVR, Ωt)│ 158       │ v1.0.0 FROZEN     │
-│ P7    │ End-to-End Safety Composition & Master System Invariants │ 100       │ v0.3.0 ACTIVE     │
+│ P7    │ End-to-End Safety Composition & Master System Invariants │ 102       │ v0.3.0 ACTIVE     │
 ├───────┴──────────────────────────────────────────────────────────┼───────────┼───────────────────┤
-│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 506       │ SYSTEM ACTIVE     │
+│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 508       │ SYSTEM ACTIVE     │
 └──────────────────────────────────────────────────────────────────┴───────────┴───────────────────┘
 ```
 
-#### Detailed Problem 7 Invariant Breakdown (100 Invariants):
-*   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-36` (36 Invariants)
+#### Detailed Problem 7 Invariant Breakdown (102 Invariants):
+*   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-38` (38 Invariants)
 *   **P7.2: No Unsafe Action from Unresolved State:** `P7.2-01` to `P7.2-16` (16 Invariants)
 *   **P7.3: Target-Side Authority Independence & Race Immunity:** `P7.3-01` to `P7.3-16` (16 Invariants)
 *   **P7.4: Partition Safety & Byzantine Partition Isolation:** `P7.4-01` to `P7.4-16` (16 Invariants)
@@ -1270,7 +1353,7 @@ With the completion and formal verification of **Problem 7: End-to-End Safety Co
 │   [PROB-05] Capability-Bounded Authorization & Enforcement (v2.0 Frozen, 25 Invariants)          │
 │   │ Token Lattice O5, Attenuation, Target PEP Gatekeeper Φadmit, Execution Ledger O6             │
 │   ▼                                                                                              │
-│   [PROB-07] End-to-End Safety Composition & Master Invariants (v1.0.0 Frozen, 100 Invariants)    │
+│   [PROB-07] End-to-End Safety Composition & Master Invariants (v1.0.0 Frozen, 102 Invariants)    │
 │   │ Theorems 7.1–7.5, Cross-Layer Non-Escalation, Partition Safety, Master Invariant Registry    │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘

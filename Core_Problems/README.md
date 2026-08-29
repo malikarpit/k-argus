@@ -31,7 +31,7 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 | **Problem 4** | **Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection** | State Model $S_t$, $\Omega_t(A)$ Joint Scenarios, Typed Propagation ($RCP$), Minimal Cuts, 4-Tier Hybrid Bounding ($\mathcal{H}_{\text{bound}}$), Consequence Certificates $CC_A$, 68 Post-P6 Invariants (`P4.1`–`P4.4`), 187 Total Invariants | 🟢 **RESOLVED & FROZEN (v3.0.0)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | **Problem 5** | **Capability-Bounded Authorization, Execution-Time Enforcement, and Cryptographic Authority Recovery** | CR²A Model, 10-Tuple Capability ($O_5$), Attenuation Lattice, Target PEP Admission Function $\Phi_1..\Phi_{10}$, Typed ISA, Saga Recovery, Key Separation, 25 Master Invariants `INV-AUTH-01..25` | 🟢 **RESOLVED & FROZEN (v2.0)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
 | **Problem 6** | **Secure Distributed Security-State Reconstruction and Convergence** | 8 Object Families, 5D Identity, Conflict Classes C0–C4, 7D Freshness $\Phi$, 4-Plane Consistency, $\mathcal{S}_t$ Admissible States, $N_{\text{BR}}^{-}$, Action Uncertainty Set $\Omega_t(A)$, Master Protocol $\mathcal{R}_{\text{master}}$, 158 Invariants (`P6.1`–`P6.9`) | 🟢 **RESOLVED & FROZEN (v1.0.0)** | [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/Core_Problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) |
-| **Problem 7** | **End-to-End Safety Composition, Cross-Layer Non-Escalation, and System Invariants** | Two-Stage Calculus ($J_C = A_C \circ D_C$), ATMS Support Labels $\mathcal{L}_C(q)$, Paraconsistent Status $(S^+, S^-)$, Theorems 7.1–7.5, Two-Plane Decoupling, Target Sovereignty, Contracts $K_i$, Master Invariants (100 Invariants) | 🟡 **ACTIVE RESEARCH TARGET (v0.3.0 — P7.1 Frozen, P7.2 Active)** | [07_Problem_7_End_to_End_Safety_Composition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/07_Problem_7_End_to_End_Safety_Composition.md) |
+| **Problem 7** | **End-to-End Safety Composition, Cross-Layer Non-Escalation, and System Invariants** | Two-Stage Calculus ($J_C = A_C \circ D_C$), ATMS Support Labels $\mathcal{L}_C(q)$, Paraconsistent Status $(S^+, S^-)$, Theorems 7.1–7.5, Two-Plane Decoupling, Target Sovereignty, Contracts $K_i$, Master Invariants (102 Invariants) | 🟡 **ACTIVE RESEARCH TARGET (v0.3.0 — P7.1 Frozen, P7.2 Active)** | [07_Problem_7_End_to_End_Safety_Composition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/07_Problem_7_End_to_End_Safety_Composition.md) |
 | *Problem 8* | *(Legacy) Multi-Objective Optimization* | Fully subsumed into **Problem 4.3 (RMBAS)** in Section 15 of Problem 4 | 🟢 **SUBSUMED & FROZEN (IN P4.3)** | [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/Core_Problems/04_Problem_4_Counterfactual_Action_Evaluation.md) |
 | *Problem 9* | *(Legacy) Target-Side Revalidation & Actuation* | Fully subsumed into **Problem 5.6/5.7 ($\Phi_{\text{admit}}$)** and **Problem 7.3 (Target Sovereignty)** | 🟢 **SUBSUMED & FROZEN (IN P5/P7)** | [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/Core_Problems/05_Problem_5_Capability_Bounded_Authorization.md) |
 | *Problem 10* | *(Legacy) Subjective Logic Fusion* | Fully subsumed into **Problem 2 (Continuous $N_{\text{eff}}$)** and **Problem 6.6/6.7 (Planes 1–4)** | 🟢 **SUBSUMED & FROZEN (IN P2/P6)** | [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/Core_Problems/02_Problem_2_Independence_Definition.md) |
@@ -405,7 +405,10 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── End-to-End Transformation Composition Law & Inductive Soundness (Theorem 7.1-H)
 │   ├── Two-Plane Decoupled Architecture: Epistemic Plane (J_C) vs Authority Plane (Perm)
 │   ├── The Cross-Layer Composition Contract Schema K_i = ⟨Assume, Produce, Preserve, MayChange, Authority⟩
-│   └── Invariants P7.1-01 to P7.1-36
+│   ├── Boundary State S_i = ⟨L, Ω, Λ, Υ, Τ, Σ, Κ⟩ & 3-Valued Compatibility Compat(K_i, K_i+1)
+│   ├── Semantic Effect Accounting Records ϵ_i & Temporal Feedback Stratification (K_t → K_t+1)
+│   ├── Master 9-Dimensional Invariant Preservation Vector ℐ & Grand Composition Theorem 7.1-I
+│   └── Invariants P7.1-01 to P7.1-38
 │
 ├── SUBPROBLEM 7.2: NO UNSAFE ACTION FROM UNRESOLVED STATE (P7.2)          🟢 FROZEN (16 Invariants)
 │   ├── Theorem 7.2: Unresolved State Action Confinement
@@ -433,10 +436,10 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 ├── SUBPROBLEM 7.5: MASTER COMPOSITIONAL SAFETY THEOREM & SYNTHESIS (P7.5) 🟢 FROZEN (16 Invariants)
 │   ├── Theorem 7.5: Grand End-to-End Compositional Safety of K-ARGUS
 │   ├── Mathematical Proof Architecture across all Five Foundational Safety Properties
-│   ├── Complete Cross-Problem Invariant Traceability Matrix (P1–P7: 506 Total Invariants)
+│   ├── Complete Cross-Problem Invariant Traceability Matrix (P1–P7: 508 Total Invariants)
 │   └── Invariants P7.5-01 to P7.5-16
 │
-├── MASTER INVARIANTS TOTAL: 100 FORMAL INVARIANTS (P7.1-01..P7.5-16)      🟡 ACTIVE v0.3.0
+├── MASTER INVARIANTS TOTAL: 102 FORMAL INVARIANTS (P7.1-01..P7.5-16)      🟡 ACTIVE v0.3.0
 └── PROBLEM 7 STATUS: ACTIVE RESEARCH FRONTIER AS VERSION 0.3.0             🟡 ACTIVE v0.3.0
 ```
 
@@ -454,8 +457,8 @@ $$\boxed{ \textbf{K-ARGUS 7-PROBLEM MATHEMATICAL FOUNDATION OVERVIEW} }$$
 | **Problem 4** | Counterfactual Action Evaluation & Feedback (BHRP, RMBAS, CRHC) | 187 | `v3.0.0` | 🟢 **FROZEN** |
 | **Problem 5** | Capability-Bounded Authorization & PEP Admission ($\Phi_{\text{admit}}$) | 25 | `v2.0` | 🟢 **FROZEN** |
 | **Problem 6** | Distributed Security State Reconstruction (4 Planes, $\sqcup_{\delta\text{-EMVR}}$, $\Omega_t$) | 158 | `v1.0.0` | 🟢 **FROZEN** |
-| **Problem 7** | End-to-End Safety Composition & Master System Invariants (Theorems 7.1–7.5) | 100 | `v0.3.0` | 🟡 **ACTIVE** |
-| **GRAND TOTAL** | **Complete System-Wide Mathematical Specification** | **506** | **v0.3.0** | 🟡 **ACTIVE SPECIFICATION** |
+| **Problem 7** | End-to-End Safety Composition & Master System Invariants (Theorems 7.1–7.5) | 102 | `v0.3.0` | 🟡 **ACTIVE** |
+| **GRAND TOTAL** | **Complete System-Wide Mathematical Specification** | **508** | **v0.3.0** | 🟡 **ACTIVE SPECIFICATION** |
 
 ---
 
@@ -470,7 +473,7 @@ Core_Problems/
 ├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v3.0.0] Counterfactual Action Evaluation & Closed Loop (187 Invariants)
 ├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Target PEP (25 Invariants)
 ├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [FROZEN v1.0.0] Distributed State Reconstruction & 4 Planes (158 Invariants)
-└── 07_Problem_7_End_to_End_Safety_Composition.md                 <-- [ACTIVE v0.3.0] End-to-End Safety Composition & Master Invariants (100 Invariants)
+└── 07_Problem_7_End_to_End_Safety_Composition.md                 <-- [ACTIVE v0.3.0] End-to-End Safety Composition & Master Invariants (102 Invariants)
 
 Note: Legacy exploratory problem files (08, 09, 10) have been fully subsumed into Problems 4, 5, 6, and 7.
 ```
