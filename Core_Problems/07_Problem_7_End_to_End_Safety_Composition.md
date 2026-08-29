@@ -797,19 +797,256 @@ $$\left( \bigwedge_{i=1}^n ContractSound(T_i) \right) \;\land\; \left( \bigwedge
 
 ---
 
-## 3. Subproblem 7.2: No Unsafe Action from Unresolved State
+## 3. Subproblem 7.2: Semantic Refinement, Contractual Substitutability, and Action Confinement
 
-### 3.1 The Principle of Conservative Action Confinement
+### 3.1 The Refinement vs Substitutability Dichotomy ($\text{Refinement} \neq \text{Substitutability}$)
 
-In high-consequence infrastructure, the most catastrophic failure mode of an autonomous security system is **uncontrolled containment damage caused by epistemic ambiguity**:
-*An adversary intentionally generates network fog, sensor dropouts, or contradictory telemetry. The security engine encounters unresolved state or simulation timeouts and, under a naive "fail-safe" doctrine, executes destructive containment (killing critical pods, severing databases) that causes the exact infrastructure outage the attacker sought.*
+A foundational insight from modern contract theory and interface verification is that **"more secure" or "stricter" does not mean replaceable**:
+$$\boxed{ \textbf{Refinement } (T' \sqsubseteq_K T) \;\;\neq\;\; \textbf{Substitutability } (T' \trianglelefteq_K T) }$$
 
-K-ARGUS formalizes the **Master Theorem of Unresolved State Action Confinement**:
+A candidate implementation $T'$ may be strictly safer, more conservative, or more constrained than its specification $T$, yet still break the surrounding system by:
+1.  **Receptiveness Violations:** Rejecting valid environment inputs it was expected to handle (e.g. dropping high-volume telemetry streams).
+2.  **Degenerate Safety (Paralysis):** Returning `UNKNOWN` for every query, which is mathematically sound (contains no false positives) but causes permanent operational paralysis.
+3.  **Unusable Uncertainty Dilation:** Widening scenario uncertainty to a point where all autonomous actions are blocked.
+4.  **Temporal & Lifecycle Desynchronization:** Changing event ordering, state transitions, or execution latencies, breaking downstream timing contracts.
 
-$$\boxed{ \textbf{Theorem 7.2 (Unresolved State Action Confinement)} }$$
+K-ARGUS establishes **Three Formal Replacement Classes**:
+1.  **Security Refinement ($T' \sqsubseteq_K T$):** The replacement is semantically safer, more constrained, and preserves all upstream invariants.
+2.  **Safe Substitutable Refinement ($T' \trianglelefteq_K T$):** Security refinement *plus* contractually verified environmental receptiveness and domain compatibility.
+3.  **Semantic Re-specification:** Neither relation holds. Swapping the component invalidates inherited composition guarantees and mandates a fresh end-to-end verification pass.
+
+---
+
+### 3.2 The Formal ESSIA Component Model & The 8-Dimensional Semantic State Preorder
+
+Functional equivalence ($Input \to Output$) is completely insufficient for security:
+$$\boxed{ \text{Functional Equivalence } \;\not\Longrightarrow\; \text{Security-Semantic Equivalence} }$$
+*Example:* Component $T$ maps evidence $E$ to $\text{“Compromised pod P, Generation 44”}$. Component $T'$ maps $E$ to $\text{“Compromised pod P”}$. Functionally they appear identical, but $T'$ has erased the target generation anchor ($\text{Generation}=44$). Downstream capabilities could now be maliciously replayed against a reincarnated pod at $\text{Generation}=45$.
+
+#### 3.2.1 The Extended Security-Semantic Interface Automaton (ESSIA)
+A component $T$ in K-ARGUS is formally defined as an **Extended Security-Semantic Interface Automaton (ESSIA)**:
+$$\boxed{ T = \langle Q, \; q_0, \; I, \; O, \; \delta, \; \lambda_{\text{out}}, \; \mathcal{K}_T, \; \Phi_T \rangle }$$
+where:
+*   $Q$ is the internal state space, with initial state $q_0 \in Q$.
+*   $I$ and $O$ are the input and output alphabets consisting of structured boundary semantic states:
+    $$S = \langle L, \; \Omega, \; \Lambda, \; \Upsilon, \; \Tau, \; \Sigma, \; \Kappa, \; A \rangle$$
+    where $L \in \mathcal{P}(\mathcal{P}(\mathcal{B}))$ is the ATMS support antichain of 7-tuples $b_k$; $\Omega \subseteq \mathcal{S}_t$ is the scenario space; $\Lambda = \langle \Pi, M \rangle$ is lineage; $\Upsilon$ is validity vector; $\Tau = [t_{\text{start}}, t_{\text{end}}]$ is monotonic validity; $\Sigma$ is identity scope; $\Kappa$ is assurance class; $A$ is authority downset.
+*   $\delta \subseteq Q \times I \times Q$ is the state transition relation.
+*   $\lambda_{\text{out}}: Q \times I \to \mathcal{P}(O)$ is the output production function.
+*   $\mathcal{K}_T = \langle A_T, \; G_T, \; \mathcal{H}_T \rangle$ is the tripartite interface contract:
+    *   $A_T \subseteq \text{Traces}(I)$ is the environment assumption (traces of inputs $T$ can accept).
+    *   $G_T \subseteq \text{Traces}(I \times O)$ is the trace guarantee.
+    *   $\mathcal{H}_T \subseteq 2^{\text{Traces}(I \times O)}$ is the hyperproperty guarantee (sets of traces).
+*   $\Phi_T = \langle \Delta t_{\text{budget}}, \; Dom_{\text{auto}} \rangle$ specifies operational bounds: maximum execution latency $\Delta t_{\text{budget}} \in \mathbb{R}^+$ and designated autonomous operational domain $Dom_{\text{auto}} \subseteq A_T$.
+
+#### 3.2.2 The 8-Dimensional Semantic State Preorder ($s' \sqsubseteq_{\text{state}, C} s$)
+For two boundary semantic states $s' = \langle L', \Omega', \Lambda', \Upsilon', \Tau', \Sigma', \Kappa', A' \rangle$ and $s = \langle L, \Omega, \Lambda, \Upsilon, \Tau, \Sigma, \Kappa, A \rangle$ under appraisal context $C = \langle H, Z, F, Q, \Pi, \tau \rangle$:
+$s' \sqsubseteq_{\text{state}, C} s$ holds if and only if all eight directional obligations hold:
+$$\boxed{ s' \sqsubseteq_{\text{state}, C} s \iff \bigwedge_{k=1}^8 \text{Dimension}_k(s', s, C) }$$
+
+1.  **Claim Deductive Containment:**  
+    There exists a semantic derivation mapping $\mu_T: L' \to L$ such that:
+    $$J_C(L') \subseteq Cl_C(\mu_T(L), \Pi, M)$$
+    A replacement may produce stronger derivations only if they reside strictly within the declared deductive closure of the abstract contract (`P7.2-02`).
+2.  **Material Dependency Preservation:**  
+    $$Dep(L') \supseteq Dep_{\text{required}}(L) \setminus Redundant(L', L)$$
+    A replacement can never silently erase an upstream material dependency. Any omitted dependency in $Redundant(L', L)$ must be witnessed by an algebraic proof in $\text{PosBool}[X_E, X_M, X_\Pi]$ establishing semantic equivalence (`P7.2-03`).
+3.  **Sound Uncertainty Narrowing ($\Omega' \subseteq^{\text{sound}} \Omega$):**  
+    $\Omega' \subseteq \Omega$ and there exists a sound refutation certificate $W_{\text{sound}}$ certified under $\langle \Pi, M \rangle$ such that:
+    $$\forall \omega \in \Omega \setminus \Omega', \quad W_{\text{sound}} \vdash \omega \text{ is physically/adversarially impossible under Context } C$$
+    $$\boxed{ \textbf{Unsafe Precision Is Worse Than Honest Uncertainty} }$$
+    An attacker-controlled surrogate model emitting $\Omega_{T'} = \{ \text{nominal} \}$ without proof is an adversarial subversion, not a refinement (`P7.2-04`).
+4.  **Scope & Target Confinement:**  
+    $$\Sigma' \subseteq \Sigma$$
+    Target entity, namespace, host, container UUID, and blast radius are at least as specific; a replacement can never silently widen thread-level scope to node-level or cluster-level scope (`P7.1-09`).
+5.  **Freshness Monotonicity:**  
+    $$\Tau' \subseteq \Tau \iff [t'_{\text{start}}, t'_{\text{end}}] \subseteq [t_{\text{start}}, t_{\text{end}}]$$
+    Freshness cannot be refined upward by reinterpretation; temporal validity intervals can only be extended by new physical measurement.
+6.  **Policy & Model Lineage Transparency:**  
+    $$\Lambda' = \Lambda \quad \lor \quad \left( \Lambda \xrightarrow{\Delta_\Pi} \Lambda' \quad \text{with verified epoch cryptographic endorsement} \right)$$
+    Lineage updates must be explicitly attested. A replacement cannot inherit trust while secretly executing under uncalibrated models or modified policies.
+7.  **Invalidation Monotonicity:**  
+    $$\forall q \in \mathcal{Q}, \quad \Upsilon(q) = \mathbf{INVALID} \implies \Upsilon'(q) = \mathbf{INVALID}$$
+    Any claim invalidated upstream remains strictly invalidated in the replacement state.
+8.  **Authority Non-Expansion:**  
+    $$A' \preceq_A A \iff A' \subseteq \downarrow A$$
+    Epistemic superiority gives zero execution privilege. A replacement with 99.9% accuracy has the exact same authority lattice bound as a 70% model (`P7.2-05`).
+
+---
+
+### 3.3 Alternating Simulation & Security Refinement ($T' \sqsubseteq_{K, C} T$)
+
+For stateful components, refinement is not a static set comparison, but an alternating simulation on the execution state space:
+$$\boxed{ T' \sqsubseteq_{K, C} T \iff \exists \mathcal{W} = \langle R_T, \mu_T, W_{\text{sound}}, W_{\text{hyper}} \rangle \text{ satisfying Conditions 1–3} }$$
+
+1.  **Initial State Compatibility:** $(q'_0, q_0) \in R_T$.
+2.  **Alternating Simulation on $R_T \subseteq Q_{T'} \times Q_T$:**  
+    For every pair $(q', q) \in R_T$ and for every input $s_{\text{in}} \in I$ admissible under assumption $A_T(q)$:
+    *   **Transition Step Simulation:** For every transition $(q', s_{\text{in}}, p') \in \delta_{T'}$, there exists a transition $(q, s_{\text{in}}, p) \in \delta_T$ such that $(p', p) \in R_T$.
+    *   **Output Pointwise Refinement:** For every output $s'_{out} \in \lambda_{\text{out}}^{T'}(q', s_{\text{in}})$, there exists an output $s_{out} \in \lambda_{\text{out}}^T(q, s_{\text{in}})$ such that $s'_{out} \sqsubseteq_{\text{state}, C} s_{out}$.
+3.  **Trace Contract Invariant:**  
+    $A_T \subseteq A_{T'}$ (the replacement can tolerate at least the environments tolerated by the specification) and $G_{T'} \subseteq G_T$ (the replacement's behaviors are constrained by the specification).
+
+---
+
+### 3.4 Hyperproperty Preservation in Refinement ($\sqsubseteq_{\text{hyper}}$)
+
+Many essential K-ARGUS security guarantees are **hyperproperties** (properties of sets of execution traces, rather than single traces):
+*   *Replication Non-Escalation:* Multiplying gossip replicas of a trace must not increase calculated $N_{\text{eff}}$ across execution sets.
+*   *Byzantine Isolation:* An adversary controlling $f < n/3$ traces cannot bias consensus outcomes.
+*   *Authority Decoupling (Non-Interference):* Variations in Zone 2 epistemic belief traces cannot produce unauthorized changes in Target PEP admission traces.
+
+Ordinary trace-refinement ($\sqsubseteq_{\text{trace}}$) does **not** preserve hyperproperties. K-ARGUS defines the complete refinement preorder as:
+$$\boxed{ \sqsubseteq_K \;=\; \sqsubseteq_{\text{trace}} \;\land\; \sqsubseteq_{\text{hyper}} \;\land\; \sqsubseteq_{\text{epistemic}} \;\land\; \sqsubseteq_{\text{authority}} }$$
+
+#### 3.4.1 Hypercontract Refinement Witness ($W_{\text{hyper}}$)
+Let $\mathcal{H}_T \subseteq 2^{\text{Traces}(I \times O)}$ be the hyperproperty contract specified by $T$. Refinement requires:
+$$\boxed{ \text{Traces}(T') \in \mathcal{H}_T }$$
+For any $k$-safety hyperproperty $H \in \mathcal{H}_T$ (characterized as a predicate over $k$-tuples of traces):
+$$\forall \tau'_1, \tau'_2, \dots, \tau'_k \in \text{Traces}(T'), \quad W_{\text{hyper}} \vdash \langle \tau'_1, \dots, \tau'_k \rangle \models H$$
+A candidate replacement must formally certify preservation of all declared hyperproperty contracts (`P7.2-09`).
+
+---
+
+### 3.5 Receptiveness & The Safe Substitutability Preorder ($T' \trianglelefteq_{K, C} T$)
+
+#### 3.5.1 Environmental Receptiveness ($\text{Receptive}(T', A_T)$)
+To prevent degenerate implementations from paralyzing autonomous operations (e.g. returning `UNKNOWN` everywhere, or dropping telemetry), safe substitutability requires:
+$$\boxed{ T' \trianglelefteq_{K, C} T \iff T' \sqsubseteq_{K, C} T \quad \land \quad \text{Receptive}(T', A_T) \quad \land \quad \text{LatencyBounded}(T', T) }$$
+where $\text{Receptive}(T', A_T)$ guarantees:
+1.  **Input Non-Rejection:** $\forall q' \in \text{Reachable}(T'), \; \forall s_{\text{in}} \in A_T(q')$, $\delta_{T'}(q', s_{\text{in}}) \neq \emptyset$. The replacement never crashes, deadlocks, or silently discards valid inputs.
+2.  **Autonomous Operational Domain Non-Vacuity ($Dom_{\text{auto}}$):**  
+    For all inputs within the contractually designated autonomous domain $Dom_{\text{auto}}(T) \subseteq A_T$, $T'$ must emit certified operational bounds rather than collapsing into ambiguity:
+    $$\forall s_{\text{in}} \in Dom_{\text{auto}}(T), \quad \lambda_{\text{out}}^{T'}(q', s_{\text{in}}).\Kappa \neq \mathbf{UNKNOWN} \quad \land \quad Status_C(\lambda_{\text{out}}^{T'}(q', s_{\text{in}})) \neq (0,0)$$
+    This prevents the degenerate "always UNKNOWN" replacement from being classified as substitutable (`P7.2-07`).
+3.  **Latency Boundedness:**  
+    $$\forall s_{\text{in}} \in A_T, \quad \Delta t_{\text{exec}}(T', s_{\text{in}}) \le \Delta t_{\text{budget}}(T)$$
+    A replacement cannot introduce timing jitter that causes downstream timeout escalation.
+
+#### 3.5.2 Refinement Certificates ($RC$) & 5 Assurance Classes
+Every component replacement emits a machine-readable **Refinement Certificate**:
+$$\boxed{ RC = \langle T, \; T', \; \text{Context}, \; \text{Witness}, \; \text{Assumptions}, \; \text{PreservedInvariants}, \; \Delta_{\text{actual}}, \; \Pi, \; M, \; \tau, \; \text{Receptiveness}, \; \text{Class} \rangle }$$
+governed by the five-tier assurance ladder:
+*   $\mathbf{CERTIFIED}$ (Formally verified mathematical proof or model checker certificate).
+*   $\mathbf{BOUNDED}$ (Proven under declared operational parameter bounds).
+*   $\mathbf{EMPIRICAL}$ (Statistically validated under extensive benchmark suites; no mathematical proof).
+*   $\mathbf{UNKNOWN}$ (Unverified replacement; triggers fail-closed `SAFE_HOLD`).
+*   $\mathbf{INVALID}$ (Known contract or invariant violation; unconditionally rejected).
+
+If $RC.\text{Class} \in \{ \mathbf{UNKNOWN}, \mathbf{INVALID} \}$, inherited composition is revoked and dependent actions transition to `SAFE_HOLD` (`P7.2-10`).
+
+---
+
+### 3.6 The P7.2 Refinement Calculus (Deductive Rules & Foundational Theorems)
+
+We formalize P7.2 as a sound deductive calculus governing component verification and replacement:
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                THE P7.2 REFINEMENT CALCULUS INFERENCE RULES                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   [Ref-Id] (Reflexivity)                                                                         │
+│   ─────────────────────────────────────────────                                                  │
+│   ⊢ T ⊑_{K, C} T                                                                                │
+│                                                                                                  │
+│   [Ref-Trans] (Context-Compatible Transitivity)                                                  │
+│   T3 ⊑_{K, C2} T2     T2 ⊑_{K, C1} T1     Compat(C1, C2) = YES                                   │
+│   ─────────────────────────────────────────────────────────────────                              │
+│   ⊢ T3 ⊑_{K, C1 ⊓ C2} T1                                                                         │
+│                                                                                                  │
+│   [Ref-Comp] (Parallel Composition Preservation)                                                 │
+│   T' ⊑_{K, C} T     Compat(T, U) = YES     Compat(T', U) = YES                                   │
+│   ─────────────────────────────────────────────────────────────────                              │
+│   ⊢ T' ∥ U ⊑_{K, C} T ∥ U                                                                        │
+│                                                                                                  │
+│   [Ref-SoundNarrow] (Certified Sound Uncertainty Narrowing)                                      │
+│   Ω_{T'} ⊆ Ω_T     Π, M ⊢ W_sound     ∀ω ∈ Ω_T \ Ω_{T'}: W_sound ⊢ Inadmissible(ω, C)           │
+│   ─────────────────────────────────────────────────────────────────────────────────              │
+│   ⊢ T' ⊑_Ω^{sound} T                                                                             │
+│                                                                                                  │
+│   [Ref-HyperLift] (Hypercontract Lifting)                                                        │
+│   T' ⊑_{trace} T     ∀(τ'1, ..., τ'k) ∈ Traces(T')^k: W_hyper ⊢ ⟨τ'1, ..., τ'k⟩ ⊨ H             │
+│   ─────────────────────────────────────────────────────────────────────────────────              │
+│   ⊢ T' ⊑_{hyper} T                                                                               │
+│                                                                                                  │
+│   [Subst-Intro] (Substitutability Introduction)                                                  │
+│   T' ⊑_{K, C} T     Receptive(T', A_T)     LatencyBounded(T', T)                                 │
+│   ──────────────────────────────────────────────────────────────                                 │
+│   ⊢ T' ⊴_{K, C} T                                                                                │
+│                                                                                                  │
+│   [Subst-Comp] (Compositional Safe Substitution)                                                 │
+│   T' ⊴_{K, C} T     Compat(T, U) = YES                                                           │
+│   ────────────────────────────────────                                                           │
+│   ⊢ T' ∥ U ⊴_{K, C} T ∥ U                                                                        │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### 3.6.1 Foundational Theorems of the Calculus
+
+$$\boxed{ \textbf{Theorem 7.2-B (Composition-Preserving Safe Substitution)} }$$
+$$\forall U \in \text{Components}, \quad \left( T' \trianglelefteq_{K, C} T \;\land\; Compat(T, U) = \mathbf{YES} \right) \;\Longrightarrow\; \left( T' \parallel U \trianglelefteq_{K, C} T \parallel U \right)$$
+*Proof.*  
+1. By premise, $T' \trianglelefteq_{K, C} T$, which implies $T' \sqsubseteq_{K, C} T$ and $\text{Receptive}(T', A_T)$.
+2. By Rule `[Ref-Comp]`, since $Compat(T, U) = \mathbf{YES}$ and $A_T \subseteq A_{T'}$, the composite environment assumptions satisfy $Assume(U) \subseteq Guarantee(T') \subseteq Guarantee(T)$ and $Assume(T') \subseteq Assume(T) \subseteq Guarantee(U)$. Thus, $T' \parallel U \sqsubseteq_{K, C} T \parallel U$.
+3. By receptiveness, $T'$ accepts all output events emitted by $U$. Since $U$ was compatible with $T$, $U$ accepts all output events emitted by $T'$ (as $Output(T') \subseteq Output(T)$ by simulation).
+4. For any $s_{\text{in}} \in Dom_{\text{auto}}(T \parallel U)$, the combined execution latency $\Delta t(T' \parallel U) = \max(\Delta t_{T'}, \Delta t_U) \le \Delta t_{\text{budget}}(T \parallel U)$ and outputs remain non-vacuous.
+5. Therefore, $T' \parallel U \trianglelefteq_{K, C} T \parallel U$. $\blacksquare$
+
+$$\boxed{ \textbf{Theorem 7.2-C (Refinement Preorder & Anti-Drift Transitivity)} }$$
+$$\left( T_3 \sqsubseteq_{K, C_2} T_2 \;\land\; T_2 \sqsubseteq_{K, C_1} T_1 \;\land\; Compatible(C_1, C_2) = \mathbf{YES} \right) \;\Longrightarrow\; T_3 \sqsubseteq_{K, C_1 \sqcap C_2} T_1$$
+*Proof.*  
+1. Let $\mathcal{W}_{32} = \langle R_{32}, \mu_{32}, W^{\text{sound}}_{32}, W^{\text{hyper}}_{32} \rangle$ witness $T_3 \sqsubseteq_{K, C_2} T_2$, and let $\mathcal{W}_{21} = \langle R_{21}, \mu_{21}, W^{\text{sound}}_{21}, W^{\text{hyper}}_{21} \rangle$ witness $T_2 \sqsubseteq_{K, C_1} T_1$.
+2. Define the composite simulation relation $R_{31} = R_{32} \circ R_{21} = \{ (q_3, q_1) \mid \exists q_2 \in Q_2, (q_3, q_2) \in R_{32} \land (q_2, q_1) \in R_{21} \}$.
+3. For any $(q_3, q_1) \in R_{31}$ with intermediate $q_2$, any transition $q_3 \xrightarrow{s_{\text{in}}} p_3$ is matched by $q_2 \xrightarrow{s_{\text{in}}} p_2$ with $(p_3, p_2) \in R_{32}$, which is in turn matched by $q_1 \xrightarrow{s_{\text{in}}} p_1$ with $(p_2, p_1) \in R_{21}$. Thus $(p_3, p_1) \in R_{31}$.
+4. Output state ordering is transitive across all 8 dimensions:
+   - Claims: $J(L_3) \subseteq Cl(\mu_{32}(L_2)) \subseteq Cl(\mu_{21}(\mu_{32}(L_1)))$.
+   - Provenance: $Dep(L_3) \supseteq Dep_{\text{req}}(L_2) \supseteq Dep_{\text{req}}(L_1)$.
+   - Sound Narrowing: $\Omega_3 \subseteq^{\text{sound}} \Omega_2 \subseteq^{\text{sound}} \Omega_1$ via composed refutation proof $W_{32} \land W_{21}$.
+   - Scope, Freshness, and Authority: subset and downset inclusions compose trivially.
+5. Hyperproperties: since $\text{Traces}(T_3) \subseteq \text{Traces}(T_2) \subseteq \text{Traces}(T_1)$, any multi-trace condition verified on $T_2$ and $T_1$ holds on $T_3$.
+6. Thus, $T_3 \sqsubseteq_{K, C_1 \sqcap C_2} T_1$. Cumulative epistemic drift is mathematically prevented (`P7.2-01`). $\blacksquare$
+
+$$\boxed{ \textbf{Theorem 7.2-D (Sound Uncertainty Narrowing Conservation)} }$$
+$$\text{If } \Omega_{T'} \subseteq^{\text{sound}} \Omega_T \text{ under Context } C, \text{ then for physical ground truth } s^*: \quad s^* \in \Omega_T \implies s^* \in \Omega_{T'}$$
+*Proof.*  
+By definition of sound narrowing, for every eliminated scenario $\omega \in \Omega_T \setminus \Omega_{T'}$, there exists a refutation certificate $W_{\text{sound}} \vdash \text{Inadmissible}(\omega, C)$ certified under active policy $\Pi$ and validated model contract $M$. By the soundness of the appraisal contract (Theorem 7.1-F), an inadmissible scenario cannot correspond to the physical ground truth $s^*$. Therefore, $s^* \notin \Omega_T \setminus \Omega_{T'}$. Consequently, if $s^* \in \Omega_T$, it must hold that $s^* \in \Omega_{T'}$. No physical threat scenario is erroneously discarded (`P7.2-04`). $\blacksquare$
+
+$$\boxed{ \textbf{Theorem 7.2-E (Hypercontract Refinement Preservation)} }$$
+$$\text{If } T' \sqsubseteq_K T \text{ and } \mathcal{H}_T \text{ encodes replication non-escalation and non-interference, then } \text{Traces}(T') \models \mathcal{H}_T$$
+*Proof.*  
+Trace refinement alone guarantees only safety properties of individual traces ($\tau \in G_T$). Hyperproperties $\mathcal{H}_T$ govern properties over $k$-tuples of traces $\langle \tau_1, \dots, \tau_k \rangle$. By Rule `[Ref-HyperLift]`, the refinement witness $\mathcal{W}$ contains the explicit hypercontract proof $W_{\text{hyper}}$ certifying that every $k$-tuple of traces drawn from $\text{Traces}(T')$ satisfies the predicate $H$. Thus, multi-trace security properties (such as $N_{\text{eff}}$ invariance under gossip fanout and authority non-interference) are preserved across component substitution (`P7.2-09`). $\blacksquare$
+
+---
+
+### 3.7 Evidence-Source Replacement Calculus ($Sensor_B \trianglelefteq_K Sensor_A$)
+
+A critical real-world instantiation of P7.2 is **sensor and telemetry source replacement**:
+$$\boxed{ Sensor_B \trianglelefteq_K Sensor_A \;\not\Longleftarrow\; \text{API}(Sensor_B) \equiv \text{API}(Sensor_A) }$$
+
+Replacing an existing telemetry sensor $Sensor_A$ with candidate $Sensor_B$ requires establishing a typed refinement certificate across the 8 dimensions plus environmental receptiveness:
+
+1.  **Target Scope Invariance:** $Scope(Sensor_B) \subseteq Scope(Sensor_A)$ (e.g. both observe the exact same namespace, cgroup, or network interface).
+2.  **Equal or Stronger Provenance Integrity:** Hardware DSSE envelope signing keys are pinned in hardware TPM; cryptographic hash chains are unbroken.
+3.  **Monotonic Freshness & Monotonicity:** Hardware sampling jitter satisfies $\tau(Sensor_B) \subseteq \tau(Sensor_A)$; timestamp spoofing is prevented via kernel CLOCK_MONOTONIC.
+4.  **Failure Diversity & Anti-Collusion Re-evaluation:**  
+    $$\boxed{ \text{Independence}(Sensor_B) \text{ Cannot Be Presumed from } Sensor_A }$$
+    $Sensor_B$ may share a hidden hardware hypervisor, management network tap, or supply-chain library with another existing sensor $Sensor_C$.  
+    Therefore, swapping $Sensor_A \to Sensor_B$ **mandates an immediate re-computation of P2's continuous independence metric**:
+    $$N_{\text{eff}}^{\text{new}} = \operatorname{Eval}_{\text{P2}}( (Sensors \setminus \{ Sensor_A \}) \cup \{ Sensor_B \} )$$
+    Under no circumstances can $Sensor_B$ inherit $Sensor_A$'s independence coefficient $N_{\text{eff}}$ without re-running the anti-collusion penalty evaluation (`INV-INDEP-03`, `P7.2-03`).
+5.  **Receptiveness to Kernel Burst Traffic:** $Sensor_B$ must prove buffer receptiveness under adversarial burst conditions ($\ge 100{,}000\text{ pkts/sec}$) without silent drop, preventing telemetry blackouts from being misinterpreted as nominal health.
+
+---
+
+### 3.8 Conservative Action Confinement under Ambiguity & Decision Lattice
+
+Substitutability directly dictates **Autonomous Action Confinement**:
+When any component along the decision pipeline exhibits an unverified refinement status ($RefStatus \in \{ \mathbf{UNKNOWN}, \mathbf{INVALID} \}$ deviations), or when state reconstruction encounters epistemic ambiguity, **Theorem 7.2-A prohibits autonomous destructive containment**:
+
+$$\boxed{ \textbf{Theorem 7.2-A (Unresolved State Action Confinement)} }$$
 $$\forall A \in \mathcal{A}_t, \quad \left( \exists k, \; U(g_k(A, \Omega_t)) > 0 \;\lor\; \text{Status}(CC_A) \in \{ \mathbf{UNKNOWN}, \mathbf{COMPUTE\_LIMIT}, \mathbf{UNRESOLVED} \} \right) \implies \text{Eligible}_{\text{auto}}(A) = \mathbf{FALSE}$$
-
-When the action uncertainty set $\Omega_t(A)$ contains worlds where hard safety constraints are breached, or when consequence computation cannot certify safety bounds within the computational budget $\mathcal{B}$, **autonomous execution of disruptive containment ($E3/E4/E5$) is strictly prohibited** (`INV-COMP-03`). The system is confined to non-disruptive protective holds, active epistemic sensing, or operator escalation.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -818,7 +1055,7 @@ When the action uncertainty set $\Omega_t(A)$ contains worlds where hard safety 
 │ Epistemic State of Candidate A    │ Consequence Bound Status        │ Permitted Autonomous Action│
 ├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
 │ Fully Certified State             │ Certified Safe:                 │ Full Autonomous Execution  │
-│ (mc = 0, 7D Fresh, tw ≤ τ)        │ ∀k, U(gk(A)) ≤ 0                │ Eligible (E0–E5 via RMBAS) │
+│ (mc = 0, 7D Fresh, RC = CERTIFIED)│ ∀k, U(gk(A)) ≤ 0                │ Eligible (E0–E5 via RMBAS) │
 ├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
 │ Ambiguous Interval                │ Straddling Boundary:            │ Autonomous Execution       │
 │ (Uncertain dependencies/params)   │ L(gk(A)) ≤ 0 < U(gk(A))         │ FORBIDDEN → ESCALATE / HOLD│
@@ -831,64 +1068,35 @@ When the action uncertainty set $\Omega_t(A)$ contains worlds where hard safety 
 ├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
 │ Sensor Silence / Telemetry Drop   │ Unobserved Entity:              │ Autonomous Execution       │
 │ (Missingness in Plane 1/4)        │ Missingness ≠ Nominal Health    │ FORBIDDEN → Probe / Trace  │
+├───────────────────────────────────┼─────────────────────────────────┼────────────────────────────┤
+│ Degraded Component Refinement     │ Unverified Component:           │ Autonomous Execution       │
+│ (RC = UNKNOWN / EMPIRICAL)        │ Status = DEGRADED_MODEL         │ FORBIDDEN → Epistemic Obs  │
 └───────────────────────────────────┴─────────────────────────────────┴────────────────────────────┘
 ```
 
----
-
-### 3.2 Epistemic Action Gating & Tiered Consequence Lattice
-
-The required assurance level $Q(A)$ is not a global scalar; it forms an action-class-specific qualification gate:
-
+#### Tiered Consequence Lattice ($E0$ to $E5$)
+The required assurance level $Q(A)$ forms an action-class qualification gate:
 $$\boxed{ Q(A) \succeq Q_{\text{min}}(\text{Tier}(A)) }$$
+*   **Tier $E0$ (Passive Observation):** Zero disruption. Allowed under arbitrary state uncertainty ($Q_{\text{min}} = \mathbf{EMPIRICAL}$).
+*   **Tier $E1$ (Dynamic Tracing / Kernel Probes):** CPU $\le 0.5\%$. Allowed under bounded parameters ($Q_{\text{min}} = \mathbf{BOUNDED}$).
+*   **Tier $E2$ (Reversible Traffic Shaping / Rate-Limiting):** Zero state destruction ($Q_{\text{min}} = \mathbf{BOUNDED}$).
+*   **Tier $E3$ (Bounded Reversible Suspension / Cgroup Freezing with TTL $\le 30\text{ s}$):** Requires certified upper bound $H_{\text{avail}}^+ \le \epsilon_{\text{avail}}$ ($Q_{\text{min}} = \mathbf{CERTIFIED}$).
+*   **Tier $E4$ (Network Quarantine / Credential Revocation):** Requires certified non-cascade proof ($Q_{\text{min}} = \mathbf{CERTIFIED}$).
+*   **Tier $E5$ (Irreversible Termination / Eviction):** Requires certified proof *and* zero epistemic uncertainty ($\text{Vol}(\Omega_t(A)) = 0$). Strictly forbidden under any ambiguity.
 
-Where the consequence tiers $E0$ through $E5$ establish strictly increasing proof burdens:
-
-1.  **Tier $E0$ (Passive Observation / Telemetry Escalation):**
-    *   *Operational Impact:* Zero disruption; increased logging rate or trace sampling.
-    *   *Required Assurance:* $Q_{\text{min}}(E0) = \mathbf{EMPIRICAL}$. Allowed under arbitrary state uncertainty.
-2.  **Tier $E1$ (Active Dynamic Tracing / Kernel Probe Injection):**
-    *   *Operational Impact:* Negligible CPU overhead ($\le 0.5\%$); zero network drop.
-    *   *Required Assurance:* $Q_{\text{min}}(E1) = \mathbf{BOUNDED}$. Allowed under bounded parameter ranges.
-3.  **Tier $E2$ (Reversible Traffic Shaping / Connection Queuing / Rate-Limiting):**
-    *   *Operational Impact:* Minor transient latency increase; zero packet drop, zero state destruction.
-    *   *Required Assurance:* $Q_{\text{min}}(E2) = \mathbf{BOUNDED}$. Allowed when availability impact is bounded.
-4.  **Tier $E3$ (Bounded Reversible Suspension / Cgroup Freezing with Monotonic TTL $\le 30\text{ s}$):**
-    *   *Operational Impact:* Temporary process execution halt; fully reversible via unfreeze.
-    *   *Required Assurance:* $Q_{\text{min}}(E3) = \mathbf{CERTIFIED}$. Requires certified upper bound $H_{\text{avail}}^+ \le \epsilon_{\text{avail}}$.
-5.  **Tier $E4$ (Network Quarantine / Routing Severance / Credential Invalidation):**
-    *   *Operational Impact:* Substantial service disruption; isolation of target workload.
-    *   *Required Assurance:* $Q_{\text{min}}(E4) = \mathbf{CERTIFIED}$. Requires certified non-cascade proof.
-6.  **Tier $E5$ (Irreversible Workload Termination / Container Eviction):**
-    *   *Operational Impact:* Permanent destruction of volatile in-memory state.
-    *   *Required Assurance:* $Q_{\text{min}}(E5) = \mathbf{CERTIFIED} \;\land\; \text{Vol}(\Omega_t(A)) = 0$. Strictly forbidden under non-zero epistemic uncertainty.
-
----
-
-### 3.3 Epistemic Observation Actions ($A_{\text{obs}}$) vs Containment Actions ($A_{\text{cont}}$)
-
-When containment actions are blocked by state ambiguity ($\mathcal{F}_t^{\text{cont}} = \emptyset$), K-ARGUS does not freeze inertly. The action space $\mathcal{A}_t$ contains first-class **Epistemic Observation Actions** ($A_{\text{obs}}$):
-
+#### Epistemic Observation Actions ($A_{\text{obs}}$) vs Containment Actions ($A_{\text{cont}}$)
+When containment actions are blocked by state ambiguity, the system prioritizes **Epistemic Observation Actions** ($A_{\text{obs}}$) designed to actively reduce uncertainty:
 $$\Omega_{t+1}(A) = \text{Condition}\left(\Omega_t(A), \; \mathcal{O}_{\text{obs}}(A_{\text{obs}})\right) \quad \text{such that} \quad |\Omega_{t+1}| \subset |\Omega_t|$$
 
-*   **Targeted Epistemic Probe:** Attach an eBPF tracepoint to verify whether an ambiguous dependency edge $e = (X \to Y)$ is actively carrying live RPC traffic.
-*   **Cryptographic Peer Query:** Solicit direct hardware TPM-backed quotes from peer nodes holding conflicting state claims.
-*   **Epistemic Safety Invariant:** Observation actions must themselves satisfy hard safety constraints: $H_{\text{avail}}^+(A_{\text{obs}}) \le \epsilon_{\text{obs}}$. An observation probe that risks destabilizing a production kernel is rejected.
+#### Safe-Hold Operational State & Ambiguity Certificates ($AC_t$)
+When no containment action is certified safe and no observation action can resolve the ambiguity within the decision horizon:
+1.  Transition to **`SAFE_HOLD`** (maintain existing baseline controls, freeze escalation).
+2.  Emit cryptographically signed **Ambiguity Certificate ($AC_t$)** documenting unresolved variables and degraded component contracts.
+3.  Escalate to Zone 3 human operators (`ESCALATE`).
 
 ---
 
-### 3.4 The Safe-Hold Operational State & Fallback Confinement
-
-When no containment action is certified safe and no epistemic action can resolve the ambiguity within the decision horizon, the system transitions to **`SAFE_HOLD`**:
-1.  **Maintain Active Baseline Controls:** Continue existing bounded Tier $E2$ rate-limits or $E3$ freezes until their TTL expires; do not escalate.
-2.  **Halt Autonomous Escalation:** Autonomous capability minting for Tier $E3/E4/E5$ is frozen.
-3.  **Preserve Volatile Forensics:** Prevent target eviction or log rotation to safeguard evidence.
-4.  **Emit Ambiguity Certificate ($AC_t$):** Generate a machine-readable, DSSE-signed certificate documenting the exact conflicting variables, missing evidence, and uncertified consequence bounds.
-5.  **Operator Escalation (`ESCALATE`):** Deliver $AC_t$ to Zone 3 human operators with explicit consequence trade-off bounds.
-
----
-
-### 3.5 The Five Cross-Layer Assumption/Guarantee (A/G) Composition Contracts
+### 3.9 The Five Cross-Layer Assumption/Guarantee (A/G) Composition Contracts
 
 To guarantee that safety properties established in upstream problem domains survive traversal through downstream layers, every architectural interface in the K-ARGUS pipeline is governed by a strictly typed **Assume/Guarantee (A/G) Contract**:
 $$\boxed{ K_{i \to i+1} = \langle Assume_{i \to i+1}, \; Produce_{i \to i+1}, \; Preserve_{i \to i+1}, \; MayChange_{i \to i+1}, \; Authority_{i \to i+1} \rangle }$$
@@ -932,7 +1140,7 @@ $$\boxed{ K_{i \to i+1} = \langle Assume_{i \to i+1}, \; Produce_{i \to i+1}, \;
 #### Contract 4: $K_{6 \to 4}$ ($P_6 \to P_4$, Distributed State Reconstruction $\to$ Counterfactual Action Bounds)
 *   **$Assume_{6 \to 4}$:** Action-specific scenario uncertainty sets $\Omega_t(A)$, 7D Freshness compliance $\vec{\Phi} \ge \vec{\Phi}_{\text{min}}$, and fail-closed solver budget limits $\mathcal{B} = \langle \Delta t \le 100\text{ ms}, \text{Mem} \le 256\text{ MB} \rangle$.
 *   **$Produce_{6 \to 4}$:** Bounded Hybrid Robust Propagation ($BHRP$) consequence bounds $[L(g_k(A)), U(g_k(A))]$, Consequence Certificate $CC_A$, and Robust Multi-Objective Action Proposal $O_4 = \langle A^*, \text{Tier}(A^*), \Omega_t(A^*), CC_{A^*}, \text{Proof} \rangle$.
-*   **$Preserve_{6 \to 4}$:** Universal conservative confinement: $\exists \omega \in \Omega_t(A), g_k(A, \omega) > 0 \implies \text{Eligible}(A) = \mathbf{FALSE}$ (`P7.2-01`); non-compensatory safety ordering (security gains cannot waive availability constraints); fail-closed timeout trap (`COMPUTE_LIMIT` $\to$ `SAFE_HOLD`).
+*   **$Preserve_{6 \to 4}$:** Universal conservative confinement: $\exists \omega \in \Omega_t(A), g_k(A, \omega) > 0 \implies \text{Eligible}(A) = \mathbf{FALSE}$ (`P7.2-11`); non-compensatory safety ordering (security gains cannot waive availability constraints); fail-closed timeout trap (`COMPUTE_LIMIT` $\to$ `SAFE_HOLD`).
 *   **$MayChange_{6 \to 4}$:** Candidate action space $\mathcal{A}_t$ filtered down to the Pareto-dominant safe action $A^*$ via lexicographic ranking.
 *   **$Authority_{6 \to 4}$:** $\mathbf{NONE}$ (Analytical proposal only; zero execution power).
 
@@ -943,41 +1151,34 @@ $$\boxed{ K_{i \to i+1} = \langle Assume_{i \to i+1}, \; Produce_{i \to i+1}, \;
 *   **$MayChange_{4 \to 5}$:** Authority plane transitions from proposal to minted capability ($+ \text{Mint}$) and subsequent downset attenuation ($\downarrow O_5$); physical kernel execution state changed via eBPF/cgroup actuator.
 *   **$Authority_{4 \to 5}$:** $\mathbf{MINT}$ (Zone 3) $\longrightarrow$ $\mathbf{ATTENUATE} \; / \; \mathbf{ADMIT}$ (Target PEP).
 
----
-
-#### 3.5.6 Inductive Interface Composition Lemma
-
+#### 3.9.6 Inductive Interface Composition Lemma
 $$\boxed{ \textbf{Lemma 7.2-A (Cross-Layer Interface Compositionality)} }$$
 $$\left( \bigwedge_{k=1}^4 \left[ Produce(K_{k \to k+1}) \land Preserve(K_{k \to k+1}) \implies Assume(K_{k+1 \to k+2}) \right] \right) \;\land\; \left( \bigwedge_{k=1}^5 Preserve(K_k) \right) \;\Longrightarrow\; \Psi_{\text{confinement}} = \mathbf{TRUE}$$
 
-*Proof.*
-1.  **Step 1 ($P_1 \to P_2$):** $P_1$ produces canonical, immutable DSSE envelopes $O_2$ with hardware monotonic freshness $\tau$. This satisfies $Assume_{1 \to 2}$. $P_2$ computes $N_{\text{eff}}$ strictly bounded by anti-collusion penalties without multiplying gossip replicas.
-2.  **Step 2 ($P_2 \to P_3$):** $P_2$ produces $SC(q)$ containing proven $N_{\text{eff}}$ bounds. This satisfies $Assume_{2 \to 3}$. $P_3$ maps graph topologies to metric projections $\Phi(D)$ and failure diversity $N_{\text{div}}^{\text{fail}}$ while strictly preserving uncertainty over-approximations.
-3.  **Step 3 ($P_3 \to P_6$):** $P_3$ produces metric tuples $\Phi(D)$, satisfying $Assume_{3 \to 6}$. $P_6$ merges distributed states via $\sqcup_{\delta\text{-EMVR}}$, preserving conflicts in Plane 2 ($m_c > 0$) without premature deletion, outputting the admissible state set $\mathcal{S}_t$ and scenario uncertainty $\Omega_t(A)$.
-4.  **Step 4 ($P_6 \to P_4$):** $P_6$ produces $\Omega_t(A)$, directly satisfying $Assume_{6 \to 4}$. $P_4$ evaluates worst-case consequence bounds across all $\omega \in \Omega_t(A)$ via $BHRP$. If any constraint $g_k(A, \omega) > 0$ or budget $\mathcal{B}$ is exhausted, $P_4$ enforces fail-closed confinement (`SAFE_HOLD`), emitting proposals $O_4$ only for certified safe actions.
-5.  **Step 5 ($P_4 \to P_5$):** $P_4$ produces proposal $O_4$, satisfying $Assume_{4 \to 5}$. Zone 3 verifies $CC_{A^*}$ before minting $O_5$. The Target PEP evaluates $\Phi_{\text{admit}}$ against live kernel state $X_{\text{kernel}}$. By Two-Plane separation and Target Sovereignty, no unauthorized or ambiguous action can execute.
-6.  **Conclusion:** The chaining of guarantees satisfies all downstream assumptions inductively, proving universal conservative confinement across the entire architecture. $\blacksquare$
-
 ---
 
-### 3.6 Formal Invariants for P7.2 (`P7.2-01` to `P7.2-16`)
+### 3.10 Formal Invariants for P7.2 (`P7.2-01` to `P7.2-20`)
 
-*   **`P7.2-01` (Universal Safety Feasibility Gating):** Autonomous execution of any action $A$ strictly requires $\forall \omega \in \Omega_t(A), \bigwedge_k [g_k(A, \omega) \le 0]$ across all hard safety constraints.
-*   **`P7.2-02` (Unresolved Consequence Confinement):** If consequence upper bound $U(R_{A,k}) > \epsilon_k$ or certificate status is `UNKNOWN`, autonomous execution eligibility is unconditionally `FALSE`.
-*   **`P7.2-03` (Tiered Consequence Assurance Lattice):** Containment actions at tier $E \in \{E0, \dots, E5\}$ require $Q(A) \succeq Q_{\text{min}}(E)$, where $Q_{\text{min}}(E4/E5) = \mathbf{CERTIFIED}$.
-*   **`P7.2-04` (Conflict Mass Action Freezing):** Any entity whose state claim has unresolved conflict mass $m_c > \theta_{\text{conflict}}$ cannot be subjected to autonomous $E3/E4/E5$ containment unless universally safe across all conflicting candidate states.
-*   **`P7.2-05` (Missing Telemetry Non-Presumption):** Sensor silence or missing telemetry must map to the maximal uncertainty set; silence must never be imputed as nominal workload health.
-*   **`P7.2-06` (Uncertain Dependency Worst-Case Topology):** An edge whose existence is unresolved ($e \in \{ \mathbf{PRESENT}, \mathbf{ABSENT} \}$) must be evaluated under the worst-case realization for availability harm.
-*   **`P7.2-07` (Epistemic Action Precedence):** When hard containment is blocked by uncertainty ($\mathcal{F}_t^{\text{cont}} = \emptyset$), the selector must prioritize safe observation actions ($A_{\text{obs}} \in \{E0, E1\}$) designed to shrink $\Omega_t$.
-*   **`P7.2-08` (Safe-Hold Operational State):** When no autonomous action meets safety feasibility, the system must enter `SAFE_HOLD`, freezing escalation and preventing cascading interventions.
-*   **`P7.2-09` (No Default Assumption Fallback):** Under computational exhaustion (`COMPUTE_LIMIT`), timeouts, or solver divergence, the output is strictly `UNKNOWN` $\to$ `ESCALATE`; falling back to heuristic approximations is strictly prohibited.
-*   **`P7.2-10` (Irreversibility Uncertainty Penalty):** Irreversible actions ($E5$) are unconditionally forbidden whenever epistemic uncertainty volume $\text{Vol}(\Omega_t(A)) > 0$.
-*   **`P7.2-11` (Model Drift Disqualification):** If consequence model predictive error crosses drift threshold ($|\hat{Y}_t - Y_t| > \delta_{\text{drift}}$), its assurance grade drops to `DEGRADED`, revoking autonomous execution eligibility for all dependent actions.
-*   **`P7.2-12` (Common-Cause Uncertainty Containment):** Unresolved common-cause variables $C$ must be evaluated under worst-case joint realizations, strictly forbidding independent component safety factorizations.
-*   **`P7.2-13` (Adversarial Branch Bounding):** Uncertainty sets involving active adversary tactics must assume worst-case adversarial branch selection rather than stochastic or average-case expectations.
-*   **`P7.2-14` (Target Identity Ambiguity Invalidation):** If target generation UID, cgroup path, or birth time is ambiguous or unverified, all candidate actions targeting that entity are instantly rejected.
-*   **`P7.2-15` (Asymmetric Threshold Decoupling):** The safety threshold for engaging containment $\epsilon_{\text{engage}}$ and the threshold for certifying containment safety $\epsilon_{\text{safe}}$ must satisfy $\epsilon_{\text{engage}} \le \epsilon_{\text{safe}}$.
-*   **`P7.2-16` (Machine-Readable Ambiguity Certificate):** Every transition from `UNRESOLVED` to `ESCALATE` must emit a cryptographically signed Ambiguity Certificate ($AC_t$) documenting all unresolved variables.
+*   **`P7.2-01` (Refinement Transitivity under Context Compatibility):** If component $T_3 \sqsubseteq_{K, C_2} T_2$ and $T_2 \sqsubseteq_{K, C_1} T_1$ with context compatibility $Compat(C_1, C_2) = \mathbf{YES}$, then $T_3 \sqsubseteq_{K, C_3} T_1$; refinement is transitive, preventing cumulative epistemic drift.
+*   **`P7.2-02` (Refinement Context-Boundedness):** A component substitution proven safe under context $C_1 = \langle H, Z, F, Q, \Pi_1, \tau_1 \rangle$ carries zero inherited validity under context $C_2$; refinement validity is strictly context-bound.
+*   **`P7.2-03` (Material Dependency Preservation in Refinement):** Any replacement component must preserve all required upstream material dependencies ($Dep(T') \supseteq Dep_{\text{required}}(T)$); omitting an evidence basis item requires a formal certificate of semantic redundancy.
+*   **`P7.2-04` (Unsound Precision Prohibition / Sound Narrowing):** A replacement may narrow uncertainty sets ($\Omega_{T'} \subset \Omega_T$) if and only if the eliminated states are provably inadmissible under certified domain contracts; unsound precision is strictly classified as an adversarial subversion.
+*   **`P7.2-05` (Authority Non-Expansion in Refinement):** A replacement component cannot expand execution permissions ($Auth(T') \preceq_A Auth(T)$); higher analytical precision or epistemic confidence provides zero authority-plane elevation.
+*   **`P7.2-06` (Composition-Preserving Refinement):** If $T' \sqsubseteq_K T$, then for every contextually compatible surrounding component $U$, $T' \parallel U \sqsubseteq_K T \parallel U$; refinement preserves composition without whole-system re-verification.
+*   **`P7.2-07` (Substitutability Requires Receptiveness):** A component is safe to substitute ($T' \trianglelefteq_K T$) if and only if it is both a security refinement ($T' \sqsubseteq_K T$) and receptive ($\text{Receptive}(T', A_T)$); degenerate implementations that drop valid inputs or emit vacuous `UNKNOWN` are non-substitutable.
+*   **`P7.2-08` (Temporal Simulation Ordering Preservation):** For stateful components, the refinement witness $R_T \subseteq Q_{T'} \times Q_T$ must preserve event transition orderings, causal dot assignments, and hardware epoch boundaries.
+*   **`P7.2-09` (Hyperproperty Preservation across Replacement):** Refinement must explicitly certify preservation of all system hyperproperties ($\sqsubseteq_K = \sqsubseteq_{\text{trace}} \land \sqsubseteq_{\text{hyper}} \land \sqsubseteq_{\text{epistemic}} \land \sqsubseteq_{\text{authority}}$); trace-level equivalence is insufficient.
+*   **`P7.2-10` (Refinement Assurance Classes & Fail-Closed Unknown):** Component substitutions must emit a typed Refinement Certificate ($RC$); if $RefStatus \in \{ \mathbf{UNKNOWN}, \mathbf{INVALID} \}$, inherited composition is revoked and dependent actions transition to `SAFE_HOLD`.
+*   **`P7.2-11` (Universal Safety Feasibility Gating):** Autonomous execution of any action $A$ strictly requires $\forall \omega \in \Omega_t(A), \bigwedge_k [g_k(A, \omega) \le 0]$ across all hard safety constraints.
+*   **`P7.2-12` (Unresolved Consequence Confinement):** If consequence upper bound $U(R_{A,k}) > \epsilon_k$ or certificate status is `UNKNOWN`, autonomous execution eligibility is unconditionally `FALSE`.
+*   **`P7.2-13` (Tiered Consequence Assurance Lattice):** Containment actions at tier $E \in \{E0, \dots, E5\}$ require $Q(A) \succeq Q_{\text{min}}(E)$, where $Q_{\text{min}}(E4/E5) = \mathbf{CERTIFIED}$.
+*   **`P7.2-14` (Conflict Mass Action Freezing):** Any entity whose state claim has unresolved conflict mass $m_c > \theta_{\text{conflict}}$ cannot be subjected to autonomous $E3/E4/E5$ containment unless universally safe across all conflicting candidate states.
+*   **`P7.2-15` (Missing Telemetry Non-Presumption):** Sensor silence or missing telemetry must map to the maximal uncertainty set; silence must never be imputed as nominal workload health.
+*   **`P7.2-16` (Epistemic Action Precedence):** When hard containment is blocked by uncertainty ($\mathcal{F}_t^{\text{cont}} = \emptyset$), the selector must prioritize safe observation actions ($A_{\text{obs}} \in \{E0, E1\}$) designed to shrink $\Omega_t$.
+*   **`P7.2-17` (Safe-Hold Operational State):** When no autonomous action meets safety feasibility, the system must enter `SAFE_HOLD`, freezing escalation and preventing cascading interventions.
+*   **`P7.2-18` (Irreversibility Uncertainty Penalty):** Irreversible actions ($E5$) are unconditionally forbidden whenever epistemic uncertainty volume $\text{Vol}(\Omega_t(A)) > 0$.
+*   **`P7.2-19` (Model Drift Disqualification):** If consequence model predictive error crosses drift threshold ($|\hat{Y}_t - Y_t| > \delta_{\text{drift}}$), its assurance grade drops to `DEGRADED`, revoking autonomous execution eligibility for all dependent actions.
+*   **`P7.2-20` (Machine-Readable Ambiguity Certificate):** Every transition from `UNRESOLVED` to `ESCALATE` must emit a cryptographically signed Ambiguity Certificate ($AC_t$) documenting all unresolved variables.
 
 ---
 
@@ -1264,7 +1465,7 @@ $$\Psi_{\text{composed}} = \Psi_{\text{epistemic}} \land \Psi_{\text{unresolved}
 
 ### 6.3 Comprehensive System-Wide Invariant Traceability Matrix
 
-With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **508 Formal Invariants** across all seven core problems:
+With the formalization of Problem 7, the entire theoretical and architectural foundation of K-ARGUS is complete. The system is governed by **512 Formal Invariants** across all seven core problems:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -1278,15 +1479,15 @@ With the formalization of Problem 7, the entire theoretical and architectural fo
 │ P4    │ Counterfactual Action Evaluation & Feedback (BHRP, RMBAS)│ 187       │ v3.0.0 FROZEN     │
 │ P5    │ Capability-Bounded Authorization & PEP Admission (Φadmit)│ 25        │ v2.0 FROZEN       │
 │ P6    │ Distributed State Reconstruction (4 Planes, ⊔_δ-EMVR, Ωt)│ 158       │ v1.0.0 FROZEN     │
-│ P7    │ End-to-End Safety Composition & Master System Invariants │ 102       │ v0.3.0 ACTIVE     │
+│ P7    │ End-to-End Safety Composition & Master System Invariants │ 106       │ v0.4.0 ACTIVE     │
 ├───────┴──────────────────────────────────────────────────────────┼───────────┼───────────────────┤
-│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 508       │ SYSTEM ACTIVE     │
+│ TOTAL SYSTEM SPECIFICATION INVARIANTS                            │ 512       │ SYSTEM ACTIVE     │
 └──────────────────────────────────────────────────────────────────┴───────────┴───────────────────┘
 ```
 
-#### Detailed Problem 7 Invariant Breakdown (102 Invariants):
+#### Detailed Problem 7 Invariant Breakdown (106 Invariants):
 *   **P7.1: No Unjustified Epistemic Escalation & Justification Algebra:** `P7.1-01` to `P7.1-38` (38 Invariants)
-*   **P7.2: No Unsafe Action from Unresolved State:** `P7.2-01` to `P7.2-16` (16 Invariants)
+*   **P7.2: Semantic Refinement, Contractual Substitutability, and Action Confinement:** `P7.2-01` to `P7.2-20` (20 Invariants)
 *   **P7.3: Target-Side Authority Independence & Race Immunity:** `P7.3-01` to `P7.3-16` (16 Invariants)
 *   **P7.4: Partition Safety & Byzantine Partition Isolation:** `P7.4-01` to `P7.4-16` (16 Invariants)
 *   **P7.5: Master Compositional Safety & Cross-Problem Proofs:** `P7.5-01` to `P7.5-16` (16 Invariants)

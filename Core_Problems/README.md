@@ -410,13 +410,16 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 │   ├── Master 9-Dimensional Invariant Preservation Vector ℐ & Grand Composition Theorem 7.1-I
 │   └── Invariants P7.1-01 to P7.1-38
 │
-├── SUBPROBLEM 7.2: NO UNSAFE ACTION FROM UNRESOLVED STATE (P7.2)          🟢 FROZEN (16 Invariants)
-│   ├── Theorem 7.2: Unresolved State Action Confinement
-│   ├── Decision Lattice: Certified Safe vs Straddling Boundary vs Missingness
-│   ├── Tiered Consequence Lattice Q(A) ⪰ Q_min(Tier(A)) for Tiers E0–E5
-│   ├── Epistemic Observation Actions A_obs vs Containment Actions A_cont
-│   ├── Safe-Hold Operational State & Machine-Readable Ambiguity Certificates AC_t
-│   └── Invariants P7.2-01 to P7.2-16
+├── SUBPROBLEM 7.2: SEMANTIC REFINEMENT & SUBSTITUTABILITY (P7.2)          🟢 FROZEN (20 Invariants)
+│   ├── Distinction: Refinement (T' ⊑_K T) ≠ Substitutability (T' ⊴_K T)
+│   ├── 8-Dimensional Refinement Preorder & ESSIA Automaton Model
+│   ├── Hyperproperty Preservation Lifting (k-Safety Contracts ℋ_T)
+│   ├── Environmental Receptiveness Receptive(T', A_T) & Latency Bounding
+│   ├── P7.2 Refinement Calculus (Ref-Id, Ref-Trans, Ref-Comp, Ref-SoundNarrow, Subst-Comp)
+│   ├── Sensor Replacement Calculus (Sensor_B ⊴_K Sensor_A & P2 Neff Re-evaluation)
+│   ├── Action Confinement Decision Lattice & Tiered Assurance (E0–E5)
+│   ├── 5 Cross-Layer A/G Contracts (K_1→2 to K_4→5) & Lemma 7.2-A
+│   └── Invariants P7.2-01 to P7.2-20
 │
 ├── SUBPROBLEM 7.3: TARGET-SIDE AUTHORITY INDEPENDENCE & RACE IMMUNITY (P7.3) 🟢 FROZEN (16 Invariants)
 │   ├── Theorem 7.3: Target-Side Authority Sovereignty & Zero-TOCTOU Guarantee
@@ -436,11 +439,11 @@ To prevent premature implementation sprawl and avoid building on ungrounded math
 ├── SUBPROBLEM 7.5: MASTER COMPOSITIONAL SAFETY THEOREM & SYNTHESIS (P7.5) 🟢 FROZEN (16 Invariants)
 │   ├── Theorem 7.5: Grand End-to-End Compositional Safety of K-ARGUS
 │   ├── Mathematical Proof Architecture across all Five Foundational Safety Properties
-│   ├── Complete Cross-Problem Invariant Traceability Matrix (P1–P7: 508 Total Invariants)
+│   ├── Complete Cross-Problem Invariant Traceability Matrix (P1–P7: 512 Total Invariants)
 │   └── Invariants P7.5-01 to P7.5-16
 │
-├── MASTER INVARIANTS TOTAL: 102 FORMAL INVARIANTS (P7.1-01..P7.5-16)      🟡 ACTIVE v0.3.0
-└── PROBLEM 7 STATUS: ACTIVE RESEARCH FRONTIER AS VERSION 0.3.0             🟡 ACTIVE v0.3.0
+├── MASTER INVARIANTS TOTAL: 106 FORMAL INVARIANTS (P7.1-01..P7.5-16)      🟡 ACTIVE v0.4.0
+└── PROBLEM 7 STATUS: ACTIVE RESEARCH FRONTIER AS VERSION 0.4.0             🟡 ACTIVE v0.4.0
 ```
 
 ---
@@ -457,8 +460,8 @@ $$\boxed{ \textbf{K-ARGUS 7-PROBLEM MATHEMATICAL FOUNDATION OVERVIEW} }$$
 | **Problem 4** | Counterfactual Action Evaluation & Feedback (BHRP, RMBAS, CRHC) | 187 | `v3.0.0` | 🟢 **FROZEN** |
 | **Problem 5** | Capability-Bounded Authorization & PEP Admission ($\Phi_{\text{admit}}$) | 25 | `v2.0` | 🟢 **FROZEN** |
 | **Problem 6** | Distributed Security State Reconstruction (4 Planes, $\sqcup_{\delta\text{-EMVR}}$, $\Omega_t$) | 158 | `v1.0.0` | 🟢 **FROZEN** |
-| **Problem 7** | End-to-End Safety Composition & Master System Invariants (Theorems 7.1–7.5) | 102 | `v0.3.0` | 🟡 **ACTIVE** |
-| **GRAND TOTAL** | **Complete System-Wide Mathematical Specification** | **508** | **v0.3.0** | 🟡 **ACTIVE SPECIFICATION** |
+| **Problem 7** | End-to-End Safety Composition & Master System Invariants (Theorems 7.1–7.5) | 106 | `v0.4.0` | 🟡 **ACTIVE** |
+| **GRAND TOTAL** | **Complete System-Wide Mathematical Specification** | **512** | **v0.4.0** | 🟡 **ACTIVE SPECIFICATION** |
 
 ---
 
@@ -473,7 +476,7 @@ Core_Problems/
 ├── 04_Problem_4_Counterfactual_Action_Evaluation.md              <-- [FROZEN v3.0.0] Counterfactual Action Evaluation & Closed Loop (187 Invariants)
 ├── 05_Problem_5_Capability_Bounded_Authorization.md              <-- [FROZEN v2.0] Capability-Bounded Authorization & Target PEP (25 Invariants)
 ├── 06_Problem_6_Distributed_Security_State_Reconstruction.md     <-- [FROZEN v1.0.0] Distributed State Reconstruction & 4 Planes (158 Invariants)
-└── 07_Problem_7_End_to_End_Safety_Composition.md                 <-- [ACTIVE v0.3.0] End-to-End Safety Composition & Master Invariants (102 Invariants)
+└── 07_Problem_7_End_to_End_Safety_Composition.md                 <-- [ACTIVE v0.4.0] End-to-End Safety Composition & Master Invariants (106 Invariants)
 
 Note: Legacy exploratory problem files (08, 09, 10) have been fully subsumed into Problems 4, 5, 6, and 7.
 ```
