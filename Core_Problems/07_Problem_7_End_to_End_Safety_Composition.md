@@ -805,7 +805,79 @@ When no containment action is certified safe and no epistemic action can resolve
 
 ---
 
-### 3.5 Formal Invariants for P7.2 (`P7.2-01` to `P7.2-16`)
+### 3.5 The Five Cross-Layer Assumption/Guarantee (A/G) Composition Contracts
+
+To guarantee that safety properties established in upstream problem domains survive traversal through downstream layers, every architectural interface in the K-ARGUS pipeline is governed by a strictly typed **Assume/Guarantee (A/G) Contract**:
+$$\boxed{ K_{i \to i+1} = \langle Assume_{i \to i+1}, \; Produce_{i \to i+1}, \; Preserve_{i \to i+1}, \; MayChange_{i \to i+1}, \; Authority_{i \to i+1} \rangle }$$
+
+```
+┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                            CROSS-LAYER A/G CONTRACT PIPELINE TOPOLOGY                            │
+├──────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                  │
+│   [P1: Evidence] ──── K_1→2 ────► [P2: Independence] ──── K_2→3 ────► [P3: Metric Projection]   │
+│                                                                              │                   │
+│                                                                            K_3→6                 │
+│                                                                              ▼                   │
+│   [P5: Authority] ◄─── K_4→5 ──── [P4: Evaluation] ◄──── K_6→4 ───── [P6: Reconstruction]        │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+#### Contract 1: $K_{1 \to 2}$ ($P_1 \to P_2$, Evidence Object Semantics $\to$ Scoped Independence)
+*   **$Assume_{1 \to 2}$:** Hardware telemetry is wrapped in cryptographically signed DSSE envelopes ($O_1$), ingested via the canonical pipeline ($O_0 \to O_2$), and stamped with monotonic hardware validity windows $\tau = [t_{\text{start}}, t_{\text{end}}]$.
+*   **$Produce_{1 \to 2}$:** Emits Scoped Continuous Independence Certificates $SC(q) = \langle q, N_{\text{eff}}, \mathcal{G}_{\text{indep}}, \text{VarCovMatrix} \rangle$ bounded by the quadratic anti-collusion penalty:
+    $$N_{\text{eff}} \le N_{\text{obs}} - \kappa \cdot \text{CollusionScore}(S_1, \dots, S_k)$$
+*   **$Preserve_{1 \to 2}$:** Invariant evidence envelope immutability (`INV-EV-01`); zero replication escalation (gossip fanout contributes $0.0$ to $N_{\text{eff}}$); unbroken cryptographic SHA-256 digest chains (`P7.1-04`, `P7.1-18`).
+*   **$MayChange_{1 \to 2}$:** Discrete observation records are aggregated into effective continuous degrees of freedom ($N_{\text{eff}} \in \mathbb{R}^+$).
+*   **$Authority_{1 \to 2}$:** $\mathbf{NONE}$ (Epistemic Plane only).
+
+#### Contract 2: $K_{2 \to 3}$ ($P_2 \to P_3$, Scoped Independence $\to$ Dependency Metric Projection)
+*   **$Assume_{2 \to 3}$:** Certified $N_{\text{eff}}$ lower bounds, dependency graph topology $\mathcal{G}_{\text{dep}} = (\mathcal{V}, \mathcal{E})$, and pairwise sensor correlation bounds.
+*   **$Produce_{2 \to 3}$:** Tripartite Metric Space Projection $\Phi(D) = \langle R_{\text{info}}, C_{\text{fail}}, U \rangle$, Failure Domain Diversity $N_{\text{div}}^{\text{fail}}$, Information Redundancy $\rho^{\text{obs}}$, and Incremental Information Gain $G_{j \mid i}$.
+*   **$Preserve_{2 \to 3}$:** Strict non-conflation of graph reachability with causal impact (`INV-PROJ-02`); preservation of anti-collusion penalties; non-Cartesian uncertainty bounding (`P7.1-28`).
+*   **$MayChange_{2 \to 3}$:** Topological graph edges are mapped into continuous geometric distances and failure-diversity clusters.
+*   **$Authority_{2 \to 3}$:** $\mathbf{NONE}$ (Epistemic Plane only).
+
+#### Contract 3: $K_{3 \to 6}$ ($P_3 \to P_6$, Metric Projection $\to$ Distributed State Reconstruction)
+*   **$Assume_{3 \to 6}$:** Metric projection triples $\Phi(D)$, failure diversity bounds $N_{\text{div}}^{\text{fail}}$, and multi-node replicated telemetry streams across $n \ge 3f + 1$ distributed peers.
+*   **$Produce_{3 \to 6}$:** 4-Plane Distributed Security State $(\mathcal{S}_{\text{obs}}, \mathcal{S}_{\text{conflict}}, \mathcal{S}_{\text{consensus}}, \mathcal{S}_{\text{derived}})$, Delta-CRDT join $\sqcup_{\delta\text{-EMVR}}$, 7D Freshness Vector $\vec{\Phi}$, Admissible Security State Set $\mathcal{S}_t$, and Action-Specific Scenario Uncertainty Set $\Omega_t(A)$.
+*   **$Preserve_{3 \to 6}$:** Paraconsistent conflict preservation (contradictory telemetry is never pruned; conflict mass $m_c > 0$ is preserved in Plane 2); Byzantine fault isolation ($f < n/3$); deterministic causal dot orderings (`P6.7`, `P7.1-30`).
+*   **$MayChange_{3 \to 6}$:** Asynchronous distributed updates merged monotonically via join-semilattice operations.
+*   **$Authority_{3 \to 6}$:** $\mathbf{NONE}$ (Epistemic Plane only).
+
+#### Contract 4: $K_{6 \to 4}$ ($P_6 \to P_4$, Distributed State Reconstruction $\to$ Counterfactual Action Bounds)
+*   **$Assume_{6 \to 4}$:** Action-specific scenario uncertainty sets $\Omega_t(A)$, 7D Freshness compliance $\vec{\Phi} \ge \vec{\Phi}_{\text{min}}$, and fail-closed solver budget limits $\mathcal{B} = \langle \Delta t \le 100\text{ ms}, \text{Mem} \le 256\text{ MB} \rangle$.
+*   **$Produce_{6 \to 4}$:** Bounded Hybrid Robust Propagation ($BHRP$) consequence bounds $[L(g_k(A)), U(g_k(A))]$, Consequence Certificate $CC_A$, and Robust Multi-Objective Action Proposal $O_4 = \langle A^*, \text{Tier}(A^*), \Omega_t(A^*), CC_{A^*}, \text{Proof} \rangle$.
+*   **$Preserve_{6 \to 4}$:** Universal conservative confinement: $\exists \omega \in \Omega_t(A), g_k(A, \omega) > 0 \implies \text{Eligible}(A) = \mathbf{FALSE}$ (`P7.2-01`); non-compensatory safety ordering (security gains cannot waive availability constraints); fail-closed timeout trap (`COMPUTE_LIMIT` $\to$ `SAFE_HOLD`).
+*   **$MayChange_{6 \to 4}$:** Candidate action space $\mathcal{A}_t$ filtered down to the Pareto-dominant safe action $A^*$ via lexicographic ranking.
+*   **$Authority_{6 \to 4}$:** $\mathbf{NONE}$ (Analytical proposal only; zero execution power).
+
+#### Contract 5: $K_{4 \to 5}$ ($P_4 \to P_5$, Action Proposal $\to$ Capability Minting & Target PEP Admission)
+*   **$Assume_{4 \to 5}$:** Cryptographically signed Action Proposal $O_4$ with certified consequence bounds $CC_{A^*}$, concrete kernel target identity $\sigma = \langle \text{Node}, \text{PID}, \text{birthtime}, \text{cgroup\_inode} \rangle$, and current policy epoch $\text{Epoch}(\Pi)$.
+*   **$Produce_{4 \to 5}$:** Attenuated Capability Token $O_5 = \langle \text{CapID}, \sigma, \text{Ops}, \downarrow O_5, \tau_{\text{valid}}, \nu, \text{Sig}_{\text{Zone3}} \rangle$, Target PEP Admission Verdict $\Phi_{\text{admit}}(O_5, X_{\text{kernel}}, t_{\text{local}}) \in \{ \mathbf{PASS}, \mathbf{FAIL} \}$, and Post-Execution Audit Receipt $O_6$.
+*   **$Preserve_{4 \to 5}$:** Two-Plane Decoupled Sovereignty (Zone 2 cannot execute; Zone 3 cannot observe; Target PEP possesses absolute veto sovereignty); nanosecond Zero-TOCTOU binding (`pidfd`, statx birth time, cgroup inode); monotonic nonce non-replay (`INV-AUTH-01`, `P7.3-01`).
+*   **$MayChange_{4 \to 5}$:** Authority plane transitions from proposal to minted capability ($+ \text{Mint}$) and subsequent downset attenuation ($\downarrow O_5$); physical kernel execution state changed via eBPF/cgroup actuator.
+*   **$Authority_{4 \to 5}$:** $\mathbf{MINT}$ (Zone 3) $\longrightarrow$ $\mathbf{ATTENUATE} \; / \; \mathbf{ADMIT}$ (Target PEP).
+
+---
+
+#### 3.5.6 Inductive Interface Composition Lemma
+
+$$\boxed{ \textbf{Lemma 7.2-A (Cross-Layer Interface Compositionality)} }$$
+$$\left( \bigwedge_{k=1}^4 \left[ Produce(K_{k \to k+1}) \land Preserve(K_{k \to k+1}) \implies Assume(K_{k+1 \to k+2}) \right] \right) \;\land\; \left( \bigwedge_{k=1}^5 Preserve(K_k) \right) \;\Longrightarrow\; \Psi_{\text{confinement}} = \mathbf{TRUE}$$
+
+*Proof.*
+1.  **Step 1 ($P_1 \to P_2$):** $P_1$ produces canonical, immutable DSSE envelopes $O_2$ with hardware monotonic freshness $\tau$. This satisfies $Assume_{1 \to 2}$. $P_2$ computes $N_{\text{eff}}$ strictly bounded by anti-collusion penalties without multiplying gossip replicas.
+2.  **Step 2 ($P_2 \to P_3$):** $P_2$ produces $SC(q)$ containing proven $N_{\text{eff}}$ bounds. This satisfies $Assume_{2 \to 3}$. $P_3$ maps graph topologies to metric projections $\Phi(D)$ and failure diversity $N_{\text{div}}^{\text{fail}}$ while strictly preserving uncertainty over-approximations.
+3.  **Step 3 ($P_3 \to P_6$):** $P_3$ produces metric tuples $\Phi(D)$, satisfying $Assume_{3 \to 6}$. $P_6$ merges distributed states via $\sqcup_{\delta\text{-EMVR}}$, preserving conflicts in Plane 2 ($m_c > 0$) without premature deletion, outputting the admissible state set $\mathcal{S}_t$ and scenario uncertainty $\Omega_t(A)$.
+4.  **Step 4 ($P_6 \to P_4$):** $P_6$ produces $\Omega_t(A)$, directly satisfying $Assume_{6 \to 4}$. $P_4$ evaluates worst-case consequence bounds across all $\omega \in \Omega_t(A)$ via $BHRP$. If any constraint $g_k(A, \omega) > 0$ or budget $\mathcal{B}$ is exhausted, $P_4$ enforces fail-closed confinement (`SAFE_HOLD`), emitting proposals $O_4$ only for certified safe actions.
+5.  **Step 5 ($P_4 \to P_5$):** $P_4$ produces proposal $O_4$, satisfying $Assume_{4 \to 5}$. Zone 3 verifies $CC_{A^*}$ before minting $O_5$. The Target PEP evaluates $\Phi_{\text{admit}}$ against live kernel state $X_{\text{kernel}}$. By Two-Plane separation and Target Sovereignty, no unauthorized or ambiguous action can execute.
+6.  **Conclusion:** The chaining of guarantees satisfies all downstream assumptions inductively, proving universal conservative confinement across the entire architecture. $\blacksquare$
+
+---
+
+### 3.6 Formal Invariants for P7.2 (`P7.2-01` to `P7.2-16`)
 
 *   **`P7.2-01` (Universal Safety Feasibility Gating):** Autonomous execution of any action $A$ strictly requires $\forall \omega \in \Omega_t(A), \bigwedge_k [g_k(A, \omega) \le 0]$ across all hard safety constraints.
 *   **`P7.2-02` (Unresolved Consequence Confinement):** If consequence upper bound $U(R_{A,k}) > \epsilon_k$ or certificate status is `UNKNOWN`, autonomous execution eligibility is unconditionally `FALSE`.
