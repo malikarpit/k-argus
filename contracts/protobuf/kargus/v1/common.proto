@@ -28,3 +28,28 @@ message EntityUid {
   string entity_id = 2;
   uint64 generation = 3;
 }
+
+// SourceOrigin: The physical or logical subsystem generating telemetry.
+enum SourceOrigin {
+  SOURCE_ORIGIN_UNSPECIFIED = 0;
+  SOURCE_ORIGIN_KERNEL = 1;         // In-kernel eBPF LSM / tracepoints
+  SOURCE_ORIGIN_LOCAL_USERSPACE = 2;// fanotify / procfs / auditd / journald
+  SOURCE_ORIGIN_NETWORK = 3;        // XDP / pcap / wire flow tap
+  SOURCE_ORIGIN_ORCHESTRATION = 4;  // Kubernetes API audit / containerd CRI
+  SOURCE_ORIGIN_EXTERNAL = 5;       // Remote API / out-of-band sensor
+}
+
+// SensorMetadata: Identifies the concrete sensor and hook generating an observation.
+message SensorMetadata {
+  string sensor_id = 1;
+  string sensor_version = 2;
+  string hook_type = 3;             // e.g. "lsm/bprm_check_security", "pcap/flow", "auditd"
+  string rule_id = 4;
+}
+
+// LossMetadata: Explicit telemetry drop and sequence gap tracking (INV-E06).
+message LossMetadata {
+  uint64 ringbuf_drop_count = 1;    // Kernel ringbuf reserve failure counter
+  uint64 sequence_gap_count = 2;    // Discontinuity in monotonic event stream
+  bool loss_detected = 3;           // Explicit flag so absence is not misread as silence
+}

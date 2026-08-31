@@ -59,10 +59,11 @@ An Architecture Decision Record (ADR) is mandatory for any modification affectin
 | **ADR-0024** | Reversible Containment Priority (cgroup.freeze) over Teardown | ACCEPTED | 2026-08-26 / 2026-10-08 | Tier E1 Shield, $< 2\text{ms}$ recovery | `deploy/systemd/kargus-pep.service`, `kargus-pep` |
 | **ADR-0025** | Transition-Centric Behavioral LSM over Static Signatures | ACCEPTED | 2026-10-08 | SPEC-OP-01, LOLBins & Fileless | `kernel/bpf/src/kargus_lsm_exec.bpf.c` |
 | **ADR-0026** | Strategic Adversary Adaptation with Anti-Flapping Hysteresis | ACCEPTED | 2026-10-08 | Problem 8, Stackelberg Game, $\tau_{\text{dwell}}$ | `specs/core-problems/08_Problem_8...` |
+| **ADR-0027** | Decoupled Multi-Modal Observation Fabric & eBPF Substrate Scoping | ACCEPTED | 2026-10-09 | Multi-modal sensors, Dual-Channel $N_{\text{eff}}$ | `proto/kargus/v1/`, `crates/kargus-obs` |
 
 ---
 
-## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0026)
+## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0027)
 
 ---
 
@@ -910,6 +911,47 @@ Dynamic policy adaptation is governed by the formal Stackelberg game model:
 - Formalized 177 invariants in `specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`.
 - Implemented switching budget and hysteresis algorithms in `crates/kargus-dag/`.
 - Provably eliminated policy flapping and adversarial control-plane exhaustion attacks.
+
+---
+
+### ADR-0027: Decoupled Multi-Modal Observation Fabric & eBPF Substrate Scoping
+
+- **Status:** ACCEPTED
+- **Date Taken:** 2026-10-09
+- **Decision Owners:** Ingress & Telemetry Architect, Sensor Fusion Lead
+- **Related Requirements:** `REQ-EVID-001`, `REQ-EVID-004`, `REQ-IND-001`, `INV-E01`, `INV-E06`, `INV-IND-01`
+- **Related Documents:** [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md), [`specs/core-problems/02_Problem_2_Independence_Definition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [`specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md`](file:///Users/arpit/projects/k-mesh/specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md)
+- **Target Files Affected:** `proto/kargus/v1/common.proto`, `proto/kargus/v1/observation.proto`, `crates/kargus-obs/`
+
+#### Context & Problem Statement
+Equating the K-ARGUS observation layer solely with eBPF introduces a critical single-point-of-compromise failure domain. Attackers possessing kernel access or `CAP_BPF` can deploy offensive eBPF rootkits (e.g., Boopkit, TripleCross) to suppress, alter, or spoof kernel hooks. Furthermore, treating distinct eBPF hooks on the same host as "independent evidence" creates the **"Dangling Failure Coupling"** bypass, where a single compromised host manufactures synthetic corroboration.
+
+#### Decision Drivers
+- eBPF is a powerful local sensor, but signed evidence from eBPF does not constitute an omniscient truth guarantee (`Signed Evidence ≠ Truth`).
+- Need for true cross-modal corroboration (e.g., host kernel exec vs. wire-level network flow).
+- Decoupling the observation transport, sensor identities, and telemetry schemas so secondary sources can be integrated without breaking existing pipelines.
+
+#### Considered Options
+1. *eBPF-Only Monopoly:* Hardcode the entire ingress datapath strictly to eBPF LSM. (Rejected: vulnerable to in-kernel offensive evasion and verifier blind spots).
+2. *Unfiltered Sensor Sprawl:* Dump 15 different Linux audit, log, and procfs tools into the analytical engine immediately. (Rejected: creates massive telemetry noise and shared-failure false confidence).
+3. *Staged Multi-Modal Observation Fabric:* Scope eBPF LSM as the primary host-runtime observation substrate for MVP, while decoupling wire contracts (`SourceOrigin`, `SensorMetadata`, `LossMetadata`) and implementing a 5-phase rollout for network and orchestration modalities. (Accepted).
+
+#### Explicit Decision Taken
+1. **eBPF Substrate Scoping:** eBPF LSM is defined as the *primary host-level runtime observation substrate*, NOT the complete observation layer.
+2. **Decoupled Wire Schemas:** `contracts/protobuf/kargus/v1/common.proto` explicitly carries `SourceOrigin` (Kernel, LocalUserspace, Network, Orchestration, External) and `SensorMetadata` (`sensor_id`, `hook_type`, `rule_id`).
+3. **Loss Metadata Invariant (`INV-E06`):** Ring buffer drops and sequence discontinuities are explicitly tracked in `LossMetadata`, ensuring that absence of telemetry is never misconstrued as system safety.
+4. **Dual-Channel Independence ($N_{\text{eff}}^{\text{info}}$ vs $N_{\text{eff}}^{\text{fail}}$):** Mathematical fusion evaluates both informational diversity and failure-path correlation. Multiple sensors on the same compromised host evaluate to $N_{\text{eff}}^{\text{fail}} = 1.0$, automatically blocking autonomous containment.
+5. **Staged Modality Rollout Plan:**
+   - **Phase 0 (MVP):** In-kernel eBPF LSM vertical slice (`bpf_lsm_bprm_check_security`).
+   - **Phase 1:** Ring buffer loss calibration and backpressure metrics.
+   - **Phase 2:** Network observation modality (XDP / pcap flow tap) to enable true cross-domain host-vs-wire corroboration.
+   - **Phase 3:** Orchestration modality (Kubernetes API audit and containerd lifecycle events).
+   - **Phase 4:** Selective secondary host sources (fanotify, auditd) only where justified by a specific demonstrated blind spot.
+
+#### Effects & Changes Produced
+- Updated `proto/kargus/v1/common.proto` and `observation.proto` with multi-modal source enums, sensor metadata, and loss tracking.
+- Eliminated the single-sensor architectural blind spot while preserving the lean 8-week MVP roadmap.
+- Formally secured the project against the Dangling Failure Coupling bypass.
 
 ---
 

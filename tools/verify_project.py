@@ -87,11 +87,11 @@ def verify_foundation_docs():
     return all_ok
 
 def verify_decision_register():
-    print("\n--- 3. Verifying ADR Decision Register (ADR-0001 to ADR-0026) ---")
+    print("\n--- 3. Verifying ADR Decision Register (ADR-0001 to ADR-0027) ---")
     p = BLUEPRINT / "03_DECISION_REGISTER.md"
     content = p.read_text(encoding="utf-8")
     all_ok = True
-    for i in range(1, 27):
+    for i in range(1, 28):
         adr_id = f"ADR-{i:04d}"
         if adr_id in content:
             log_pass(f"ADR registered: {adr_id}")
