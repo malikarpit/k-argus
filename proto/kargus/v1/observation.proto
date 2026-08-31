@@ -27,28 +27,10 @@ message SocketConnectEvent {
   uint32 remote_port = 4;
 }
 
-// NetworkFlowEvent: Wire-level flow observation (from XDP / pcap / network tap)
-message NetworkFlowEvent {
-  string interface_name = 1;
-  string src_ip = 2;
-  string dst_ip = 3;
-  uint32 src_port = 4;
-  uint32 dst_port = 5;
-  uint32 protocol = 6;
-  uint64 packet_count = 7;
-  uint64 byte_count = 8;
-}
-
-// ContainerLifecycleEvent: Orchestration / runtime observation (from containerd / K8s API audit)
-message ContainerLifecycleEvent {
-  string container_id = 1;
-  string pod_name = 2;
-  string namespace = 3;
-  string image_ref = 4;
-  string action = 5; // e.g. "START", "STOP", "EXEC", "OOM"
-}
-
-// ObservationEvent (O1): Normalized event emitted by Zone 1 broker across any sensor modality
+// ObservationEvent (O1): Normalized event emitted by Zone 1 broker.
+// Scoped to the lean eBPF LSM substrate for MVP-0 through MVP-2.
+// Multi-modal expansion payloads (NetworkFlow, ContainerLifecycle) are codified
+// in ADR-0027 as Future Considerations for Post-MVP (Phase ENG-17) and reserved below.
 message ObservationEvent {
   string event_id = 1;
   TemporalCoordinate temporal = 2;
@@ -58,9 +40,13 @@ message ObservationEvent {
   SensorMetadata sensor_metadata = 6;
   LossMetadata loss_metadata = 7;
   oneof payload {
-    ProcessExecutionEvent exec = 10;
-    SocketConnectEvent connect = 11;
-    NetworkFlowEvent network_flow = 12;
-    ContainerLifecycleEvent container_lifecycle = 13;
+    ProcessExecutionEvent exec = 8;
+    SocketConnectEvent connect = 9;
   }
+
+  // Reserved for Future Consideration / Post-MVP Multi-Modal Sensor Modalities (ADR-0027, ENG-17):
+  // Tag 10: Reserved for NetworkFlowEvent (XDP / pcap wire-level flow tap)
+  // Tag 11: Reserved for ContainerLifecycleEvent (containerd / Kubernetes CRI audit)
+  // Tag 12: Reserved for HostAuditPayload (fanotify / auditd secondary sensor)
+  reserved 10 to 20;
 }

@@ -950,8 +950,24 @@ Equating the K-ARGUS observation layer solely with eBPF introduces a critical si
 
 #### Effects & Changes Produced
 - Updated `proto/kargus/v1/common.proto` and `observation.proto` with multi-modal source enums, sensor metadata, and loss tracking.
+- Retained lean active payload scope (`ProcessExecutionEvent`, `SocketConnectEvent`) for MVP-0 through MVP-2, while reserving Protobuf tags 10–20 for future sensor modalities.
 - Eliminated the single-sensor architectural blind spot while preserving the lean 8-week MVP roadmap.
 - Formally secured the project against the Dangling Failure Coupling bypass.
+
+#### Future Considerations Ledger & Staged Evaluation Protocol
+To avoid premature bloat and maintain team velocity across Sprints 1–4, secondary observation modalities are formally tracked in this Future Considerations Ledger to be revisited during Phase ENG-17 (Post-MVP Extensions):
+1. **Wire-Level Network Flow Tap (XDP / AF_XDP / pcap):**
+   - *Target Modality:* Network flow statistics (5-tuple, byte/packet volume, TCP handshake flags).
+   - *Future Evaluation Trigger:* Completion of MVP-2 distributed peer exchange (ENG-06) and initial evaluation of network-level denial-of-service / stealth C2 channels.
+   - *Reserved Wire Contract:* Tag 10 in `ObservationEvent`.
+2. **Container Orchestration Runtime Audit (containerd CRI / K8s API):**
+   - *Target Modality:* Pod lifecycle events (START, STOP, EXEC, OOM, privilege escalation).
+   - *Future Evaluation Trigger:* Production Kubernetes integration and research testing of container breakout scenarios where host-level BPF requires namespace reconciliation.
+   - *Reserved Wire Contract:* Tag 11 in `ObservationEvent`.
+3. **Secondary Host Userspace Telemetry (fanotify / auditd):**
+   - *Target Modality:* Synchronous file access interception outside LSM or legacy audit record correlation.
+   - *Future Evaluation Trigger:* Demonstrated eBPF verifier limitations or kernel compatibility constraints on legacy enterprise distributions.
+   - *Reserved Wire Contract:* Tag 12 in `ObservationEvent`.
 
 ---
 
