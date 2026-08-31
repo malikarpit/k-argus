@@ -1,0 +1,24 @@
+[Unit]
+Description=K-ARGUS Capability Authority Service (Zone 3 - Policy Engine)
+Documentation=https://github.com/k-mesh/k-argus
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/kargus-auth --config /etc/kargus/node-config.toml
+User=kargus-auth
+Group=kargus
+
+# Zero extra privileges; evaluates declarative policies & signs capability tokens
+CapabilityBoundingSet=
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryDenyWriteExecute=true
+
+MemoryHigh=4M
+MemoryMax=6M
+Restart=always
+RestartSec=1s

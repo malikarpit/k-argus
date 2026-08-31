@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+// SignatureEntry: In-toto DSSE signature structure
+message SignatureEntry {
+  string key_id = 1;
+  bytes sig = 2; // Ed25519 signature over PAE(payload_type, payload)
+}
+
+// EvidenceObject (O2): In-toto DSSE Envelope containing serialized ObservationEvent
+message EvidenceObject {
+  string payload_type = 1; // "application/vnd.kargus.observation.v1+json"
+  bytes payload = 2;       // Serialized Canonical Bytes
+  repeated SignatureEntry signatures = 3;
+}

@@ -1,0 +1,9 @@
+[package]
+name = "kargus-assess"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kargus-common = { path = "../kargus-common" }
+prost = { workspace = true }

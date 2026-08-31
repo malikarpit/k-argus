@@ -8,7 +8,12 @@ Thumbs.db
 *~
 .idea/
 .vscode/
+Core_Problems/10_Problem_10_Adversarial_Component_Testing
+Core_Problems/11_Problem_11_Failure_and_Partition_Testing
+Core_Problems/12_Problem_12_Performance_and_Scalability
+Core_Problems/13_Problem_13_Empirical_Research_Evaluation
 
 # Build and scratch artifacts
 target/
 *.tmp
+scratch/

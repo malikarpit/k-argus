@@ -1,0 +1,25 @@
+[Unit]
+Description=K-ARGUS Target Policy Enforcement Point (Zone 3 - PEP)
+Documentation=https://github.com/k-mesh/k-argus
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/kargus-pep --config /etc/kargus/node-config.toml
+User=kargus-pep
+Group=kargus
+
+# Capabilities for cgroup v2 write and BPF map update
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_BPF
+AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryDenyWriteExecute=true
+
+MemoryHigh=3M
+MemoryMax=5M
+Restart=always
+RestartSec=500ms

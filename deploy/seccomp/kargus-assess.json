@@ -1,0 +1,25 @@
+{
+  "defaultAction": "SCMP_ACT_ERRNO",
+  "architectures": [
+    "SCMP_ARCH_X86_64"
+  ],
+  "syscalls": [
+    {
+      "names": [
+        "read",
+        "write",
+        "poll",
+        "nanosleep",
+        "futex",
+        "rt_sigaction",
+        "rt_sigprocmask",
+        "rt_sigreturn",
+        "exit",
+        "exit_group",
+        "clock_gettime",
+        "sched_yield"
+      ],
+      "action": "SCMP_ACT_ALLOW"
+    }
+  ]
+}

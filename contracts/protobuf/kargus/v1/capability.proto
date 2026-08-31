@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+import "contracts/protobuf/kargus/v1/common.proto";
+import "contracts/protobuf/kargus/v1/proposal.proto";
+
+// CapabilityToken (O5): Scoped 10-tuple capability token minted by Zone 3 Authority.
+message CapabilityToken {
+  string cap_id = 1;
+  string issuer_authority_id = 2;
+  EntityUid target_entity = 3;
+  ContainmentActionType action_type = 4;
+  uint64 lease_duration_ms = 5;      // TTL <= 10,000ms
+  uint64 issue_time_ns = 6;
+  uint64 expiry_time_ns = 7;
+  uint64 monotonic_nonce = 8;        // Single-shot anti-replay nonce
+  uint32 blast_radius_max_nodes = 9;
+  string undo_saga_id = 10;
+  bytes authority_signature = 11;    // Ed25519 signature over canonical bytes
+}

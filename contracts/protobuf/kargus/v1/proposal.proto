@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+import "contracts/protobuf/kargus/v1/common.proto";
+
+enum ContainmentActionType {
+  ACTION_TYPE_UNSPECIFIED = 0;
+  ACTION_TYPE_CGROUP_FREEZE = 1;      // E1: Reversible cgroup freeze
+  ACTION_TYPE_BPF_LSM_BLOCK = 2;       // E2: In-kernel LSM packet/exec drop
+  ACTION_TYPE_NETWORK_ISOLATE = 3;     // E3: Host veth isolation
+  ACTION_TYPE_PROCESS_TERMINATE = 4;   // E4: Hard SIGKILL (Human/Strict gated)
+}
+
+// ActionProposalObject (O4): Emitted by Zone 2 Analytical Assessment.
+// STRICT INVARIANT: Carries ZERO intrinsic execution authority.
+message ActionProposalObject {
+  string proposal_id = 1;
+  EntityUid target_entity = 2;
+  ContainmentActionType action_type = 3;
+  double estimated_availability_impact = 4; // SLA loss prediction
+  double estimated_security_benefit = 5;    // Threat containment gain
+  repeated string supporting_evidence_ids = 6;
+  string analytical_model_version = 7;
+  uint64 proposal_time_ns = 8;
+}

@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+import "contracts/protobuf/kargus/v1/common.proto";
+
+enum SyscallType {
+  SYSCALL_TYPE_UNSPECIFIED = 0;
+  SYSCALL_TYPE_BPRM_EXEC = 1;
+  SYSCALL_TYPE_SOCKET_CONNECT = 2;
+  SYSCALL_TYPE_FILE_OPEN = 3;
+}
+
+message ProcessExecutionEvent {
+  ProcessAnchor anchor = 1;
+  string binary_path = 2;
+  repeated string argv = 3;
+  uint32 uid = 4;
+  uint32 gid = 5;
+  bytes sha256_binary = 6;
+}
+
+message SocketConnectEvent {
+  ProcessAnchor anchor = 1;
+  uint32 family = 2;
+  string remote_ip = 3;
+  uint32 remote_port = 4;
+}
+
+// ObservationEvent (O1): Normalized event emitted by Zone 1 broker
+message ObservationEvent {
+  string event_id = 1;
+  TemporalCoordinate temporal = 2;
+  SyscallType syscall_type = 3;
+  uint64 kernel_sequence = 4;
+  oneof payload {
+    ProcessExecutionEvent exec = 5;
+    SocketConnectEvent connect = 6;
+  }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "kargus-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kargus-common = { path = "../kargus-common" }
+ed25519-dalek = { workspace = true }
+zeroize = { workspace = true }

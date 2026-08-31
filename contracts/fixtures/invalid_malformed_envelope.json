@@ -1,0 +1,5 @@
+{
+  "payloadType": "application/vnd.kargus.observation.v1+json",
+  "payload": "truncated_base64_malformed_non_canonical",
+  "signatures": []
+}

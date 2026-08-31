@@ -1,0 +1,25 @@
+[Unit]
+Description=K-ARGUS Observation Broker (Zone 1 - Ingestion)
+Documentation=https://github.com/k-mesh/k-argus
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/kargus-obs --config /etc/kargus/node-config.toml
+User=kargus-obs
+Group=kargus
+
+# Narrow capabilities required for BPF ringbuf ingestion
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF
+AmbientCapabilities=CAP_NET_ADMIN CAP_BPF
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryDenyWriteExecute=true
+
+MemoryHigh=8M
+MemoryMax=12M
+Restart=always
+RestartSec=1s

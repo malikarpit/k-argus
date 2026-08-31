@@ -1,0 +1,45 @@
+[Unit]
+Description=K-ARGUS Analytical Assessment Engine (Zone 2 - Unprivileged)
+Documentation=https://github.com/k-mesh/k-argus
+After=network.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/kargus-assess --config /etc/kargus/node-config.toml
+User=nobody
+Group=nogroup
+
+# Capability Isolation: Drop ALL Linux Capabilities
+CapabilityBoundingSet=
+NoNewPrivileges=true
+
+# Filesystem Sandboxing
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ReadOnlyPaths=/
+InaccessiblePaths=/root /home /etc/kargus/secrets
+
+# Memory & Process Sandboxing
+MemoryDenyWriteExecute=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+
+# Network Sandboxing: Completely isolated from IP networking
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+
+# Resource Quotas
+MemoryHigh=24M
+MemoryMax=32M
+CPUQuota=50%
+
+Restart=on-failure
+RestartSec=500ms

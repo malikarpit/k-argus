@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+// ProcessAnchor: Canonical 5-tuple immutably binding a Linux process
+// to eliminate PID rollover TOCTOU race conditions under container churn.
+message ProcessAnchor {
+  string host_boot_uuid = 1;
+  string cgroup_uuid = 2;
+  uint64 pidfd_birth_nsec = 3;
+  uint32 host_pid = 4;
+  uint64 mnt_ns_id = 5;
+}
+
+// TemporalCoordinate: 5-point temporal coordinate preserving causality and freshness.
+message TemporalCoordinate {
+  uint64 event_time_ns = 1;       // t_e: physical event occurrence time
+  uint64 observe_time_ns = 2;     // t_o: kernel sensor capture time
+  uint64 receive_time_ns = 3;     // t_r: userspace broker receive time
+  uint64 process_time_ns = 4;     // t_p: analytical engine processing time
+  uint64 validity_time_ns = 5;    // t_v: expiration deadline
+  uint32 clock_dispersion_ns = 6; // epsilon_disp: local clock bound
+}
+
+// EntityUid: Globally unique, immutable entity identifier.
+message EntityUid {
+  string domain = 1;
+  string entity_id = 2;
+  uint64 generation = 3;
+}
