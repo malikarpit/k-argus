@@ -56,6 +56,7 @@ Project K-ARGUS is architected to be the definitive, industry-grade final conten
 8. [08 — Repository Workflow and Release](08_REPO_WORKFLOW_AND_RELEASE.md): CI/CD, release policy, and review rules.
 9. [09 — Ultimate Contender Architectural Enhancements](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md): Deep-dive specification on declarative DAGs, eBPF LSM fast paths, and drift detection.
 10. [10 — MVP Showcase Execution Roadmap](10_MVP_SHOWCASE_EXECUTION_ROADMAP.md): Dedicated 8-week minute execution map and live demonstration runbook for the 3-engineer team (Phases ENG-01 through ENG-11).
+11. [11 — Canonical Technology Stack & Architecture Map](11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md): Definitive breakdown of all languages, frameworks, kernel APIs, and crates mapped to project directories.
 
 ---
 
