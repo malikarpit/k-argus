@@ -55,6 +55,7 @@ Project K-ARGUS is architected to be the definitive, industry-grade final conten
 7. [07 — Canonical Document Mapping](07_CANONICAL_DOCUMENT_MAPPING.md): Reconciliation crosswalk with canonical docs and 13 core problems.
 8. [08 — Repository Workflow and Release](08_REPO_WORKFLOW_AND_RELEASE.md): CI/CD, release policy, and review rules.
 9. [09 — Ultimate Contender Architectural Enhancements](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md): Deep-dive specification on declarative DAGs, eBPF LSM fast paths, and drift detection.
+10. [10 — MVP Showcase Execution Roadmap](10_MVP_SHOWCASE_EXECUTION_ROADMAP.md): Dedicated 8-week minute execution map and live demonstration runbook for the 3-engineer team (Phases ENG-01 through ENG-11).
 
 ---
 

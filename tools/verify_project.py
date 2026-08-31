@@ -50,6 +50,7 @@ def verify_blueprint_docs():
         "07_CANONICAL_DOCUMENT_MAPPING.md",
         "08_REPO_WORKFLOW_AND_RELEASE.md",
         "09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md",
+        "10_MVP_SHOWCASE_EXECUTION_ROADMAP.md",
     ]
     all_ok = True
     for doc in required_blueprints:
