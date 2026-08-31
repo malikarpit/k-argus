@@ -1,0 +1,67 @@
+# testbed/lima/kargus-vm.yaml — Automated Linux Kernel Development VM for macOS (Lima)
+# Starts an isolated Linux VM with modern kernel (Ubuntu 24.04 LTS), CONFIG_BPF_LSM=y,
+# cgroup v2, and network namespace support for K-ARGUS development on macOS.
+#
+# Usage:
+#   limactl start testbed/lima/kargus-vm.yaml
+#   lima sudo make bpf-build
+#   lima sudo make smoke
+#   lima sudo ./testbed/netns/setup-two-node.sh
+
+vmType: "vz" # Apple Virtualization.framework (fastest performance on Apple Silicon)
+rosetta: false
+
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+
+cpus: 4
+memory: "4GiB"
+disk: "20GiB"
+
+mounts:
+  - location: "~"
+    writable: true
+    mountPoint: "/Users/arpit"
+  - location: "/tmp/kargus"
+    writable: true
+
+mountType: "virtiofs"
+
+provision:
+  - mode: system
+    script: |
+      #!/usr/bin/env bash
+      set -eux
+      apt-get update
+      apt-get install -y \
+        build-essential \
+        clang \
+        llvm \
+        libbpf-dev \
+        linux-tools-common \
+        linux-tools-generic \
+        iproute2 \
+        iptables \
+        curl \
+        git \
+        pkg-config \
+        libssl-dev \
+        protobuf-compiler
+      
+      # Ensure BPF LSM is enabled in boot parameters if needed
+      # Ubuntu 24.04 (Kernel 6.8) has CONFIG_BPF_LSM=y active by default.
+      
+      # Install Rust for the VM if not already present
+      if ! command -v cargo &>/dev/null; then
+        su - $LIMA_CIDATA_USER -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable"
+      fi
+
+probes:
+  - description: "eBPF LSM availability check"
+    script: |
+      #!/usr/bin/env bash
+      grep -q "bpf" /sys/kernel/security/lsm 2>/dev/null || cat /boot/config-$(uname -r) | grep -q "CONFIG_BPF_LSM=y"
+    hint: "Verify that Linux kernel supports eBPF LSM (CONFIG_BPF_LSM=y)."
