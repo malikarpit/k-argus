@@ -1,19 +1,79 @@
-# OS files
+# ==============================================================================
+# K-ARGUS / K-Mesh Canonical .gitignore
+# ==============================================================================
+
+# 1. Operating System & Filesystem Junk
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
 
-# Editor artifacts
+# 2. Editors, IDEs & Workspaces
 *.swp
 *.swo
+*.swn
 *~
+*.bak
 .idea/
 .vscode/
-Core_Problems/10_Problem_10_Adversarial_Component_Testing
-Core_Problems/11_Problem_11_Failure_and_Partition_Testing
-Core_Problems/12_Problem_12_Performance_and_Scalability
-Core_Problems/13_Problem_13_Empirical_Research_Evaluation
+*.sublime-project
+*.sublime-workspace
 
-# Build and scratch artifacts
+# 3. Rust & Cargo Build Artifacts
+/target/
 target/
-*.tmp
+**/*.rs.bk
+
+# 4. C & eBPF Compilation Artifacts & Generated Headers
+*.o
+*.a
+*.so
+*.dylib
+*.ll
+*.bc
+kernel/bpf/.output/
+kernel/bpf/src/*.skel.h
+kernel/bpf/include/vmlinux.h
+
+# 5. Python Cache, Test & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+env/
+
+# 6. Testbeds, Lima VMs & Disk Images
+.lima/
+_lima/
+testbed/lima/.lima/
+*.qcow2
+*.img
+*.raw
+
+# 7. Scratch, Temporary Files & Logs
 scratch/
+*.tmp
+*.temp
+*.log
+*.out
+.cache/
+
+# 8. Redundant Modular Research Packages (Per ADR-0012; Master Specs Retained)
+# Consolidated master specifications (10_...md through 13_...md) are tracked in git.
+# The 181 modular split folders are excluded to keep repository clean, light, and focused.
+specs/core-problems/10_Problem_10_Adversarial_Component_Testing/
+specs/core-problems/11_Problem_11_Failure_and_Partition_Testing/
+specs/core-problems/12_Problem_12_Performance_and_Scalability/
+specs/core-problems/13_Problem_13_Empirical_Research_Evaluation/
+specs/Core_Problems/10_Problem_10_Adversarial_Component_Testing/
+specs/Core_Problems/11_Problem_11_Failure_and_Partition_Testing/
+specs/Core_Problems/12_Problem_12_Performance_and_Scalability/
+specs/Core_Problems/13_Problem_13_Empirical_Research_Evaluation/
