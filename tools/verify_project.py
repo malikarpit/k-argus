@@ -53,6 +53,7 @@ def verify_blueprint_docs():
         "10_MVP_SHOWCASE_EXECUTION_ROADMAP.md",
         "11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md",
         "12_ENGINEERING_TEAM_WORK_ALLOCATION.md",
+        "13_TWO_WEEK_MVP_EXECUTION_AND_CPP_MASTERY_PLAN.md",
     ]
     all_ok = True
     for doc in required_blueprints:

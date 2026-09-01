@@ -13,7 +13,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["Arpit Malik <malikarpit40@gmail.com>"]
+authors = ["Arpit <malikarpit40@gmail.com>"]
 license = "Proprietary"
 repository = "https://github.com/malikarpit/k-mesh"
 
