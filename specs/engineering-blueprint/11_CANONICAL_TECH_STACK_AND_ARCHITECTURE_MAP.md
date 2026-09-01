@@ -3,7 +3,7 @@
 **Document Version:** `1.0.0-CANONICAL`  
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
 **Status:** Authoritative Repository Technology Architecture Specification  
-**Governing ADRs:** ADR-0002 (Rust Userspace), ADR-0003 (Linux & BPF Toolchain), ADR-0004 (Contract Schemas), ADR-0005 (Cryptographic Primitives), ADR-0006 (IPC & Transport), ADR-0007 (Process Isolation), ADR-0014 (DAG Engine), ADR-0015 (eBPF LSM Fast Paths).
+**Governing ADRs:** ADR-0002 (Zone 2 Language Compartmentalization Gate), ADR-0003 (Linux & BPF Toolchain), ADR-0004 (Contract Schemas), ADR-0005 (Cryptographic Primitives), ADR-0006 (IPC & Transport), ADR-0007 (Process Isolation), ADR-0014 (DAG Engine), ADR-0015 (eBPF LSM Fast Paths).
 
 ---
 
@@ -31,9 +31,9 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 │                                      ▼ (Mutual TLS 1.3 / Length-Delimited Protobuf, L_dist <= 2 ms)    │
 │                                                                                                        │
 │   ZONE 2: ANALYTICAL ASSESSMENT ENGINE (Epistemic State & DAG)                                         │
-│   Language: Pure Rust 1.84+ | UID: 65534 (nobody, zero caps, Linux Seccomp)                           │
-│   Tech: petgraph (DAG Engine), N_eff Independence Fusion (T1), proptest                                │
-│   Path: crates/kargus-assess                                                                           │
+│   Language: C++20 (services/kargus-assess) or Pure Rust 1.84+ (ADR-0002)                               │
+│   Tech: Boost.Graph / petgraph, N_eff Independence Fusion (T1), Eigen, ASan/UBSan                      │
+│   Path: services/kargus-assess / crates/kargus-assess                                                  │
 │                                      │                                                                 │
 │                                      ▼ (ActionProposal Object — ZERO Execution Authority)              │
 │                                                                                                        │
@@ -93,20 +93,30 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ---
 
 ### 2.3 Zone 2: Analytical Assessment & DAG Engine
-* **Where It Lives:** [`crates/kargus-assess`](file:///Users/arpit/projects/k-mesh/crates/kargus-assess/), [`crates/kargus-common`](file:///Users/arpit/projects/k-mesh/crates/kargus-common/)
-* **Language:** **Pure Rust (Edition 2021)**
-* **Frameworks & Crates:**
-  | Crate / Library | Version | Purpose in Project |
+* **Where It Lives:** `services/kargus-assess/` (C++20 Variant) / [`crates/kargus-assess`](file:///Users/arpit/projects/k-mesh/crates/kargus-assess/) (Rust Variant)
+* **Governing Decision:** **ADR-0002** (Language Compartmentalization Gate — C++20 Analytical Core)
+* **Language & Standard:** **C++20 (`-std=c++20`)** (Clang 18+ / GCC 13+)
+* **Build System:** **CMake 3.28+** with Ninja generator
+* **Libraries & Toolchain:**
+  | Library / Framework | Version / Standard | Purpose in Component |
   |---|---|---|
-  | `petgraph` | `0.6` | Directed Acyclic Graph (DAG) state model, topological sorting, Kahn's cycle elimination |
-  | `proptest` | `1.6` | Property-based fuzz testing validating invariant ranges and numerical stability |
-  | `serde` / `serde_json` | `1.0` | Deterministic serialization of intermediate analytical state graphs |
+  | **Google Protocol Buffers C++** | `protobuf 25+` / `v3` | Fast wire serialization/deserialization over Unix domain socket IPC (`SOCK_SEQPACKET`) |
+  | **Boost.Graph** / Adjacency DAG | `Boost 1.83+` / Custom STL | Directed Acyclic Graph (DAG) causal modeling, topological sort, Kahn's cycle detection |
+  | **Eigen** / Dense Matrix math | `Eigen 3.4+` | Pairwise independence matrix calculations ($N_{\text{eff}}$ anti-collusion discounting) |
+  | **libseccomp** | `2.5+` | Runtime enforcement of strict zero-privilege syscall filter |
+  | **Google Test (`gtest`)** | `1.14+` | Unit testing and property testing for graph algorithms |
+* **Sanitizers & Memory Safety Verification:**
+  - **AddressSanitizer (ASan):** `-fsanitize=address` enabled on all debug and CI test builds to detect out-of-bounds access and use-after-free bugs.
+  - **UndefinedBehaviorSanitizer (UBSan):** `-fsanitize=undefined` enforcing strict arithmetic and pointer validity.
+  - **LeakSanitizer (LSan):** Validates zero memory leakage across long-running analytical loops.
 * **Key Algorithmic Implementations:**
   - **Candidate Independence Model T1 ($N_{\text{eff}}$):** Pairwise dependence metrics $d_{ij} \in [0, 1]$, hierarchical clustering, and anti-collusion evidence discounting.
-  - **Plan vs Apply Separation:** Strictly generates `ActionProposal` objects; contains **ZERO** execution code or OS mutation APIs.
+  - **Counterfactual Action Evaluation ($do(A)$):** Structural causal DAG surgery predicting SLA impact and security gain.
+  - **Plan vs Apply Separation:** Strictly generates unprivileged `ActionProposalObject` (O4); contains **ZERO** execution code or OS mutation APIs.
 * **Privilege & Security Profile:**
   - Runs under unprivileged user (`UID 65534: nobody`).
   - Strict Linux Seccomp filter ([`deploy/seccomp/kargus-assess.json`](file:///Users/arpit/projects/k-mesh/deploy/seccomp/kargus-assess.json)): blocks `execve`, `socket`, `bind`, `connect`, and all filesystem write syscalls.
+  - Service unit: [`deploy/systemd/kargus-assess.service`](file:///Users/arpit/projects/k-mesh/deploy/systemd/kargus-assess.service).
 
 ---
 
@@ -177,7 +187,8 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 
 | Technology Chosen | Considered Alternatives | Why the Selection Was Made |
 |---|---|---|
-| **Rust 1.84+ (Userspace)** | C++, Go | **Zero GC pauses** (Go’s garbage collector causes latency jitter that violates the $L_{E2E} \le 10\text{ ms}$ budget). **Memory safety** (C++ introduces memory safety risks when parsing untrusted distributed telemetry). |
+| **Rust 1.84+ (Userspace: Zones 1, 3, CLI)** | C++, Go | **Zero GC pauses** (Go’s garbage collector causes latency jitter that violates the $L_{E2E} \le 10\text{ ms}$ budget). **Memory safety** on all privileged boundaries (Zones 1, 3A, 3E). |
+| **C++20 (Zone 2 Analytical Core)** | Pure Rust | **Architectural Compartmentalization & Adversarial Research (ADR-0002)**. Isolates complex DAG algorithms and matrix independence solvers inside a zero-privilege jail (`nobody`, zero caps, seccomp). Empirically proves that even an arbitrary RCE in the analytical engine cannot escalate privileges or forge capability tokens. |
 | **C99 / Clang CO-RE (eBPF)** | Rust (`aya-bpf`) | Upstream Linux kernel verifier compatibility. C with `vmlinux.h` is the industry standard for Tetragon and Cilium; maximally portable across Linux 5.15+ LTS distributions. |
 | **DSSE + Ed25519 + BLAKE3** | JWT, JSON Web Signatures (JWS) | **No canonicalization malleability**. JWS/JWT has severe JSON whitespace/float signature malleability flaws. In-toto DSSE signs pre-authenticated byte strings (`PAE`). BLAKE3 is 5x faster than SHA-256. |
 | **cgroup v2 Freeze** | `SIGKILL`, iptables DROP | **Reversible containment with sub-2ms recovery**. Freezing a cgroup pauses execution without killing processes or losing memory state (ADR-0024). Can be thawed in $<2\text{ ms}$ if an alert is cleared. |
@@ -200,11 +211,13 @@ k-mesh/
 │   ├── evidence.proto               <- DSSE in-toto envelope schema
 │   ├── proposal.proto               <- Consequence action proposal schema
 │   └── capability.proto             <- 10-tuple capability token schema
+├── services/                        <- [C++20 Analytical Services (ADR-0002)]
+│   └── kargus-assess/               <- CMake 3.28+ C++20 Analytical Engine (Boost.Graph, Eigen, Protobuf)
 ├── crates/                          <- [Rust 1.84+ Workspace]
 │   ├── kargus-common/               <- Shared types, BLAKE3, DSSE Ed25519 pre-auth encoder
 │   ├── kargus-ebpf/                 <- Aya / libbpf-rs BPF loader & ring buffer reader
 │   ├── kargus-obs/                  <- Ingress observation broker, Protobuf normalizer, mTLS transport
-│   ├── kargus-assess/               <- petgraph DAG engine, N_eff independence fusion, Baselines B0-B3
+│   ├── kargus-assess/               <- petgraph DAG engine, N_eff independence fusion (Rust variant)
 │   ├── kargus-auth/                 <- 10-Tuple capability minting authority, policy evaluation
 │   ├── kargus-pep/                  <- 10-Point admission gate (Φ_admit), cgroup v2 freeze actuator
 │   └── kargus-cli/                  <- clap-based operator management CLI
