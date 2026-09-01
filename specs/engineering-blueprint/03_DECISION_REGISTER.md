@@ -59,11 +59,10 @@ An Architecture Decision Record (ADR) is mandatory for any modification affectin
 | **ADR-0024** | Reversible Containment Priority (cgroup.freeze) over Teardown | ACCEPTED | 2026-08-26 / 2026-10-08 | Tier E1 Shield, $< 2\text{ms}$ recovery | `deploy/systemd/kargus-pep.service`, `kargus-pep` |
 | **ADR-0025** | Transition-Centric Behavioral LSM over Static Signatures | ACCEPTED | 2026-10-08 | SPEC-OP-01, LOLBins & Fileless | `kernel/bpf/src/kargus_lsm_exec.bpf.c` |
 | **ADR-0026** | Strategic Adversary Adaptation with Anti-Flapping Hysteresis | ACCEPTED | 2026-10-08 | Problem 8, Stackelberg Game, $\tau_{\text{dwell}}$ | `specs/core-problems/08_Problem_8...` |
-| **ADR-0027** | Decoupled Multi-Modal Observation Fabric & eBPF Substrate Scoping | ACCEPTED | 2026-10-09 | Multi-modal sensors, Dual-Channel $N_{\text{eff}}$ | `proto/kargus/v1/`, `crates/kargus-obs` |
 
 ---
 
-## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0027)
+## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0026)
 
 ---
 
@@ -914,63 +913,6 @@ Dynamic policy adaptation is governed by the formal Stackelberg game model:
 
 ---
 
-### ADR-0027: Decoupled Multi-Modal Observation Fabric & eBPF Substrate Scoping
-
-- **Status:** ACCEPTED
-- **Date Taken:** 2026-10-09
-- **Decision Owners:** Ingress & Telemetry Architect, Sensor Fusion Lead
-- **Related Requirements:** `REQ-EVID-001`, `REQ-EVID-004`, `REQ-IND-001`, `INV-E01`, `INV-E06`, `INV-IND-01`
-- **Related Documents:** [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md), [`specs/core-problems/02_Problem_2_Independence_Definition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [`specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md`](file:///Users/arpit/projects/k-mesh/specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md)
-- **Target Files Affected:** `proto/kargus/v1/common.proto`, `proto/kargus/v1/observation.proto`, `crates/kargus-obs/`
-
-#### Context & Problem Statement
-Equating the K-ARGUS observation layer solely with eBPF introduces a critical single-point-of-compromise failure domain. Attackers possessing kernel access or `CAP_BPF` can deploy offensive eBPF rootkits (e.g., Boopkit, TripleCross) to suppress, alter, or spoof kernel hooks. Furthermore, treating distinct eBPF hooks on the same host as "independent evidence" creates the **"Dangling Failure Coupling"** bypass, where a single compromised host manufactures synthetic corroboration.
-
-#### Decision Drivers
-- eBPF is a powerful local sensor, but signed evidence from eBPF does not constitute an omniscient truth guarantee (`Signed Evidence ≠ Truth`).
-- Need for true cross-modal corroboration (e.g., host kernel exec vs. wire-level network flow).
-- Decoupling the observation transport, sensor identities, and telemetry schemas so secondary sources can be integrated without breaking existing pipelines.
-
-#### Considered Options
-1. *eBPF-Only Monopoly:* Hardcode the entire ingress datapath strictly to eBPF LSM. (Rejected: vulnerable to in-kernel offensive evasion and verifier blind spots).
-2. *Unfiltered Sensor Sprawl:* Dump 15 different Linux audit, log, and procfs tools into the analytical engine immediately. (Rejected: creates massive telemetry noise and shared-failure false confidence).
-3. *Staged Multi-Modal Observation Fabric:* Scope eBPF LSM as the primary host-runtime observation substrate for MVP, while decoupling wire contracts (`SourceOrigin`, `SensorMetadata`, `LossMetadata`) and implementing a 5-phase rollout for network and orchestration modalities. (Accepted).
-
-#### Explicit Decision Taken
-1. **eBPF Substrate Scoping:** eBPF LSM is defined as the *primary host-level runtime observation substrate*, NOT the complete observation layer.
-2. **Decoupled Wire Schemas:** `contracts/protobuf/kargus/v1/common.proto` explicitly carries `SourceOrigin` (Kernel, LocalUserspace, Network, Orchestration, External) and `SensorMetadata` (`sensor_id`, `hook_type`, `rule_id`).
-3. **Loss Metadata Invariant (`INV-E06`):** Ring buffer drops and sequence discontinuities are explicitly tracked in `LossMetadata`, ensuring that absence of telemetry is never misconstrued as system safety.
-4. **Dual-Channel Independence ($N_{\text{eff}}^{\text{info}}$ vs $N_{\text{eff}}^{\text{fail}}$):** Mathematical fusion evaluates both informational diversity and failure-path correlation. Multiple sensors on the same compromised host evaluate to $N_{\text{eff}}^{\text{fail}} = 1.0$, automatically blocking autonomous containment.
-5. **Staged Modality Rollout Plan:**
-   - **Phase 0 (MVP):** In-kernel eBPF LSM vertical slice (`bpf_lsm_bprm_check_security`).
-   - **Phase 1:** Ring buffer loss calibration and backpressure metrics.
-   - **Phase 2:** Network observation modality (XDP / pcap flow tap) to enable true cross-domain host-vs-wire corroboration.
-   - **Phase 3:** Orchestration modality (Kubernetes API audit and containerd lifecycle events).
-   - **Phase 4:** Selective secondary host sources (fanotify, auditd) only where justified by a specific demonstrated blind spot.
-
-#### Effects & Changes Produced
-- Updated `proto/kargus/v1/common.proto` and `observation.proto` with multi-modal source enums, sensor metadata, and loss tracking.
-- Retained lean active payload scope (`ProcessExecutionEvent`, `SocketConnectEvent`) for MVP-0 through MVP-2, while reserving Protobuf tags 10–20 for future sensor modalities.
-- Eliminated the single-sensor architectural blind spot while preserving the lean 8-week MVP roadmap.
-- Formally secured the project against the Dangling Failure Coupling bypass.
-
-#### Future Considerations Ledger & Staged Evaluation Protocol
-To avoid premature bloat and maintain team velocity across Sprints 1–4, secondary observation modalities are formally tracked in this Future Considerations Ledger to be revisited during Phase ENG-17 (Post-MVP Extensions):
-1. **Wire-Level Network Flow Tap (XDP / AF_XDP / pcap):**
-   - *Target Modality:* Network flow statistics (5-tuple, byte/packet volume, TCP handshake flags).
-   - *Future Evaluation Trigger:* Completion of MVP-2 distributed peer exchange (ENG-06) and initial evaluation of network-level denial-of-service / stealth C2 channels.
-   - *Reserved Wire Contract:* Tag 10 in `ObservationEvent`.
-2. **Container Orchestration Runtime Audit (containerd CRI / K8s API):**
-   - *Target Modality:* Pod lifecycle events (START, STOP, EXEC, OOM, privilege escalation).
-   - *Future Evaluation Trigger:* Production Kubernetes integration and research testing of container breakout scenarios where host-level BPF requires namespace reconciliation.
-   - *Reserved Wire Contract:* Tag 11 in `ObservationEvent`.
-3. **Secondary Host Userspace Telemetry (fanotify / auditd):**
-   - *Target Modality:* Synchronous file access interception outside LSM or legacy audit record correlation.
-   - *Future Evaluation Trigger:* Demonstrated eBPF verifier limitations or kernel compatibility constraints on legacy enterprise distributions.
-   - *Reserved Wire Contract:* Tag 12 in `ObservationEvent`.
-
----
-
 ## 4. File-by-File Decision Ledger & Repository Archaeology Matrix
 
 This matrix provides complete traceability across every major directory and file in the repository, documenting the exact decision taken, when it was taken, why it was taken, and the observable effects produced.
@@ -1093,7 +1035,36 @@ This matrix provides complete traceability across every major directory and file
 
 ---
 
-## 5. Change-Control Policy & Continuous Verification Audit Trail
+## 5. Future Architectural Considerations & Post-MVP Exploratory Proposals
+
+This section records architectural proposals and multi-sensor design explorations held for future research consideration (Post-MVP Phase ENG-17), ensuring that active MVP engineering remains lean, laser-focused, and unencumbered by premature schema expansion.
+
+### Consideration RFC-0001: Decoupled Multi-Modal Observation Fabric & eBPF Substrate Scoping
+
+- **Status:** UNDER CONSIDERATION / DEFERRED TO POST-MVP (Phase ENG-17)
+- **Date Registered:** 2026-10-09
+- **Target Phase:** Post-MVP Phase ENG-17 (Extensions by Evidence, Not Excitement)
+- **Related Requirements:** `REQ-EVID-001`, `REQ-EVID-004`, `REQ-IND-001`, `INV-E01`, `INV-E06`, `INV-IND-01`
+- **Related Documents:** [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](01_Problem_1_Evidence_Object_Semantics.md), [`specs/core-problems/02_Problem_2_Independence_Definition.md`](02_Problem_2_Independence_Definition.md), [`specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md`](../audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md)
+
+#### Context & Problem Statement
+Treating eBPF as the sole observation mechanism risks creating a single failure domain if an attacker gains kernel privileges or deploys offensive eBPF rootkits. Furthermore, treating distinct eBPF hooks on the same host as "independent evidence" creates the **"Dangling Failure Coupling"** bypass, where a single compromised host manufactures synthetic corroboration.
+
+#### Principles for Future Evaluation:
+1. **eBPF as Primary Host Substrate:** eBPF LSM remains the *primary host-level runtime observation substrate* for the core MVP datapath.
+2. **Dual-Channel Independence ($N_{\text{eff}}^{\text{info}}$ vs $N_{\text{eff}}^{\text{fail}}$):** Mathematical fusion must evaluate both informational diversity and failure-path correlation. Multiple sensors on the same compromised host evaluate to $N_{\text{eff}}^{\text{fail}} = 1.0$, automatically blocking autonomous containment.
+3. **Staged Modality Rollout Plan (Post-MVP ENG-17):**
+   - *Phase 0 (MVP Baseline):* In-kernel eBPF LSM vertical slice (`bpf_lsm_bprm_check_security`, `bpf_lsm_socket_connect`).
+   - *Phase 1 (Post-MVP):* Wire-level network flow tap (XDP / AF_XDP / pcap) for host-vs-wire corroboration.
+   - *Phase 2 (Post-MVP):* Container orchestration audit (containerd CRI / Kubernetes API audit).
+   - *Phase 3 (Post-MVP):* Selective secondary host userspace telemetry (fanotify / auditd).
+
+#### Reason for Deferral Beyond MVP:
+Active implementation across Sprints 1–4 (MVP-0 to MVP-2) remains strictly focused on the lean eBPF LSM datapath to avoid premature contract bloat and maintain team velocity across the 8-week showcase roadmap.
+
+---
+
+## 6. Change-Control Policy & Continuous Verification Audit Trail
 
 Do not update or supersede an ADR for routine code refactoring. Use an ADR exclusively for changes affecting trust boundaries, protocols, cryptography, kernel targets, or research meaning. When updating or superseding:
 1. Update status to `SUPERSEDED` and link to the new ADR.

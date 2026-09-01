@@ -27,26 +27,14 @@ message SocketConnectEvent {
   uint32 remote_port = 4;
 }
 
-// ObservationEvent (O1): Normalized event emitted by Zone 1 broker.
-// Scoped to the lean eBPF LSM substrate for MVP-0 through MVP-2.
-// Multi-modal expansion payloads (NetworkFlow, ContainerLifecycle) are codified
-// in ADR-0027 as Future Considerations for Post-MVP (Phase ENG-17) and reserved below.
+// ObservationEvent (O1): Normalized event emitted by Zone 1 broker
 message ObservationEvent {
   string event_id = 1;
   TemporalCoordinate temporal = 2;
   SyscallType syscall_type = 3;
   uint64 kernel_sequence = 4;
-  SourceOrigin source_origin = 5;
-  SensorMetadata sensor_metadata = 6;
-  LossMetadata loss_metadata = 7;
   oneof payload {
-    ProcessExecutionEvent exec = 8;
-    SocketConnectEvent connect = 9;
+    ProcessExecutionEvent exec = 5;
+    SocketConnectEvent connect = 6;
   }
-
-  // Reserved for Future Consideration / Post-MVP Multi-Modal Sensor Modalities (ADR-0027, ENG-17):
-  // Tag 10: Reserved for NetworkFlowEvent (XDP / pcap wire-level flow tap)
-  // Tag 11: Reserved for ContainerLifecycleEvent (containerd / Kubernetes CRI audit)
-  // Tag 12: Reserved for HostAuditPayload (fanotify / auditd secondary sensor)
-  reserved 10 to 20;
 }
