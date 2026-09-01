@@ -52,6 +52,7 @@ def verify_blueprint_docs():
         "09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md",
         "10_MVP_SHOWCASE_EXECUTION_ROADMAP.md",
         "11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md",
+        "12_ENGINEERING_TEAM_WORK_ALLOCATION.md",
     ]
     all_ok = True
     for doc in required_blueprints:
@@ -251,6 +252,10 @@ def verify_scaffolded_architecture_and_contracts():
         ("crates/kargus-auth/src/main.rs", "kargus-auth crate main"),
         ("crates/kargus-pep/src/main.rs", "kargus-pep crate main"),
         ("crates/kargus-cli/src/main.rs", "kargus-cli crate main"),
+        
+        # Zone 2 C++20 Analytical Core (ADR-0002)
+        ("services/kargus-assess/CMakeLists.txt", "Zone 2 C++ CMake build definition"),
+        ("services/kargus-assess/src/main.cpp", "Zone 2 C++ analytical daemon main"),
         
         # Deployment & Sandboxing
         ("deploy/systemd/kargus-obs.service", "Zone 1 systemd unit"),

@@ -1,0 +1,58 @@
+cmake_minimum_required(VERSION 3.28)
+project(kargus_assess VERSION 1.0.0 LANGUAGES CXX)
+
+# ADR-0002 & ADR-0014: C++20 Analytical Core & DAG Engine
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Strict compilation flags for safety and zero-warning policy
+add_compile_options(
+    -Wall
+    -Wextra
+    -Wpedantic
+    -Wshadow
+    -Wconversion
+    -Wsign-conversion
+    -Werror=return-type
+)
+
+# Optional AddressSanitizer and UndefinedBehaviorSanitizer
+option(ENABLE_ASAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+if(ENABLE_ASAN)
+    message(STATUS "K-ARGUS Zone 2: AddressSanitizer & UBSan enabled")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+# Include directories
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+# Core analytical library
+add_library(kargus_assess_core STATIC
+    src/dag_engine.cpp
+)
+target_include_directories(kargus_assess_core PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:include>
+)
+
+# Zone 2 Daemon Executable (Unprivileged nobody worker)
+add_executable(kargus-assess
+    src/main.cpp
+)
+target_link_libraries(kargus-assess PRIVATE
+    kargus_assess_core
+)
+
+# Unit & Invariant Test Executable
+enable_testing()
+add_executable(kargus_assess_tests
+    tests/test_dag.cpp
+)
+target_link_libraries(kargus_assess_tests PRIVATE
+    kargus_assess_core
+)
+
+add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)

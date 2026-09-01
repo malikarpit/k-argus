@@ -27,13 +27,19 @@ Thumbs.db
 target/
 **/*.rs.bk
 
-# 4. C & eBPF Compilation Artifacts & Generated Headers
+# 4. C, C++ & eBPF Compilation Artifacts & Generated Headers
 *.o
 *.a
 *.so
 *.dylib
 *.ll
 *.bc
+build/
+**/build/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
 kernel/bpf/.output/
 kernel/bpf/src/*.skel.h
 kernel/bpf/include/vmlinux.h
