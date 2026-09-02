@@ -2,16 +2,17 @@
 # Unified developer facade for verification, formatting, testing, and builds.
 
 SHELL := /bin/bash
-.PHONY: all verify test test-cpp build-cpp lint fmt check help clean vm-start vm-shell vm-smoke vm-test
+.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint fmt check help clean vm-start vm-shell vm-smoke vm-test
 
-all: verify test test-cpp
+all: verify test test-bpf-layout test-cpp
 
 help:
 	@echo "K-ARGUS Developer Command Facade"
 	@echo "================================="
-	@echo "make verify    - Run the canonical system-wide verification suite"
-	@echo "make test      - Run automated repository unit & integration tests"
-	@echo "make test-cpp  - Build and execute Zone 2 C++20 DAG engine unit tests"
+	@echo "make verify          - Run the canonical system-wide verification suite"
+	@echo "make test            - Run automated repository unit & integration tests"
+	@echo "make test-bpf-layout - Run in-kernel memory layout and cache alignment tests"
+	@echo "make test-cpp        - Build and execute Zone 2 C++20 DAG engine unit tests"
 	@echo "make build-cpp - Build Zone 2 C++20 analytical core and daemon"
 	@echo "make lint      - Run code style, secret scan & invariant checks"
 	@echo "make fmt       - Format Python and C/BPF code"
@@ -39,6 +40,9 @@ verify:
 
 test:
 	python3 -m unittest discover tools/p13_recorder -v
+
+test-bpf-layout:
+	make -C kernel/bpf test-layout
 
 build-cpp:
 	@mkdir -p services/kargus-assess/build

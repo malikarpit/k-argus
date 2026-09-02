@@ -41,5 +41,11 @@ syntax-check:
 	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra src/kargus_lsm_exec.bpf.c
 	@echo "Local BPF syntax check passed with zero warnings."
 
+test-layout: tests/test_anchor_layout.c
+	@echo "Compiling and running BPF memory layout and alignment tests..."
+	@$(CLANG) $(INCLUDES) -Wall -Wextra $< -o test_anchor_layout
+	@./test_anchor_layout
+	@rm -f test_anchor_layout
+
 clean:
-	rm -rf *.o $(BPF_SKEL)
+	rm -rf *.o $(BPF_SKEL) test_anchor_layout

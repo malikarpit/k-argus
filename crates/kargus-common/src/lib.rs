@@ -1,18 +1,176 @@
 //! # kargus-common
-//! Shared FFI types and data structures between kernel and userspace.
+//! Shared FFI types and data structures between kernel (Zone 0) and userspace (Zone 1).
+//! Conforms to ADR-0004, ADR-0017, and SPEC-OP-01.
 
-#[repr(C, packed)]
+pub const KARGUS_EVENT_MAGIC: u32 = 0x4B415247; // "KARG" in ASCII
+pub const KARGUS_EVENT_EXEC: u32 = 1;
+pub const KARGUS_EVENT_CONNECT: u32 = 2;
+pub const KARGUS_EVENT_FILE: u32 = 3;
+
+pub const KARGUS_EXEC_FLAG_FILELESS: u32 = 1 << 0;
+pub const KARGUS_EXEC_FLAG_PATH_TRUNCATED: u32 = 1 << 1;
+pub const KARGUS_EXEC_FLAG_INTERPRETER: u32 = 1 << 2;
+
+pub const KARGUS_MAX_PATH_LEN: usize = 512;
+
+/// Error types for zero-copy deserialization of in-kernel records
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordParseError {
+    BufferTooShort,
+    MisalignedPointer,
+    InvalidMagic(u32),
+}
+
+/// Canonical 5-tuple process anchor (ADR-0017).
+/// Total Size: Exactly 56 bytes, 8-byte aligned.
+#[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CanonicalProcessAnchor {
-    pub boot_id: [u8; 16],
+    pub host_boot_uuid: [u8; 16],
     pub cgroup_uuid: [u8; 16],
     pub pidfd_birth_nsec: u64,
     pub host_pid: u32,
-    pub mnt_ns_id: u32,
+    pub reserved0: u32,
+    pub mnt_ns_id: u64,
+}
+
+impl Default for CanonicalProcessAnchor {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 impl CanonicalProcessAnchor {
-    pub fn new(boot_id: [u8; 16], cgroup_uuid: [u8; 16], pidfd_birth_nsec: u64, host_pid: u32, mnt_ns_id: u32) -> Self {
-        Self { boot_id, cgroup_uuid, pidfd_birth_nsec, host_pid, mnt_ns_id }
+    pub const fn empty() -> Self {
+        Self {
+            host_boot_uuid: [0u8; 16],
+            cgroup_uuid: [0u8; 16],
+            pidfd_birth_nsec: 0,
+            host_pid: 0,
+            reserved0: 0,
+            mnt_ns_id: 0,
+        }
+    }
+}
+
+/// In-kernel ring buffer event record (640 bytes, 64-byte aligned).
+/// Matches `struct kargus_event_record` in `kargus_bpf_common.h`.
+#[repr(C, align(64))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KargusEventRecord {
+    pub magic: u32,
+    pub event_type: u32,
+    pub timestamp_ns: u64,
+    pub sequence: u64,
+    pub payload_len: u32,
+    pub dropped_counter: u32,
+    pub ppid: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub flags: u32,
+    pub comm: [u8; 16],
+    pub anchor: CanonicalProcessAnchor,
+    pub _reserved_pad: [u8; 8],
+    pub payload: [u8; KARGUS_MAX_PATH_LEN],
+}
+
+impl Default for KargusEventRecord {
+    fn default() -> Self {
+        Self {
+            magic: KARGUS_EVENT_MAGIC,
+            event_type: KARGUS_EVENT_EXEC,
+            timestamp_ns: 0,
+            sequence: 0,
+            payload_len: 0,
+            dropped_counter: 0,
+            ppid: 0,
+            uid: 0,
+            gid: 0,
+            flags: 0,
+            comm: [0u8; 16],
+            anchor: CanonicalProcessAnchor::empty(),
+            _reserved_pad: [0u8; 8],
+            payload: [0u8; KARGUS_MAX_PATH_LEN],
+        }
+    }
+}
+
+impl KargusEventRecord {
+    /// Safely parses an in-kernel event record from a raw ring buffer byte slice.
+    /// Guarantees:
+    /// 1. Length >= 640 bytes
+    /// 2. Memory alignment is exactly 64-byte aligned (eliminates UB)
+    /// 3. Validates KARGUS_EVENT_MAGIC
+    pub fn from_bytes(bytes: &[u8]) -> Result<&Self, RecordParseError> {
+        if bytes.len() < std::mem::size_of::<Self>() {
+            return Err(RecordParseError::BufferTooShort);
+        }
+        let ptr = bytes.as_ptr();
+        if ptr as usize % std::mem::align_of::<Self>() != 0 {
+            return Err(RecordParseError::MisalignedPointer);
+        }
+        let record = unsafe { &*(ptr as *const Self) };
+        if record.magic != KARGUS_EVENT_MAGIC {
+            return Err(RecordParseError::InvalidMagic(record.magic));
+        }
+        Ok(record)
+    }
+
+    /// Returns the executable path as a UTF-8 string slice, bounded by payload_len and null termination.
+    pub fn path_str(&self) -> Result<&str, std::str::Utf8Error> {
+        let max_len = (self.payload_len as usize).min(KARGUS_MAX_PATH_LEN);
+        let slice = &self.payload[..max_len];
+        let len = slice.iter().position(|&b| b == 0).unwrap_or(max_len);
+        std::str::from_utf8(&slice[..len])
+    }
+
+    /// Returns the task command name as a UTF-8 string slice.
+    pub fn comm_str(&self) -> &str {
+        let len = self.comm.iter().position(|&b| b == 0).unwrap_or(self.comm.len());
+        std::str::from_utf8(&self.comm[..len]).unwrap_or("<invalid-utf8>")
+    }
+}
+
+// Compile-time static assertions matching C _Static_assert
+const _: () = {
+    assert!(std::mem::size_of::<CanonicalProcessAnchor>() == 56);
+    assert!(std::mem::align_of::<CanonicalProcessAnchor>() == 8);
+    assert!(std::mem::size_of::<KargusEventRecord>() == 640);
+    assert!(std::mem::align_of::<KargusEventRecord>() == 64);
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_anchor_size_and_alignment() {
+        assert_eq!(std::mem::size_of::<CanonicalProcessAnchor>(), 56);
+        assert_eq!(std::mem::align_of::<CanonicalProcessAnchor>(), 8);
+    }
+
+    #[test]
+    fn test_record_size_and_alignment() {
+        assert_eq!(std::mem::size_of::<KargusEventRecord>(), 640);
+        assert_eq!(std::mem::align_of::<KargusEventRecord>(), 64);
+    }
+
+    #[test]
+    fn test_path_string_extraction() {
+        let mut record = KargusEventRecord::default();
+        let path = b"/usr/bin/curl\0";
+        record.payload[..path.len()].copy_from_slice(path);
+        record.payload_len = path.len() as u32;
+
+        assert_eq!(record.path_str().unwrap(), "/usr/bin/curl");
+    }
+
+    #[test]
+    fn test_comm_string_extraction() {
+        let mut record = KargusEventRecord::default();
+        let comm = b"curl\0";
+        record.comm[..comm.len()].copy_from_slice(comm);
+
+        assert_eq!(record.comm_str(), "curl");
     }
 }
