@@ -21,6 +21,18 @@ pub enum RecordParseError {
     InvalidMagic(u32),
 }
 
+impl std::fmt::Display for RecordParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BufferTooShort => write!(f, "buffer too short for KargusEventRecord (expected 640 bytes)"),
+            Self::MisalignedPointer => write!(f, "misaligned pointer (expected 8-byte alignment)"),
+            Self::InvalidMagic(m) => write!(f, "invalid record magic: 0x{:08X} (expected 0x4B415247)", m),
+        }
+    }
+}
+
+impl std::error::Error for RecordParseError {}
+
 /// Canonical 5-tuple process anchor (ADR-0017).
 /// Total Size: Exactly 56 bytes, 8-byte aligned.
 #[repr(C, align(8))]
@@ -53,9 +65,9 @@ impl CanonicalProcessAnchor {
     }
 }
 
-/// In-kernel ring buffer event record (640 bytes, 64-byte aligned).
+/// In-kernel ring buffer event record (640 bytes, natural 8-byte alignment, 64-byte cache line bounds).
 /// Matches `struct kargus_event_record` in `kargus_bpf_common.h`.
-#[repr(C, align(64))]
+#[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KargusEventRecord {
     pub magic: u32,
@@ -99,7 +111,7 @@ impl KargusEventRecord {
     /// Safely parses an in-kernel event record from a raw ring buffer byte slice.
     /// Guarantees:
     /// 1. Length >= 640 bytes
-    /// 2. Memory alignment is exactly 64-byte aligned (eliminates UB)
+    /// 2. Memory alignment is naturally 8-byte aligned (eliminates UB)
     /// 3. Validates KARGUS_EVENT_MAGIC
     pub fn from_bytes(bytes: &[u8]) -> Result<&Self, RecordParseError> {
         if bytes.len() < std::mem::size_of::<Self>() {
@@ -136,7 +148,7 @@ const _: () = {
     assert!(std::mem::size_of::<CanonicalProcessAnchor>() == 56);
     assert!(std::mem::align_of::<CanonicalProcessAnchor>() == 8);
     assert!(std::mem::size_of::<KargusEventRecord>() == 640);
-    assert!(std::mem::align_of::<KargusEventRecord>() == 64);
+    assert!(std::mem::align_of::<KargusEventRecord>() == 8);
 };
 
 #[cfg(test)]
@@ -152,7 +164,7 @@ mod tests {
     #[test]
     fn test_record_size_and_alignment() {
         assert_eq!(std::mem::size_of::<KargusEventRecord>(), 640);
-        assert_eq!(std::mem::align_of::<KargusEventRecord>(), 64);
+        assert_eq!(std::mem::align_of::<KargusEventRecord>(), 8);
     }
 
     #[test]

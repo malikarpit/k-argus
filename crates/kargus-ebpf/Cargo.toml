@@ -6,3 +6,7 @@ license.workspace = true
 
 [dependencies]
 kargus-common = { path = "../kargus-common" }
+thiserror = { workspace = true }
+
+[build-dependencies]
+cc = "1.0"

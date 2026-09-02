@@ -37,7 +37,7 @@ int main(void) {
     printf("\n[3] Validating struct kargus_event_record (64-byte cache line alignment)...\n");
     printf("    sizeof(struct kargus_event_record) = %zu\n", sizeof(struct kargus_event_record));
     assert(sizeof(struct kargus_event_record) == 640);
-    assert(_Alignof(struct kargus_event_record) == 64);
+    assert(_Alignof(struct kargus_event_record) == 8);
     assert(offsetof(struct kargus_event_record, magic) == 0);
     assert(offsetof(struct kargus_event_record, event_type) == 4);
     assert(offsetof(struct kargus_event_record, timestamp_ns) == 8);

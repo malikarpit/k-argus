@@ -1,2 +1,297 @@
 //! # kargus-ebpf
-//! Kernel eBPF probe bindings and loader interfaces.
+//! Kernel eBPF probe bindings, zero-copy ring buffer reader, and drop monitor.
+//! Conforms to ADR-0003, ADR-0006, and ADR-0015.
+
+use kargus_common::{KargusEventRecord, RecordParseError};
+use std::ffi::CString;
+use std::path::Path;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum BpfObserverError {
+    #[error("Failed to initialize or attach BPF probe: {0}")]
+    InitFailed(String),
+
+    #[error("Ring buffer polling failure: {0}")]
+    PollFailed(String),
+
+    #[error("Malformed record received from ring buffer: {0}")]
+    InvalidRecord(#[from] RecordParseError),
+
+    #[error("I/O Error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+// C ABI extern declarations
+extern "C" {
+    fn kargus_bpf_init(obj_path: *const std::os::raw::c_char) -> *mut std::ffi::c_void;
+    fn kargus_bpf_set_callback(
+        ctx: *mut std::ffi::c_void,
+        cb: extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize) -> std::os::raw::c_int,
+        cb_ctx: *mut std::ffi::c_void,
+    );
+    fn kargus_bpf_poll(ctx: *mut std::ffi::c_void, timeout_ms: std::os::raw::c_int) -> std::os::raw::c_int;
+    fn kargus_bpf_consume(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
+    fn kargus_bpf_get_drops(ctx: *mut std::ffi::c_void) -> u64;
+    fn kargus_bpf_close(ctx: *mut std::ffi::c_void);
+}
+
+/// Trampoline context passed to libbpf C callbacks
+struct TrampolineContext<'a, F> {
+    callback: &'a mut F,
+    processed_count: usize,
+}
+
+extern "C" fn ringbuf_sample_trampoline<F>(
+    ctx: *mut std::ffi::c_void,
+    data: *const std::ffi::c_void,
+    size: usize,
+) -> std::os::raw::c_int
+where
+    F: FnMut(&KargusEventRecord) -> Result<(), ()>,
+{
+    // Panic safety: Unwinding across an extern "C" boundary is undefined behavior
+    let unwind_res = std::panic::catch_unwind(|| {
+        if ctx.is_null() || data.is_null() {
+            return -1;
+        }
+
+        let tramp_ctx = unsafe { &mut *(ctx as *mut TrampolineContext<'_, F>) };
+        let slice = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
+
+        match KargusEventRecord::from_bytes(slice) {
+            Ok(record) => {
+                if (tramp_ctx.callback)(record).is_ok() {
+                    tramp_ctx.processed_count += 1;
+                    0
+                } else {
+                    -1
+                }
+            }
+            Err(err) => {
+                // Log and discard malformed ring buffer record without panicking
+                eprintln!("[WARN kargus-ebpf] Discarded invalid record: {:?}", err);
+                0
+            }
+        }
+    });
+
+    unwind_res.unwrap_or(-1)
+}
+
+/// Zero-copy kernel eBPF ring buffer observer
+pub struct BpfObserver {
+    #[cfg(target_os = "linux")]
+    raw_ctx: *mut std::ffi::c_void,
+    mock_events: Vec<KargusEventRecord>,
+    mock_drops: u64,
+}
+
+unsafe impl Send for BpfObserver {}
+
+impl BpfObserver {
+    /// Loads the compiled BPF object and attaches the LSM execution hook.
+    pub fn load_and_attach<P: AsRef<Path>>(bpf_obj_path: P) -> Result<Self, BpfObserverError> {
+        #[cfg(target_os = "linux")]
+        {
+            let path_str = bpf_obj_path
+                .as_ref()
+                .to_str()
+                .ok_or_else(|| BpfObserverError::InitFailed("Invalid path UTF-8".to_string()))?;
+            let c_path = CString::new(path_str)
+                .map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
+
+            let raw = unsafe { kargus_bpf_init(c_path.as_ptr()) };
+
+            if raw.is_null() {
+                return Err(BpfObserverError::InitFailed(format!(
+                    "kargus_bpf_init failed for {}",
+                    path_str
+                )));
+            }
+
+            Ok(Self {
+                raw_ctx: raw,
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            })
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = bpf_obj_path;
+            Ok(Self {
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            })
+        }
+    }
+
+    /// Creates a mock observer for unit and integration testing without attaching to the kernel.
+    pub fn new_mock() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                raw_ctx: std::ptr::null_mut(),
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self {
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            }
+        }
+    }
+
+    /// Polls or drains events using hybrid consumption.
+    /// In Linux mode (with active BPF): Drains with `kargus_bpf_consume` first; if empty, falls back to `kargus_bpf_poll`.
+    /// In mock mode: Drains queued mock records.
+    pub fn poll_events<F>(&mut self, timeout_ms: i32, mut callback: F) -> Result<usize, BpfObserverError>
+    where
+        F: FnMut(&KargusEventRecord) -> Result<(), ()>,
+    {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.raw_ctx.is_null() {
+                let mut tramp_ctx = TrampolineContext {
+                    callback: &mut callback,
+                    processed_count: 0,
+                };
+
+                unsafe {
+                    kargus_bpf_set_callback(
+                        self.raw_ctx,
+                        ringbuf_sample_trampoline::<F>,
+                        &mut tramp_ctx as *mut _ as *mut std::ffi::c_void,
+                    );
+                }
+
+                // Hybrid drain step 1: Busy drain user-mapped pages (0 syscalls)
+                let consumed = unsafe { kargus_bpf_consume(self.raw_ctx) };
+                if consumed > 0 {
+                    unsafe {
+                        kargus_bpf_set_callback(
+                            self.raw_ctx,
+                            ringbuf_sample_trampoline::<F>,
+                            std::ptr::null_mut(),
+                        );
+                    }
+                    return Ok(tramp_ctx.processed_count);
+                }
+
+                // Hybrid drain step 2: Sleep on epoll wait queue with bounded timeout
+                let poll_res = unsafe { kargus_bpf_poll(self.raw_ctx, timeout_ms) };
+                unsafe {
+                    kargus_bpf_set_callback(
+                        self.raw_ctx,
+                        ringbuf_sample_trampoline::<F>,
+                        std::ptr::null_mut(),
+                    );
+                }
+
+                if poll_res < 0 {
+                    return Err(BpfObserverError::PollFailed(format!(
+                        "libbpf poll error: {}",
+                        poll_res
+                    )));
+                }
+
+                return Ok(tramp_ctx.processed_count);
+            }
+        }
+
+        let _ = timeout_ms;
+        let mut count = 0;
+        for event in self.mock_events.drain(..) {
+            if callback(&event).is_ok() {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    /// Queries the cumulative dropped-event counter (`INV-E06`).
+    pub fn query_drop_count(&self) -> Result<u64, BpfObserverError> {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.raw_ctx.is_null() {
+                return Ok(unsafe { kargus_bpf_get_drops(self.raw_ctx) });
+            }
+        }
+
+        Ok(self.mock_drops)
+    }
+
+    pub fn inject_mock_event(&mut self, record: KargusEventRecord) {
+        self.mock_events.push(record);
+    }
+
+    pub fn set_mock_drops(&mut self, drops: u64) {
+        self.mock_drops = drops;
+    }
+}
+
+impl Drop for BpfObserver {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.raw_ctx.is_null() {
+                unsafe { kargus_bpf_close(self.raw_ctx) };
+                self.raw_ctx = std::ptr::null_mut();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kargus_common::{CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC};
+
+    #[test]
+    fn test_observer_mock_lifecycle() {
+        let mut observer = BpfObserver::new_mock();
+        assert_eq!(observer.query_drop_count().unwrap(), 0);
+
+        let mut record = KargusEventRecord::default();
+        record.magic = KARGUS_EVENT_MAGIC;
+        record.event_type = KARGUS_EVENT_EXEC;
+        record.timestamp_ns = 1_000_000;
+        record.sequence = 1;
+        record.ppid = 100;
+        record.uid = 1000;
+        record.gid = 1000;
+        record.anchor = CanonicalProcessAnchor {
+            host_boot_uuid: [1u8; 16],
+            cgroup_uuid: [2u8; 16],
+            pidfd_birth_nsec: 500,
+            host_pid: 1234,
+            reserved0: 0,
+            mnt_ns_id: 4026531840,
+        };
+
+        observer.inject_mock_event(record);
+        let mut captured = Vec::new();
+        let count = observer
+            .poll_events(10, |ev| {
+                captured.push(*ev);
+                Ok(())
+            })
+            .expect("poll succeeds");
+
+        assert_eq!(count, 1);
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].sequence, 1);
+        assert_eq!(captured[0].anchor.host_pid, 1234);
+    }
+
+    #[test]
+    fn test_observer_mock_drop_accounting() {
+        let mut observer = BpfObserver::new_mock();
+        observer.set_mock_drops(42);
+        assert_eq!(observer.query_drop_count().unwrap(), 42);
+    }
+}

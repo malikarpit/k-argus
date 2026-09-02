@@ -122,7 +122,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     if (!bprm)
         return 0;
 
-    struct file *file = (struct file *)BPF_CORE_READ(bprm, file);
+    struct file *file = bprm->file;
     if (!file)
         return 0; /* Permit kernel internal workers with no backing file */
 
@@ -207,7 +207,9 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     /* Strictly enforce boundary null termination */
     record->payload[KARGUS_MAX_PATH_LEN - 1] = '\0';
 
-    /* Step 7: Atomic Ring Buffer Submission */
+    /* Step 7: Atomic Ring Buffer Submission
+     * Strict Invariant: Always pass flags = 0; rely on kernel native waitqueue_active check.
+     * Never pass BPF_RB_NO_WAKEUP to prevent userspace epoll sleep race conditions. */
     bpf_ringbuf_submit(record, 0);
 
     /* Allow execution to proceed */

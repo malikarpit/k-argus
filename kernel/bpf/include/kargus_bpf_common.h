@@ -47,7 +47,7 @@ struct kargus_event_record {
     struct kargus_process_anchor_raw anchor;     /* 56 bytes: Canonical 5-tuple process anchor (bytes 64..119) */
     unsigned char _reserved_pad[8];              /* 8 bytes: Padding to 128-byte cache line boundary (bytes 120..127) */
     unsigned char payload[KARGUS_MAX_PATH_LEN];  /* 512 bytes: Null-terminated executable path (bytes 128..639) */
-} __attribute__((aligned(64)));
+} __attribute__((aligned(8)));
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(struct kargus_process_anchor_raw) == 56, "kargus_process_anchor_raw must be exactly 56 bytes");

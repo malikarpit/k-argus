@@ -6,6 +6,12 @@ license.workspace = true
 
 [dependencies]
 kargus-common = { path = "../kargus-common" }
+kargus-ebpf = { path = "../kargus-ebpf" }
 ed25519-dalek = { workspace = true }
 blake3 = { workspace = true }
 prost = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+libc = "0.2"
