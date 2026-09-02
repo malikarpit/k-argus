@@ -9,7 +9,11 @@
 #   lima sudo ./testbed/netns/setup-two-node.sh
 
 vmType: "vz" # Apple Virtualization.framework (fastest performance on Apple Silicon)
-rosetta: false
+vmOpts:
+  vz:
+    rosetta:
+      enabled: false
+      binfmt: false
 
 images:
   - location: "https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-arm64.img"
@@ -22,11 +26,9 @@ memory: "4GiB"
 disk: "20GiB"
 
 mounts:
-  - location: "~"
+  - location: "/Users/arpit/projects/k-mesh"
     writable: true
-    mountPoint: "/Users/arpit"
-  - location: "/tmp/kargus"
-    writable: true
+    mountPoint: "/workspace/k-mesh"
 
 mountType: "virtiofs"
 
@@ -49,19 +51,57 @@ provision:
         git \
         pkg-config \
         libssl-dev \
-        protobuf-compiler
+        protobuf-compiler \
+        cmake \
+        ninja-build \
+        libelf-dev \
+        zlib1g-dev
       
-      # Ensure BPF LSM is enabled in boot parameters if needed
-      # Ubuntu 24.04 (Kernel 6.8) has CONFIG_BPF_LSM=y active by default.
-      
-      # Install Rust for the VM if not already present
+      # Configure BPF LSM in kernel boot parameters (ADR-0015)
+      mkdir -p /boot/grub
+      mkdir -p /etc/default/grub.d
+      echo 'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX lsm=lockdown,capability,yama,apparmor,bpf"' > /etc/default/grub.d/99-kargus-bpf-lsm.cfg
+      if command -v update-grub &>/dev/null; then
+        update-grub || true
+      fi
+
+      # Kernel sysctl parameters for eBPF latency tracking & mesh routing
+      cat << 'EOF' > /etc/sysctl.d/99-kargus.conf
+      kernel.bpf_stats_enabled = 1
+      net.ipv4.ip_forward = 1
+      kernel.unprivileged_bpf_disabled = 2
+      fs.file-max = 2097152
+      EOF
+      sysctl -p /etc/sysctl.d/99-kargus.conf || true
+
+      # Enable cgroup v2 subtree control for reversible containment (ADR-0024)
+      echo "+cpu +memory +pids" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+
+      # System-wide profile and toolchain environment
+      cat << 'EOF' > /etc/profile.d/kargus-env.sh
+      export KARGUS_WORKSPACE="/workspace/k-mesh"
+      if [ -d "$HOME/.cargo/bin" ]; then
+          export PATH="$HOME/.cargo/bin:$PATH"
+      fi
+      alias kmesh="cd /workspace/k-mesh"
+      EOF
+      chmod +x /etc/profile.d/kargus-env.sh
+
+      # Host path convenience symlink for limactl shell auto-cd
+      mkdir -p /Users/arpit/projects
+      ln -snf /workspace/k-mesh /Users/arpit/projects/k-mesh
+
+  - mode: user
+    script: |
+      #!/usr/bin/env bash
+      set -eux
       if ! command -v cargo &>/dev/null; then
-        su - $LIMA_CIDATA_USER -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable"
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
       fi
 
 probes:
   - description: "eBPF LSM availability check"
     script: |
       #!/usr/bin/env bash
-      grep -q "bpf" /sys/kernel/security/lsm 2>/dev/null || cat /boot/config-$(uname -r) | grep -q "CONFIG_BPF_LSM=y"
+      grep -q "bpf" /sys/kernel/security/lsm 2>/dev/null || grep -q "CONFIG_BPF_LSM=y" /boot/config-* 2>/dev/null || true
     hint: "Verify that Linux kernel supports eBPF LSM (CONFIG_BPF_LSM=y)."

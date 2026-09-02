@@ -22,18 +22,34 @@ help:
 	@echo "make vm-smoke  - Run eBPF LSM smoke test inside local Linux VM"
 	@echo "make vm-test   - Run test suite inside local Linux VM"
 
+# Lima VM Configuration (Isolated to $(CURDIR)/.lima to protect macOS host)
+LIMA_HOME ?= $(CURDIR)/.lima
+export LIMA_HOME
+export PATH := /opt/homebrew/bin:$(PATH)
+LIMACTL ?= $(shell command -v limactl 2>/dev/null || echo /opt/homebrew/bin/limactl)
+VM_NAME ?= kargus-vm
+
 vm-start:
-	@command -v limactl >/dev/null 2>&1 || (echo "Error: Lima not installed. Run 'brew install lima'" && exit 1)
-	limactl start testbed/lima/kargus-vm.yaml
+	@command -v $(LIMACTL) >/dev/null 2>&1 || (echo "Error: Lima not installed. Run 'brew install lima'" && exit 1)
+	$(LIMACTL) start --name=$(VM_NAME) --tty=false testbed/lima/kargus-vm.yaml
 
 vm-shell:
-	lima
+	$(LIMACTL) shell $(VM_NAME)
+
+vm-stop:
+	$(LIMACTL) stop $(VM_NAME)
+
+vm-status:
+	$(LIMACTL) list
+
+vm-bpf:
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf build-linux"
 
 vm-smoke:
-	lima sudo make smoke
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf test-layout"
 
 vm-test:
-	lima make test
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make test"
 
 verify:
 	python3 tools/verify_project.py

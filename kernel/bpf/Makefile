@@ -5,7 +5,8 @@ CLANG ?= clang
 LLVM_STRIP ?= llvm-strip
 BPFTOOL ?= bpftool
 
-CFLAGS ?= -g -O2 -target bpf -D__TARGET_ARCH_x86
+ARCH ?= $(shell uname -m | sed 's/x86_64/x86/' | sed 's/aarch64/arm64/')
+CFLAGS ?= -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH)
 INCLUDES := -Iinclude
 
 BPF_SRC := src/kargus_lsm_exec.bpf.c
@@ -19,7 +20,7 @@ all: build
 build:
 	@echo "eBPF BPF CO-RE compilation target (requires Linux + Clang/LLVM)"
 
-vmlinux:
+include/vmlinux.h:
 	@if [ -f /sys/kernel/btf/vmlinux ]; then \
 		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > include/vmlinux.h; \
 		echo "Generated include/vmlinux.h from running kernel BTF."; \
@@ -27,8 +28,10 @@ vmlinux:
 		echo "Notice: /sys/kernel/btf/vmlinux not found (running on macOS or non-BTF kernel)."; \
 	fi
 
-build-linux: $(BPF_SRC)
-	$(CLANG) $(CFLAGS) $(INCLUDES) -c $< -o $(BPF_OBJ)
+vmlinux: include/vmlinux.h
+
+build-linux: include/vmlinux.h $(BPF_SRC)
+	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(BPF_SRC) -o $(BPF_OBJ)
 	$(LLVM_STRIP) -g $(BPF_OBJ)
 	@echo "Compiled BPF CO-RE object: $(BPF_OBJ)"
 

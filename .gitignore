@@ -42,7 +42,9 @@ cmake_install.cmake
 compile_commands.json
 kernel/bpf/.output/
 kernel/bpf/src/*.skel.h
+kernel/bpf/include/*.skel.h
 kernel/bpf/include/vmlinux.h
+kernel/bpf/*.o
 
 # 5. Python Cache, Test & Virtual Environments
 __pycache__/
