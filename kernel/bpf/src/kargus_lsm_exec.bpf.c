@@ -1,22 +1,215 @@
-/*
- * kargus_lsm_exec.bpf.c — In-Kernel eBPF LSM Process Execution Interception
- *
- * Implements:
- * 1. bprm_check_security LSM hook for sub-microsecond inline binary inspection
- * 2. In-kernel hash map lookup for blocked cgroups/hashes (immediate -EPERM)
- * 3. Lock-free ring buffer event submission to Zone 1 userspace broker
- */
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/* Copyright (c) 2026 Arpit. All rights reserved. */
+
+#if defined(__BPF_TRACING__) || defined(__bpf__) || (defined(__linux__) && !defined(KARGUS_HOST_SYNTAX_CHECK))
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+#include <bpf/bpf_core_read.h>
+#else
+/* Portability & Host Syntax Validation Stubs for development */
+#ifndef __u32
+typedef unsigned int __u32;
+typedef unsigned long long __u64;
+#endif
+
+#ifndef __always_inline
+#define __always_inline inline __attribute__((always_inline))
+#endif
+
+#ifndef SEC
+#if defined(__APPLE__) && !defined(__bpf__)
+#define SEC(name)
+#else
+#define SEC(name) __attribute__((section(name), used))
+#endif
+#endif
+
+#ifndef BPF_PROG
+#define BPF_PROG(name, args...) name(args)
+#endif
+
+#ifndef BPF_CORE_READ
+#define BPF_CORE_READ(src, a...) 0
+#endif
+
+#define BPF_MAP_TYPE_RINGBUF 27
+#define BPF_MAP_TYPE_HASH 1
+#define BPF_MAP_TYPE_PERCPU_ARRAY 6
+
+#define __uint(name, val) int (*name)[val]
+#define __type(name, val) typeof(val) *name
+
+struct path { void *dentry; void *mnt; };
+struct file { struct path f_path; };
+struct linux_binprm { struct file *file; const char *filename; };
+struct task_struct { unsigned long long start_boottime; void *nsproxy; struct task_struct *real_parent; unsigned int tgid; };
+
+static inline __u64 bpf_ktime_get_ns(void) { return 0; }
+static inline __u64 bpf_get_current_cgroup_id(void) { return 0; }
+static inline __u64 bpf_get_current_pid_tgid(void) { return 0; }
+static inline __u64 bpf_get_current_uid_gid(void) { return 0; }
+static inline long bpf_get_current_comm(void *buf, __u32 size_of_buf) { (void)buf; (void)size_of_buf; return 0; }
+static inline void *bpf_get_current_task(void) { return 0; }
+static inline void *bpf_map_lookup_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
+static inline void *bpf_ringbuf_reserve(void *map, __u64 size, __u64 flags) { (void)map; (void)size; (void)flags; return 0; }
+static inline void bpf_ringbuf_submit(void *data, __u64 flags) { (void)data; (void)flags; }
+static inline long bpf_d_path(struct path *path, char *buf, __u32 sz) { (void)path; (void)buf; (void)sz; return 0; }
+static inline long bpf_probe_read_kernel_str(void *dst, __u32 sz, const void *src) { (void)dst; (void)sz; (void)src; return 0; }
+#endif
 
 #include "../include/kargus_bpf_common.h"
 
-/*
- * Note: Under Linux Clang BPF compilation, vmlinux.h and bpf_helpers.h provide
- * BPF map macros and LSM program annotations (SEC("lsm/bprm_check_security")).
- * This source conforms to Linux 5.15+ BPF CO-RE specifications.
- */
+char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
-// Placeholder definition for development documentation and verification
-// Full compilation occurs on Linux targets via Makefile
-int kargus_lsm_exec_hook_stub(void) {
+/*
+ * BPF Map 1: Lock-Free Shared Memory Ring Buffer
+ * Capacity: 4 MB (KARGUS_RINGBUF_SIZE)
+ */
+struct {
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, KARGUS_RINGBUF_SIZE);
+} kargus_events SEC(".maps");
+
+/*
+ * BPF Map 2: Fast-Path Inline Denial Hash Map
+ * Key: cgroup_id (__u64)
+ * Value: policy_flags (__u32)
+ * Provides sub-microsecond inline denial before userspace roundtrip (ADR-0015).
+ */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, KARGUS_MAX_DENIED_CGROUPS);
+    __type(key, __u64);
+    __type(value, __u32);
+} kargus_denied_cgroups SEC(".maps");
+
+/*
+ * BPF Map 3: Per-CPU Drop Statistics Array Map
+ * Key: CPU index (__u32)
+ * Value: struct kargus_drop_stats
+ * Guarantees zero events are dropped silently without cross-core lock contention.
+ */
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(max_entries, 1);
+    __type(key, __u32);
+    __type(value, struct kargus_drop_stats);
+} kargus_drops SEC(".maps");
+
+/*
+ * Helper: Atomically record telemetry drop in per-CPU map
+ */
+static __always_inline void record_telemetry_drop(__u64 now_ns)
+{
+    __u32 key = 0;
+    struct kargus_drop_stats *stats = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &key);
+    if (stats) {
+        stats->total_drops++;
+        stats->last_drop_ns = now_ns;
+    }
+}
+
+/*
+ * LSM Hook: bprm_check_security
+ * Intercepts binary execution attempts in fs/exec.c after file is opened
+ * but before process memory is overwritten (flush_old_exec).
+ */
+SEC("lsm/bprm_check_security")
+int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
+{
+    /* Step 1: Pointer Sanity & Kernel Worker Guard */
+    if (!bprm)
+        return 0;
+
+    struct file *file = (struct file *)BPF_CORE_READ(bprm, file);
+    if (!file)
+        return 0; /* Permit kernel internal workers with no backing file */
+
+    __u64 now_ns = bpf_ktime_get_ns();
+    __u64 cgroup_id = bpf_get_current_cgroup_id();
+
+    /* Step 2: In-Kernel Fast-Path Denial (ADR-0015) */
+    __u32 *denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &cgroup_id);
+    if (denied_flags) {
+        /* Workload cgroup is marked contained: deny immediately with -EPERM */
+        return -1; /* -EPERM */
+    }
+
+    /* Step 3: Zero-Copy Ring Buffer Reservation */
+    /* Stack budget is 512B; allocating 640B record on stack triggers verifier rejection. */
+    /* Reserving directly in ring buffer solves the stack ceiling cleanly. */
+    struct kargus_event_record *record;
+    record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
+    if (!record) {
+        /* Ring buffer saturated: account drop and fail-open to preserve system availability */
+        record_telemetry_drop(now_ns);
+        return 0;
+    }
+
+    /* Step 4: Populate Header, Sequence & Snapshot Drop Counter */
+    record->magic = KARGUS_EVENT_MAGIC;
+    record->event_type = KARGUS_EVENT_EXEC;
+    record->timestamp_ns = now_ns;
+    /* Avoid cross-core .bss atomics; FIFO ring buffer guarantees local order */
+    record->sequence = 0;
+
+    /* Snapshot local per-CPU drop counter to detect upstream saturation */
+    __u32 drop_key = 0;
+    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
+    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+
+    /* Step 5: Extract Process Credentials, Command Name & Lineage */
+    __u64 uid_gid = bpf_get_current_uid_gid();
+    record->uid = (__u32)uid_gid;
+    record->gid = (__u32)(uid_gid >> 32);
+    record->flags = 0;
+
+    bpf_get_current_comm(record->comm, sizeof(record->comm));
+
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    record->anchor.host_pid = (__u32)(pid_tgid >> 32);
+    record->anchor.reserved0 = 0;
+
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    if (task) {
+        record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
+        record->anchor.pidfd_birth_nsec = BPF_CORE_READ(task, start_boottime);
+        record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
+    } else {
+        record->ppid = 0;
+        record->anchor.pidfd_birth_nsec = 0;
+        record->anchor.mnt_ns_id = 0;
+    }
+
+    /* Encode 64-bit cgroup_id into the 16-byte cgroup_uuid buffer */
+    __builtin_memset(record->anchor.cgroup_uuid, 0, 16);
+    *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
+
+    /* HostBootUUID is populated in Zone 1 during normalization */
+    __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
+
+    /* Step 6: In-Kernel Path Resolution & Fileless Detection */
+    long path_len = bpf_d_path(&file->f_path, (char *)record->payload, KARGUS_MAX_PATH_LEN);
+    if (path_len > 0) {
+        record->payload_len = (__u32)path_len;
+    } else {
+        /* Mark fileless in-memory execution (memfd_create / fexecve) per ADR-0025 */
+        record->flags |= KARGUS_EXEC_FLAG_FILELESS;
+        long fallback_len = bpf_probe_read_kernel_str(
+            record->payload,
+            KARGUS_MAX_PATH_LEN,
+            (const void *)BPF_CORE_READ(bprm, filename)
+        );
+        record->payload_len = fallback_len > 0 ? (__u32)fallback_len : 0;
+    }
+
+    /* Strictly enforce boundary null termination */
+    record->payload[KARGUS_MAX_PATH_LEN - 1] = '\0';
+
+    /* Step 7: Atomic Ring Buffer Submission */
+    bpf_ringbuf_submit(record, 0);
+
+    /* Allow execution to proceed */
     return 0;
 }

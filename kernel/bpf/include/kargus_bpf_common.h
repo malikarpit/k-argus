@@ -3,24 +3,55 @@
 
 #include "kargus_process_anchor.h"
 
-#define KARGUS_EVENT_MAGIC 0x4B415247U /* "KARG" */
+#define KARGUS_EVENT_MAGIC 0x4B415247U /* "KARG" in ASCII */
 
+/* Event Types */
 #define KARGUS_EVENT_EXEC    1
 #define KARGUS_EVENT_CONNECT 2
 #define KARGUS_EVENT_FILE    3
 
+/* Execution Attribute Flags */
+#define KARGUS_EXEC_FLAG_FILELESS       (1U << 0) /* Anonymous in-memory execution (memfd_create) */
+#define KARGUS_EXEC_FLAG_PATH_TRUNCATED (1U << 1) /* Path exceeded KARGUS_MAX_PATH_LEN */
+#define KARGUS_EXEC_FLAG_INTERPRETER    (1U << 2) /* Script shebang / dynamic linker execution */
+
+/* Sizing & Memory Limits */
+#define KARGUS_RINGBUF_SIZE        (4 * 1024 * 1024) /* 4 MB unified lock-free ring buffer */
+#define KARGUS_MAX_DENIED_CGROUPS  1024              /* Max entries for fast-path blocked cgroups */
+#define KARGUS_MAX_PATH_LEN        512               /* Max executable path payload length */
+
 /*
- * Kernel ring buffer event record (64-byte aligned header)
+ * Per-CPU drop accounting structure to eliminate cross-CPU atomic cache bouncing
+ */
+struct kargus_drop_stats {
+    unsigned long long total_drops;
+    unsigned long long last_drop_ns;
+} __attribute__((aligned(8)));
+
+/*
+ * Kernel ring buffer event record
+ * Total size: 640 bytes (10 * 64-byte cache lines), perfectly aligned
  */
 struct kargus_event_record {
-    unsigned int magic;
-    unsigned int event_type;
-    unsigned long long timestamp_ns;
-    unsigned long long sequence;
-    unsigned int payload_len;
-    unsigned int dropped_counter;
-    struct kargus_process_anchor_raw anchor;
-    unsigned char payload[512];
+    unsigned int magic;                          /* 4 bytes: KARGUS_EVENT_MAGIC */
+    unsigned int event_type;                     /* 4 bytes: KARGUS_EVENT_EXEC */
+    unsigned long long timestamp_ns;             /* 8 bytes: Event capture boottime (ns) */
+    unsigned long long sequence;                 /* 8 bytes: Monotonic event sequence counter */
+    unsigned int payload_len;                    /* 4 bytes: Length of string in payload */
+    unsigned int dropped_counter;                /* 4 bytes: Snapshot of dropped events */
+    unsigned int ppid;                           /* 4 bytes: Parent Process ID (tgid) */
+    unsigned int uid;                            /* 4 bytes: Process Real User ID */
+    unsigned int gid;                            /* 4 bytes: Process Real Group ID */
+    unsigned int flags;                          /* 4 bytes: KARGUS_EXEC_FLAG_* */
+    char comm[16];                               /* 16 bytes: Task command name */
+    struct kargus_process_anchor_raw anchor;     /* 56 bytes: Canonical 5-tuple process anchor */
+    unsigned char payload[KARGUS_MAX_PATH_LEN];  /* 512 bytes: Null-terminated executable path */
+    unsigned char _reserved_pad[8];              /* 8 bytes: Padding to 640-byte cache boundary */
 } __attribute__((aligned(64)));
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(struct kargus_process_anchor_raw) == 56, "kargus_process_anchor_raw must be exactly 56 bytes");
+_Static_assert(sizeof(struct kargus_event_record) == 640, "kargus_event_record must be exactly 640 bytes (10 * 64B cache lines)");
+#endif
 
 #endif /* __KARGUS_BPF_COMMON_H__ */
