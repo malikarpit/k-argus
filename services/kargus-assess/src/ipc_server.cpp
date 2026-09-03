@@ -1,6 +1,7 @@
 #include "kargus/assess/ipc_server.hpp"
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -68,6 +69,16 @@ bool UdsStreamListener::start() {
         ::close(server_fd_);
         server_fd_ = -1;
         return false;
+    }
+
+    // Grant read/write access to group members (ADR-0007 IPC security)
+    if (::chmod(socket_path_.c_str(), 0660) < 0) {
+        if (errno != EPERM && errno != ENOTSUP) {
+            ::close(server_fd_);
+            server_fd_ = -1;
+            ::unlink(socket_path_.c_str());
+            return false;
+        }
     }
 
     if (::listen(server_fd_, 5) < 0) {

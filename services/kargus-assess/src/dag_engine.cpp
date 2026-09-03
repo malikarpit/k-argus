@@ -1,6 +1,7 @@
 #include "kargus/assess/dag_engine.hpp"
 #include <unordered_set>
 #include <algorithm>
+#include <ctime>
 
 namespace kargus::assess {
 
@@ -8,6 +9,28 @@ bool CausalDagEngine::add_node(const DagNode& node) {
     if (nodes_.find(node.id) != nodes_.end()) {
         return false;
     }
+
+    // Emergency bounded capacity check (Fork-bomb / DoS defense):
+    if (nodes_.size() >= MAX_NODE_CAPACITY) {
+        uint64_t now_estimate = node.birth_boottime_ns;
+        if (now_estimate == 0) {
+            struct timespec ts;
+            #if defined(CLOCK_BOOTTIME)
+            if (::clock_gettime(CLOCK_BOOTTIME, &ts) == 0) {
+                now_estimate = static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+            }
+            #elif defined(CLOCK_MONOTONIC)
+            if (::clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+                now_estimate = static_cast<uint64_t>(ts.tv_sec) * 1000000000ULL + static_cast<uint64_t>(ts.tv_nsec);
+            }
+            #endif
+        }
+        prune_expired_nodes(now_estimate, RETENTION_WINDOW_NS);
+        if (nodes_.size() >= MAX_NODE_CAPACITY) {
+            return false; // Hard capacity ceiling reached, reject to protect memory SLA
+        }
+    }
+
     nodes_[node.id] = node;
     in_degree_[node.id] = 0;
     adj_[node.id] = {};

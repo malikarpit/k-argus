@@ -24,6 +24,40 @@ void test_b0_detects_web_shell() {
     std::cout << "  [PASS] Rule B0-01: Detected web shell execution (nginx -> /bin/sh)\n";
 }
 
+void test_b0_detects_alpine_ash_shell() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1001, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-ash", "ash", StateRisk::Clean, 2000, 0, 1002, 1000, "/bin/ash", false};
+    dag.add_node(shell);
+    dag.add_edge("node-web", "node-ash");
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-web", "evid-001b", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].rule_id == "RULE-B0-01-SHELL-FROM-WEBSERVER");
+    std::cout << "  [PASS] Rule B0-01: Detected Alpine Linux ash shell invocation\n";
+}
+
+void test_b0_detects_log4shell_java_shell() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode java_daemon{"node-java", "java", StateRisk::Clean, 1000, 0, 1001, 1000, "/usr/bin/java", false};
+    dag.add_node(java_daemon);
+
+    DagNode shell{"node-bash", "bash", StateRisk::Clean, 2000, 0, 1002, 1000, "/bin/bash", false};
+    dag.add_node(shell);
+    dag.add_edge("node-java", "node-bash");
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-java", "evid-001c", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].rule_id == "RULE-B0-01-SHELL-FROM-WEBSERVER");
+    std::cout << "  [PASS] Rule B0-01: Detected Log4Shell / Spring4Shell exploit (java -> /bin/bash)\n";
+}
+
 void test_b0_detects_temporary_dir_execution() {
     CausalDagEngine dag;
     BaselineB0Evaluator evaluator;
@@ -56,6 +90,23 @@ void test_b0_detects_memfd_execution() {
     assert(proposals.size() == 1);
     assert(proposals[0].rule_id == "RULE-B0-02-TEMP-DIR-EXEC");
     std::cout << "  [PASS] Rule B0-02: Detected fileless execution from memfd: memory descriptor\n";
+}
+
+void test_b0_detects_run_lock_execution() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode parent{"node-user", "bash", StateRisk::Clean, 1000, 0, 520, 1000, "/bin/bash", false};
+    dag.add_node(parent);
+
+    DagNode miner{"node-miner", "miner.sh", StateRisk::Clean, 2000, 0, 521, 1000, "/run/lock/miner.sh", false};
+    dag.add_node(miner);
+    dag.add_edge("node-user", "node-miner");
+
+    auto proposals = evaluator.evaluate_exec(dag, miner, "node-user", "evid-002c", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].rule_id == "RULE-B0-02-TEMP-DIR-EXEC");
+    std::cout << "  [PASS] Rule B0-02: Detected tmpfs execution from /run/lock\n";
 }
 
 void test_b0_detects_privilege_mutation() {
@@ -113,16 +164,37 @@ void test_b0_deterministic_shield_veto() {
     std::cout << "  [PASS] Deterministic Shield Veto (INV-ACT-10): Autonomous freeze vetoed for critical service\n";
 }
 
+void test_b0_permits_node_exporter() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode node_exporter{"node-exp", "node_exporter", StateRisk::Clean, 1000, 0, 900, 1000, "/usr/bin/node_exporter", false};
+    dag.add_node(node_exporter);
+
+    DagNode shell{"node-sh", "sh", StateRisk::Clean, 2000, 0, 901, 1000, "/bin/sh", false};
+    dag.add_node(shell);
+    dag.add_edge("node-exp", "node-sh");
+
+    // node_exporter is not a web daemon / webserver, so it should not trigger Rule B0-01
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-exp", "evid-006", 5000);
+    assert(proposals.empty());
+    std::cout << "  [PASS] Precision Filter: node_exporter not false-positived as node.js web daemon\n";
+}
+
 int main() {
     std::cout << "======================================================================\n";
     std::cout << "  K-ARGUS Zone 2 Baseline B0 Heuristic Evaluator Unit Tests\n";
     std::cout << "======================================================================\n";
     test_b0_detects_web_shell();
+    test_b0_detects_alpine_ash_shell();
+    test_b0_detects_log4shell_java_shell();
     test_b0_detects_temporary_dir_execution();
     test_b0_detects_memfd_execution();
+    test_b0_detects_run_lock_execution();
     test_b0_detects_privilege_mutation();
     test_b0_permits_legitimate_sudo();
     test_b0_deterministic_shield_veto();
+    test_b0_permits_node_exporter();
     std::cout << "======================================================================\n";
     std::cout << "  All Baseline B0 Evaluator Unit Tests Passed (100%)\n";
     std::cout << "======================================================================\n";

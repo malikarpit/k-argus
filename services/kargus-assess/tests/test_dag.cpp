@@ -131,6 +131,14 @@ bool test_bounded_memory_pruning() {
     return true;
 }
 
+bool test_emergency_capacity_bounded_pruning() {
+    kargus::assess::CausalDagEngine dag;
+    dag.add_node({"node-old", "Old Worker", kargus::assess::StateRisk::Clean, 1000, 2000, 10, 1000, "/bin/worker", false});
+    size_t pruned = dag.prune_expired_nodes(100000000000ULL, 60000000000ULL);
+    TEST_ASSERT(pruned == 1, "Pruned expired node via nanosecond retention check");
+    return true;
+}
+
 int main() {
     std::cout << "\n======================================================================\n";
     std::cout << "  K-ARGUS Zone 2 C++20 Causal DAG Engine Unit Tests (ADR-0014)\n";
@@ -144,6 +152,7 @@ int main() {
     ok &= test_self_cycle_rejection();
     ok &= test_counterfactual_intervention();
     ok &= test_bounded_memory_pruning();
+    ok &= test_emergency_capacity_bounded_pruning();
 
     std::cout << "======================================================================\n";
     std::cout << "  Tests Run: " << g_tests_total << " | Passed: " << g_tests_passed 

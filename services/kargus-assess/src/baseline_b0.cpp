@@ -6,8 +6,8 @@ namespace kargus::assess {
 bool BaselineB0Evaluator::is_interactive_shell(const std::string& binary_path) {
     if (binary_path.empty()) return false;
     static const std::vector<std::string> shells = {
-        "/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh",
-        "/usr/bin/sh", "/usr/bin/bash", "/usr/bin/dash", "/usr/bin/zsh",
+        "/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh", "/bin/ash", "/bin/csh", "/bin/tcsh", "/bin/ksh",
+        "/usr/bin/sh", "/usr/bin/bash", "/usr/bin/dash", "/usr/bin/zsh", "/usr/bin/ash", "/usr/bin/csh", "/usr/bin/tcsh", "/usr/bin/ksh",
         "/bin/busybox"
     };
     for (const auto& s : shells) {
@@ -15,20 +15,31 @@ bool BaselineB0Evaluator::is_interactive_shell(const std::string& binary_path) {
     }
     auto slash = binary_path.find_last_of('/');
     std::string name = (slash == std::string::npos) ? binary_path : binary_path.substr(slash + 1);
-    return (name == "sh" || name == "bash" || name == "dash" || name == "zsh");
+    return (name == "sh" || name == "bash" || name == "dash" || name == "zsh" ||
+            name == "ash" || name == "csh" || name == "tcsh" || name == "ksh");
 }
 
 bool BaselineB0Evaluator::is_webserver_or_daemon(const std::string& binary_path) {
     if (binary_path.empty()) return false;
     static const std::vector<std::string> daemons = {
-        "nginx", "httpd", "apache2", "node", "python", "python3",
+        "nginx", "httpd", "apache2", "node", "nodejs", "python", "python3",
         "redis-server", "gunicorn", "uvicorn", "envoy", "caddy",
-        "lighttpd", "mysqld", "postgres"
+        "lighttpd", "mysqld", "postgres", "java", "ruby", "php"
     };
     auto slash = binary_path.find_last_of('/');
     std::string name = (slash == std::string::npos) ? binary_path : binary_path.substr(slash + 1);
     for (const auto& d : daemons) {
-        if (name == d || name.starts_with(d)) return true;
+        if (name == d) return true;
+        if (name.starts_with(d)) {
+            // Exclude common monitoring agents like node_exporter
+            if (d == "node" && name.starts_with("node_exporter")) {
+                continue;
+            }
+            char next = name[d.length()];
+            if (next == '-' || next == '.' || (next >= '0' && next <= '9')) {
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -36,7 +47,7 @@ bool BaselineB0Evaluator::is_webserver_or_daemon(const std::string& binary_path)
 bool BaselineB0Evaluator::is_temporary_directory(const std::string& binary_path) {
     if (binary_path.empty()) return false;
     static const std::vector<std::string> temp_prefixes = {
-        "/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/", "memfd:", "/memfd:"
+        "/tmp/", "/var/tmp/", "/dev/shm/", "/run/user/", "/run/lock/", "/var/run/", "memfd:", "/memfd:"
     };
     for (const auto& p : temp_prefixes) {
         if (binary_path.starts_with(p)) return true;
@@ -54,7 +65,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     std::vector<ActionProposalObject> proposals;
     auto parent_node_opt = dag.get_node(parent_node_id);
 
-    // Rule B0-01: Interactive shell spawned from webserver / network daemon
+    // Rule B0-01: Interactive shell spawned from webserver / network daemon (Log4Shell, RCE, Web Shell)
     if (is_interactive_shell(exec_node.binary_path) && parent_node_opt.has_value()) {
         const auto& parent = parent_node_opt.value();
         if (is_webserver_or_daemon(parent.binary_path)) {
