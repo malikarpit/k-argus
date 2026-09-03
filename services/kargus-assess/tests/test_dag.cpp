@@ -64,19 +64,19 @@ bool test_diamond_dag() {
     return true;
 }
 
-bool test_cycle_elimination() {
+bool test_fast_path_cycle_prevention() {
     kargus::assess::CausalDagEngine dag;
     dag.add_node({"X", "Node X", kargus::assess::StateRisk::Clean});
     dag.add_node({"Y", "Node Y", kargus::assess::StateRisk::Clean});
     dag.add_node({"Z", "Node Z", kargus::assess::StateRisk::Clean});
 
-    dag.add_edge("X", "Y");
-    dag.add_edge("Y", "Z");
-    dag.add_edge("Z", "X"); // Creates directed cycle X -> Y -> Z -> X
+    TEST_ASSERT(dag.add_edge("X", "Y"), "Add edge X -> Y");
+    TEST_ASSERT(dag.add_edge("Y", "Z"), "Add edge Y -> Z");
 
-    TEST_ASSERT(dag.has_cycle(), "Kahn algorithm detects directed cycle");
-    auto sorted = dag.topological_sort();
-    TEST_ASSERT(sorted.empty(), "Topological sort rejects cyclic graph by returning empty vector");
+    // Fast-path O(D) ancestor check: Z -> X must be immediately rejected before insertion
+    bool added = dag.add_edge("Z", "X");
+    TEST_ASSERT(!added, "Fast-path O(D) ancestor check rejected cyclic edge Z -> X");
+    TEST_ASSERT(!dag.has_cycle(), "Graph remains strictly acyclic after rejected cycle insertion");
     return true;
 }
 
@@ -102,13 +102,32 @@ bool test_counterfactual_intervention() {
     dag.add_edge("child1", "child2");
 
     auto impact = dag.simulate_consequence_containment("target");
-    TEST_ASSERT(impact.size() == 2, "Containment of target reaches exactly 2 downstream dependents");
+    // Blast Radius B(target) = {target} U Reach+(target) -> target, child1, child2 (size 3)
+    TEST_ASSERT(impact.size() == 3, "Blast radius B(target) reaches target + 2 downstream dependents");
+    bool found_target = std::find(impact.begin(), impact.end(), "target") != impact.end();
     bool found_child1 = std::find(impact.begin(), impact.end(), "child1") != impact.end();
     bool found_child2 = std::find(impact.begin(), impact.end(), "child2") != impact.end();
     bool found_sibling = std::find(impact.begin(), impact.end(), "sibling") != impact.end();
 
-    TEST_ASSERT(found_child1 && found_child2, "Downstream dependents (child1, child2) identified in SCM blast radius");
+    TEST_ASSERT(found_target && found_child1 && found_child2, "Target and dependents identified in blast radius");
     TEST_ASSERT(!found_sibling, "Benign sibling is unaffected by target containment");
+    return true;
+}
+
+bool test_bounded_memory_pruning() {
+    kargus::assess::CausalDagEngine dag;
+    dag.add_node({"root", "Root Process", kargus::assess::StateRisk::Clean, 1000, 0, 1, 0, "/sbin/init", true});
+    dag.add_node({"worker", "Worker Process", kargus::assess::StateRisk::Clean, 2000, 5000, 2, 1000, "/usr/bin/worker", false});
+    dag.add_edge("root", "worker");
+
+    TEST_ASSERT(dag.node_count() == 2, "2 nodes before pruning");
+    TEST_ASSERT(dag.edge_count() == 1, "1 edge before pruning");
+
+    // Prune with current time 100000, retention 60000 -> worker exited at 5000, expired
+    size_t pruned = dag.prune_expired_nodes(100000, 60000);
+    TEST_ASSERT(pruned == 1, "Pruned exactly 1 expired worker node");
+    TEST_ASSERT(dag.node_count() == 1, "1 node remains after pruning");
+    TEST_ASSERT(dag.edge_count() == 0, "edges_ vector cleanly pruned of dangling edge");
     return true;
 }
 
@@ -121,9 +140,10 @@ int main() {
     ok &= test_empty_dag();
     ok &= test_linear_chain();
     ok &= test_diamond_dag();
-    ok &= test_cycle_elimination();
+    ok &= test_fast_path_cycle_prevention();
     ok &= test_self_cycle_rejection();
     ok &= test_counterfactual_intervention();
+    ok &= test_bounded_memory_pruning();
 
     std::cout << "======================================================================\n";
     std::cout << "  Tests Run: " << g_tests_total << " | Passed: " << g_tests_passed 

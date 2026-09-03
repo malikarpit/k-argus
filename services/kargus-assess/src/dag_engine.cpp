@@ -11,50 +11,74 @@ bool CausalDagEngine::add_node(const DagNode& node) {
     nodes_[node.id] = node;
     in_degree_[node.id] = 0;
     adj_[node.id] = {};
+    rev_adj_[node.id] = {};
     return true;
 }
 
+bool CausalDagEngine::is_ancestor(const NodeId& ancestor, const NodeId& descendant) const {
+    if (ancestor == descendant) return true;
+    std::unordered_set<NodeId> visited;
+    std::queue<NodeId> q;
+    q.push(descendant);
+    visited.insert(descendant);
+
+    while (!q.empty()) {
+        NodeId curr = q.front();
+        q.pop();
+
+        auto it = rev_adj_.find(curr);
+        if (it != rev_adj_.end()) {
+            for (const auto& parent : it->second) {
+                if (parent == ancestor) return true;
+                if (visited.find(parent) == visited.end()) {
+                    visited.insert(parent);
+                    q.push(parent);
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool CausalDagEngine::add_edge(const NodeId& from, const NodeId& to, double weight) {
-    if (from == to) {
-        // Self-cycles immediately rejected
-        return false;
-    }
-    if (nodes_.find(from) == nodes_.end() || nodes_.find(to) == nodes_.end()) {
-        return false;
-    }
+    if (from == to) return false; // Self-cycles rejected (P4.2)
+    if (nodes_.find(from) == nodes_.end() || nodes_.find(to) == nodes_.end()) return false;
 
     const auto& outgoing = adj_[from];
     if (std::find(outgoing.begin(), outgoing.end(), to) != outgoing.end()) {
         return false; // Duplicate edge
     }
 
+    // Fast-path O(D) ancestor check: adding from -> to causes cycle if 'to' is already ancestor of 'from'
+    if (is_ancestor(to, from)) {
+        return false; // Cycle prevented!
+    }
+
     edges_.push_back(DagEdge{from, to, weight});
     adj_[from].push_back(to);
+    rev_adj_[to].push_back(from);
     in_degree_[to]++;
     return true;
 }
 
+bool CausalDagEngine::has_node(const NodeId& id) const {
+    return nodes_.find(id) != nodes_.end();
+}
+
 bool CausalDagEngine::has_cycle() const {
-    if (nodes_.empty()) {
-        return false;
-    }
+    if (nodes_.empty()) return false;
     const auto sorted = topological_sort();
     return sorted.size() != nodes_.size();
 }
 
 std::vector<NodeId> CausalDagEngine::topological_sort() const {
-    if (nodes_.empty()) {
-        return {};
-    }
+    if (nodes_.empty()) return {};
 
-    // Copy in-degrees for Kahn's algorithm
     std::unordered_map<NodeId, size_t> temp_in_degree = in_degree_;
     std::queue<NodeId> zero_deg_queue;
 
     for (const auto& [id, deg] : temp_in_degree) {
-        if (deg == 0) {
-            zero_deg_queue.push(id);
-        }
+        if (deg == 0) zero_deg_queue.push(id);
     }
 
     std::vector<NodeId> result;
@@ -75,25 +99,20 @@ std::vector<NodeId> CausalDagEngine::topological_sort() const {
         }
     }
 
-    // If topological sort count does not equal node count, a cycle exists
-    if (result.size() != nodes_.size()) {
-        return {};
-    }
-
+    if (result.size() != nodes_.size()) return {};
     return result;
 }
 
 std::vector<NodeId> CausalDagEngine::simulate_consequence_containment(const NodeId& target_node) const {
-    if (nodes_.find(target_node) == nodes_.end()) {
-        return {};
-    }
+    if (nodes_.find(target_node) == nodes_.end()) return {};
 
-    std::vector<NodeId> impacted;
+    std::vector<NodeId> blast_radius;
     std::unordered_set<NodeId> visited;
     std::queue<NodeId> q;
 
     q.push(target_node);
     visited.insert(target_node);
+    blast_radius.push_back(target_node);
 
     while (!q.empty()) {
         NodeId curr = q.front();
@@ -104,21 +123,76 @@ std::vector<NodeId> CausalDagEngine::simulate_consequence_containment(const Node
             for (const auto& neighbor : it->second) {
                 if (visited.find(neighbor) == visited.end()) {
                     visited.insert(neighbor);
-                    impacted.push_back(neighbor);
+                    blast_radius.push_back(neighbor);
                     q.push(neighbor);
                 }
             }
         }
     }
 
-    return impacted;
+    return blast_radius;
+}
+
+bool CausalDagEngine::contains_critical_service(const std::vector<NodeId>& blast_radius) const {
+    for (const auto& id : blast_radius) {
+        auto it = nodes_.find(id);
+        if (it != nodes_.end() && it->second.is_critical_service) {
+            return true;
+        }
+    }
+    return false;
+}
+
+size_t CausalDagEngine::prune_expired_nodes(uint64_t now_ns, uint64_t retention_ns) {
+    std::vector<NodeId> to_prune;
+    for (const auto& [id, node] : nodes_) {
+        if (node.exit_time_ns > 0 && now_ns > node.exit_time_ns + retention_ns) {
+            // Only prune leaf nodes with no active children
+            if (adj_[id].empty()) {
+                to_prune.push_back(id);
+            }
+        }
+    }
+
+    for (const auto& id : to_prune) {
+        for (const auto& parent : rev_adj_[id]) {
+            auto& out = adj_[parent];
+            out.erase(std::remove(out.begin(), out.end(), id), out.end());
+        }
+        nodes_.erase(id);
+        adj_.erase(id);
+        rev_adj_.erase(id);
+        in_degree_.erase(id);
+    }
+
+    if (!to_prune.empty()) {
+        std::unordered_set<NodeId> pruned_set(to_prune.begin(), to_prune.end());
+        edges_.erase(
+            std::remove_if(edges_.begin(), edges_.end(), [&](const DagEdge& e) {
+                return pruned_set.count(e.source) > 0 || pruned_set.count(e.target) > 0;
+            }),
+            edges_.end()
+        );
+    }
+
+    return to_prune.size();
+}
+
+std::vector<NodeId> CausalDagEngine::get_parents(const NodeId& id) const {
+    auto it = rev_adj_.find(id);
+    if (it != rev_adj_.end()) return it->second;
+    return {};
+}
+
+std::vector<NodeId> CausalDagEngine::get_children(const NodeId& id) const {
+    auto it = adj_.find(id);
+    if (it != adj_.end()) return it->second;
+    return {};
 }
 
 std::optional<DagNode> CausalDagEngine::get_node(const NodeId& id) const {
     auto it = nodes_.find(id);
-    if (it != nodes_.end()) {
-        return it->second;
-    }
+    if (it != nodes_.end()) return it->second;
     return std::nullopt;
 }
 
@@ -126,6 +200,7 @@ void CausalDagEngine::clear() noexcept {
     nodes_.clear();
     edges_.clear();
     adj_.clear();
+    rev_adj_.clear();
     in_degree_.clear();
 }
 

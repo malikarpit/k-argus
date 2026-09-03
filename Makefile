@@ -79,6 +79,7 @@ build-cpp:
 
 test-cpp: build-cpp
 	./services/kargus-assess/build/kargus_assess_tests
+	./services/kargus-assess/build/kargus_b0_tests
 
 lint: verify
 	@echo "Linting checks passed."

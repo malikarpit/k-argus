@@ -32,6 +32,8 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
 # Core analytical library
 add_library(kargus_assess_core STATIC
     src/dag_engine.cpp
+    src/ipc_server.cpp
+    src/baseline_b0.cpp
 )
 target_include_directories(kargus_assess_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -46,7 +48,7 @@ target_link_libraries(kargus-assess PRIVATE
     kargus_assess_core
 )
 
-# Unit & Invariant Test Executable
+# Unit & Invariant Test Executables
 enable_testing()
 add_executable(kargus_assess_tests
     tests/test_dag.cpp
@@ -55,4 +57,12 @@ target_link_libraries(kargus_assess_tests PRIVATE
     kargus_assess_core
 )
 
+add_executable(kargus_b0_tests
+    tests/test_b0.cpp
+)
+target_link_libraries(kargus_b0_tests PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
+add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
