@@ -71,6 +71,22 @@ impl EvidenceObject {
         EvidenceVerifier::verify_dsse(verifying_key, &self.payload_type, &self.payload, &entry.sig)
     }
 
+    /// Verifies the signature and asserts that the envelope's payload_type matches the expected schema.
+    /// Defends against cross-protocol and cross-type substitution attacks (e.g. invalid_12).
+    pub fn verify_signature_with_type(
+        &self,
+        verifying_key: &ed25519_dalek::VerifyingKey,
+        expected_payload_type: &str,
+    ) -> Result<(), DsseError> {
+        if self.payload_type != expected_payload_type {
+            return Err(DsseError::PayloadTypeMismatch {
+                expected: expected_payload_type.to_string(),
+                actual: self.payload_type.clone(),
+            });
+        }
+        self.verify_signature(verifying_key)
+    }
+
     /// Serializes the EvidenceObject into 4-byte big-endian length-prefixed bytes for UDS streaming (ADR-0006).
     pub fn serialize_framed(&self, out: &mut Vec<u8>) -> Result<(), crate::normalizer::FramingError> {
         let mut encoded = Vec::new();
@@ -119,12 +135,15 @@ pub mod serde_bytes_base64 {
     }
 
     pub fn decode_b64(input: &str) -> Result<Vec<u8>, String> {
-        let bytes = input.trim().as_bytes();
+        let bytes = input.as_bytes();
         let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
         let mut buf = 0u32;
         let mut bits = 0;
 
         for &b in bytes {
+            if b.is_ascii_whitespace() {
+                continue;
+            }
             if b == b'=' {
                 break;
             }
@@ -180,6 +199,16 @@ mod tests {
         assert_eq!(evidence.signatures[0].key_id, signer.key_id());
 
         assert!(evidence.verify_signature(signer.verifying_key()).is_ok());
+    }
+
+    #[test]
+    fn test_dsse_payload_type_mismatch() {
+        let signer = EvidenceSigner::from_bytes(&[0x12u8; 32]);
+        let payload = b"{\"event\": \"exec_intercepted\"}".to_vec();
+        let evidence = EvidenceObject::create_signed(&signer, "application/vnd.kargus.capability.v1+json", payload);
+
+        let res = evidence.verify_signature_with_type(signer.verifying_key(), DSSE_PAYLOAD_TYPE_JSON);
+        assert!(matches!(res, Err(DsseError::PayloadTypeMismatch { .. })));
     }
 
     #[test]

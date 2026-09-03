@@ -202,7 +202,8 @@ fn main() {
 
     let mut total_processed = 0;
     let mut total_rejected = 0;
-    let mut framed_evidence_buf = Vec::with_capacity(4096);
+    let mut framed_evidence_buf = Vec::with_capacity(65536 + 4);
+    let mut proto_encode_buf = Vec::with_capacity(65536);
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
@@ -229,11 +230,16 @@ fn main() {
                 return Ok(());
             }
 
-            // 3. Serialize payload bytes for deduplication & DSSE envelope
-            let raw_proto_bytes = obs.encode_to_vec();
+            // 3. Serialize payload bytes for deduplication & DSSE envelope (Zero heap allocation arena)
+            proto_encode_buf.clear();
+            if let Err(e) = obs.encode(&mut proto_encode_buf) {
+                eprintln!("[ERROR] Protobuf encoding failed: {}", e);
+                total_rejected += 1;
+                return Ok(());
+            }
 
             // 4. Sharded Anti-Replay Ring Deduplication (INV-E06)
-            let digest: [u8; 32] = blake3::hash(&raw_proto_bytes).into();
+            let digest: [u8; 32] = blake3::hash(&proto_encode_buf).into();
             if !replay_cache.check_and_insert(&digest) {
                 eprintln!("[REJECT INV-E06] Replay attack detected for event {} (duplicate digest)", obs.event_id);
                 total_rejected += 1;
@@ -241,7 +247,7 @@ fn main() {
             }
 
             // 5. Wrap in in-toto DSSE Signed EvidenceObject (Phase ENG-04-B03)
-            let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, raw_proto_bytes);
+            let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, proto_encode_buf.clone());
 
             // 6. Uniform 4-byte length-prefixed Protobuf streaming to UDS (Option A, ADR-0006)
             if let Some(ref mut stream) = ipc_stream {

@@ -1,10 +1,10 @@
 {
   "payloadType": "application/vnd.kargus.capability.v1+json",
-  "payload": "eyJldmVudElkIjoiZXZ0LTAwMSIsImtlcm5lbFNlcXVlbmNlIjoxMDI0LCJzeXNjYWxsVHlwZSI6IkJQUk1fRVhFQyJ9",
+  "payload": "eyJldmVudCI6ICJleGVjX2ludGVyY2VwdGVkIn0=",
   "signatures": [
     {
       "keyId": "kargus-node-alpha-ed25519-v1",
-      "sig": "MEQCICr8J+1vO4u8q0M+1z2P4e3f...type_confusion_mismatched_payload_type"
+      "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
     }
   ]
 }

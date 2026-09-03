@@ -4,6 +4,7 @@
 //! Enforces INV-E01, INV-E02, INV-E03, and INV-E07.
 
 use crate::normalizer::proto::*;
+use prost::Message;
 use thiserror::Error;
 
 /// Typed, machine-parseable error taxonomy for observation validation failures.
@@ -45,7 +46,7 @@ pub enum ValidationError {
     #[error("ERR_PATH_OVERFLOW: Executable binary_path exceeds 512-byte limit: {0} bytes")]
     PathOverflow(usize),
 
-    #[error("ERR_PATH_TRAVERSAL: Executable binary_path contains illegal dot-dot traversal: {0}")]
+    #[error("ERR_PATH_TRAVERSAL: Executable binary_path contains illegal dot-dot traversal or null byte: {0}")]
     PathTraversal(String),
 
     #[error("ERR_FRAME_EXCEEDS_CEILING: Frame size exceeds INV-E07 64KB ceiling: {0} bytes")]
@@ -59,9 +60,16 @@ impl ObservationValidator {
     pub const MAX_PATH_LEN: usize = 512;
     pub const MAX_FRAME_SIZE: usize = 65536; // 64 KB (INV-E07)
     pub const MAX_TTL_NS: u64 = 10_000_000_000; // 10 seconds
+    pub const MIN_DYNAMIC_MNT_NS: u64 = 4_026_531_840; // Linux procfs dynamic ns range (0xF0000000)
 
-    /// Validates an incoming observation event against causality and schema invariants.
+    /// Validates an incoming observation event against causality, schema, and frame invariants.
     pub fn validate(event: &ObservationEvent, now_ns: u64) -> Result<(), ValidationError> {
+        // Enforce frame size ceiling (INV-E07 / GUARD-02)
+        let frame_len = event.encoded_len();
+        if frame_len > Self::MAX_FRAME_SIZE {
+            return Err(ValidationError::FrameExceedsCeiling(frame_len));
+        }
+
         let temporal = event.temporal.as_ref().ok_or(ValidationError::MissingTemporal)?;
 
         // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
@@ -119,13 +127,13 @@ impl ObservationValidator {
         if anchor.pidfd_birth_nsec == 0 {
             return Err(ValidationError::ZeroPidfdBirth);
         }
-        if anchor.mnt_ns_id < 4_026_531_840 {
+        if anchor.mnt_ns_id < Self::MIN_DYNAMIC_MNT_NS {
             return Err(ValidationError::InvalidMntNs(anchor.mnt_ns_id));
         }
         Ok(())
     }
 
-    /// Sanitizes executable path against overflows and path traversal.
+    /// Sanitizes executable path against overflows, traversal sequences, and embedded null bytes.
     pub fn validate_path(path: &str) -> Result<(), ValidationError> {
         if path.is_empty() {
             return Err(ValidationError::EmptyBinaryPath);
@@ -133,22 +141,29 @@ impl ObservationValidator {
         if path.len() > Self::MAX_PATH_LEN {
             return Err(ValidationError::PathOverflow(path.len()));
         }
-        if path.contains("..") {
+        if path.contains("..") || path.contains('\0') {
             return Err(ValidationError::PathTraversal(path.to_string()));
         }
         Ok(())
     }
 
     /// Verifies that a string conforms to lowercase 36-character RFC 4122 format (8-4-4-4-12).
+    /// Ensures hyphens appear exclusively at positions 8, 13, 18, 23 and hex digits at all others.
     pub fn is_valid_rfc4122_uuid(s: &str) -> bool {
         if s.len() != 36 {
             return false;
         }
         let bytes = s.as_bytes();
-        if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
-            return false;
+        for (i, &b) in bytes.iter().enumerate() {
+            if i == 8 || i == 13 || i == 18 || i == 23 {
+                if b != b'-' {
+                    return false;
+                }
+            } else if !b.is_ascii_hexdigit() {
+                return false;
+            }
         }
-        s.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+        true
     }
 }
 
@@ -242,6 +257,18 @@ mod tests {
     }
 
     #[test]
+    fn test_validator_rejects_uuid_with_stray_dashes() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            if let Some(ref mut anchor) = exec.anchor {
+                anchor.host_boot_uuid = "------------------------------------".to_string();
+            }
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::InvalidBootUuid(_))));
+    }
+
+    #[test]
     fn test_validator_rejects_zero_host_pid() {
         let mut event = make_valid_event();
         if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
@@ -276,6 +303,16 @@ mod tests {
     }
 
     #[test]
+    fn test_validator_rejects_path_with_null_byte() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            exec.binary_path = "/usr/bin/python3\0/malicious".to_string();
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::PathTraversal(_))));
+    }
+
+    #[test]
     fn test_validator_rejects_path_overflow() {
         let mut event = make_valid_event();
         if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
@@ -283,5 +320,15 @@ mod tests {
         }
         let res = ObservationValidator::validate(&event, 5000);
         assert!(matches!(res, Err(ValidationError::PathOverflow(513))));
+    }
+
+    #[test]
+    fn test_validator_rejects_frame_exceeds_ceiling() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            exec.argv = vec!["A".repeat(66_000)];
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::FrameExceedsCeiling(_))));
     }
 }

@@ -3,6 +3,7 @@
 
 use crate::evidence::pae::PaeEncoder;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use std::fmt::Write;
 
 /// Error types for DSSE signature operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -18,6 +19,9 @@ pub enum DsseError {
 
     #[error("ERR_DSSE_MALFORMED_SIGNATURE_BYTES: Signature length must be exactly 64 bytes")]
     MalformedSignatureBytes,
+
+    #[error("ERR_DSSE_PAYLOAD_TYPE_MISMATCH: Expected payload type '{expected}', got '{actual}'")]
+    PayloadTypeMismatch { expected: String, actual: String },
 }
 
 /// Cryptographic signer for in-toto DSSE envelopes.
@@ -35,11 +39,11 @@ impl EvidenceSigner {
         let pk_bytes = verifying_key.to_bytes();
         let digest = blake3::hash(&pk_bytes);
 
-        // Zero-dependency lowercase hex formatting (eliminates external 'hex' crate)
-        let key_id = digest.as_bytes()[..16]
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect::<String>();
+        // Zero-dependency, single-allocation lowercase hex formatting (eliminates external 'hex' crate)
+        let mut key_id = String::with_capacity(32);
+        for b in &digest.as_bytes()[..16] {
+            let _ = write!(&mut key_id, "{:02x}", b);
+        }
 
         Self {
             signing_key,
