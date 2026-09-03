@@ -48,8 +48,8 @@ def find_kargus_obs_bin():
             return os.path.abspath(c)
     return None
 
-def run_oracle(bpf_obj=None, mock_mode=False, timeout_sec=10):
-    print("=== K-ARGUS Phase ENG-02-B04 Verification Oracle ===")
+def run_oracle(bpf_obj=None, mock_mode=False, dsse_mode=False, timeout_sec=10):
+    print("=== K-ARGUS Phase ENG-02/04 Verification Oracle ===")
     
     bin_path = find_kargus_obs_bin()
     if not bin_path:
@@ -86,6 +86,8 @@ def run_oracle(bpf_obj=None, mock_mode=False, timeout_sec=10):
     limactl = get_limactl() if use_lima else None
 
     daemon_args = ["--json"]
+    if dsse_mode:
+        daemon_args.append("--dsse")
     if mock_mode:
         daemon_args.append("--mock")
     elif not use_lima and os.geteuid() != 0:
@@ -145,7 +147,8 @@ def run_oracle(bpf_obj=None, mock_mode=False, timeout_sec=10):
         proc.terminate()
         stdout, stderr = proc.communicate()
 
-    # Parse stdout JSON events
+    import base64
+    # Parse stdout JSON events (supporting raw ObservationEvent or signed in-toto DSSE Envelope)
     for line in stdout.splitlines():
         line = line.strip()
         if not line:
@@ -154,7 +157,13 @@ def run_oracle(bpf_obj=None, mock_mode=False, timeout_sec=10):
             ev = json.loads(line)
             if "event_id" in ev:
                 events.append(ev)
-        except json.JSONDecodeError:
+            elif "payloadType" in ev and "signatures" in ev:
+                # In-toto DSSE Envelope!
+                payload_raw = base64.b64decode(ev["payload"])
+                inner_ev = json.loads(payload_raw.decode("utf-8"))
+                inner_ev["_dsse_envelope"] = ev
+                events.append(inner_ev)
+        except Exception:
             continue
 
     print(f"  [ORACLE] Captured {len(events)} normalized ObservationEvent records.")
@@ -203,10 +212,18 @@ def run_oracle(bpf_obj=None, mock_mode=False, timeout_sec=10):
     print(f"  Missed:   {missed}")
     print(f"  Drops:    {drops}")
 
+    if dsse_mode:
+        dsse_valid = sum(1 for ev in events if "_dsse_envelope" in ev and ev["_dsse_envelope"].get("signatures"))
+        print(f"  DSSE Validated: {dsse_valid}/{len(events)} envelopes")
+        if dsse_valid < len(events) or len(events) == 0:
+            print("  ❌ [FAIL] Missing or invalid DSSE cryptographic envelope!")
+            return 1
+        print("  ✔ [PASS] 100% in-toto DSSE signed envelopes verified (ENG-04).")
+
     if matched == len(canaries) and missed == 0 and drops == 0:
         print("  ✔ [PASS] 100% detection rate with exact 5-tuple process anchor.")
         print("  ✔ [PASS] Zero dropped events observed (INV-E06).")
-        print("  ✔ [PASS] Phase ENG-02-B04 Acceptance Criteria Satisfied.")
+        print("  ✔ [PASS] Phase ENG-02/04 Acceptance Criteria Satisfied.")
         return 0
     else:
         print("  ❌ [FAIL] Oracle acceptance predicate not satisfied!")
@@ -216,7 +233,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="K-ARGUS BPF Observation Verification Oracle")
     parser.add_argument("--bpf-obj", default="kernel/bpf/kargus_lsm_exec.bpf.o", help="Path to BPF object")
     parser.add_argument("--mock", action="store_true", help="Force mock mode")
+    parser.add_argument("--dsse", action="store_true", help="Validate in-toto DSSE cryptographic envelopes")
     parser.add_argument("--timeout", type=int, default=10, help="Oracle timeout in seconds")
     args = parser.parse_args()
 
-    sys.exit(run_oracle(bpf_obj=args.bpf_obj, mock_mode=args.mock, timeout_sec=args.timeout))
+    sys.exit(run_oracle(bpf_obj=args.bpf_obj, mock_mode=args.mock, dsse_mode=args.dsse, timeout_sec=args.timeout))

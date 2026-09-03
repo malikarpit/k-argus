@@ -59,6 +59,7 @@ pub struct ReusableNormalizer {
     encode_buf: BytesMut,
     frame_buf: Vec<u8>,
     cached_boot_uuid: Option<String>,
+    seq_counter: std::sync::atomic::AtomicU64,
 }
 
 impl Default for ReusableNormalizer {
@@ -75,6 +76,7 @@ impl ReusableNormalizer {
             encode_buf: BytesMut::with_capacity(65536),
             frame_buf: Vec::with_capacity(65536 + 4),
             cached_boot_uuid,
+            seq_counter: std::sync::atomic::AtomicU64::new(1),
         }
     }
 
@@ -114,7 +116,13 @@ impl ReusableNormalizer {
             clock_dispersion_ns: 0,
         };
 
-        let event_id = format!("ev-{}-{}", record.sequence, record.anchor.host_pid);
+        let sequence = if record.sequence > 0 {
+            record.sequence
+        } else {
+            self.seq_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        };
+
+        let event_id = format!("ev-{}-{}", sequence, record.anchor.host_pid);
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
@@ -133,7 +141,7 @@ impl ReusableNormalizer {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::BprmExec as i32,
-                kernel_sequence: record.sequence,
+                kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Exec(exec)),
             }
         } else if record.event_type == KARGUS_EVENT_CONNECT {
@@ -148,7 +156,7 @@ impl ReusableNormalizer {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::SocketConnect as i32,
-                kernel_sequence: record.sequence,
+                kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Connect(connect)),
             }
         } else {
@@ -156,7 +164,7 @@ impl ReusableNormalizer {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::Unspecified as i32,
-                kernel_sequence: record.sequence,
+                kernel_sequence: sequence,
                 payload: None,
             }
         }

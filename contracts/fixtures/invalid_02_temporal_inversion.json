@@ -1,0 +1,29 @@
+{
+  "event_id": "inv-02",
+  "temporal": {
+    "event_time_ns": 5000,
+    "observe_time_ns": 1000,
+    "receive_time_ns": 6000,
+    "process_time_ns": 7000,
+    "validity_time_ns": 16000,
+    "clock_dispersion_ns": 0
+  },
+  "syscall_type": 1,
+  "kernel_sequence": 2,
+  "payload": {
+    "Exec": {
+      "anchor": {
+        "host_boot_uuid": "11111111-1111-1111-1111-111111111111",
+        "cgroup_uuid": "22222222-2222-2222-2222-222222222222",
+        "pidfd_birth_nsec": 1000,
+        "host_pid": 101,
+        "mnt_ns_id": 4026531840
+      },
+      "binary_path": "/bin/date",
+      "argv": [],
+      "uid": 1000,
+      "gid": 1000,
+      "sha256_binary": []
+    }
+  }
+}

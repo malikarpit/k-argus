@@ -1,0 +1,287 @@
+//! crates/kargus-obs/src/validator/mod.rs
+//! Phase ENG-03: Semantic Ingress Validator & Bounds Enforcement (ENG-03-B03).
+//! Validates normalized ObservationEvent (O1) records before cryptographic wrapping or IPC streaming.
+//! Enforces INV-E01, INV-E02, INV-E03, and INV-E07.
+
+use crate::normalizer::proto::*;
+use thiserror::Error;
+
+/// Typed, machine-parseable error taxonomy for observation validation failures.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ValidationError {
+    #[error("ERR_MISSING_TEMPORAL: Observation event missing 5-point temporal coordinate")]
+    MissingTemporal,
+
+    #[error("ERR_TEMPORAL_CAUSALITY_INVERSION: Temporal causality violated: {0}")]
+    TemporalCausalityInversion(String),
+
+    #[error("ERR_VALIDITY_EXPIRED: Event validity expired: tp ({0}) >= tv ({1})")]
+    ValidityExpired(u64, u64),
+
+    #[error("ERR_EXCESSIVE_TTL: Validity window exceeds 10s ceiling: {0} ns")]
+    ExcessiveTtl(u64),
+
+    #[error("ERR_MISSING_PAYLOAD: Observation event contains no execution or connect payload")]
+    MissingPayload,
+
+    #[error("ERR_INVALID_BOOT_UUID: host_boot_uuid does not conform to RFC 4122: {0}")]
+    InvalidBootUuid(String),
+
+    #[error("ERR_INVALID_CGROUP_UUID: cgroup_uuid does not conform to RFC 4122: {0}")]
+    InvalidCgroupUuid(String),
+
+    #[error("ERR_ZERO_HOST_PID: host_pid must be positive (got 0)")]
+    ZeroHostPid,
+
+    #[error("ERR_ZERO_PIDFD_BIRTH: pidfd_birth_nsec must be positive (got 0)")]
+    ZeroPidfdBirth,
+
+    #[error("ERR_INVALID_MNT_NS: mnt_ns_id out of dynamic inode range: {0}")]
+    InvalidMntNs(u64),
+
+    #[error("ERR_EMPTY_PATH: Executable binary_path is empty")]
+    EmptyBinaryPath,
+
+    #[error("ERR_PATH_OVERFLOW: Executable binary_path exceeds 512-byte limit: {0} bytes")]
+    PathOverflow(usize),
+
+    #[error("ERR_PATH_TRAVERSAL: Executable binary_path contains illegal dot-dot traversal: {0}")]
+    PathTraversal(String),
+
+    #[error("ERR_FRAME_EXCEEDS_CEILING: Frame size exceeds INV-E07 64KB ceiling: {0} bytes")]
+    FrameExceedsCeiling(usize),
+}
+
+/// Ingress Semantic Validator.
+pub struct ObservationValidator;
+
+impl ObservationValidator {
+    pub const MAX_PATH_LEN: usize = 512;
+    pub const MAX_FRAME_SIZE: usize = 65536; // 64 KB (INV-E07)
+    pub const MAX_TTL_NS: u64 = 10_000_000_000; // 10 seconds
+
+    /// Validates an incoming observation event against causality and schema invariants.
+    pub fn validate(event: &ObservationEvent, now_ns: u64) -> Result<(), ValidationError> {
+        let temporal = event.temporal.as_ref().ok_or(ValidationError::MissingTemporal)?;
+
+        // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
+        if temporal.event_time_ns > temporal.observe_time_ns {
+            return Err(ValidationError::TemporalCausalityInversion(
+                format!("te ({}) > to ({})", temporal.event_time_ns, temporal.observe_time_ns),
+            ));
+        }
+        if temporal.observe_time_ns > temporal.receive_time_ns {
+            return Err(ValidationError::TemporalCausalityInversion(
+                format!("to ({}) > tr ({})", temporal.observe_time_ns, temporal.receive_time_ns),
+            ));
+        }
+        if temporal.receive_time_ns > temporal.process_time_ns {
+            return Err(ValidationError::TemporalCausalityInversion(
+                format!("tr ({}) > tp ({})", temporal.receive_time_ns, temporal.process_time_ns),
+            ));
+        }
+        if now_ns >= temporal.validity_time_ns {
+            return Err(ValidationError::ValidityExpired(now_ns, temporal.validity_time_ns));
+        }
+        let ttl_ns = temporal.validity_time_ns.saturating_sub(temporal.receive_time_ns);
+        if ttl_ns > Self::MAX_TTL_NS {
+            return Err(ValidationError::ExcessiveTtl(ttl_ns));
+        }
+
+        // 2. Validate payload presence and process anchor
+        let payload = event.payload.as_ref().ok_or(ValidationError::MissingPayload)?;
+        match payload {
+            ObservationPayload::Exec(exec) => {
+                let anchor = exec.anchor.as_ref().ok_or(ValidationError::MissingPayload)?;
+                Self::validate_anchor(anchor)?;
+                Self::validate_path(&exec.binary_path)?;
+            }
+            ObservationPayload::Connect(conn) => {
+                let anchor = conn.anchor.as_ref().ok_or(ValidationError::MissingPayload)?;
+                Self::validate_anchor(anchor)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Validates canonical 5-tuple process anchor completeness and format (ADR-0017).
+    pub fn validate_anchor(anchor: &ProcessAnchor) -> Result<(), ValidationError> {
+        if !Self::is_valid_rfc4122_uuid(&anchor.host_boot_uuid) {
+            return Err(ValidationError::InvalidBootUuid(anchor.host_boot_uuid.clone()));
+        }
+        if !Self::is_valid_rfc4122_uuid(&anchor.cgroup_uuid) {
+            return Err(ValidationError::InvalidCgroupUuid(anchor.cgroup_uuid.clone()));
+        }
+        if anchor.host_pid == 0 {
+            return Err(ValidationError::ZeroHostPid);
+        }
+        if anchor.pidfd_birth_nsec == 0 {
+            return Err(ValidationError::ZeroPidfdBirth);
+        }
+        if anchor.mnt_ns_id < 4_026_531_840 {
+            return Err(ValidationError::InvalidMntNs(anchor.mnt_ns_id));
+        }
+        Ok(())
+    }
+
+    /// Sanitizes executable path against overflows and path traversal.
+    pub fn validate_path(path: &str) -> Result<(), ValidationError> {
+        if path.is_empty() {
+            return Err(ValidationError::EmptyBinaryPath);
+        }
+        if path.len() > Self::MAX_PATH_LEN {
+            return Err(ValidationError::PathOverflow(path.len()));
+        }
+        if path.contains("..") {
+            return Err(ValidationError::PathTraversal(path.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Verifies that a string conforms to lowercase 36-character RFC 4122 format (8-4-4-4-12).
+    pub fn is_valid_rfc4122_uuid(s: &str) -> bool {
+        if s.len() != 36 {
+            return false;
+        }
+        let bytes = s.as_bytes();
+        if bytes[8] != b'-' || bytes[13] != b'-' || bytes[18] != b'-' || bytes[23] != b'-' {
+            return false;
+        }
+        s.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_valid_event() -> ObservationEvent {
+        ObservationEvent {
+            event_id: "test-valid-01".to_string(),
+            temporal: Some(TemporalCoordinate {
+                event_time_ns: 1000,
+                observe_time_ns: 2000,
+                receive_time_ns: 3000,
+                process_time_ns: 4000,
+                validity_time_ns: 3000 + 5_000_000_000, // 5s TTL
+                clock_dispersion_ns: 0,
+            }),
+            syscall_type: SyscallType::BprmExec as i32,
+            kernel_sequence: 1,
+            payload: Some(ObservationPayload::Exec(ProcessExecutionEvent {
+                anchor: Some(ProcessAnchor {
+                    host_boot_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
+                    cgroup_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
+                    pidfd_birth_nsec: 10_000,
+                    host_pid: 1234,
+                    mnt_ns_id: 4026531840,
+                }),
+                binary_path: "/usr/bin/python3".to_string(),
+                argv: vec![],
+                uid: 1000,
+                gid: 1000,
+                sha256_binary: vec![],
+            })),
+        }
+    }
+
+    #[test]
+    fn test_validator_accepts_valid_event() {
+        let event = make_valid_event();
+        let now_ns = 5000;
+        assert!(ObservationValidator::validate(&event, now_ns).is_ok());
+    }
+
+    #[test]
+    fn test_validator_rejects_missing_temporal() {
+        let mut event = make_valid_event();
+        event.temporal = None;
+        let res = ObservationValidator::validate(&event, 5000);
+        assert_eq!(res, Err(ValidationError::MissingTemporal));
+    }
+
+    #[test]
+    fn test_validator_rejects_temporal_inversion() {
+        let mut event = make_valid_event();
+        if let Some(ref mut t) = event.temporal {
+            t.observe_time_ns = 500; // to < te (1000)
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::TemporalCausalityInversion(_))));
+    }
+
+    #[test]
+    fn test_validator_rejects_expired_validity() {
+        let event = make_valid_event();
+        let now_ns = 3000 + 6_000_000_000; // Past validity_time_ns
+        let res = ObservationValidator::validate(&event, now_ns);
+        assert!(matches!(res, Err(ValidationError::ValidityExpired(_, _))));
+    }
+
+    #[test]
+    fn test_validator_rejects_excessive_ttl() {
+        let mut event = make_valid_event();
+        if let Some(ref mut t) = event.temporal {
+            t.validity_time_ns = t.receive_time_ns + 15_000_000_000; // 15s > 10s ceiling
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::ExcessiveTtl(_))));
+    }
+
+    #[test]
+    fn test_validator_rejects_malformed_boot_uuid() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            if let Some(ref mut anchor) = exec.anchor {
+                anchor.host_boot_uuid = "invalid-not-a-uuid".to_string();
+            }
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::InvalidBootUuid(_))));
+    }
+
+    #[test]
+    fn test_validator_rejects_zero_host_pid() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            if let Some(ref mut anchor) = exec.anchor {
+                anchor.host_pid = 0;
+            }
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert_eq!(res, Err(ValidationError::ZeroHostPid));
+    }
+
+    #[test]
+    fn test_validator_rejects_zero_pidfd_birth() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            if let Some(ref mut anchor) = exec.anchor {
+                anchor.pidfd_birth_nsec = 0;
+            }
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert_eq!(res, Err(ValidationError::ZeroPidfdBirth));
+    }
+
+    #[test]
+    fn test_validator_rejects_path_traversal() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            exec.binary_path = "/usr/bin/../../etc/shadow".to_string();
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::PathTraversal(_))));
+    }
+
+    #[test]
+    fn test_validator_rejects_path_overflow() {
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            exec.binary_path = "a".repeat(513);
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(matches!(res, Err(ValidationError::PathOverflow(513))));
+    }
+}

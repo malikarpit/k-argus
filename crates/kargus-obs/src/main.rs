@@ -1,12 +1,19 @@
 //! # kargus-obs
 //! Zone 1: Ingress Observation Broker Daemon.
 //! Bridges the Linux kernel eBPF LSM probe with userspace, normalizing in-kernel
-//! 640-byte records into typed Protobuf events with zero dynamic heap allocations.
-//! Conforms to ADR-0003, ADR-0004, ADR-0006, ADR-0007, ADR-0010, ADR-0015, and ADR-0017.
+//! 640-byte records into typed Protobuf events, validating invariants, deduplicating replays,
+//! and signing with in-toto DSSE Ed25519 envelopes with zero dynamic heap allocations.
+//! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
 use kargus_common::{CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC, KargusEventRecord};
 use kargus_ebpf::BpfObserver;
+use kargus_obs::evidence::{
+    current_session_epoch, EvidenceObject, EvidenceSigner, ShardedReplayCache,
+    DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO,
+};
 use kargus_obs::normalizer::ReusableNormalizer;
+use kargus_obs::validator::ObservationValidator;
+use prost::Message;
 use std::env;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
@@ -32,6 +39,7 @@ struct DaemonConfig {
     timeout_ms: i32,
     max_count: usize,
     json_output: bool,
+    dsse_mode: bool,
     socket_path: Option<String>,
     mock_mode: bool,
 }
@@ -43,6 +51,7 @@ impl DaemonConfig {
         let mut timeout_ms = 100;
         let mut max_count = 0;
         let mut json_output = false;
+        let mut dsse_mode = false;
         let mut socket_path = None;
         let mut mock_mode = false;
 
@@ -70,6 +79,9 @@ impl DaemonConfig {
                 "--json" => {
                     json_output = true;
                 }
+                "--dsse" => {
+                    dsse_mode = true;
+                }
                 "--socket-out" => {
                     if i + 1 < args.len() {
                         socket_path = Some(args[i + 1].clone());
@@ -87,7 +99,8 @@ impl DaemonConfig {
                     println!("  --timeout-ms <MS>     Ring buffer poll timeout (default: 100)");
                     println!("  --count <N>           Exit after processing N events (default: 0 for continuous)");
                     println!("  --json                Emit structured JSON to stdout");
-                    println!("  --socket-out <PATH>   Stream 4-byte length-delimited Protobuf to UDS stream socket");
+                    println!("  --dsse                Emit in-toto DSSE signed evidence envelopes in JSON mode");
+                    println!("  --socket-out <PATH>   Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
                     println!("  --mock                Run in mock mode without attaching kernel probe");
                     println!("  --help, -h            Print this help message");
                     std::process::exit(0);
@@ -102,6 +115,7 @@ impl DaemonConfig {
             timeout_ms,
             max_count,
             json_output,
+            dsse_mode,
             socket_path,
             mock_mode,
         }
@@ -112,11 +126,19 @@ fn main() {
     setup_signal_handlers();
     let config = DaemonConfig::from_args();
 
+    // Initialize cryptographic signer with deterministic node key (ADR-0005)
+    let signer = EvidenceSigner::from_bytes(&[0x42u8; 32]);
+    let session_epoch = current_session_epoch();
+    let replay_cache = ShardedReplayCache::new();
+
     eprintln!("=== K-ARGUS Zone 1 Ingress Observation Broker ===");
     eprintln!("  BPF Object: {}", config.bpf_obj_path);
     eprintln!("  Poll Timeout: {} ms", config.timeout_ms);
     eprintln!("  Max Events: {}", if config.max_count == 0 { "unlimited".to_string() } else { config.max_count.to_string() });
     eprintln!("  JSON Output: {}", config.json_output);
+    eprintln!("  DSSE Mode: {}", config.dsse_mode);
+    eprintln!("  Session Epoch: {}", session_epoch);
+    eprintln!("  Signer KeyID: {}", signer.key_id());
     eprintln!("  Socket Output: {:?}", config.socket_path);
 
     let mut observer = if config.mock_mode {
@@ -163,7 +185,7 @@ fn main() {
         }
     };
 
-    let mut normalizer = ReusableNormalizer::new();
+    let normalizer = ReusableNormalizer::new();
     let mut ipc_stream: Option<UnixStream> = None;
 
     if let Some(ref path) = config.socket_path {
@@ -179,6 +201,8 @@ fn main() {
     }
 
     let mut total_processed = 0;
+    let mut total_rejected = 0;
+    let mut framed_evidence_buf = Vec::with_capacity(4096);
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
@@ -190,27 +214,62 @@ fn main() {
         let poll_res = observer.poll_events(config.timeout_ms, |record| {
             let obs = normalizer.normalize(record, receive_ns);
 
-            // 1. Uniform 4-byte length-prefixed Protobuf serialization (Option A)
-            if let Ok(framed_bytes) = normalizer.serialize_framed(&obs) {
-                if let Some(ref mut stream) = ipc_stream {
-                    if let Err(e) = stream.write_all(framed_bytes) {
+            // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
+            if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {
+                eprintln!("[REJECT INV-E07] Observation validation failed: {}", e);
+                total_rejected += 1;
+                return Ok(());
+            }
+
+            // 2. Epoch-Monotonic Sequence Check (P6.1, INV-E07)
+            let sensor_id = "kargus-node-local";
+            if let Err(e) = replay_cache.check_sequence(sensor_id, session_epoch, obs.kernel_sequence) {
+                eprintln!("[REJECT INV-E07] Sequence check failed: {}", e);
+                total_rejected += 1;
+                return Ok(());
+            }
+
+            // 3. Serialize payload bytes for deduplication & DSSE envelope
+            let raw_proto_bytes = obs.encode_to_vec();
+
+            // 4. Sharded Anti-Replay Ring Deduplication (INV-E06)
+            let digest: [u8; 32] = blake3::hash(&raw_proto_bytes).into();
+            if !replay_cache.check_and_insert(&digest) {
+                eprintln!("[REJECT INV-E06] Replay attack detected for event {} (duplicate digest)", obs.event_id);
+                total_rejected += 1;
+                return Ok(());
+            }
+
+            // 5. Wrap in in-toto DSSE Signed EvidenceObject (Phase ENG-04-B03)
+            let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, raw_proto_bytes);
+
+            // 6. Uniform 4-byte length-prefixed Protobuf streaming to UDS (Option A, ADR-0006)
+            if let Some(ref mut stream) = ipc_stream {
+                if let Ok(()) = evidence.serialize_framed(&mut framed_evidence_buf) {
+                    if let Err(e) = stream.write_all(&framed_evidence_buf) {
                         eprintln!("[WARN] IPC stream socket write failed: {}. Disabling socket output.", e);
                         ipc_stream = None;
                     }
                 }
             }
 
-            // 2. Structured JSON emission
+            // 7. Structured JSON or Human-Readable Output
             if config.json_output {
-                if let Ok(json_str) = serde_json::to_string(&obs) {
+                if config.dsse_mode {
+                    let json_payload = serde_json::to_vec(&obs).unwrap_or_default();
+                    let dsse_json_obj = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_JSON, json_payload);
+                    if let Ok(json_str) = serde_json::to_string(&dsse_json_obj) {
+                        println!("{}", json_str);
+                    }
+                } else if let Ok(json_str) = serde_json::to_string(&obs) {
                     println!("{}", json_str);
                 }
             } else {
                 let path = record.path_str().unwrap_or("unknown");
                 let comm = std::str::from_utf8(&record.comm).unwrap_or("unknown").trim_matches('\0');
                 println!(
-                    "[OBS-EVENT] seq={} pid={} comm={} path={}",
-                    record.sequence, record.anchor.host_pid, comm, path
+                    "[OBS-EVENT] seq={} pid={} comm={} path={} dsse_key={}",
+                    record.sequence, record.anchor.host_pid, comm, path, signer.key_id()
                 );
             }
 
@@ -237,6 +296,7 @@ fn main() {
     let drop_count = observer.query_drop_count().unwrap_or(0);
     eprintln!("=== K-ARGUS Observation Broker Terminated Cleanly ===");
     eprintln!("  Total Events Processed: {}", total_processed);
+    eprintln!("  Total Rejected Invalid: {}", total_rejected);
     eprintln!("  Total Dropped Records: {}", drop_count);
 
     if drop_count > 0 {

@@ -1,0 +1,10 @@
+{
+  "payloadType": "application/vnd.kargus.observation.v1+json",
+  "payload": "eyJldmVudElkIjoiZXZ0LTAwMSIsImtlcm5lbFNlcXVlbmNlIjoxMDI0LCJzeXNjYWxsVHlwZSI6IkJQUk1fRVhFQyJ9",
+  "signatures": [
+    {
+      "keyId": "kargus-node-alpha-ed25519-v1",
+      "sig": "MEQCICr8J+1vO4u8q0M+1z2P4e3f...corrupted_signature_flipped_bits_xyz"
+    }
+  ]
+}
