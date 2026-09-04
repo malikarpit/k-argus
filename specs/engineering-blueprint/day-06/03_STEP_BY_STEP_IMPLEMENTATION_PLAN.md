@@ -1,6 +1,6 @@
 # K-ARGUS Day 6 Step-by-Step Implementation Plan: Distributed Peer Transport, Mutual Workload Identity & Receiver-Side Byzantine Validation
 
-**Document Version:** `2.0.0-ULTIMATE-PLAN`  
+**Document Version:** `2.1.0-HARDENED-PLAN`  
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — Operational Implementation Guide  
 **Phase:** `ENG-06` (Two-Node Evidence Exchange)  
 **Maturity Increment:** `MVP-2` (Distributed Mesh)  
@@ -39,24 +39,29 @@ The sprint is partitioned into **6 discrete, sequential batches**:
 │                                 DAY 6 SPRINT BATCH PROGRESSION (ENG-06)                                │
 ├────────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                        │
-│   Batch 1: Wire Schema & Framing Codec (ENG-06-B01)                                                    │
+│   Batch 1: Workspace Manifest, Wire Schema & Framing Codec (ENG-06-B01)                                │
+│            • Root Cargo.toml & crates/kargus-mesh/Cargo.toml (direct x509-parser dependency)           │
 │            • proto/kargus/v1/mesh.proto (MeshEvidenceMessage, MeshAckMessage, MeshStatus)             │
-│            • crates/kargus-mesh/src/codec.rs: 4-byte BE length prefix, 64 KB ceiling enforcement (INV-E07)│
+│            • crates/kargus-mesh/src/codec.rs: 4-byte BE length prefix, 64 KB ceiling (INV-E07)         │
 │                                                                                                        │
-│   Batch 2: Mutual Peer Identity & Epistemic Distrust Engine (ENG-06-B02)                               │
-│            • crates/kargus-mesh/src/tls.rs: mTLS 1.3 with SPIFFE URI SAN validation                   │
+│   Batch 2: Hardened Mutual Peer Identity & Epistemic Distrust Engine (ENG-06-B02)                      │
+│            • crates/kargus-mesh/src/tls.rs: mTLS 1.3 with CA Signature, Expiry, & Single SAN check    │
+│            • Session-Bound Identity: PeerSession<T> binds authenticated SVID to connection stream      │
 │            • REQ-ID-001 Enforcement: Authenticated peer signed lies rejected from actuation authority │
 │                                                                                                        │
 │   Batch 3: Ordered 8-Stage Receiver-Side Validation Pipeline (ENG-06-B03)                              │
 │            • crates/kargus-mesh/src/validator.rs: Cheapest checks first (O(1) frame -> O(Crypto) DSSE) │
 │            • crates/kargus-mesh/src/equivocation.rs: Sequence dot binding & Cryptographic Proof EP     │
+│            • ShardedReplayCache: Cursor & occupancy tracking to prevent false ring eviction (Trap 4)  │
 │                                                                                                        │
 │   Batch 4: Comprehensive Failure & Fault Matrix (ENG-06-B04)                                           │
 │            • 20 deterministic scenarios: temporal drift, replays, disconnects, queue saturation       │
+│            • CA signature bypass attempts and multi-SAN injection attacks verified REJECTED           │
 │            • Typed backpressure signal when Q_max = 1,000 is reached (REQ-FAIL-001)                   │
 │                                                                                                        │
 │   Batch 5: Two-Node Linux Netns Integration & Sub-2ms Latency Demo (ENG-06-B05)                        │
 │            • testbed/netns/run-two-node-demo.sh: Node A (10.200.1.1) <-> Node B (10.200.1.2)           │
+│            • tools/gen_test_spiffe_certs.py: Deterministic Ed25519 X.509 SVID generator                │
 │            • Validate L_dist <= 2 ms and zero remote actuation authority                              │
 │                                                                                                        │
 │   Batch 6: Human Verification & Gated Commit Protocol (NO AUTO-COMMIT)                                 │
@@ -70,12 +75,13 @@ The sprint is partitioned into **6 discrete, sequential batches**:
 
 ## 2. Detailed Batch Work Breakdown & Code Specifications
 
-### Batch 1: Wire Schema & Framing Codec (`ENG-06-B01`)
+### Batch 1: Workspace Manifest, Wire Schema & Framing Codec (`ENG-06-B01`)
 
 #### 1.1 Goal
-Define the versioned Protobuf contracts in `proto/kargus/v1/mesh.proto`, update Rust workspace build scripts, and implement the uniform 4-byte big-endian framing codec enforcing `INV-E07` ($64\text{ KB}$ ceiling).
+Integrate `crates/kargus-mesh` into root workspace members, define versioned Protobuf contracts in `proto/kargus/v1/mesh.proto`, update Rust workspace build scripts, and implement the uniform 4-byte big-endian framing codec enforcing `INV-E07` ($64\text{ KB}$ ceiling).
 
 #### 1.2 Target Files
+- `Cargo.toml` (Root workspace members)
 - `proto/kargus/v1/mesh.proto`
 - `contracts/protobuf/kargus/v1/mesh.proto`
 - `crates/kargus-mesh/Cargo.toml`
@@ -84,6 +90,22 @@ Define the versioned Protobuf contracts in `proto/kargus/v1/mesh.proto`, update 
 - `crates/kargus-mesh/src/types.rs`
 
 #### 1.3 Concrete Code Implementation
+
+```toml
+# Cargo.toml (Root workspace update)
+[workspace]
+resolver = "2"
+members = [
+    "crates/kargus-common",
+    "crates/kargus-ebpf",
+    "crates/kargus-obs",
+    "crates/kargus-assess",
+    "crates/kargus-auth",
+    "crates/kargus-pep",
+    "crates/kargus-cli",
+    "crates/kargus-mesh",
+]
+```
 
 ```protobuf
 // proto/kargus/v1/mesh.proto
@@ -155,7 +177,8 @@ tokio = { version = "1.36", features = ["full"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
-rcgen = { version = "0.13", features = ["x509-parser"] }
+rcgen = { version = "0.13" }
+x509-parser = { version = "0.16", default-features = false }
 ed25519-dalek.workspace = true
 blake3.workspace = true
 prost.workspace = true
@@ -242,10 +265,10 @@ impl Encoder<Vec<u8>> for MeshLengthPrefixedCodec {
 
 ---
 
-### Batch 2: Mutual Peer Identity & Epistemic Distrust Engine (`ENG-06-B02`)
+### Batch 2: Hardened Mutual Peer Identity & Epistemic Distrust Engine (`ENG-06-B02`)
 
 #### 2.1 Goal
-Implement mutual TLS 1.3 configuration using `rustls 0.23`, validate SPIFFE URI SANs (`spiffe://kargus.mesh/node/{node_id}`) against node enrollment policies, and write unit tests proving `REQ-ID-001` (signed false evidence from authenticated peers is rejected from actuation authority).
+Implement mutual TLS 1.3 configuration with **strict CA signature verification**, **certificate expiry checks**, **single-URI SAN cardinality enforcement**, and session-bound SVID identity mapping. Write unit tests proving `REQ-ID-001` (signed false evidence from authenticated peers is rejected from actuation authority).
 
 #### 2.2 Target Files
 - `crates/kargus-mesh/src/tls.rs`
@@ -261,53 +284,76 @@ use rustls::client::danger::{ServerCertVerified, ServerCertVerifier};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ServerConfig};
+use x509_parser::prelude::*;
 
 pub struct SpiffeVerifier {
     pub expected_trust_domain: String,
     pub allowed_spiffe_ids: Vec<String>,
+    pub ca_cert_der: Vec<u8>,
 }
 
 impl SpiffeVerifier {
-    pub fn new(trust_domain: &str, allowed_ids: Vec<String>) -> Self {
+    pub fn new(trust_domain: &str, allowed_ids: Vec<String>, ca_cert_der: Vec<u8>) -> Self {
         Self {
             expected_trust_domain: trust_domain.to_string(),
             allowed_spiffe_ids: allowed_ids,
+            ca_cert_der,
         }
     }
 
-    pub fn extract_san_uri(cert_der: &[u8]) -> Option<String> {
-        // Parse X.509 certificate using zero-dependency ASN.1 DER parser
-        // Look for Subject Alternative Name extension (OID 2.5.29.17)
-        // GeneralName type 6 is UniformResourceIdentifier
-        let Ok((_, cert)) = x509_parser::parse_x509_certificate(cert_der) else {
-            return None;
-        };
+    /// Extract strictly ONE SPIFFE URI SAN from certificate.
+    /// Rejects certificates with 0 or >1 URIs to prevent multi-SAN injection attacks.
+    pub fn extract_single_san_uri(cert_der: &[u8]) -> Result<String, rustls::Error> {
+        let (_, cert) = parse_x509_certificate(cert_der)
+            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+
+        let mut uris = Vec::new();
         for ext in cert.extensions() {
             if ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME {
                 if let Ok((_, san)) = x509_parser::extensions::GeneralNames::from_der(ext.value) {
                     for gn in san.general_names {
                         if let x509_parser::extensions::GeneralName::URI(uri) = gn {
-                            return Some(uri.to_string());
+                            uris.push(uri.to_string());
                         }
                     }
                 }
             }
         }
-        None
-    }
-}
 
-impl ServerCertVerifier for SpiffeVerifier {
-    fn verify_server_cert(
+        // Strict SPIFFE Requirement: Exactly ONE URI SAN permitted
+        if uris.len() != 1 {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+        }
+
+        Ok(uris.remove(0))
+    }
+
+    /// Core cryptographic validation: verifies Root CA signature, temporal validity, and SPIFFE identity.
+    pub fn verify_spiffe_certificate(
         &self,
         end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        let san_uri = Self::extract_san_uri(end_entity.as_ref())
-            .ok_or_else(|| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+        now: UnixTime,
+    ) -> Result<String, rustls::Error> {
+        let (_, cert) = parse_x509_certificate(end_entity.as_ref())
+            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+
+        // 1. Check Temporal Validity (INV-E03)
+        let now_secs = now.as_secs();
+        let not_before = cert.validity.not_before.timestamp();
+        let not_after = cert.validity.not_after.timestamp();
+        if (now_secs as i64) < not_before || (now_secs as i64) > not_after {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired));
+        }
+
+        // 2. Cryptographic CA Signature Verification against Root CA
+        let (_, ca_cert) = parse_x509_certificate(&self.ca_cert_der)
+            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        
+        cert.verify_signature(Some(ca_cert.public_key()))
+            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+
+        // 3. Strict Single-SAN URI Extraction & Whitelist Gate
+        let san_uri = Self::extract_single_san_uri(end_entity.as_ref())?;
 
         let expected_prefix = format!("spiffe://{}/", self.expected_trust_domain);
         if !san_uri.starts_with(&expected_prefix) {
@@ -318,6 +364,20 @@ impl ServerCertVerifier for SpiffeVerifier {
             return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
         }
 
+        Ok(san_uri)
+    }
+}
+
+impl ServerCertVerifier for SpiffeVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.verify_spiffe_certificate(end_entity, now)?;
         Ok(ServerCertVerified::assertion())
     }
 
@@ -355,16 +415,9 @@ impl ClientCertVerifier for SpiffeVerifier {
         &self,
         end_entity: &CertificateDer<'_>,
         _intermediates: &[CertificateDer<'_>],
-        _now: UnixTime,
+        now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
-        let san_uri = Self::extract_san_uri(end_entity.as_ref())
-            .ok_or_else(|| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
-
-        let expected_prefix = format!("spiffe://{}/", self.expected_trust_domain);
-        if !san_uri.starts_with(&expected_prefix) || !self.allowed_spiffe_ids.contains(&san_uri) {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
-        }
-
+        self.verify_spiffe_certificate(end_entity, now)?;
         Ok(ClientCertVerified::assertion())
     }
 
@@ -392,32 +445,115 @@ impl ClientCertVerifier for SpiffeVerifier {
         vec![rustls::SignatureScheme::ED25519]
     }
 }
+
+/// PeerSession: Type-safe session binding preventing SVID forging across connection streams
+pub struct PeerSession<T> {
+    pub authenticated_spiffe_id: String,
+    pub peer_addr: std::net::SocketAddr,
+    pub stream: tokio_rustls::server::TlsStream<T>,
+}
 ```
 
-#### 2.4 Test Proving `REQ-ID-001` (Epistemic Distrust)
-```rust
-// crates/kargus-mesh/tests/test_identity_distrust.rs
-#[test]
-fn test_req_id_001_authenticated_peer_signed_lie_rejected_from_action_authority() {
-    // 1. Establish authenticated peer connection with valid SPIFFE SVID for Node B
-    let peer_b_id = "spiffe://kargus.mesh/node/node-b";
-    let (validator, verifying_key) = create_test_validator(peer_b_id);
+#### 2.4 Deterministic SPIFFE Test Certificate Generator
+```python
+#!/usr/bin/env python3
+# tools/gen_test_spiffe_certs.py
+"""
+Generates deterministic Ed25519 X.509 SVID certificates for Phase ENG-06 testing.
+Produces:
+- mesh-ca.crt / mesh-ca.key (Mesh Root CA)
+- node-a.crt / node-a.key (SVID for Node A: spiffe://kargus.mesh/node/node-a)
+- node-b.crt / node-b.key (SVID for Node B: spiffe://kargus.mesh/node/node-b)
+- rogue-attacker.crt / rogue-attacker.key (Self-signed rogue cert for CAT-05 testing)
+- multi-san.crt / multi-san.key (Multi-URI cert for CAT-05 injection testing)
+"""
 
-    // 2. Peer B creates a cryptographically valid DSSE signed evidence frame
-    //    asserting that Node A's core systemd daemon has been hijacked
-    let forged_payload = create_forged_threat_claim("systemd", "/usr/bin/evil_sh");
-    let signed_msg = create_signed_mesh_message(peer_b_id, &verifying_key, forged_payload, 1);
+import os
+import sys
+import argparse
+from datetime import datetime, timedelta, timezone
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives import serialization
 
-    // 3. Process frame through ReceiverValidator
-    let admission_result = validator.admit_message(&signed_msg);
+def gen_cert_bundle(output_dir: str):
+    os.makedirs(output_dir, exist_ok=True)
+    now = datetime.now(timezone.utc)
 
-    // 4. VERIFY: Message passes signature check, but epistemic distrust gate
-    //    marks it as REMOTE_OBSERVATION with ZERO local action authority!
-    assert!(admission_result.is_ok());
-    let admitted_claim = admission_result.unwrap();
-    assert_eq!(admitted_claim.trust_status, TrustStatus::RemoteObservationOnly);
-    assert!(!admitted_claim.grants_local_action_authority);
-}
+    # 1. Root CA
+    ca_key = ed25519.Ed25519PrivateKey.generate()
+    ca_name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "kargus-mesh-root-ca")])
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=365))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, None)
+    )
+
+    with open(f"{output_dir}/mesh-ca.crt", "wb") as f:
+        f.write(ca_cert.public_bytes(serialization.Encoding.PEM))
+    with open(f"{output_dir}/mesh-ca.key", "wb") as f:
+        f.write(ca_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    # Helper for signing node SVIDs
+    def sign_node_svid(node_name: str, uri_sans: list[str], serial: int):
+        node_key = ed25519.Ed25519PrivateKey.generate()
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, node_name)]))
+            .issuer_name(ca_name)
+            .public_key(node_key.public_key())
+            .serial_number(serial)
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(u) for u in uri_sans]), critical=True)
+        )
+        cert = builder.sign(ca_key, None)
+        with open(f"{output_dir}/{node_name}.crt", "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.PEM))
+        with open(f"{output_dir}/{node_name}.key", "wb") as f:
+            f.write(node_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    # 2. Node A & Node B SVIDs
+    sign_node_svid("node-a", ["spiffe://kargus.mesh/node/node-a"], 101)
+    sign_node_svid("node-b", ["spiffe://kargus.mesh/node/node-b"], 102)
+
+    # 3. Multi-SAN cert (Vulnerability 2 testing)
+    sign_node_svid("multi-san", ["spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b"], 201)
+
+    # 4. Rogue Attacker (Vulnerability 1 testing: Valid SAN but self-signed, not by Root CA)
+    rogue_key = ed25519.Ed25519PrivateKey.generate()
+    rogue_name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "rogue-attacker")])
+    rogue_cert = (
+        x509.CertificateBuilder()
+        .subject_name(rogue_name)
+        .issuer_name(rogue_name)
+        .public_key(rogue_key.public_key())
+        .serial_number(666)
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier("spiffe://kargus.mesh/node/node-a")]), critical=True)
+        .sign(rogue_key, None)
+    )
+    with open(f"{output_dir}/rogue-attacker.crt", "wb") as f:
+        f.write(rogue_cert.public_bytes(serialization.Encoding.PEM))
+    with open(f"{output_dir}/rogue-attacker.key", "wb") as f:
+        f.write(rogue_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    print(f"Generated test certificates in {output_dir}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default="/tmp/kargus-certs")
+    args = parser.parse_args()
+    gen_cert_bundle(args.output_dir)
 ```
 
 ---
@@ -425,7 +561,7 @@ fn test_req_id_001_authenticated_peer_signed_lie_rejected_from_action_authority(
 ### Batch 3: Ordered 8-Stage Receiver-Side Validation Pipeline (`ENG-06-B03`)
 
 #### 3.1 Goal
-Implement the full 8-stage receiver validation pipeline (`crates/kargus-mesh/src/validator.rs`) and anti-equivocation tracker (`crates/kargus-mesh/src/equivocation.rs`).
+Implement the full 8-stage receiver validation pipeline (`crates/kargus-mesh/src/validator.rs`) and anti-equivocation tracker (`crates/kargus-mesh/src/equivocation.rs`). Enforce cursor tracking in `ShardedReplayCache` to prevent false evictions during ring buffer startup.
 
 #### 3.2 Target Files
 - `crates/kargus-mesh/src/validator.rs`
@@ -442,6 +578,61 @@ use crate::codec::MAX_FRAME_SIZE;
 use crate::equivocation::AntiEquivocationTracker;
 use crate::types::*;
 
+pub struct ShardedReplayCache {
+    shards: Vec<RwLock<ReplayShard>>,
+    shard_mask: usize,
+}
+
+struct ReplayShard {
+    ring: Vec<[u8; 32]>,
+    cursor: usize,
+    count: usize,
+    capacity: usize,
+    set: HashSet<[u8; 32]>,
+}
+
+impl ShardedReplayCache {
+    pub fn new(num_shards: usize, capacity_per_shard: usize) -> Self {
+        assert!(num_shards.is_power_of_two());
+        let mut shards = Vec::with_capacity(num_shards);
+        for _ in 0..num_shards {
+            shards.push(RwLock::new(ReplayShard {
+                ring: vec![[0u8; 32]; capacity_per_shard],
+                cursor: 0,
+                count: 0,
+                capacity: capacity_per_shard,
+                set: HashSet::with_capacity(capacity_per_shard),
+            }));
+        }
+        Self {
+            shards,
+            shard_mask: num_shards - 1,
+        }
+    }
+
+    pub fn insert_if_absent(&self, hash: [u8; 32]) -> bool {
+        let shard_idx = (u64::from_le_bytes(hash[0..8].try_into().unwrap()) as usize) & self.shard_mask;
+        let mut shard = self.shards[shard_idx].write().unwrap();
+
+        if shard.set.contains(&hash) {
+            return false; // Replay detected!
+        }
+
+        // Avoid false eviction during buffer initialization (Day 4 Trap 4 fix)
+        if shard.count >= shard.capacity {
+            let old_entry = shard.ring[shard.cursor];
+            shard.set.remove(&old_entry);
+        } else {
+            shard.count += 1;
+        }
+
+        shard.ring[shard.cursor] = hash;
+        shard.set.insert(hash);
+        shard.cursor = (shard.cursor + 1) % shard.capacity;
+        true
+    }
+}
+
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     pub enrolled_keys: HashMap<String, VerifyingKey>,
@@ -451,7 +642,12 @@ pub struct ReceiverValidator {
 }
 
 impl ReceiverValidator {
-    pub fn validate_frame(&self, raw_bytes: &[u8], peer_svid: &str, current_time_ns: u64) -> Result<AdmittedEvidence, ValidationError> {
+    pub fn validate_frame(
+        &self,
+        raw_bytes: &[u8],
+        peer_session_svid: &str,
+        current_time_ns: u64,
+    ) -> Result<AdmittedEvidence, ValidationError> {
         // Stage 1: Wire Frame Ceiling Check O(1)
         if raw_bytes.len() > MAX_FRAME_SIZE {
             return Err(ValidationError::FrameExceedsCeiling { size: raw_bytes.len(), ceiling: MAX_FRAME_SIZE });
@@ -468,10 +664,11 @@ impl ReceiverValidator {
         }
 
         // Stage 4: Peer Identity & Active Enrollment Gate O(1)
-        if header.sender_spiffe_id != peer_svid {
+        // Header sender MUST match authenticated session SVID (Vulnerability 3 fix)
+        if header.sender_spiffe_id != peer_session_svid {
             return Err(ValidationError::UnauthenticatedPeer("Sender SVID mismatch".into()));
         }
-        let pubkey = self.enrolled_keys.get(peer_svid)
+        let pubkey = self.enrolled_keys.get(peer_session_svid)
             .ok_or_else(|| ValidationError::UnauthenticatedPeer("Peer not enrolled".into()))?;
 
         // Stage 5: 5-Point Temporal Freshness & Non-Inversion O(1)
@@ -492,7 +689,7 @@ impl ReceiverValidator {
         // Anti-Equivocation Dot Binding (P6.6-14, P6.7-03)
         let payload_digest: [u8; 32] = msg.payload_digest.as_slice().try_into()
             .map_err(|_| ValidationError::SchemaViolation("Invalid digest length".into()))?;
-        self.equivocation_tracker.observe(peer_svid, header.sequence_dot, payload_digest, &msg)?;
+        self.equivocation_tracker.observe(peer_session_svid, header.sequence_dot, payload_digest, &msg)?;
 
         // Stage 7: In-Toto DSSE Signature Verification O(Crypto)
         let evidence = msg.evidence.as_ref().ok_or_else(|| ValidationError::SchemaViolation("Missing evidence".into()))?;
@@ -504,7 +701,7 @@ impl ReceiverValidator {
         // Stage 8: Epistemic Distrust Gate O(1)
         Ok(AdmittedEvidence {
             message_id: header.message_id.clone(),
-            sender_spiffe_id: peer_svid.to_string(),
+            sender_spiffe_id: peer_session_svid.to_string(),
             sequence_dot: header.sequence_dot,
             payload: evidence.payload.clone(),
             trust_status: TrustStatus::RemoteObservationOnly,
@@ -519,7 +716,7 @@ impl ReceiverValidator {
 ### Batch 4: Comprehensive Failure & Fault Matrix (`ENG-06-B04`)
 
 #### 4.1 Goal
-Implement comprehensive integration tests covering all 20 failure cases defined in the test matrix: frame ceilings, schema corruption, temporal inversion, duplicate replay, equivocation split-brain, and bounded queue backpressure.
+Implement comprehensive integration tests covering all 20 failure cases defined in the test matrix: frame ceilings, schema corruption, temporal inversion, duplicate replay, equivocation split-brain, CA signature bypass, multi-SAN injection, and bounded queue backpressure.
 
 #### 4.2 Target Files
 - `crates/kargus-mesh/tests/test_failure_matrix.rs`
@@ -532,6 +729,8 @@ Implement comprehensive integration tests covering all 20 failure cases defined 
 use bytes::{BufMut, BytesMut};
 use kargus_mesh::codec::{MeshLengthPrefixedCodec, CodecError};
 use kargus_mesh::validator::{ReceiverValidator, ValidationError};
+use kargus_mesh::tls::SpiffeVerifier;
+use rustls::pki_types::{CertificateDer, UnixTime};
 use tokio_util::codec::Decoder;
 
 #[tokio::test]
@@ -574,6 +773,44 @@ async fn test_cat05_equivocation_detection_and_proof() {
     let res_b = validator.validate_frame(&frame_b, peer_id, 1_000_000_100);
 
     assert!(matches!(res_b, Err(ValidationError::EquivocationDetected(_))));
+}
+
+#[tokio::test]
+async fn test_cat05_rogue_self_signed_certificate_rejected() {
+    // Tests Vulnerability 1 fix: rogue cert has valid SPIFFE SAN but is self-signed!
+    let ca_der = std::fs::read("/tmp/kargus-certs/mesh-ca.crt").unwrap();
+    let rogue_der = std::fs::read("/tmp/kargus-certs/rogue-attacker.crt").unwrap();
+    
+    let verifier = SpiffeVerifier::new(
+        "kargus.mesh",
+        vec!["spiffe://kargus.mesh/node/node-a".into()],
+        ca_der,
+    );
+
+    let cert_der = CertificateDer::from(rogue_der);
+    let now = UnixTime::now();
+
+    let result = verifier.verify_spiffe_certificate(&cert_der, now);
+    assert!(matches!(result, Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))));
+}
+
+#[tokio::test]
+async fn test_cat05_multi_san_injection_rejected() {
+    // Tests Vulnerability 2 fix: cert with multiple URI SANs must be rejected immediately!
+    let ca_der = std::fs::read("/tmp/kargus-certs/mesh-ca.crt").unwrap();
+    let multi_san_der = std::fs::read("/tmp/kargus-certs/multi-san.crt").unwrap();
+
+    let verifier = SpiffeVerifier::new(
+        "kargus.mesh",
+        vec!["spiffe://kargus.mesh/node/node-a".into(), "spiffe://kargus.mesh/node/node-b".into()],
+        ca_der,
+    );
+
+    let cert_der = CertificateDer::from(multi_san_der);
+    let now = UnixTime::now();
+
+    let result = verifier.verify_spiffe_certificate(&cert_der, now);
+    assert!(matches!(result, Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))));
 }
 ```
 

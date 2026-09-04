@@ -36,6 +36,8 @@ target/
 *.bc
 build/
 **/build/
+build-*/
+**/build-*/
 CMakeCache.txt
 CMakeFiles/
 cmake_install.cmake

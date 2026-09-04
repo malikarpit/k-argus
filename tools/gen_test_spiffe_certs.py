@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""
+tools/gen_test_spiffe_certs.py
+Generates deterministic Ed25519 X.509 SVID certificates for Phase ENG-06 testing.
+Produces:
+- mesh-ca.crt / mesh-ca.der / mesh-ca.key (Mesh Root CA)
+- node-a.crt / node-a.der / node-a.key (SVID for Node A: spiffe://kargus.mesh/node/node-a)
+- node-b.crt / node-b.der / node-b.key (SVID for Node B: spiffe://kargus.mesh/node/node-b)
+- rogue-attacker.crt / rogue-attacker.der / rogue-attacker.key (Self-signed rogue cert)
+- multi-san.crt / multi-san.der / multi-san.key (Multi-URI cert for injection testing)
+"""
+
+import os
+import argparse
+from datetime import datetime, timedelta, timezone
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.hazmat.primitives import serialization
+
+def gen_cert_bundle(output_dir: str):
+    os.makedirs(output_dir, exist_ok=True)
+    now = datetime.now(timezone.utc)
+
+    # 1. Root CA
+    ca_key = ed25519.Ed25519PrivateKey.generate()
+    ca_name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "kargus-mesh-root-ca")])
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(ca_name)
+        .issuer_name(ca_name)
+        .public_key(ca_key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=365))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(ca_key, None)
+    )
+
+    with open(f"{output_dir}/mesh-ca.crt", "wb") as f:
+        f.write(ca_cert.public_bytes(serialization.Encoding.PEM))
+    with open(f"{output_dir}/mesh-ca.der", "wb") as f:
+        f.write(ca_cert.public_bytes(serialization.Encoding.DER))
+    with open(f"{output_dir}/mesh-ca.key", "wb") as f:
+        f.write(ca_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    # Helper for signing node SVIDs
+    def sign_node_svid(node_name: str, uri_sans: list[str], serial: int):
+        node_key = ed25519.Ed25519PrivateKey.generate()
+        builder = (
+            x509.CertificateBuilder()
+            .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, node_name)]))
+            .issuer_name(ca_name)
+            .public_key(node_key.public_key())
+            .serial_number(serial)
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(u) for u in uri_sans]), critical=True)
+        )
+        cert = builder.sign(ca_key, None)
+        with open(f"{output_dir}/{node_name}.crt", "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.PEM))
+        with open(f"{output_dir}/{node_name}.der", "wb") as f:
+            f.write(cert.public_bytes(serialization.Encoding.DER))
+        with open(f"{output_dir}/{node_name}.key", "wb") as f:
+            f.write(node_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    # 2. Node A & Node B SVIDs
+    sign_node_svid("node-a", ["spiffe://kargus.mesh/node/node-a"], 101)
+    sign_node_svid("node-b", ["spiffe://kargus.mesh/node/node-b"], 102)
+
+    # 3. Multi-SAN cert (Vulnerability 2 testing: multiple URIs in SAN)
+    sign_node_svid("multi-san", ["spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b"], 201)
+
+    # 4. Rogue Attacker (Vulnerability 1 testing: Valid SAN but self-signed)
+    rogue_key = ed25519.Ed25519PrivateKey.generate()
+    rogue_name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "rogue-attacker")])
+    rogue_cert = (
+        x509.CertificateBuilder()
+        .subject_name(rogue_name)
+        .issuer_name(rogue_name)
+        .public_key(rogue_key.public_key())
+        .serial_number(666)
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier("spiffe://kargus.mesh/node/node-a")]), critical=True)
+        .sign(rogue_key, None)
+    )
+    with open(f"{output_dir}/rogue-attacker.crt", "wb") as f:
+        f.write(rogue_cert.public_bytes(serialization.Encoding.PEM))
+    with open(f"{output_dir}/rogue-attacker.der", "wb") as f:
+        f.write(rogue_cert.public_bytes(serialization.Encoding.DER))
+    with open(f"{output_dir}/rogue-attacker.key", "wb") as f:
+        f.write(rogue_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+
+    print(f"Generated test certificates in {output_dir}")
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output-dir", default="/tmp/kargus-certs")
+    args = parser.parse_args()
+    gen_cert_bundle(args.output_dir)

@@ -1,0 +1,214 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Instant;
+use ed25519_dalek::{Signer, SigningKey};
+use futures_util::{SinkExt, StreamExt};
+use prost::Message;
+use rustls::pki_types::ServerName;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_util::codec::Framed;
+use kargus_mesh::codec::MeshLengthPrefixedCodec;
+use kargus_mesh::tls::{create_client_config, parse_certificate, parse_private_key, SpiffeVerifier};
+use kargus_mesh::types::proto::{EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus, SignatureEntry};
+use kargus_mesh::validator::compute_dsse_pae;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let args: Vec<String> = std::env::args().collect();
+
+    let mut target_addr = "127.0.0.1:51820".to_string();
+    let mut sender_spiffe_id = "spiffe://kargus.mesh/node/node-a".to_string();
+    let mut recipient_spiffe_id = "spiffe://kargus.mesh/node/node-b".to_string();
+    let mut cert_path = "/tmp/kargus-certs/node-a.crt".to_string();
+    let mut key_path = "/tmp/kargus-certs/node-a.key".to_string();
+    let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
+    let mut fixture_path = "contracts/fixtures/valid_dsse_envelope.json".to_string();
+    let mut message_count: usize = 1;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--count" if i + 1 < args.len() => {
+                message_count = args[i + 1].parse().unwrap_or(1);
+                i += 2;
+            }
+            "--target" if i + 1 < args.len() => {
+                target_addr = args[i + 1].clone();
+                i += 2;
+            }
+            "--spiffe-id" if i + 1 < args.len() => {
+                sender_spiffe_id = args[i + 1].clone();
+                i += 2;
+            }
+            "--recipient-id" if i + 1 < args.len() => {
+                recipient_spiffe_id = args[i + 1].clone();
+                i += 2;
+            }
+            "--cert" if i + 1 < args.len() => {
+                cert_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--key" if i + 1 < args.len() => {
+                key_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--ca" if i + 1 < args.len() => {
+                ca_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--evidence-fixture" if i + 1 < args.len() => {
+                fixture_path = args[i + 1].clone();
+                i += 2;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    eprintln!("=================================================================");
+    eprintln!(" K-ARGUS Phase ENG-06: Peer Evidence Sender (kargus-mesh-send)");
+    eprintln!("=================================================================");
+    eprintln!("  Target Addr:     {}", target_addr);
+    eprintln!("  Sender SPIFFE:   {}", sender_spiffe_id);
+    eprintln!("  Recipient SPIFFE:{}", recipient_spiffe_id);
+    eprintln!("  Cert File:       {}", cert_path);
+    eprintln!("  CA File:         {}", ca_path);
+    eprintln!("  Evidence Fixture:{}", fixture_path);
+
+    let cert_bytes = std::fs::read(&cert_path)
+        .map_err(|e| format!("Failed to read cert file {}: {}", cert_path, e))?;
+    let key_bytes = std::fs::read(&key_path)
+        .map_err(|e| format!("Failed to read key file {}: {}", key_path, e))?;
+    let ca_bytes = std::fs::read(&ca_path)
+        .map_err(|e| format!("Failed to read CA file {}: {}", ca_path, e))?;
+
+    let cert_der = parse_certificate(&cert_bytes)?;
+    let key_der = parse_private_key(&key_bytes)?;
+    let ca_der = parse_certificate(&ca_bytes)?;
+
+    let spiffe_verifier = Arc::new(SpiffeVerifier::new(
+        "kargus.mesh",
+        vec![recipient_spiffe_id.clone()],
+        ca_der.as_ref().to_vec(),
+    ));
+
+    let client_config = create_client_config(cert_der, key_der, spiffe_verifier)?;
+    let connector = TlsConnector::from(Arc::new(client_config));
+
+    let addr: SocketAddr = target_addr.parse()?;
+    eprintln!("[INFO] Connecting to peer {} over TCP...", addr);
+    let tcp_stream = TcpStream::connect(addr).await?;
+
+    let server_name = ServerName::try_from("kargus.mesh".to_string())
+        .map_err(|_| "Invalid server name")?;
+
+    eprintln!("[INFO] Performing mutual TLS 1.3 handshake with peer...");
+    let tls_stream = connector.connect(server_name, tcp_stream).await?;
+    eprintln!("[INFO] mTLS 1.3 handshake established successfully!");
+
+    let mut framed = Framed::new(tls_stream, MeshLengthPrefixedCodec);
+
+    // Build signed evidence message
+    let payload_type = "application/vnd.kargus.observation.v1+json";
+    let payload_bytes = std::fs::read(&fixture_path).unwrap_or_else(|_| {
+        br#"{"timestamp_ns":1700000000,"process":{"host_pid":1234,"comm":"nginx"}}"#.to_vec()
+    });
+
+    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
+    let pae = compute_dsse_pae(payload_type, &payload_bytes);
+    let sig = signing_key.sign(&pae);
+
+    let evidence = EvidenceObject {
+        payload_type: payload_type.to_string(),
+        payload: payload_bytes.clone(),
+        signatures: vec![SignatureEntry {
+            key_id: "node-a-key".to_string(),
+            sig: sig.to_vec(),
+        }],
+    };
+
+    let payload_digest = blake3::hash(&payload_bytes).as_bytes().to_vec();
+
+    // 1 Warmup message to eliminate initial connection allocation & TLS pipeline warmup jitter
+    let warmup_msg = MeshEvidenceMessage {
+        header: Some(MeshHeader {
+            message_id: "550e8400-e29b-41d4-a716-000000000000".to_string(),
+            sender_spiffe_id: sender_spiffe_id.clone(),
+            recipient_spiffe_id: recipient_spiffe_id.clone(),
+            sequence_dot: 0,
+            sender_incarnation: 1,
+            send_timestamp_ns: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64,
+        }),
+        evidence: Some(evidence.clone()),
+        payload_digest: payload_digest.clone(),
+        trace_id: "trace-warmup".to_string(),
+    };
+    let mut warmup_bytes = Vec::new();
+    warmup_msg.encode(&mut warmup_bytes)?;
+    framed.send(warmup_bytes).await?;
+    let _ = framed.next().await;
+
+    let mut latencies = Vec::with_capacity(message_count);
+
+    for m_idx in 1..=message_count {
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+
+        let msg_id = format!("550e8400-e29b-41d4-a716-{:012x}", m_idx);
+        let message = MeshEvidenceMessage {
+            header: Some(MeshHeader {
+                message_id: msg_id.clone(),
+                sender_spiffe_id: sender_spiffe_id.clone(),
+                recipient_spiffe_id: recipient_spiffe_id.clone(),
+                sequence_dot: m_idx as u64,
+                sender_incarnation: 1,
+                send_timestamp_ns: now_ns,
+            }),
+            evidence: Some(evidence.clone()),
+            payload_digest: payload_digest.clone(),
+            trace_id: format!("trace-demo-e2e-{:04}", m_idx),
+        };
+
+        let mut frame_bytes = Vec::new();
+        message.encode(&mut frame_bytes)?;
+
+        let t_start = Instant::now();
+        framed.send(frame_bytes).await?;
+
+        let ack_bytes = framed
+            .next()
+            .await
+            .ok_or("Connection closed before acknowledgment")??;
+        let l_dist = t_start.elapsed();
+        latencies.push(l_dist);
+
+        let ack = MeshAckMessage::decode(ack_bytes.as_slice())?;
+        if ack.status != MeshStatus::Accepted as i32 {
+            return Err(format!("Peer rejected message #{}: {}", m_idx, ack.error_detail).into());
+        }
+    }
+
+    let min_lat = latencies.iter().min().copied().unwrap_or_default();
+    let max_lat = latencies.iter().max().copied().unwrap_or_default();
+    let avg_micros = latencies.iter().map(|d| d.as_micros() as f64).sum::<f64>() / (latencies.len() as f64);
+
+    eprintln!("-----------------------------------------------------------------");
+    eprintln!(" PEER EXCHANGE SUMMARY: {} messages exchanged", message_count);
+    eprintln!("  Min Latency: {:?} ({:.2} µs)", min_lat, min_lat.as_micros());
+    eprintln!("  Max Latency: {:?} ({:.2} µs)", max_lat, max_lat.as_micros());
+    eprintln!("  Avg Latency: {:.2} µs ({:.3} ms)", avg_micros, avg_micros / 1000.0);
+    eprintln!("-----------------------------------------------------------------");
+
+    if avg_micros > 2000.0 {
+        eprintln!("[WARN] Average distribution latency budget exceeded: {:.2} µs > 2000 µs", avg_micros);
+    } else {
+        eprintln!("[PASS] Single-hop distribution latency budget L_dist <= 2ms satisfied! ({:.2} µs)", avg_micros);
+    }
+
+    println!("SUCCESS: Two-node evidence exchange verified with peer.");
+    Ok(())
+}
