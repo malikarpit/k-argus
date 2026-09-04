@@ -79,6 +79,7 @@ Define the versioned Protobuf contracts in `proto/kargus/v1/mesh.proto`, update 
 - `proto/kargus/v1/mesh.proto`
 - `contracts/protobuf/kargus/v1/mesh.proto`
 - `crates/kargus-mesh/Cargo.toml`
+- `crates/kargus-mesh/build.rs`
 - `crates/kargus-mesh/src/codec.rs`
 - `crates/kargus-mesh/src/types.rs`
 
@@ -137,6 +138,42 @@ message EquivocationProofRecord {
   MeshEvidenceMessage message_2 = 4;
   uint64 detected_timestamp_ns = 5;
 }
+```
+
+```toml
+# crates/kargus-mesh/Cargo.toml
+[package]
+name = "kargus-mesh"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+kargus-common = { path = "../kargus-common" }
+tokio = { version = "1.36", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rcgen = { version = "0.13", features = ["x509-parser"] }
+ed25519-dalek.workspace = true
+blake3.workspace = true
+prost.workspace = true
+bytes.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+prost-build = "0.12"
+
+[[bin]]
+name = "kargus-mesh"
+path = "src/bin/kargus-mesh.rs"
+
+[[bin]]
+name = "kargus-mesh-send"
+path = "src/bin/kargus-mesh-send.rs"
 ```
 
 ```rust
@@ -208,10 +245,11 @@ impl Encoder<Vec<u8>> for MeshLengthPrefixedCodec {
 ### Batch 2: Mutual Peer Identity & Epistemic Distrust Engine (`ENG-06-B02`)
 
 #### 2.1 Goal
-Implement mutual TLS 1.3 configuration using `rustls`, validate SPIFFE URI SANs against node enrollment policies, and write unit tests proving `REQ-ID-001` (signed false evidence from authenticated peers is rejected from actuation authority).
+Implement mutual TLS 1.3 configuration using `rustls 0.23`, validate SPIFFE URI SANs (`spiffe://kargus.mesh/node/{node_id}`) against node enrollment policies, and write unit tests proving `REQ-ID-001` (signed false evidence from authenticated peers is rejected from actuation authority).
 
 #### 2.2 Target Files
 - `crates/kargus-mesh/src/tls.rs`
+- `tools/gen_test_spiffe_certs.py`
 - `crates/kargus-mesh/tests/test_identity_distrust.rs`
 
 #### 2.3 Concrete Code Implementation
@@ -220,12 +258,43 @@ Implement mutual TLS 1.3 configuration using `rustls`, validate SPIFFE URI SANs 
 // crates/kargus-mesh/src/tls.rs
 use std::sync::Arc;
 use rustls::client::danger::{ServerCertVerified, ServerCertVerifier};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{ClientConfig, ServerConfig, RootCertStore};
+use rustls::{ClientConfig, ServerConfig};
 
 pub struct SpiffeVerifier {
     pub expected_trust_domain: String,
     pub allowed_spiffe_ids: Vec<String>,
+}
+
+impl SpiffeVerifier {
+    pub fn new(trust_domain: &str, allowed_ids: Vec<String>) -> Self {
+        Self {
+            expected_trust_domain: trust_domain.to_string(),
+            allowed_spiffe_ids: allowed_ids,
+        }
+    }
+
+    pub fn extract_san_uri(cert_der: &[u8]) -> Option<String> {
+        // Parse X.509 certificate using zero-dependency ASN.1 DER parser
+        // Look for Subject Alternative Name extension (OID 2.5.29.17)
+        // GeneralName type 6 is UniformResourceIdentifier
+        let Ok((_, cert)) = x509_parser::parse_x509_certificate(cert_der) else {
+            return None;
+        };
+        for ext in cert.extensions() {
+            if ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME {
+                if let Ok((_, san)) = x509_parser::extensions::GeneralNames::from_der(ext.value) {
+                    for gn in san.general_names {
+                        if let x509_parser::extensions::GeneralName::URI(uri) = gn {
+                            return Some(uri.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
 }
 
 impl ServerCertVerifier for SpiffeVerifier {
@@ -237,11 +306,11 @@ impl ServerCertVerifier for SpiffeVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        // Parse X.509 certificate and extract Subject Alternative Name (SAN) URI
-        let san_uri = extract_spiffe_uri(end_entity)
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+        let san_uri = Self::extract_san_uri(end_entity.as_ref())
+            .ok_or_else(|| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
 
-        if !san_uri.starts_with(&format!("spiffe://{}/", self.expected_trust_domain)) {
+        let expected_prefix = format!("spiffe://{}/", self.expected_trust_domain);
+        if !san_uri.starts_with(&expected_prefix) {
             return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
         }
 
@@ -258,7 +327,6 @@ impl ServerCertVerifier for SpiffeVerifier {
         _cert: &CertificateDer<'_>,
         _dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        // Enforce TLS 1.3 only; reject TLS 1.2
         Err(rustls::Error::PeerIncompatible(rustls::PeerIncompatible::NoTls13Support))
     }
 
@@ -277,15 +345,63 @@ impl ServerCertVerifier for SpiffeVerifier {
         vec![rustls::SignatureScheme::ED25519]
     }
 }
+
+impl ClientCertVerifier for SpiffeVerifier {
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        &[]
+    }
+
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        let san_uri = Self::extract_san_uri(end_entity.as_ref())
+            .ok_or_else(|| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+
+        let expected_prefix = format!("spiffe://{}/", self.expected_trust_domain);
+        if !san_uri.starts_with(&expected_prefix) || !self.allowed_spiffe_ids.contains(&san_uri) {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+        }
+
+        Ok(ClientCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _cert: &CertificateDer<'_>,
+        _dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::server::danger::HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::PeerIncompatible(rustls::PeerIncompatible::NoTls13Support))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::server::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .verify_tls13_signature(message, cert, dss)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        vec![rustls::SignatureScheme::ED25519]
+    }
+}
 ```
 
 #### 2.4 Test Proving `REQ-ID-001` (Epistemic Distrust)
 ```rust
+// crates/kargus-mesh/tests/test_identity_distrust.rs
 #[test]
 fn test_req_id_001_authenticated_peer_signed_lie_rejected_from_action_authority() {
     // 1. Establish authenticated peer connection with valid SPIFFE SVID for Node B
     let peer_b_id = "spiffe://kargus.mesh/node/node-b";
-    let (mut validator, verifying_key) = create_test_validator(peer_b_id);
+    let (validator, verifying_key) = create_test_validator(peer_b_id);
 
     // 2. Peer B creates a cryptographically valid DSSE signed evidence frame
     //    asserting that Node A's core systemd daemon has been hijacked
@@ -324,11 +440,12 @@ use std::sync::RwLock;
 use ed25519_dalek::{Signature, VerifyingKey, Verifier};
 use crate::codec::MAX_FRAME_SIZE;
 use crate::equivocation::AntiEquivocationTracker;
+use crate::types::*;
 
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     pub enrolled_keys: HashMap<String, VerifyingKey>,
-    pub anti_replay: RwLock<HashSet<[u8; 32]>>,
+    pub anti_replay: ShardedReplayCache,
     pub equivocation_tracker: AntiEquivocationTracker,
     pub max_drift_ns: u64, // 5 seconds
 }
@@ -368,11 +485,8 @@ impl ReceiverValidator {
 
         // Stage 6: Sharded Anti-Replay Ring Cache Check O(1)
         let frame_hash = blake3::hash(raw_bytes);
-        {
-            let mut replay_guard = self.anti_replay.write().unwrap();
-            if !replay_guard.insert(*frame_hash.as_bytes()) {
-                return Err(ValidationError::ReplayDetected { hash: *frame_hash.as_bytes() });
-            }
+        if !self.anti_replay.insert_if_absent(*frame_hash.as_bytes()) {
+            return Err(ValidationError::ReplayDetected { hash: *frame_hash.as_bytes() });
         }
 
         // Anti-Equivocation Dot Binding (P6.6-14, P6.7-03)
@@ -415,11 +529,16 @@ Implement comprehensive integration tests covering all 20 failure cases defined 
 
 ```rust
 // crates/kargus-mesh/tests/test_failure_matrix.rs
+use bytes::{BufMut, BytesMut};
+use kargus_mesh::codec::{MeshLengthPrefixedCodec, CodecError};
+use kargus_mesh::validator::{ReceiverValidator, ValidationError};
+use tokio_util::codec::Decoder;
+
 #[tokio::test]
 async fn test_cat02_frame_ceiling_rejection() {
     let mut codec = MeshLengthPrefixedCodec;
     let mut buf = BytesMut::new();
-    // Simulate oversized 65,537 byte frame header
+    // Simulate oversized 65,537 byte frame header (INV-E07)
     buf.put_u32(65_537);
     buf.put_bytes(0xaa, 100);
     let result = codec.decode(&mut buf);
@@ -435,7 +554,7 @@ async fn test_cat04_replay_rejection() {
     let res1 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-a", current_time);
     assert!(res1.is_ok());
 
-    // Second submission must fail with ReplayDetected
+    // Second submission must fail with ReplayDetected (INV-E05)
     let res2 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-a", current_time + 10_000);
     assert!(matches!(res2, Err(ValidationError::ReplayDetected { .. })));
 }
@@ -468,6 +587,7 @@ Execute the end-to-end two-node demonstration across isolated network namespaces
 #### 5.2 Target Files
 - `testbed/netns/run-two-node-demo.sh`
 - `crates/kargus-mesh/src/bin/kargus-mesh.rs`
+- `crates/kargus-mesh/src/bin/kargus-mesh-send.rs`
 
 #### 5.3 Concrete Demo Execution Script
 
