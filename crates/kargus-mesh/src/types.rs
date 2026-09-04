@@ -39,6 +39,7 @@ struct ReplayShard {
 impl ShardedReplayCache {
     pub fn new(num_shards: usize, capacity_per_shard: usize) -> Self {
         assert!(num_shards.is_power_of_two(), "num_shards must be a power of two");
+        assert!(capacity_per_shard > 0, "capacity_per_shard must be greater than zero");
         let mut shards = Vec::with_capacity(num_shards);
         for _ in 0..num_shards {
             shards.push(RwLock::new(ReplayShard {

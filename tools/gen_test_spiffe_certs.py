@@ -11,6 +11,18 @@ Produces:
 """
 
 import os
+import sys
+
+# Auto-fallback: If running under an interpreter without cryptography, re-exec with Homebrew Python if available
+try:
+    import cryptography
+except ImportError:
+    for candidate in ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]:
+        if os.path.exists(candidate) and candidate != sys.executable:
+            os.execv(candidate, [candidate] + sys.argv)
+    sys.stderr.write("Error: Python cryptography module not found and no alternative python3 available.\n")
+    sys.exit(1)
+
 import argparse
 from datetime import datetime, timedelta, timezone
 from cryptography import x509

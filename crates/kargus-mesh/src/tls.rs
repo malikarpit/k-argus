@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use ed25519_dalek::Verifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
@@ -27,23 +28,33 @@ impl SpiffeVerifier {
         let (_, cert) = parse_x509_certificate(cert_der)
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
 
-        let opt_san = cert
-            .subject_alternative_name()
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        let san_count = cert
+            .iter_extensions()
+            .filter(|ext| ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME)
+            .count();
 
-        let Some(san_ext) = opt_san else {
+        // RFC 5280 §4.2.1.6 & SPIFFE Invariant: Exactly ONE SAN extension permitted
+        if san_count != 1 {
             return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
-        };
+        }
 
         let mut uris = Vec::new();
-        for gn in &san_ext.value.general_names {
-            if let GeneralName::URI(uri) = gn {
-                uris.push(uri.to_string());
+        let mut non_uri_sans = 0;
+        for ext in cert.iter_extensions() {
+            if ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME {
+                let (_, san) = x509_parser::extensions::SubjectAlternativeName::from_der(ext.value)
+                    .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+                for gn in &san.general_names {
+                    match gn {
+                        GeneralName::URI(uri) => uris.push(uri.to_string()),
+                        _ => non_uri_sans += 1,
+                    }
+                }
             }
         }
 
-        // Strict SPIFFE Requirement: Exactly ONE URI SAN permitted
-        if uris.len() != 1 {
+        // Strict SPIFFE Requirement: Exactly ONE URI SAN permitted, zero non-URI SANs
+        if uris.len() != 1 || non_uri_sans > 0 {
             return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
         }
 
@@ -63,7 +74,10 @@ impl SpiffeVerifier {
         let now_secs = now.as_secs();
         let not_before = cert.validity.not_before.timestamp();
         let not_after = cert.validity.not_after.timestamp();
-        if (now_secs as i64) < not_before || (now_secs as i64) > not_after {
+        if (now_secs as i64) < not_before {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidYet));
+        }
+        if (now_secs as i64) > not_after {
             return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired));
         }
 
@@ -71,8 +85,49 @@ impl SpiffeVerifier {
         let (_, ca_cert) = parse_x509_certificate(&self.ca_cert_der)
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
 
-        cert.verify_signature(Some(ca_cert.public_key()))
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+        let ca_not_before = ca_cert.validity.not_before.timestamp();
+        let ca_not_after = ca_cert.validity.not_after.timestamp();
+        if (now_secs as i64) < ca_not_before {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidYet));
+        }
+        if (now_secs as i64) > ca_not_after {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired));
+        }
+
+        if cert.issuer != ca_cert.subject {
+            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+        }
+
+        // Explicit Ed25519 signature check via ed25519_dalek (OID 1.3.101.112)
+        let is_ed25519 = cert.signature_algorithm.algorithm == x509_parser::oid_registry::OID_SIG_ED25519
+            || cert.signature_algorithm.algorithm.to_string() == "1.3.101.112";
+
+        if is_ed25519 {
+            let ca_spki = ca_cert.public_key();
+            let ca_pub_bytes: [u8; 32] = ca_spki
+                .subject_public_key
+                .data
+                .as_ref()
+                .try_into()
+                .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+            let ca_vk = ed25519_dalek::VerifyingKey::from_bytes(&ca_pub_bytes)
+                .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+
+            let sig_bytes: [u8; 64] = cert
+                .signature_value
+                .data
+                .as_ref()
+                .try_into()
+                .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+            let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
+
+            ca_vk
+                .verify(cert.tbs_certificate.as_ref(), &sig)
+                .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+        } else {
+            cert.verify_signature(Some(ca_cert.public_key()))
+                .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+        }
 
         // 3. Strict Single-SAN URI Extraction & Whitelist Gate
         let san_uri = Self::extract_single_san_uri(end_entity.as_ref())?;

@@ -2,6 +2,7 @@
 # run-two-node-demo.sh — Phase ENG-06 Two-Node Evidence Exchange Integration Demo
 set -euo pipefail
 
+export PATH="/opt/homebrew/bin:$PATH"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 

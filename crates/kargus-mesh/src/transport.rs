@@ -11,7 +11,7 @@ use crate::codec::MeshLengthPrefixedCodec;
 use crate::tls::{parse_certificate, parse_private_key, create_server_config, SpiffeVerifier};
 use crate::types::proto::{MeshAckMessage, MeshStatus};
 use crate::types::AdmittedEvidence;
-use crate::validator::{ReceiverValidator, ValidationError};
+use crate::validator::{ReceiverValidator, ValidationError, ValidationOutcome};
 
 pub const DEFAULT_MAX_QUEUE_CAPACITY: usize = 1_000;
 
@@ -108,10 +108,10 @@ async fn handle_connection(
             .unwrap_or_default()
             .as_nanos() as u64;
 
-        let admission_res = validator.validate_frame(&raw_bytes, &client_spiffe_id, current_time_ns);
+        let outcome = validator.validate_frame(&raw_bytes, &client_spiffe_id, current_time_ns);
 
-        let ack = match admission_res {
-            Ok(admitted) => {
+        let ack = match outcome {
+            ValidationOutcome::Admitted(admitted) => {
                 let msg_id = admitted.message_id.clone();
                 let dot = admitted.sequence_dot;
 
@@ -133,11 +133,17 @@ async fn handle_connection(
                     },
                 }
             }
-            Err(e) => {
-                let status = match e {
+            ValidationOutcome::Rejected { error, authenticated_header } => {
+                let (ack_message_id, sequence_dot) = match authenticated_header {
+                    Some(hdr) => (hdr.message_id, hdr.sequence_dot),
+                    None => (String::new(), 0),
+                };
+
+                let status = match error {
                     ValidationError::FrameExceedsCeiling { .. } => MeshStatus::RejectedFrameCeiling,
                     ValidationError::MalformedProtobuf(_) => MeshStatus::RejectedMalformedProtobuf,
                     ValidationError::SchemaViolation(_) => MeshStatus::RejectedSchemaViolation,
+                    ValidationError::ForwardJumpExceeded { .. } => MeshStatus::RejectedSchemaViolation,
                     ValidationError::UnauthenticatedPeer(_) => MeshStatus::RejectedUnauthenticatedPeer,
                     ValidationError::TemporalDriftExceeded { .. } => MeshStatus::RejectedTemporalDrift,
                     ValidationError::ReplayDetected { .. } => MeshStatus::RejectedReplayDetected,
@@ -146,10 +152,10 @@ async fn handle_connection(
                     ValidationError::EquivocationDetected { .. } => MeshStatus::RejectedEquivocationDetected,
                 };
                 MeshAckMessage {
-                    ack_message_id: String::new(),
-                    sequence_dot: 0,
+                    ack_message_id,
+                    sequence_dot,
                     status: status as i32,
-                    error_detail: e.to_string(),
+                    error_detail: error.to_string(),
                     receive_timestamp_ns: current_time_ns,
                 }
             }

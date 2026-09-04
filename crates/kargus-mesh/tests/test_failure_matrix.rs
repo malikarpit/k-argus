@@ -84,7 +84,7 @@ fn test_cat02_malformed_protobuf_bytes_rejected() {
     let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
 
     let garbage = vec![0xff, 0xff, 0x00, 0x12, 0x34];
-    let res = validator.validate_frame(&garbage, "spiffe://kargus.mesh/node/node-b", 1_000_000_000);
+    let res = validator.validate_frame(&garbage, "spiffe://kargus.mesh/node/node-b", 1_000_000_000).into_result();
     assert!(matches!(res, Err(ValidationError::MalformedProtobuf(_))));
 }
 
@@ -105,7 +105,7 @@ fn test_cat02_non_uuidv4_message_id_rejected() {
         now_ns - 100_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
     assert!(matches!(res, Err(ValidationError::SchemaViolation(_))));
 }
 
@@ -126,7 +126,7 @@ fn test_cat02_recipient_mismatch_rejected() {
         now_ns - 100_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
     assert!(matches!(res, Err(ValidationError::SchemaViolation(_))));
 }
 
@@ -151,7 +151,7 @@ fn test_cat03_future_clock_skew_exceeded_rejected() {
         now_ns + 600_000_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
     assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
 }
 
@@ -172,7 +172,29 @@ fn test_cat03_stale_telemetry_exceeding_max_drift_rejected() {
         now_ns - 6_000_000_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
+}
+
+#[test]
+fn test_cat03_event_entry_greater_than_observation_rejected_inv_e03() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+
+    let now_ns = 1_000_000_000;
+    // Inverted event: event_time_ns (2,000,000) > observe_time_ns (1,000,000)
+    let inverted_payload = br#"{"event_time_ns":2000000,"observe_time_ns":1000000}"#;
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440009",
+        1,
+        &sk,
+        inverted_payload,
+        now_ns - 100_000,
+    );
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
     assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
 }
 
@@ -201,7 +223,7 @@ fn test_cat04_replayed_frame_rejected_inv_e05() {
     assert!(res1.is_ok());
 
     // Duplicate submission: REJECTED by anti-replay ring cache
-    let res2 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns + 10_000);
+    let res2 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns + 10_000).into_result();
     assert!(matches!(res2, Err(ValidationError::ReplayDetected { .. })));
 }
 
@@ -269,7 +291,7 @@ fn test_cat05_payload_digest_mismatch_rejected() {
     let mut buf = Vec::new();
     msg.encode(&mut buf).unwrap();
 
-    let res = validator.validate_frame(&buf, "spiffe://kargus.mesh/node/node-b", 1_000_000_000);
+    let res = validator.validate_frame(&buf, "spiffe://kargus.mesh/node/node-b", 1_000_000_000).into_result();
     assert!(matches!(res, Err(ValidationError::SchemaViolation(_))));
 }
 
@@ -304,11 +326,124 @@ fn test_cat05_byzantine_equivocation_detection_and_proof() {
         b"payload_version_beta",
         now_ns - 100_000,
     );
-    let res_b = validator.validate_frame(&frame_beta, "spiffe://kargus.mesh/node/node-b", now_ns);
+    let res_b = validator.validate_frame(&frame_beta, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
 
     // Must be rejected with EquivocationDetected
     assert!(matches!(
         res_b,
         Err(ValidationError::EquivocationDetected { sequence_dot: 42, .. })
     ));
+}
+
+#[test]
+fn test_cat05_byzantine_forward_sequence_jump_rejected_anti_state_wipe() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+
+    let now_ns = 1_000_000_000;
+
+    // First frame establishes high watermark = 10
+    let frame_1 = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440010",
+        10,
+        &sk,
+        b"payload_10",
+        now_ns - 200_000,
+    );
+    assert!(validator.validate_frame(&frame_1, "spiffe://kargus.mesh/node/node-b", now_ns).is_ok());
+
+    // Adversary attempts massive forward jump to slot 100_000 (>10 + 1_000 max jump limit)
+    // to attempt wiping history
+    let frame_jump = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440011",
+        100_000,
+        &sk,
+        b"payload_jump",
+        now_ns - 100_000,
+    );
+    let res = validator.validate_frame(&frame_jump, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::ForwardJumpExceeded { .. })));
+}
+
+#[test]
+fn test_authenticated_header_presence_on_rejection() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+
+    let now_ns = 1_000_000_000;
+
+    // Case 1: Unauthenticated peer -> authenticated_header MUST be None
+    let frame_unauth = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-c", // unauthenticated peer
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440012",
+        1,
+        &sk,
+        b"payload",
+        now_ns - 100_000,
+    );
+    let outcome1 = validator.validate_frame(&frame_unauth, "spiffe://kargus.mesh/node/node-c", now_ns);
+    match outcome1 {
+        kargus_mesh::validator::ValidationOutcome::Rejected { authenticated_header, error } => {
+            assert!(matches!(error, ValidationError::UnauthenticatedPeer(_)));
+            assert!(authenticated_header.is_none(), "Unauthenticated peer must NOT have header echoed");
+        }
+        _ => panic!("Expected Rejected"),
+    }
+
+    // Case 2: Authenticated peer, but invalid signature -> authenticated_header MUST be Some
+    let rogue_sk = ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]);
+    let frame_bad_sig = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440013",
+        5,
+        &rogue_sk,
+        b"payload",
+        now_ns - 100_000,
+    );
+
+    let outcome2 = validator.validate_frame(&frame_bad_sig, "spiffe://kargus.mesh/node/node-b", now_ns);
+    match outcome2 {
+        kargus_mesh::validator::ValidationOutcome::Rejected { authenticated_header, error } => {
+            assert!(matches!(error, ValidationError::InvalidSignature(_)));
+            assert!(authenticated_header.is_some(), "Authenticated peer with bad sig must have header bound");
+            let hdr = authenticated_header.unwrap();
+            assert_eq!(hdr.message_id, "550e8400-e29b-41d4-a716-446655440013");
+            assert_eq!(hdr.sequence_dot, 5);
+        }
+        _ => panic!("Expected Rejected"),
+    }
+}
+
+// ====================================================================
+// CAT-06: Saturation & Backpressure Tests
+// ====================================================================
+
+#[tokio::test]
+async fn test_cat06_queue_saturation_backpressure_inv_p11() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+
+    let item1 = kargus_mesh::types::AdmittedEvidence {
+        message_id: "id-1".into(),
+        sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".into(),
+        sequence_dot: 1,
+        payload: vec![1, 2, 3],
+        trust_status: kargus_mesh::types::TrustStatus::RemoteObservationOnly,
+        grants_local_action_authority: false,
+    };
+    let item2 = item1.clone();
+
+    // Capacity is 1: First send succeeds
+    assert!(tx.try_send(item1).is_ok());
+
+    // Saturated: Second send fails with TrySendError::Full (REQ-FAIL-001)
+    assert!(tx.try_send(item2).is_err());
+
+    let drained = rx.recv().await;
+    assert!(drained.is_some());
 }

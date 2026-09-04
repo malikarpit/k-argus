@@ -113,7 +113,7 @@ fn test_sender_svid_mismatch_rejected() {
     );
 
     let session_svid = "spiffe://kargus.mesh/node/rogue-node";
-    let result = validator.validate_frame(&raw_frame, session_svid, current_time_ns);
+    let result = validator.validate_frame(&raw_frame, session_svid, current_time_ns).into_result();
     assert!(matches!(result, Err(ValidationError::UnauthenticatedPeer(_))));
 }
 
@@ -122,12 +122,36 @@ fn ensure_test_certs() {
     if !std::path::Path::new(&format!("{}/mesh-ca.der", cert_dir)).exists() {
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
         let script_path = std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
+        let path = std::env::var("PATH").unwrap_or_default();
         let status = std::process::Command::new("python3")
+            .env("PATH", format!("/opt/homebrew/bin:{}", path))
             .args([script_path.to_str().unwrap(), "--output-dir", cert_dir])
             .status()
             .expect("Failed to run cert generator");
         assert!(status.success(), "Certificate generator script failed");
     }
+}
+
+#[test]
+fn test_valid_node_a_svid_signature_and_identity_accepted() {
+    ensure_test_certs();
+    let cert_dir = "/tmp/kargus-certs";
+
+    let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
+    let node_a_der = std::fs::read(format!("{}/node-a.der", cert_dir)).expect("Read node-a DER");
+
+    let verifier = SpiffeVerifier::new(
+        "kargus.mesh",
+        vec!["spiffe://kargus.mesh/node/node-a".to_string()],
+        ca_der,
+    );
+
+    let cert = CertificateDer::from(node_a_der);
+    let now = UnixTime::now();
+
+    let res = verifier.verify_spiffe_certificate(&cert, now);
+    assert!(res.is_ok(), "Legitimate node-a certificate signed by Root CA must be accepted");
+    assert_eq!(res.unwrap(), "spiffe://kargus.mesh/node/node-a");
 }
 
 #[test]
