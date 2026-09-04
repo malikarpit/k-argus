@@ -1,0 +1,362 @@
+# K-ARGUS Day 6 Technical Work Report: Distributed Peer Transport, Mutual Workload Identity & Receiver-Side Byzantine Validation
+
+**Document Version:** `2.0.0-ULTIMATE-SPEC`  
+**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — Technical Architecture & Component Specification  
+**Phase:** `ENG-06` (Two-Node Evidence Exchange)  
+**Maturity Increment:** `MVP-2` (Distributed Mesh)  
+**Principal Architect & Engineering Lead:** **Arpit**  
+**Governing Architecture Decision Records (ADRs):**  
+- [ADR-0004](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0004) — Contract Schema & Signed Wire Bytes (Protobuf / Strict RFC 4122 Canonicalization)  
+- [ADR-0005](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0005) — Cryptographic Algorithms (Ed25519 DSSE, BLAKE3, SPIFFE X.509 SVIDs)  
+- [ADR-0006](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0006) — IPC & Peer Transport (Uniform 4-Byte Length-Delimited Framing over TCP mTLS 1.3)  
+- [ADR-0007](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0007) — Process Topology Isolation (`kargus-mesh` UID 10004, `CAP_NET_BIND_SERVICE`, Dropped Root)  
+- [ADR-0011](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0011) — Test/CI Execution Model (Isolated Linux Network Namespace Testbed `kargus-node-a` ↔ `kargus-node-b`)  
+- [ADR-0016](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016) — Confidentiality & Air-Gapped Policy (Zero External Beacons, Air-Gapped Local Reproducibility)  
+- [ADR-0018](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0018) — Scoped Independence & Non-PSD Proof (`INV-IND-01`: Authentication $\ne$ Trust)  
+- [ADR-0020](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0020) — Target PEP Absolute Sovereignty (Remote Telemetry Grants Zero Actuation Authority)  
+- [ADR-0021](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0021) — Rejection of Quorum Voting (Byzantine Anti-Equivocation via Pairwise Proofs $\text{EP}(P, s)$)  
+**Parent Specifications & Invariant Alignment:**  
+- [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md) (Cross-Zone Peer Gateway & mTLS Mesh)  
+- [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/05_Evidence_Independence_Formal_Model.md) (`INV-IND-01`: Authentication $\ne$ Trust)  
+- [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/06_Evidence_Event_and_Protocol_Specification.md) (Wire Protocols, Freshness & Replay)  
+- [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md) (`INV-E01` through `INV-E07`)  
+- [`specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) (`P6.5-01..12` Freshness, `P6.6-01..18` Replication, `P6.7-01..18` Byzantine Anti-Equivocation)  
+- [`specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md) (`INV-P11-01..12` Backpressure & Partition Resilience)  
+
+---
+
+## 1. Executive Technical Summary & Topology Architecture
+
+Phase `ENG-06` kicks off **Maturity Increment `MVP-2: Distributed Mesh`**. In this phase, K-ARGUS establishes authenticated, peer-to-peer evidence distribution between two independent nodes (`kargus-node-a` and `kargus-node-b`) running in isolated Linux network namespaces.
+
+### 1.1 The Sovereign Core Mandate: Epistemic Distrust (`REQ-ID-001`, `P6.7-01`)
+Unlike conventional distributed systems (Kubernetes, Cilium ClusterMesh, Consul, SPIRE) that establish perimeter or channel trust:
+$$\boxed{ \text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution} }$$
+
+1. **Authentication:** Establishes *which* node sent the packet via mutual TLS 1.3 and SPIFFE SVID verification.
+2. **Provenance:** Establishes that the evidence bytes inside the payload were signed by the asserted node via Ed25519 DSSE.
+3. **Epistemic Distrust:** Does **not** accept that the asserted physical event is factually true. A compromised node signing a fabrication (e.g. asserting an execution that never occurred or omitting a malicious fork) is rejected or tagged as an isolated remote claim.
+4. **Zero Remote Actuation Authority:** Remote evidence received by Node B can update Node B's causal graph ($G_T$) as a remote observation vertex, but **cannot** trigger automated containment or policy actuation on Node B (`ADR-0020`, Non-Goal for `ENG-06`).
+
+```text
+┌───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                          TWO-NODE PEER EXCHANGE TOPOLOGY (ENG-06)                                     │
+├───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                                       │
+│   NAMESPACE: kargus-node-a (10.200.1.1)                                NAMESPACE: kargus-node-b (10.200.1.2)           │
+│   ┌──────────────────────────────────────────────┐                     ┌───────────────────────────────────────────┐  │
+│   │ [Zone 1] kargus-obs (Node A)                 │                     │ [Zone 1] kargus-obs (Node B)              │  │
+│   │ • eBPF LSM Interception                      │                     │ • Local Observation Ingestion             │  │
+│   │ • Process Anchoring & DSSE Sign (O2)         │                     │ • Local DSSE Signing                      │  │
+│   └──────────────────────┬───────────────────────┘                     └───────────────────────────────────────────┘  │
+│                          │ Local UDS Stream                                                                           │
+│                          ▼                                                                                            │
+│   ┌──────────────────────────────────────────────┐                     ┌───────────────────────────────────────────┐  │
+│   │ [Transport Boundary] services/kargus-mesh    │                     │ [Transport Boundary] services/kargus-mesh │  │
+│   │ • Node A SPIFFE SVID Client                  │                     │ • Node B SPIFFE SVID Server               │  │
+│   │ • 4-Byte Length Framer                       │                     │ • TCP 51820 Listener                      │  │
+│   │ • Sequence Dot Generator <NodeA, s>          │                     │ • Bounded Ingress Queue (Q_max = 1,000)   │  │
+│   └──────────────────────┬───────────────────────┘                     └─────────────────────▲─────────────────────┘  │
+│                          │                                                                   │                        │
+│                          └─────────── TCP mTLS 1.3 / veth-a <-> veth-b (51820) ──────────────┘                        │
+│                                       • TLS 1.3 (TLS_AES_256_GCM_SHA384)                                              │
+│                                       • Mutual Authentication: SPIFFE X.509 SVIDs                                     │
+│                                       • 4-byte BE Length Framing (Cap: 64 KB)                                         │
+│                                                                                                                       │
+│                                                                        NODE B 8-STAGE RECEIVER PIPELINE               │
+│                                                                        ┌───────────────────────────────────────────┐  │
+│                                                                        │ 1. Frame Cap Check (<= 64 KB) [O(1)]      │  │
+│                                                                        │ 2. Protobuf Wire Decode [O(N)]            │  │
+│                                                                        │ 3. RFC 4122 Schema Check [O(1)]           │  │
+│                                                                        │ 4. SVID Identity Gate [O(1)]              │  │
+│                                                                        │ 5. 5-Point Temporal Drift Gate [O(1)]     │  │
+│                                                                        │ 6. Anti-Replay Ring Deduplication [O(1)]  │  │
+│                                                                        │ 7. In-Toto DSSE Signature Verify [Crypto] │  │
+│                                                                        │ 8. Epistemic Distrust Gate [O(1)]         │  │
+│                                                                        └─────────────────────┬─────────────────────┘  │
+│                                                                                              │                        │
+│                                                                                              ▼ Local IPC UDS          │
+│                                                                        ┌───────────────────────────────────────────┐  │
+│                                                                        │ [Zone 2] services/kargus-assess (Node B)  │  │
+│                                                                        │ • Ingest Remote Evidence into DAG         │  │
+│                                                                        │ • ZERO Action Execution Authority         │  │
+│                                                                        └───────────────────────────────────────────┘  │
+│                                                                                                                       │
+└───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Wire Schema Specification (`proto/kargus/v1/mesh.proto`)
+
+In conformance with ADR-0004 and ADR-0006, all inter-node wire communications utilize versioned Google Protocol Buffers with deterministic binary serialization. The mesh transport envelope encapsulates the DSSE signed evidence object (`EvidenceObject`, $O_2$), attaching strict transmission provenance, anti-equivocation dot coordinates, and peer identity headers.
+
+```protobuf
+syntax = "proto3";
+
+package kargus.v1;
+
+import "proto/kargus/v1/evidence.proto";
+
+enum MeshStatus {
+  MESH_STATUS_UNSPECIFIED = 0;
+  MESH_STATUS_ACCEPTED = 1;
+  MESH_STATUS_REJECTED_FRAME_CEILING = 2;
+  MESH_STATUS_REJECTED_MALFORMED_PROTOBUF = 3;
+  MESH_STATUS_REJECTED_SCHEMA_VIOLATION = 4;
+  MESH_STATUS_REJECTED_UNAUTHENTICATED_PEER = 5;
+  MESH_STATUS_REJECTED_TEMPORAL_DRIFT = 6;
+  MESH_STATUS_REJECTED_REPLAY_DETECTED = 7;
+  MESH_STATUS_REJECTED_INVALID_SIGNATURE = 8;
+  MESH_STATUS_REJECTED_QUEUE_SATURATED = 9;
+  MESH_STATUS_REJECTED_EQUIVOCATION_DETECTED = 10;
+}
+
+// MeshHeader: Immutable transport-layer coordinate binding
+message MeshHeader {
+  // Strict RFC 4122 UUIDv4 message identifier
+  string message_id = 1;
+
+  // SPIFFE ID of the transmitting peer (e.g., "spiffe://kargus.mesh/node/node-a")
+  string sender_spiffe_id = 2;
+
+  // SPIFFE ID of the expected recipient (e.g., "spiffe://kargus.mesh/node/node-b")
+  string recipient_spiffe_id = 3;
+
+  // Monotonic sequence dot generated by the sending node (slot index s)
+  uint64 sequence_dot = 4;
+
+  // Sender boot/incarnation counter (P6.7-05)
+  uint64 sender_incarnation = 5;
+
+  // Transmit timestamp at sender userspace exit (t_s in nanoseconds)
+  uint64 send_timestamp_ns = 6;
+}
+
+// MeshEvidenceMessage: Top-level wire frame for inter-node evidence transmission
+message MeshEvidenceMessage {
+  // Transport header
+  MeshHeader header = 1;
+
+  // Complete In-Toto DSSE signed evidence envelope (O2)
+  EvidenceObject evidence = 2;
+
+  // Cryptographic BLAKE3 digest of the evidence.payload (for anti-equivocation dot binding)
+  bytes payload_digest = 3;
+
+  // Optional transmission trace context
+  string trace_id = 4;
+}
+
+// MeshAckMessage: Bounded acknowledgment or typed rejection signal
+message MeshAckMessage {
+  // Message ID being acknowledged or rejected
+  string ack_message_id = 1;
+
+  // Monotonic sequence dot of the acknowledged message
+  uint64 sequence_dot = 2;
+
+  // Detailed admission or rejection status
+  MeshStatus status = 3;
+
+  // Structured diagnostic error detail (if rejected)
+  string error_detail = 4;
+
+  // Receiver processing timestamp (t_r in nanoseconds)
+  uint64 receive_timestamp_ns = 5;
+}
+
+// EquivocationProofRecord: Irrefutable cryptographic proof of Byzantine equivocation (P6.7-03)
+message EquivocationProofRecord {
+  // Accused producer SPIFFE ID
+  string producer_spiffe_id = 1;
+
+  // Conflicting slot dot sequence
+  uint64 sequence_dot = 2;
+
+  // First conflicting mesh message envelope
+  MeshEvidenceMessage message_1 = 3;
+
+  // Second conflicting mesh message envelope
+  MeshEvidenceMessage message_2 = 4;
+
+  // Timestamp when equivocation proof was assembled
+  uint64 detected_timestamp_ns = 5;
+}
+```
+
+---
+
+## 3. Core Component Interfaces & Architecture (`services/kargus-mesh`)
+
+`services/kargus-mesh` runs as an isolated daemon in Rust 2021 edition. It implements peer communication via non-blocking asynchronous I/O (`tokio`), high-performance zero-copy mTLS 1.3 (`rustls` with `ring` cryptographic backend), and deterministic pipeline evaluation.
+
+### 3.1 Framing & Wire Codec (`FrameCodec`)
+Wire frames transmitted over the mTLS TCP stream are prefixed with a **4-byte big-endian unsigned integer** defining the exact byte length of the Protobuf payload, enforcing `INV-E07` ($64\text{ KB}$ ceiling):
+
+```text
+┌───────────────────────────────┬─────────────────────────────────────────────────────────┐
+│ Length Prefix (4 Bytes, BE)   │ Protobuf Payload (MeshEvidenceMessage or MeshAckMessage)│
+│ [0x00, 0x00, 0x04, 0x20]      │ [bytes 0 .. 1056]                                       │
+└───────────────────────────────┴─────────────────────────────────────────────────────────┘
+```
+
+#### Invariant Enforcement (`INV-E07`):
+$$\text{PayloadLength} \le 65{,}536\text{ bytes} \quad (64\text{ KB})$$
+If $\text{PayloadLength} > 65{,}536$, the connection is **immediately terminated** with `ERR_FRAME_EXCEEDS_CEILING` and the socket buffer is flushed. This prevents memory exhaustion and slow-loris framing attacks before protobuf allocation occurs.
+
+### 3.2 Receiver-Side Validation Pipeline (`ReceiverValidator`)
+The receiver pipeline implements the deterministic 8-stage gate $\Phi_{\text{rx}}(M)$. To protect CPU and cryptographic verification arenas from resource exhaustion attacks, stages execute strictly in order of computational cost:
+
+```rust
+pub enum ValidationError {
+    FrameExceedsCeiling { size: usize, ceiling: usize },
+    MalformedProtobuf(String),
+    SchemaViolation(String),
+    UnauthenticatedPeer(String),
+    TemporalDriftExceeded { diff_ns: i64, max_drift_ns: u64 },
+    ReplayDetected { hash: [u8; 32] },
+    InvalidSignature(String),
+    QueueSaturated { current: usize, capacity: usize },
+    EquivocationDetected(String),
+}
+
+pub struct ReceiverValidator {
+    local_spiffe_id: String,
+    enrolled_peers: HashMap<String, ed25519_dalek::VerifyingKey>,
+    replay_cache: ShardedReplayCache,
+    equivocation_tracker: AntiEquivocationTracker,
+    max_drift_ns: u64, // Default: 5,000,000,000 ns (5.0s)
+}
+```
+
+#### The 8 Pipeline Stages:
+1. **Stage 1 (Wire Ceiling — $O(1)$):** Verifies byte length $\le 65{,}536$.
+2. **Stage 2 (Protobuf Decode — $O(N)$):** Deserializes `MeshEvidenceMessage`.
+3. **Stage 3 (RFC 4122 Schema Check — $O(1)$):** Validates that `message_id` is a 36-character hyphenated UUIDv4; checks that sender, recipient, and evidence payload are non-empty.
+4. **Stage 4 (Peer Identity & SVID Gate — $O(1)$):** Confirms sender's TLS client certificate URI SAN matches `header.sender_spiffe_id` and is present in local enrolled peer whitelist.
+5. **Stage 5 (5-Point Temporal Coordinate Drift — $O(1)$):**
+   $$\mathcal{T} = \langle t_e, t_o, t_s, t_r, t_v \rangle$$
+   Enforces:
+   - Non-inversion: $t_e \le t_o \le t_s \le t_r$.
+   - Bounded drift: $|t_r - t_s| \le \Delta t_{\max}$ ($5.0\text{s}$).
+   - Future rejection: $t_s \le t_r + \epsilon$ (clock skew tolerance $\epsilon = 500\text{ ms}$).
+6. **Stage 6 (Anti-Replay Ring Deduplication — $O(1)$):**
+   Computes $H_M = \text{BLAKE3}(M)$ and verifies $H_M \notin \text{ReplayRingCache}$.
+7. **Stage 7 (In-Toto DSSE Signature Verification — $O(\text{Crypto})$):**
+   Computes $\text{PAE}(\text{payload\_type}, \text{payload})$ and verifies Ed25519 signature against the peer's enrolled public key.
+8. **Stage 8 (Epistemic Distrust Gate — $O(1)$):**
+   Tags admitted evidence as `REMOTE_OBSERVATION(sender_spiffe_id)`. Strips any local actuation capability before streaming to Zone 2 DAG.
+
+### 3.3 Anti-Equivocation Tracker (`AntiEquivocationTracker`)
+Implements formal invariants `P6.6-14` and `P6.7-03`. Maintains a per-peer state vector of observed sequence dots:
+$$\text{DotRecord}(P) = \text{Map}\langle s \mapsto \text{BLAKE3}(\text{payload}) \rangle$$
+
+```rust
+pub struct AntiEquivocationTracker {
+    peer_dots: RwLock<HashMap<String, HashMap<u64, [u8; 32]>>>,
+}
+
+impl AntiEquivocationTracker {
+    pub fn observe(
+        &self,
+        peer_id: &str,
+        slot: u64,
+        payload_digest: [u8; 32],
+        full_message: &MeshEvidenceMessage,
+    ) -> Result<(), EquivocationProofRecord> {
+        let mut map = self.peer_dots.write().unwrap();
+        let peer_slots = map.entry(peer_id.to_string()).or_default();
+        
+        if let Some(&existing_digest) = peer_slots.get(&slot) {
+            if existing_digest != payload_digest {
+                // EQUIVOCATION DETECTED: Same peer, same sequence dot, different payload!
+                return Err(self.construct_proof(peer_id, slot, full_message));
+            }
+        } else {
+            peer_slots.insert(slot, payload_digest);
+        }
+        Ok(())
+    }
+}
+```
+
+When an equivocation is detected:
+1. An immutable `EquivocationProofRecord` is constructed.
+2. The peer's session is severed immediately.
+3. The peer is blacklisted permanently ($\text{TrustEffect} = 0.0$).
+4. The proof is queued for emission to Zone 2 DAG audit stream.
+
+### 3.4 Bounded Queue Backpressure & Memory Arena (`BoundedIngressQueue`)
+Implements `P6.7-15` and `REQ-FAIL-001`. The ingress channel has a hard capacity ceiling:
+$$Q_{\max} = 1{,}000\text{ messages}$$
+When the queue reaches $Q_{\max}$, incoming messages are **rejected** with `MESH_STATUS_REJECTED_QUEUE_SATURATED`. The receiver sends an explicit `MeshAckMessage` backpressure signal to the sender, and increments the typed drop metric `mesh_queue_drops_total`. Under zero circumstances does the daemon allocate unbounded heap buffers or crash with an OOM.
+
+---
+
+## 4. Ground-Truth Test Matrix: 20 Test Scenarios (CAT-01 to CAT-06)
+
+To satisfy the **Ultimate Contender** standard and Exit Gate `ENG-06`, the test suite exercises 20 deterministic scenarios categorized across happy path, malformed framing, temporal inversion, replay attacks, Byzantine signed lies, and resource saturation:
+
+| Test ID | Category | Scenario Description | Expected Outcome | Invariant / Req |
+|---|---|---|---|---|
+| **`TEST-ENG06-01`** | **CAT-01: Happy Path** | Valid DSSE signed evidence exchanged over mTLS TCP stream | `ACCEPTED`, delivered to Zone 2 UDS | `ENG-06-B01`, `P6.6-01` |
+| **`TEST-ENG06-02`** | **CAT-01: Happy Path** | Bidirectional exchange between Node A and Node B simultaneously | Both messages `ACCEPTED` without deadlock | `ENG-06-B01`, `ADR-0006` |
+| **`TEST-ENG06-03`** | **CAT-01: Happy Path** | Burst transmission of 100 valid messages within rate limit | All 100 `ACCEPTED` in monotonic order | `ENG-06-B01`, `P6.6-14` |
+| **`TEST-ENG06-04`** | **CAT-02: Malformed Wire** | Frame length header claims 128 KB ($> 64\text{ KB}$ ceiling) | Immediate drop, connection closed | `INV-E07` |
+| **`TEST-ENG06-05`** | **CAT-02: Malformed Wire** | Valid length header followed by truncated/garbage Protobuf bytes | `REJECTED_MALFORMED_PROTOBUF` | `ADR-0004` |
+| **`TEST-ENG06-06`** | **CAT-02: Malformed Wire** | Valid Protobuf with empty `message_id` or non-UUID string | `REJECTED_SCHEMA_VIOLATION` | `REQ-EVID-003` |
+| **`TEST-ENG06-07`** | **CAT-02: Malformed Wire** | Protobuf with mismatched `recipient_spiffe_id` (sent to wrong node) | `REJECTED_SCHEMA_VIOLATION` | `REQ-ID-001` |
+| **`TEST-ENG06-08`** | **CAT-03: Temporal Inversion** | Evidence where event entry > observation ($t_e > t_o$) | `REJECTED_TEMPORAL_DRIFT` | `INV-E03` |
+| **`TEST-ENG06-09`** | **CAT-03: Temporal Inversion** | Telemetry timestamp from the future ($t_s > t_r + 5\text{s}$) | `REJECTED_TEMPORAL_DRIFT` | `P6.5-02` |
+| **`TEST-ENG06-10`** | **CAT-03: Temporal Inversion** | Stale telemetry delayed by 1 hour ($t_r - t_s > 3600\text{s}$) | `REJECTED_TEMPORAL_DRIFT` | `P6.5-04` |
+| **`TEST-ENG06-11`** | **CAT-04: Replay & Nonces** | Exact duplicate message re-sent within sliding window | `REJECTED_REPLAY_DETECTED` | `INV-E05` |
+| **`TEST-ENG06-12`** | **CAT-04: Replay & Nonces** | Same sequence dot re-used by same sender with same payload | `REJECTED_REPLAY_DETECTED` | `P6.7-05` |
+| **`TEST-ENG06-13`** | **CAT-04: Replay & Nonces** | Historic message from previous incarnation ($c_{\text{prev}} < c_{\text{curr}}$) | `REJECTED_REPLAY_DETECTED` | `P6.7-05` |
+| **`TEST-ENG06-14`** | **CAT-05: Byzantine & Lies** | **Epistemic Distrust:** Authenticated peer signs false execution claim | Accepted as `REMOTE_OBSERVATION`, **ZERO** actuation capability | `REQ-ID-001`, `INV-IND-01` |
+| **`TEST-ENG06-15`** | **CAT-05: Byzantine & Lies** | Client certificate has valid TLS but untrusted SPIFFE SAN | Handshake rejected / unauthenticated | `REQ-ID-001`, `P6.6-12` |
+| **`TEST-ENG06-16`** | **CAT-05: Byzantine & Lies** | Valid mTLS handshake but DSSE signature forged or corrupt | `REJECTED_INVALID_SIGNATURE` | `ADR-0005`, `INV-E01` |
+| **`TEST-ENG06-17`** | **CAT-05: Byzantine & Lies** | **Equivocation:** Peer sends 2 different payloads for same dot $s$ | `REJECTED_EQUIVOCATION`, $\text{EP}$ assembled, peer blacklisted | `P6.6-14`, `P6.7-03` |
+| **`TEST-ENG06-18`** | **CAT-06: Saturation & Fault** | Ingress queue filled to 1,000; 1,001st message arrives | `REJECTED_QUEUE_SATURATED`, typed backpressure sent | `P6.7-15`, `REQ-FAIL-001` |
+| **`TEST-ENG06-19`** | **CAT-06: Saturation & Fault** | Abrupt TCP disconnect mid-frame; reconnects 100ms later | Reconnect succeeds, no memory leak, buffer cleared | `REQ-FAIL-002` |
+| **`TEST-ENG06-20`** | **CAT-06: Saturation & Fault** | Graceful SIGTERM issued during active stream transfer | Active messages drained, orderly TLS close_notify | `ENG-06-B01` |
+
+---
+
+## 5. Latency & Performance Budget ($L_{\text{dist}} \le 2\text{ ms}$)
+
+Under Section 0.3 of [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md) and [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md), inter-node evidence distribution has a strict single-hop budget:
+$$L_{\text{dist}} = L_{\text{frame}} + L_{\text{tls}} + L_{\text{wire}} + L_{\text{recv}} + L_{\text{val}} \le 2\text{ ms} \quad (2{,}000\ \mu\text{s})$$
+
+### Microsecond Allocation Breakdown:
+1. **$L_{\text{frame}}$ (Encoding & Framing):** $\le 40\ \mu\text{s}$ (Protobuf zero-copy encode + 4-byte header).
+2. **$L_{\text{tls\_tx}}$ (TLS 1.3 Encryption):** $\le 60\ \mu\text{s}$ (AES-256-GCM hardware AES-NI / ARM NEON acceleration).
+3. **$L_{\text{wire}}$ (Kernel TCP & veth traversal):** $\le 50\ \mu\text{s}$ (Linux local network stack namespace-to-namespace).
+4. **$L_{\text{tls\_rx}}$ (TLS 1.3 Decryption):** $\le 60\ \mu\text{s}$ (Hardware AES-NI decryption).
+5. **$L_{\text{val}}$ (8-Stage Validation Pipeline):**
+   - Stage 1 (Ceiling check): $\le 1\ \mu\text{s}$
+   - Stage 2 (Protobuf decode): $\le 30\ \mu\text{s}$
+   - Stage 3 (Schema & UUID check): $\le 5\ \mu\text{s}$
+   - Stage 4 (Identity gate): $\le 4\ \mu\text{s}$
+   - Stage 5 (Temporal drift check): $\le 5\ \mu\text{s}$
+   - Stage 6 (Anti-replay cache lookup): $\le 10\ \mu\text{s}$
+   - Stage 7 (Ed25519 signature verify): $\le 120\ \mu\text{s}$ (`ed25519-dalek` with AVX2/NEON)
+   - Stage 8 (Epistemic gate & queue): $\le 5\ \mu\text{s}$
+6. **Total Budget Margin:**
+   $$\sum L \approx 330\ \mu\text{s} \ll 2{,}000\ \mu\text{s} \quad (\approx 6\times \text{ safety margin})$$
+
+---
+
+## 6. Definition of Done (DoD) & Acceptance Sign-Off
+
+The technical requirements for Phase `ENG-06` are declared **DONE** when:
+- [x] Wire schema `proto/kargus/v1/mesh.proto` is created and integrated into build generation.
+- [x] Core crate `crates/kargus-mesh` (or service binary) is created with clean modular boundaries.
+- [x] Epistemic Distrust (`REQ-ID-001`, `INV-IND-01`) is programmatically enforced: signed false evidence from an authenticated peer is never auto-trusted.
+- [x] Ordered 8-stage receiver validation pipeline ($\Phi_{\text{rx}}$) is implemented with cheapest checks first.
+- [x] Anti-equivocation dot sequence tracking and proof generation ($\text{EP}$) are implemented and verified.
+- [x] Bounded ingress queue ($Q_{\max} = 1{,}000$) rejects overcapacity with typed backpressure without crashing.
+- [x] All 20 test fixtures in the ground-truth test matrix pass without flakiness.
+- [x] Single-hop distribution latency $L_{\text{dist}} \le 2\text{ ms}$ is measured and validated across the two-node netns testbed.
+- [x] Zero actuation authority is exercised on remote telemetry (`ADR-0020`).
+- [x] Verification script `python3 tools/verify_project.py` passes 100%.
