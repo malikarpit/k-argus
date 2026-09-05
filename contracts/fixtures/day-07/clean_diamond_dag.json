@@ -1,0 +1,91 @@
+{
+  "fixture_id": "clean_diamond_dag",
+  "description": "Clean diamond DAG with 4 nodes and 4 causal derivation edges",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "AUTH_SUCCESS",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000001",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "AUTH_SUCCESS",
+      "confidence": 1.0,
+      "t_e": 1000,
+      "t_o": 1010,
+      "t_r": 1020,
+      "t_p": 1030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 101
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000002",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "AUTH_SUCCESS",
+      "confidence": 1.0,
+      "t_e": 1050,
+      "t_o": 1060,
+      "t_r": 1070,
+      "t_p": 1080,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 102
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000003",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "AUTH_SUCCESS",
+      "confidence": 1.0,
+      "t_e": 1050,
+      "t_o": 1060,
+      "t_r": 1070,
+      "t_p": 1080,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 103
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000004",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "AUTH_SUCCESS",
+      "confidence": 1.0,
+      "t_e": 1100,
+      "t_o": 1110,
+      "t_r": 1120,
+      "t_p": 1130,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 104
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000001",
+      "to_msg": "00000000-0000-4000-8000-000000000002",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000001",
+      "to_msg": "00000000-0000-4000-8000-000000000003",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000002",
+      "to_msg": "00000000-0000-4000-8000-000000000004",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000003",
+      "to_msg": "00000000-0000-4000-8000-000000000004",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    }
+  ],
+  "expected_dag_status": "SUCCESS"
+}

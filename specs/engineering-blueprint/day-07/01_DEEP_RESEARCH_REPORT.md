@@ -128,13 +128,14 @@ To engineer an assessment engine of world-class caliber, we conduct an exhaustiv
   2. *Binary Bloat & Attack Surface:* Adds thousands of lines of third-party C code into Zone 2, expanding the vulnerability footprint.
 - **Verdict:** **REJECTED.** Violates latency invariants and least-privilege attack surface principles.
 
-#### Option C: Champion Selection — Compressed Sparse Flat Arena with Generational Handles (`ADR-0014`)
-- **Mechanism:** All graph nodes are stored in contiguous, pre-allocated memory arenas (`std::vector<EvidenceNodeSlot>`). Node identifiers are 64-bit generational handles (`index: u32`, `generation: u32`), eliminating dangling pointer bugs. Adjacency lists are stored in contiguous edge arrays using Compressed Sparse Row (CSR) layout with indexed edge offsets.
+#### Option C: Champion Selection — Forward-Star Arena with Index-Linked Chunks and Snapshot CSR Compaction (`ADR-0014`)
+- **Mechanism:** All graph nodes are stored in contiguous, pre-allocated memory arenas (`std::vector<EvidenceNodeSlot>`). Node identifiers are 64-bit generational handles (`index: u32`, `generation: u32`), eliminating dangling pointer and use-after-free bugs. To support real-time dynamic edge arrival without $O(|E|)$ memmove copying overhead, edges are stored in a contiguous `EdgeEntry` arena with index-linked Forward-Star pointers (`head_edge_idx`, `head_rev_edge_idx`, `next_edge_idx`, `next_rev_edge_idx`). Both forward dependencies and reverse adjacencies are indexed, enabling $O(1)$ streaming edge insertion and bidirectional traversal. A periodic epoch compaction step packs frozen slices into canonical Compressed Sparse Row (CSR) blocks for high-throughput batch queries.
 - **Strengths:**
-  1. *Extreme Hardware Efficiency:* Contiguous memory layout guarantees maximum L1/L2 cache prefetching; zero pointer chasing.
-  2. *Sub-Microsecond Traversal:* Neighbor lookups are simple array slice operations: `&edges[node.offset] .. &edges[node.offset + node.degree]`.
-  3. *Zero Heap Fragmentation:* Memory is allocated once at daemon startup; zero dynamic allocations in the hot path.
-  4. *O(1) Garbage Reclamation:* Stale or pruned nodes are marked with an incremented generation tag; memory slots are reused without heap churn.
+  1. *Extreme Hardware Efficiency:* Contiguous memory layout guarantees maximum L1/L2 cache prefetching; zero raw pointer chasing.
+  2. *O(1) Streaming Insertion:* New edges for existing nodes append to the edge arena and update head indices without shifting existing edge entries.
+  3. *Bidirectional Dependency Resolution:* Dual indexing (forward and reverse) enables Kahn's algorithm to resolve both roots and dependent children in $O(1)$ per edge.
+  4. *Zero Heap Fragmentation:* Memory is pre-allocated once at daemon startup; zero dynamic allocations in the hot path.
+  5. *O(1) Generational Reclamation:* Stale or pruned nodes are marked with an incremented generation tag; memory slots are reused without heap churn.
 - **Verdict:** **SELECTED (CHAMPION).**
 
 ---
@@ -148,13 +149,15 @@ To engineer an assessment engine of world-class caliber, we conduct an exhaustiv
   2. *Zero Branch Concurrency:* Recursion executes strictly on a single thread, leaving multi-core hardware idle.
 - **Verdict:** **REJECTED.**
 
-#### Option B: Champion Selection — Kahn's Algorithm with Parallel Task Evaluation (Terraform/OpenTofu-Grade)
-- **Mechanism:** Computes in-degrees for all nodes in $O(\|V\| + \|E\|)$. Enqueues all root nodes (in-degree = 0) into a lock-free work queue. Worker threads concurrently evaluate independent branches. As each node completes, the in-degrees of its dependent children are atomically decremented; children reaching in-degree = 0 are immediately scheduled.
-- **Cycle Elimination:** If the count of processed nodes upon queue exhaustion is less than $\|V\|$, an explicit cycle exists. The engine isolates the strongly connected components (SCC via Tarjan's algorithm) and emits an irrefutable cycle diagnostic error (`CYCLE_DETECTED`).
+#### Option B: Champion Selection — Kahn's Algorithm with Parallel Task Evaluation & Iterative Tarjan SCC (Terraform/OpenTofu-Grade)
+- **Mechanism:** Evaluates DAGs in-memory using an execution-local scratchpad (`ExecutionContext`), completely isolating concurrent queries from shared-state race conditions. Kahn's algorithm initializes in-degrees across all nodes in $O(\|V\| + \|E\|)$ using the reverse adjacency index. Enqueues all root nodes (in-degree = 0) into a lock-free work queue. Worker threads concurrently evaluate independent branches. As each node completes, the in-degrees of its dependent children are atomically decremented; children reaching in-degree = 0 are immediately scheduled.
+- **Cycle Elimination via Stack-Safe Iterative Tarjan SCC:** If the count of processed nodes upon queue exhaustion is less than $\|V\|$, an explicit cycle exists. To prevent adversarial call-stack exhaustion on deep recursive chains ($FM-07-04$), the engine isolates Strongly Connected Components using an **explicit, iterative Tarjan SCC state machine** backed by a pre-allocated vector stack (`std::vector<TarjanFrame>`). It emits an irrefutable cycle diagnostic error (`CYCLE_DETECTED`) identifying all participating node handles.
+- **Counterfactual Consequence Simulation $do(A)$:** Executes interventional graph surgery via a non-destructive `InterventionOverlay` that masks incoming edges to the target action node and assigns the counterfactual state, preserving the underlying evidence graph unaltered for subsequent queries.
 - **Strengths:**
   1. *Maximum Multi-Core Utilization:* Automatically parallelizes completely independent evidence validation branches.
   2. *Deterministic Order:* Sibling branches are sorted by deterministic node identifiers, guaranteeing 100% reproducible execution.
-  3. *Bounded Stack:* Iterative queue-based execution eliminates stack overflow vulnerabilities.
+  3. *Strictly Bounded Call Stack:* Iterative queue-based execution and explicit-stack Tarjan SCC eliminate stack overflow vulnerabilities.
+  4. *Non-Destructive SCM Surgery:* Transactional overlays allow multiple what-if simulations without mutating live graph state.
 - **Verdict:** **SELECTED (CHAMPION).**
 
 ---
@@ -185,7 +188,7 @@ To engineer an assessment engine of world-class caliber, we conduct an exhaustiv
 #### Option C: Champion Selection — Two-Tier Sliding Epoch Arena with Audit Tombstones (`ENG-07-B02`)
 - **Mechanism:** The evidence graph memory arena is divided into:
   1. *Active Working Window:* Contiguous arena storing up to $W_{\max} = 10{,}000$ active nodes and $E_{\max} = 50{,}000$ edges.
-  2. *Epoch Eviction & Tombstone Ring:* When the active window exceeds its capacity or temporal horizon ($T_{\max} = 60.0\text{ s}$), oldest nodes outside active DAG dependency chains are pruned. Pruned nodes leave a compact 16-byte tombstone record (`node_id`, `evidence_hash`, `prune_timestamp_ns`) in a circular ring buffer.
+  2. *Epoch Eviction, Edge Compaction & Tombstone Ring:* When the active window exceeds its capacity or temporal horizon ($T_{\max} = 60.0\text{ s}$), oldest nodes outside active DAG dependency chains are pruned, and orphaned edge slots are compacted via `compact_edges()` to eliminate arena leakage (FM-07-02). Pruned nodes leave a compact 24-byte tombstone record (`node_id`, `slot_index`, `evicted_generation`, `payload_digest`, `prune_timestamp_ns`) in a circular ring buffer.
   3. *Incomplete Context Flagging:* Any DAG query that traverses into an edge referencing a pruned tombstone is explicitly marked with `ContextStatus::INCOMPLETE_PRUNED_CONTEXT`, alerting downstream consumers that historical antecedents were aged out.
 - **Memory Ceiling:** Maximum memory footprint is mathematically capped at $18.4\text{ MB}$, well within the $32\text{ MB}$ resident constraint.
 - **Verdict:** **SELECTED (CHAMPION).**
@@ -244,7 +247,7 @@ In K-ARGUS, edges represent rigorous semantic claims between evidence nodes. Eve
 2. **`RELATION_CONTRADICTS`:** Evidence $E_2$ asserts an incompatible state or physical observation for the same entity and timestamp (e.g. $E_1$ asserts process `nginx` executed `/bin/sh`, while $E_2$ asserts process `nginx` executed `/usr/bin/python3` for the exact same process birth anchor). Automatically triggers paraconsistent conflict mass assignment ($m_c > 0$) per `ADR-0019`.
 3. **`RELATION_DUPLICATES`:** Evidence $E_2$ represents a re-transmission, replay, or mirror of $E_1$ (identical Blake3 payload digest or identical observation coordinate). Deduplicated in $O(1)$; zero additive epistemic weight.
 4. **`RELATION_DERIVES_FROM`:** Evidence $E_2$ was generated as an analytical or aggregated consequence of prior evidence $E_1$. Forms an explicit causal lineage chain.
-5. **`RELATION_CAUSAL_TEMPORAL`:** Physical or logical causal link: event $E_1$ caused or preceded event $E_2$ ($t_{e, 1} \le t_{e, 2}$) within the local kernel or distributed execution trace.
+5. **`RELATION_CAUSAL_TEMPORAL`:** Physical or logical causal link: event $E_1$ caused or preceded event $E_2$ ($t_{e, 1} \le t_{e, 2}$) within the local kernel or distributed execution trace. Relativistic causality requires $t_e(E_2) \ge t_e(E_1) - (\epsilon_{E_1} + \epsilon_{E_2})$; violations beyond clock dispersion bounds are rejected as inverted causality (INV-E03, FM-07-05).
 
 ### 3.2 Formal Mathematical Formulation of Baselines B0–B3
 
@@ -254,32 +257,40 @@ To satisfy `P6.8-08` ("Identical Baseline Evaluation") and `DOC-05 §13`, the an
 - **Mathematical Definition:**
   $$\mathcal{E}_{\text{B0}} = \{ e_i \in \mathcal{E} \mid \text{node}(e_i) = \text{local\_node} \}$$
   $$\text{Score}_{\text{B0}}(H) = \sum_{e_i \in \mathcal{E}_{\text{B0}}} w_{\text{local}}(e_i) \cdot \mathbf{1}(e_i \models H)$$
+  $$m_c^{\text{B0}} = \begin{cases} \frac{2 \cdot \min(S_{\text{B0}}^+, S_{\text{B0}}^-)}{S_{\text{B0}}^+ + S_{\text{B0}}^-} & \text{if } (S_{\text{B0}}^+ + S_{\text{B0}}^-) > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
 - **Operational Reality:** Completely blind to peer observations; immune to remote network adversary injection, but fails to detect distributed coordinated attacks.
 
 #### Baseline B1 — Centralized Authority Control
 - **Mathematical Definition:**
   $$\mathcal{E}_{\text{B1}} = \{ e_i \in \mathcal{E} \mid \text{issuer}(e_i) = \text{CentralAuthorityRoot} \}$$
-  $$\text{Score}_{\text{B1}}(H) = \max_{e_i \in \mathcal{E}_{\text{B1}}} \text{Confidence}(e_i)$$
+  $$\text{Score}_{\text{B1}}(H) = \begin{cases} \max_{e_i \in \mathcal{E}_{\text{B1}}} \text{Confidence}(e_i) & \text{if } |\mathcal{E}_{\text{B1}}| > 0 \\ 0.0 & \text{otherwise} \end{cases}$$
+  $$m_c^{\text{B1}} = 0.0 \quad (\text{authoritative point-claim})$$
 - **Operational Reality:** Single point of failure; introduces multi-millisecond centralized roundtrips and complete blindness during WAN partitions.
 
 #### Baseline B2 — Classical Quorum / Majority Voting ("Voting on Truth")
-- **Mathematical Definition:**
+- **Mathematical Definition (with Zero-Division Guard):**
   $$\tau = 1 \implies N_{\text{eff}} = N$$
-  $$\text{Score}_{\text{B2}}(H) = \frac{1}{N} \sum_{i=1}^N \mathbf{1}(e_i \models H)$$
-  $$\text{Decision}_{\text{B2}} = \begin{cases} \text{ADMIT/TRUE} & \text{if } \text{Score}_{\text{B2}}(H) \ge \frac{2}{3} \\ \text{REJECT/FALSE} & \text{otherwise} \end{cases}$$
-- **Operational Reality:** Naively assumes independent identically distributed (i.i.d.) observations. Vulnerable to Sybil injection: an adversary controlling $k$ signing keys achieves $k$-fold linear vote scaling.
+  $$\text{Score}_{\text{B2}}(H) = \begin{cases} \frac{1}{N} \sum_{i=1}^N \mathbf{1}(e_i \models H) & \text{if } N > 0 \\ 0.0 & \text{if } N = 0 \end{cases}$$
+  $$m_c^{\text{B2}} = \begin{cases} \frac{2 \cdot \min(N_+, N_-)}{N} & \text{if } N > 0 \\ 0.0 & \text{if } N = 0 \end{cases}$$
+  $$\text{Decision}_{\text{B2}} = \begin{cases} \text{ADMIT/TRUE} & \text{if } N > 0 \land \text{Score}_{\text{B2}}(H) \ge \frac{2}{3} \\ \text{REJECT/FALSE} & \text{otherwise} \end{cases}$$
+- **Operational Reality:** Naively assumes independent identically distributed (i.i.d.) observations. Vulnerable to Sybil injection: an adversary controlling $k$ signing keys achieves $k$-fold linear vote scaling. B2 completely ignores conflict mass $m_c^{\text{B2}}$ during decision-making, admitting truth if majority $\ge 2/3$ even under severe contradictory evidence (`ADR-0021`).
 
 #### Baseline B3 — Trust-Weighted Aggregation
-- **Mathematical Definition:**
+- **Mathematical Definition (with Zero-Weight Guard):**
   $$\tau = 1 \implies N_{\text{eff}} = N$$
-  $$\text{Score}_{\text{B3}}(H) = \frac{\sum_{i=1}^N T(\text{peer}_i) \cdot \mathbf{1}(e_i \models H)}{\sum_{i=1}^N T(\text{peer}_i)}$$
-- **Operational Reality:** Improves on B2 by weighting reputable nodes higher, but fails entirely when multiple correlated feeds originating from the same compromised host or hypervisor report redundant claims.
+  $$W_{\text{total}} = \sum_{i=1}^N T(\text{peer}_i)$$
+  $$\text{Score}_{\text{B3}}(H) = \begin{cases} \frac{\sum_{i=1}^N T(\text{peer}_i) \cdot \mathbf{1}(e_i \models H)}{W_{\text{total}}} & \text{if } W_{\text{total}} > 10^{-9} \\ 0.0 & \text{otherwise} \end{cases}$$
+  $$m_c^{\text{B3}} = \begin{cases} \frac{2 \cdot \min(W_+, W_-)}{W_{\text{total}}} & \text{if } W_{\text{total}} > 10^{-9} \\ 0.0 & \text{otherwise} \end{cases}$$
+- **Operational Reality:** Improves on B2 by weighting reputable nodes higher, but fails entirely when multiple correlated feeds originating from the same compromised host or hypervisor report redundant claims. Ignores structural coupling and conflict mass $m_c$.
 
 #### Contrast with Target Model T1 (Preview for ENG-08)
 - **Mathematical Definition:**
   $$C_{ij} = f(\text{shared\_host}, \text{shared\_cgroup}, \text{shared\_lineage}, \Delta t)$$
   $$\mathcal{E} \xrightarrow{\text{clustering}(\tau = 0.5)} \{ \mathcal{C}_1, \dots, \mathcal{C}_M \}, \quad M = N_{\text{eff}} \le N$$
-- **Operational Reality:** Collapsing correlated items into cluster centroids reduces malicious injection advantage from linear $O(k)$ to bounded $O(1)$.
+  $$\text{Score}_{\text{T1}}(H) = \frac{1}{M} \sum_{k=1}^M \text{CentroidConfidence}(\mathcal{C}_k)$$
+  $$m_c^{\text{T1}} = \text{BelnapDunnConflict}(\{ \mathcal{C}_1, \dots, \mathcal{C}_M \})$$
+  $$\text{Decision}_{\text{T1}} = \begin{cases} \text{ADMIT} & \text{if } \text{Score}_{\text{T1}}(H) \ge \theta_{\text{admit}} \land m_c^{\text{T1}} \le \theta_{\text{conflict}} \\ \text{HOLD/CONTRADICTION} & \text{if } m_c^{\text{T1}} > \theta_{\text{conflict}} \quad (\text{Plane } \mathbf{\top}) \\ \text{REJECT} & \text{otherwise} \end{cases}$$
+- **Operational Reality:** Collapsing correlated items into cluster centroids reduces malicious injection advantage from linear $O(k)$ to bounded $O(1)$. When contradiction exceeds $\theta_{\text{conflict}}$ ($0.20$), state is forced into $\mathbf{\top}$ (Contradiction/Both), blocking automated actuation and alerting operators.
 
 ---
 
@@ -287,12 +298,14 @@ To satisfy `P6.8-08` ("Identical Baseline Evaluation") and `DOC-05 §13`, the an
 
 | Failure ID | Failure Mode | Root Cause | Impact | Mitigation in Phase `ENG-07` |
 |---|---|---|---|---|
-| **`FM-07-01`** | Cyclic Evidence Deadlock | Adversary constructs circular derivation ($A \to B \to C \to A$) | Infinite loop in graph traversal, engine hang | Tarjan SCC algorithm isolates cycles; rejects with `CYCLE_DETECTED`. |
+| **`FM-07-01`** | Cyclic Evidence Deadlock | Adversary constructs circular derivation ($A \to B \to C \to A$) | Infinite loop in graph traversal, engine hang | Iterative Tarjan SCC algorithm isolates cycles; rejects with `CYCLE_DETECTED`. |
 | **`FM-07-02`** | Evidence Flood Memory OOM | Attacker bursts 100,000 valid frames/sec | Daemon resident memory exceeds 32 MB ceiling | Dual-tier sliding window arena drops oldest non-critical items; limits arena to 10,000 nodes. |
 | **`FM-07-03`** | Sibling Hypothesis Explosion | Byzantine node emits 100 conflicting claims for same process | State space combinatorial explosion | `P6.9-05` enforces $K_{\max} = 16$ sibling cap; excess triggers `SATURATED` fail-closed. |
-| **`FM-07-04`** | Stack Overflow on Deep Chains | Adversary sends 10,000 linear causal links | Call stack overflow, process SIGSEGV | Kahn's algorithm is iterative queue-based; recursion strictly forbidden. |
-| **`FM-07-05`** | Stale Context Contamination | Query evaluates evidence from past system boots | Inverted causality, invalid containment | Epoch and validity horizon checks ($V_A$); expired nodes flagged as pruned. |
+| **`FM-07-04`** | Stack Overflow on Deep Chains | Adversary sends 10,000 linear causal links or deep cyclic graphs | Call stack overflow, process SIGSEGV | Kahn's algorithm and Tarjan's SCC are implemented iteratively using arena-backed vector stacks; zero call-stack recursion. |
+| **`FM-07-05`** | Stale Context Contamination | Query evaluates evidence from past system boots | Inverted causality, invalid containment | Epoch and validity horizon checks ($V_A$); expired nodes flagged as pruned with tombstone records. |
 | **`FM-07-06`** | Cross-Baseline Data Leakage | Memory state from B2 pollutes B0 evaluation | Biased scientific measurements | Isolated per-baseline query passes over immutable shared const fixture arena. |
+| **`FM-07-07`** | Dynamic CSR Contiguity Rupture | Streaming edge arrival interleaves edges across distinct nodes | In-place shifting stalls ingestion or corrupts edge spans | Forward-Star index-linked edge entries (`next_edge_idx`, `next_rev_edge_idx`) allow $O(1)$ dynamic edge append with cache locality; periodic snapshot compaction into static CSR. |
+| **`FM-07-08`** | Counterfactual State Corruption | SCM graph surgery $do(A)$ severs edges directly on live graph | Permanent corruption of evidence graph for subsequent queries | SCM surgery evaluates through a transactional `InterventionOverlay` mask; live evidence graph remains immutable. |
 
 ---
 

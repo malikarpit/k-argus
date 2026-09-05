@@ -1,0 +1,45 @@
+{
+  "fixture_id": "stale_temporal_inversion",
+  "description": "Evidence pair with inverted causality timestamps violating relativistic time (FM-07-05)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "EXEC_OK",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000041",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 5000,
+      "t_o": 5010,
+      "t_r": 5020,
+      "t_p": 5030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 10,
+      "host_pid": 501
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000042",
+      "issuer_node_id": "peer-beta",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 4000,
+      "t_o": 4010,
+      "t_r": 4020,
+      "t_p": 4030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 10,
+      "host_pid": 502
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000041",
+      "to_msg": "00000000-0000-4000-8000-000000000042",
+      "relation": "CAUSAL_TEMPORAL",
+      "confidence": 1.0
+    }
+  ],
+  "expected_edge_insertion_success": false
+}

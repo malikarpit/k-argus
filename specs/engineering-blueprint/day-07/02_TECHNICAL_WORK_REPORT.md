@@ -89,13 +89,14 @@ struct ProcessAnchor {
     uint64_t mnt_ns_id{0};
 };
 
-/// 5-Point Temporal Coordinate Binding (Section 0.3, INV-E03)
+/// 5-Point Temporal Coordinate Binding (Section 0.3, INV-E03, ADR-0010)
 struct TemporalCoordinate {
-    uint64_t t_e{0}; // Syscall entry
-    uint64_t t_o{0}; // Kernel observation
-    uint64_t t_r{0}; // Ingress broker receive
-    uint64_t t_p{0}; // Processing completion
-    uint64_t t_v{0}; // Validity expiration
+    uint64_t t_e{0};                 // Syscall entry (event_time_ns)
+    uint64_t t_o{0};                 // Kernel observation (observe_time_ns)
+    uint64_t t_r{0};                 // Ingress broker receive (receive_time_ns)
+    uint64_t t_p{0};                 // Processing completion (process_time_ns)
+    uint64_t t_v{0};                 // Validity expiration (validity_time_ns)
+    uint32_t clock_dispersion_ns{0}; // Epsilon clock dispersion bound
 };
 
 /// Pre-allocated Evidence Node Slot in Flat Arena
@@ -112,20 +113,25 @@ struct EvidenceNodeSlot {
     double confidence{1.0};
     bool is_tombstone{false};
 
-    // Adjacency slice offsets in CSR edge arena
-    uint32_t outgoing_edge_offset{0};
+    // Forward-Star index pointers into contiguous EdgeEntry arena
+    uint32_t head_outgoing_edge{UINT32_MAX};
+    uint32_t head_incoming_edge{UINT32_MAX};
     uint32_t outgoing_edge_count{0};
+    uint32_t incoming_edge_count{0};
 };
 
-/// Compact Edge Entry in Contiguous Arena
+/// Compact Edge Entry in Contiguous Arena with Bidirectional Chaining
 struct EdgeEntry {
+    NodeHandle source;
     NodeHandle target;
     EdgeRelation relation;
     double confidence{1.0};
     uint64_t established_timestamp_ns{0};
+    uint32_t next_edge_idx{UINT32_MAX};     // Forward-Star link for outgoing edges
+    uint32_t next_rev_edge_idx{UINT32_MAX}; // Reverse link for incoming edges
 };
 
-/// High-Performance Compressed Sparse Evidence Graph
+/// High-Performance Forward-Star Evidence Graph with Snapshot CSR Compaction
 class IncrementalEvidenceGraph {
 public:
     explicit IncrementalEvidenceGraph(size_t max_nodes = 10'000, size_t max_edges = 50'000);
@@ -143,14 +149,48 @@ public:
         const std::string& claim_value,
         double confidence = 1.0);
 
-    /// Connects two nodes with an explicit typed relationship.
+    /// Connects two nodes with an explicit typed relationship in O(1).
+    /// Updates both forward and reverse index links in the contiguous edge arena.
+    /// Rejects inverted physical causality if relation is CAUSAL_TEMPORAL (INV-E03, FM-07-05).
     bool add_edge(NodeHandle source, NodeHandle target, EdgeRelation relation, double confidence = 1.0);
 
     /// Retrieves a node slot by generational handle. Returns nullptr if expired/tombstoned.
     [[nodiscard]] const EvidenceNodeSlot* get_node(NodeHandle handle) const;
 
-    /// Retrieves outgoing edges from a node as a contiguous span (zero copy).
-    [[nodiscard]] std::span<const EdgeEntry> get_outgoing_edges(NodeHandle handle) const;
+    /// Iterates outgoing edges via Forward-Star links, filtering out tombstoned/expired endpoints.
+    template <typename Callback>
+    void for_each_outgoing_edge(NodeHandle handle, Callback&& cb) const {
+        const auto* node = get_node(handle);
+        if (!node || node->is_tombstone) return;
+        uint32_t curr = node->head_outgoing_edge;
+        while (curr != UINT32_MAX && curr < edges_.size()) {
+            const auto& edge = edges_[curr];
+            const auto* tgt = get_node(edge.target);
+            if (tgt && !tgt->is_tombstone) {
+                cb(edge);
+            }
+            curr = edge.next_edge_idx;
+        }
+    }
+
+    /// Iterates incoming (reverse) edges via reverse links, filtering out tombstoned/expired endpoints.
+    template <typename Callback>
+    void for_each_incoming_edge(NodeHandle handle, Callback&& cb) const {
+        const auto* node = get_node(handle);
+        if (!node || node->is_tombstone) return;
+        uint32_t curr = node->head_incoming_edge;
+        while (curr != UINT32_MAX && curr < edges_.size()) {
+            const auto& edge = edges_[curr];
+            const auto* src = get_node(edge.source);
+            if (src && !src->is_tombstone) {
+                cb(edge);
+            }
+            curr = edge.next_rev_edge_idx;
+        }
+    }
+
+    /// Reclaims orphaned edge arena slots and compacts active edges during epoch eviction (FM-07-02).
+    size_t compact_edges();
 
     /// Looks up handle by RFC 4122 UUIDv4 message identifier.
     [[nodiscard]] std::optional<NodeHandle> lookup_by_message_id(const std::string& message_id) const;
@@ -160,6 +200,12 @@ public:
 
     /// Total edges in the graph.
     [[nodiscard]] size_t edge_count() const { return edges_.size(); }
+
+    /// Read-only access to edge entry by arena index.
+    [[nodiscard]] const EdgeEntry* get_edge(uint32_t edge_idx) const {
+        if (edge_idx < edges_.size()) return &edges_[edge_idx];
+        return nullptr;
+    }
 
 private:
     std::vector<EvidenceNodeSlot> nodes_;
@@ -199,6 +245,8 @@ enum class ContextIntegrity : uint8_t {
 
 struct AuditTombstone {
     std::string message_id;
+    uint32_t slot_index{0};
+    uint32_t evicted_generation{0};
     std::vector<uint8_t> payload_digest;
     uint64_t prune_timestamp_ns{0};
     std::string reason;
@@ -324,6 +372,19 @@ private:
     std::unordered_map<std::string, double> peer_trust_ratings_;
 };
 
+/// Mathematical Helpers for Division-by-Zero and Conflict Mass Bounds
+inline double safe_score(double numerator, double denominator) noexcept {
+    if (denominator <= 1e-9) return 0.0;
+    return numerator / denominator;
+}
+
+inline double compute_conflict_mass(double pos_weight, double neg_weight) noexcept {
+    if (pos_weight <= 0.0 || neg_weight <= 0.0) return 0.0;
+    double total = pos_weight + neg_weight;
+    if (total <= 1e-9) return 0.0;
+    return std::clamp((2.0 * std::min(pos_weight, neg_weight)) / total, 0.0, 1.0);
+}
+
 /// Multi-Baseline Comparative Runner
 class MultiBaselineRunner {
 public:
@@ -345,7 +406,7 @@ private:
 ## 5. Batch 4: Declarative DAG Execution Engine (`ENG-07-B04`)
 
 ### 5.1 Technical Goal
-Upgrade the Day 5 DAG foundation into a production-grade declarative DAG engine. Implement Kahn's parallel topological sort across a threadpool, isolate dependency cycles with Tarjan's Strongly Connected Components algorithm, and perform SCM interventional graph surgery ($do(A)$).
+Upgrade the Day 5 DAG foundation into a production-grade declarative DAG engine. Implement Kahn's parallel topological sort across a threadpool, isolate dependency cycles with an explicit-stack iterative Tarjan algorithm, and perform non-destructive SCM interventional graph surgery ($do(A)$).
 
 ### 5.2 Implementation Specification
 
@@ -357,6 +418,11 @@ Upgrade the Day 5 DAG foundation into a production-grade declarative DAG engine.
 #include <functional>
 #include <future>
 #include <vector>
+#include <unordered_set>
+#include <unordered_map>
+#include <atomic>
+#include <optional>
+#include <algorithm>
 
 namespace kargus::assess {
 
@@ -373,6 +439,39 @@ struct ExecutionStep {
     std::function<bool()> action;
 };
 
+/// Transition States for Explicit Iterative Tarjan State Machine (FM-07-04)
+enum class TarjanStep : uint8_t {
+    START_NODE      = 0,
+    PROCESS_EDGE    = 1,
+    CHILD_COMPLETED = 2
+};
+
+/// Stack-Safe Iterative Tarjan State Frame (eliminating call-stack recursion, FM-07-04)
+struct TarjanFrame {
+    NodeHandle node;
+    uint32_t current_edge_idx{UINT32_MAX};
+    uint32_t child_edge_idx{UINT32_MAX};
+    NodeHandle child_node;
+    TarjanStep step{TarjanStep::START_NODE};
+};
+
+/// Non-Destructive SCM Interventional Graph Surgery Overlay (P6.8-06, ADR-0023)
+struct InterventionOverlay {
+    NodeHandle intervened_node;
+    std::string forced_state;
+    std::unordered_set<uint32_t> severed_incoming_edges; // Masked edge arena indices
+};
+
+/// Query-Local Execution Scratchpad (eliminating thread contention and in-degree stalls)
+struct ExecutionContext {
+    std::unordered_map<uint32_t, std::atomic<uint32_t>> in_degrees;
+    std::vector<NodeHandle> execution_order;
+    std::vector<std::vector<NodeHandle>> cycles_isolated;
+
+    /// Initializes in-degrees with SCM intervention discount
+    void initialize(const IncrementalEvidenceGraph& graph, const std::optional<InterventionOverlay>& overlay);
+};
+
 struct DAGExecutionResult {
     DAGStatus status;
     std::vector<NodeHandle> execution_order;
@@ -387,13 +486,21 @@ public:
     ~DeclarativeDAGEngine();
 
     /// Executes topological sorting and parallel branch resolution over a candidate graph.
-    DAGExecutionResult execute_graph(const IncrementalEvidenceGraph& graph, const std::vector<NodeHandle>& roots);
+    /// When an intervention overlay is passed, severed edges are discounted so the intervened node
+    /// is immediately scheduled as an independent root.
+    DAGExecutionResult execute_graph(
+        const IncrementalEvidenceGraph& graph,
+        const std::vector<NodeHandle>& roots,
+        const std::optional<InterventionOverlay>& overlay = std::nullopt);
 
-    /// Isolates strongly connected components if cycles are detected (Tarjan's algorithm).
+    /// Isolates strongly connected components via stack-safe iterative Tarjan SCC with self-loop guards.
     std::vector<std::vector<NodeHandle>> isolate_cycles(const IncrementalEvidenceGraph& graph);
 
-    /// Simulates counterfactual consequence via SCM graph surgery do(A) (P6.8-06).
-    bool simulate_intervention(IncrementalEvidenceGraph& graph, NodeHandle target_action, const std::string& intervened_state);
+    /// Simulates counterfactual consequence via SCM graph surgery do(A) using an immutable graph & overlay (P6.8-06).
+    DAGExecutionResult simulate_intervention(
+        const IncrementalEvidenceGraph& graph,
+        NodeHandle target_action,
+        const std::string& intervened_state);
 
 private:
     size_t worker_threads_;

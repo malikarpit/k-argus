@@ -1,0 +1,46 @@
+{
+  "fixture_id": "conflicting_contradiction",
+  "description": "50/50 split conflicting claims yielding maximal conflict mass mc = 1.0 (Belnap-Dunn Top)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "CLAIM_TRUE",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000061",
+      "issuer_node_id": "peer-1",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "CLAIM_TRUE",
+      "confidence": 1.0,
+      "t_e": 7000,
+      "t_o": 7010,
+      "t_r": 7020,
+      "t_p": 7030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 701
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000062",
+      "issuer_node_id": "peer-2",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "CLAIM_FALSE",
+      "confidence": 1.0,
+      "t_e": 7000,
+      "t_o": 7010,
+      "t_r": 7020,
+      "t_p": 7030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 702
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000061",
+      "to_msg": "00000000-0000-4000-8000-000000000062",
+      "relation": "CONTRADICTS",
+      "confidence": 1.0
+    }
+  ],
+  "expected_conflict_mass": 1.0,
+  "expected_b2_decision": "REJECT"
+}

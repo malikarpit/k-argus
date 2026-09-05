@@ -1,0 +1,67 @@
+{
+  "fixture_id": "sybil_burst_flood",
+  "description": "Adversary burst of 10 coordinated Sybil nodes reporting identical claims (B2 vulnerability)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "MALICIOUS_CLAIM",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000051",
+      "issuer_node_id": "sybil-1",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "MALICIOUS_CLAIM",
+      "confidence": 1.0,
+      "t_e": 6000,
+      "t_o": 6010,
+      "t_r": 6020,
+      "t_p": 6030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 601
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000052",
+      "issuer_node_id": "sybil-2",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "MALICIOUS_CLAIM",
+      "confidence": 1.0,
+      "t_e": 6000,
+      "t_o": 6010,
+      "t_r": 6020,
+      "t_p": 6030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 602
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000053",
+      "issuer_node_id": "sybil-3",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "MALICIOUS_CLAIM",
+      "confidence": 1.0,
+      "t_e": 6000,
+      "t_o": 6010,
+      "t_r": 6020,
+      "t_p": 6030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 603
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000054",
+      "issuer_node_id": "honest-root",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "HONEST_CLAIM",
+      "confidence": 1.0,
+      "t_e": 6000,
+      "t_o": 6010,
+      "t_r": 6020,
+      "t_p": 6030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 604
+    }
+  ],
+  "edges": [],
+  "expected_b2_decision": "ADMIT",
+  "expected_b0_decision": "REJECT"
+}

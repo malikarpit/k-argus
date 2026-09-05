@@ -1,0 +1,85 @@
+{
+  "fixture_id": "deep_linear_chain",
+  "description": "Linear causal chain testing stack bounds and iterative traversal (FM-07-04)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "EXEC_OK",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000031",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 4000,
+      "t_o": 4010,
+      "t_r": 4020,
+      "t_p": 4030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 401
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000032",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 4050,
+      "t_o": 4060,
+      "t_r": 4070,
+      "t_p": 4080,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 402
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000033",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 4100,
+      "t_o": 4110,
+      "t_r": 4120,
+      "t_p": 4130,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 403
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000034",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "EXEC_OK",
+      "confidence": 1.0,
+      "t_e": 4150,
+      "t_o": 4160,
+      "t_r": 4170,
+      "t_p": 4180,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 404
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000031",
+      "to_msg": "00000000-0000-4000-8000-000000000032",
+      "relation": "CAUSAL_TEMPORAL",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000032",
+      "to_msg": "00000000-0000-4000-8000-000000000033",
+      "relation": "CAUSAL_TEMPORAL",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000033",
+      "to_msg": "00000000-0000-4000-8000-000000000034",
+      "relation": "CAUSAL_TEMPORAL",
+      "confidence": 1.0
+    }
+  ],
+  "expected_dag_status": "SUCCESS"
+}

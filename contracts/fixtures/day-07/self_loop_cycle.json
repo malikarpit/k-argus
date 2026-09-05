@@ -1,0 +1,31 @@
+{
+  "fixture_id": "self_loop_cycle",
+  "description": "1-node cycle with self-referential edge A -> A (FM-07-01)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "PROCESS_RUN",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000021",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "PROCESS_RUN",
+      "confidence": 1.0,
+      "t_e": 3000,
+      "t_o": 3010,
+      "t_r": 3020,
+      "t_p": 3030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 301
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000021",
+      "to_msg": "00000000-0000-4000-8000-000000000021",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    }
+  ],
+  "expected_dag_status": "CYCLE_DETECTED"
+}

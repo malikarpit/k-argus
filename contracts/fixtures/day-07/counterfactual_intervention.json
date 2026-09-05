@@ -1,0 +1,85 @@
+{
+  "fixture_id": "counterfactual_intervention",
+  "description": "Counterfactual causal graph with incoming causal dependencies to be severed via do(A) (FM-07-08)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "ACTION_A",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000071",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "CAUSE_1",
+      "confidence": 1.0,
+      "t_e": 8000,
+      "t_o": 8010,
+      "t_r": 8020,
+      "t_p": 8030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 801
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000072",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "CAUSE_2",
+      "confidence": 1.0,
+      "t_e": 8000,
+      "t_o": 8010,
+      "t_r": 8020,
+      "t_p": 8030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 802
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000073",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "ACTION_A",
+      "confidence": 1.0,
+      "t_e": 8050,
+      "t_o": 8060,
+      "t_r": 8070,
+      "t_p": 8080,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 803
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000074",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "OUTCOME_O",
+      "confidence": 1.0,
+      "t_e": 8100,
+      "t_o": 8110,
+      "t_r": 8120,
+      "t_p": 8130,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 804
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000071",
+      "to_msg": "00000000-0000-4000-8000-000000000073",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000072",
+      "to_msg": "00000000-0000-4000-8000-000000000073",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000073",
+      "to_msg": "00000000-0000-4000-8000-000000000074",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    }
+  ],
+  "expected_intervention_node": "00000000-0000-4000-8000-000000000073"
+}

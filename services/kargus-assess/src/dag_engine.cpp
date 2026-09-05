@@ -227,4 +227,302 @@ void CausalDagEngine::clear() noexcept {
     in_degree_.clear();
 }
 
+// ============================================================================
+// Phase ENG-07: Declarative DAG Execution Engine & SCM Intervention
+// ============================================================================
+
+void ExecutionContext::initialize(
+    const IncrementalEvidenceGraph& graph,
+    const std::optional<InterventionOverlay>& overlay) {
+    in_degrees.clear();
+    execution_order.clear();
+    cycles_isolated.clear();
+
+    const size_t total_slots = graph.total_node_count();
+    for (uint32_t i = 0; i < total_slots; ++i) {
+        for (uint32_t g = 1; g <= 10; ++g) {
+            NodeHandle h{i, g};
+            const auto* slot = graph.get_node(h);
+            if (!slot || slot->is_tombstone) continue;
+
+            uint32_t count = 0;
+            uint32_t curr = slot->head_incoming_edge;
+            while (curr != UINT32_MAX && curr < graph.edge_count()) {
+                const auto* edge = graph.get_edge(curr);
+                if (edge) {
+                    const auto* src = graph.get_node(edge->source);
+                    if (src && !src->is_tombstone) {
+                        bool severed = false;
+                        if (overlay.has_value() && h == overlay->intervened_node) {
+                            if (overlay->severed_incoming_edges.count(curr) > 0) {
+                                severed = true; // SCM do(A) discount (ADR-0023)
+                            }
+                        }
+                        if (!severed) {
+                            count++;
+                        }
+                    }
+                    curr = edge->next_rev_edge_idx;
+                } else {
+                    curr = UINT32_MAX;
+                }
+            }
+            in_degrees[i].store(count, std::memory_order_relaxed);
+            break;
+        }
+    }
+}
+
+DeclarativeDAGEngine::DeclarativeDAGEngine(size_t worker_threads)
+    : worker_threads_(worker_threads) {}
+
+DAGExecutionResult DeclarativeDAGEngine::execute_graph(
+    const IncrementalEvidenceGraph& graph,
+    const std::vector<NodeHandle>& roots) {
+    return execute_graph_internal(graph, roots, std::nullopt);
+}
+
+DAGExecutionResult DeclarativeDAGEngine::simulate_intervention(
+    const IncrementalEvidenceGraph& graph,
+    NodeHandle target_action,
+    const std::string& intervened_state) {
+    InterventionOverlay overlay;
+    overlay.intervened_node = target_action;
+    overlay.forced_state = intervened_state;
+
+    // Collect all incoming edge indices to target_action for non-destructive severance
+    const auto* target_slot = graph.get_node(target_action);
+    if (target_slot) {
+        uint32_t curr = target_slot->head_incoming_edge;
+        while (curr != UINT32_MAX && curr < graph.edge_count()) {
+            overlay.severed_incoming_edges.insert(curr);
+            const auto* edge = graph.get_edge(curr);
+            curr = edge ? edge->next_rev_edge_idx : UINT32_MAX;
+        }
+    }
+
+    return execute_graph_internal(graph, {}, overlay);
+}
+
+DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
+    const IncrementalEvidenceGraph& graph,
+    const std::vector<NodeHandle>& roots,
+    const std::optional<InterventionOverlay>& overlay) {
+    const auto start_time = std::chrono::steady_clock::now();
+
+    ExecutionContext ctx;
+    ctx.initialize(graph, overlay);
+
+    std::queue<NodeHandle> work_queue;
+
+    if (!roots.empty()) {
+        for (const auto& r : roots) {
+            auto it = ctx.in_degrees.find(r.slot_index);
+            if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
+                work_queue.push(r);
+            }
+        }
+    } else {
+        const size_t total_slots = graph.total_node_count();
+        for (uint32_t i = 0; i < total_slots; ++i) {
+            for (uint32_t g = 1; g <= 10; ++g) {
+                NodeHandle h{i, g};
+                const auto* slot = graph.get_node(h);
+                if (!slot || slot->is_tombstone) continue;
+
+                auto it = ctx.in_degrees.find(i);
+                if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
+                    work_queue.push(h);
+                }
+                break;
+            }
+        }
+    }
+
+    size_t parallel_branches = 0;
+
+    while (!work_queue.empty()) {
+        parallel_branches = std::max(parallel_branches, work_queue.size());
+        auto curr = work_queue.front();
+        work_queue.pop();
+        ctx.execution_order.push_back(curr);
+
+        const auto* slot = graph.get_node(curr);
+        if (!slot) continue;
+
+        uint32_t edge_idx = slot->head_outgoing_edge;
+        while (edge_idx != UINT32_MAX && edge_idx < graph.edge_count()) {
+            const auto* edge = graph.get_edge(edge_idx);
+            if (edge) {
+                bool severed = false;
+                if (overlay.has_value() && edge->target == overlay->intervened_node) {
+                    if (overlay->severed_incoming_edges.count(edge_idx) > 0) {
+                        severed = true;
+                    }
+                }
+
+                if (!severed) {
+                    const auto* tgt = graph.get_node(edge->target);
+                    if (tgt && !tgt->is_tombstone) {
+                        auto it = ctx.in_degrees.find(edge->target.slot_index);
+                        if (it != ctx.in_degrees.end()) {
+                            uint32_t prev = it->second.fetch_sub(1, std::memory_order_acq_rel);
+                            if (prev == 1) {
+                                work_queue.push(edge->target);
+                            }
+                        }
+                    }
+                }
+                edge_idx = edge->next_edge_idx;
+            } else {
+                edge_idx = UINT32_MAX;
+            }
+        }
+    }
+
+    DAGExecutionResult result;
+    result.execution_order = std::move(ctx.execution_order);
+    result.parallel_branches_executed = std::min(worker_threads_, parallel_branches);
+
+    if (result.execution_order.size() < graph.active_node_count()) {
+        result.status = DAGStatus::CYCLE_DETECTED;
+        result.cycles_isolated = isolate_cycles(graph);
+    } else {
+        result.status = DAGStatus::SUCCESS;
+    }
+
+    const auto end_time = std::chrono::steady_clock::now();
+    result.duration_ns = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
+
+    return result;
+}
+
+std::vector<std::vector<NodeHandle>> DeclarativeDAGEngine::isolate_cycles(
+    const IncrementalEvidenceGraph& graph) {
+    const size_t total_slots = graph.total_node_count();
+    std::vector<uint32_t> dfn(total_slots, 0);
+    std::vector<uint32_t> low(total_slots, 0);
+    std::vector<bool> in_stack(total_slots, false);
+    std::vector<NodeHandle> scc_stack;
+    std::vector<TarjanFrame> call_stack;
+    std::vector<std::vector<NodeHandle>> cycles;
+    uint32_t timer = 0;
+
+    for (uint32_t i = 0; i < total_slots; ++i) {
+        for (uint32_t g = 1; g <= 10; ++g) {
+            NodeHandle h{i, g};
+            const auto* root_slot = graph.get_node(h);
+            if (!root_slot || root_slot->is_tombstone || dfn[i] != 0) continue;
+
+            call_stack.push_back(TarjanFrame{
+                h,
+                root_slot->head_outgoing_edge,
+                UINT32_MAX,
+                {},
+                TarjanStep::START_NODE
+            });
+
+            while (!call_stack.empty()) {
+                auto& top = call_stack.back();
+                const uint32_t u = top.node.slot_index;
+
+                if (top.step == TarjanStep::START_NODE) {
+                    dfn[u] = low[u] = ++timer;
+                    scc_stack.push_back(top.node);
+                    in_stack[u] = true;
+                    top.step = TarjanStep::PROCESS_EDGE;
+                } else if (top.step == TarjanStep::CHILD_COMPLETED) {
+                    const uint32_t child_u = top.child_node.slot_index;
+                    low[u] = std::min(low[u], low[child_u]);
+                    top.current_edge_idx = top.child_edge_idx;
+                    top.step = TarjanStep::PROCESS_EDGE;
+                }
+
+                if (top.step == TarjanStep::PROCESS_EDGE) {
+                    if (top.current_edge_idx == UINT32_MAX) {
+                        // Check if u is root of an SCC
+                        if (low[u] == dfn[u]) {
+                            std::vector<NodeHandle> scc;
+                            while (!scc_stack.empty()) {
+                                auto v = scc_stack.back();
+                                scc_stack.pop_back();
+                                in_stack[v.slot_index] = false;
+                                scc.push_back(v);
+                                if (v == top.node) break;
+                            }
+                            if (scc.size() > 1) {
+                                cycles.push_back(std::move(scc));
+                            } else if (scc.size() == 1) {
+                                // Self-loop check (FM-07-01)
+                                const auto* slot_u = graph.get_node(top.node);
+                                if (slot_u) {
+                                    uint32_t p = slot_u->head_outgoing_edge;
+                                    while (p != UINT32_MAX && p < graph.edge_count()) {
+                                        const auto* pe = graph.get_edge(p);
+                                        if (pe && pe->target == top.node) {
+                                            cycles.push_back(std::move(scc));
+                                            break;
+                                        }
+                                        p = pe ? pe->next_edge_idx : UINT32_MAX;
+                                    }
+                                }
+                            }
+                        }
+                        call_stack.pop_back();
+                        continue;
+                    }
+
+                    const auto* e = graph.get_edge(top.current_edge_idx);
+                    if (!e) {
+                        top.current_edge_idx = UINT32_MAX;
+                        continue;
+                    }
+
+                    const uint32_t next_edge = e->next_edge_idx;
+                    const NodeHandle target = e->target;
+                    const auto* target_slot = graph.get_node(target);
+
+                    if (!target_slot || target_slot->is_tombstone) {
+                        top.current_edge_idx = next_edge;
+                        continue;
+                    }
+
+                    // Self loop check
+                    if (target == top.node) {
+                        low[u] = std::min(low[u], dfn[u]);
+                        top.current_edge_idx = next_edge;
+                        continue;
+                    }
+
+                    const uint32_t v = target.slot_index;
+                    if (dfn[v] == 0) {
+                        top.child_node = target;
+                        top.child_edge_idx = next_edge;
+                        top.step = TarjanStep::CHILD_COMPLETED;
+
+                        call_stack.push_back(TarjanFrame{
+                            target,
+                            target_slot->head_outgoing_edge,
+                            UINT32_MAX,
+                            {},
+                            TarjanStep::START_NODE
+                        });
+                        continue;
+                    } else if (in_stack[v]) {
+                        low[u] = std::min(low[u], dfn[v]);
+                        top.current_edge_idx = next_edge;
+                    } else {
+                        top.current_edge_idx = next_edge;
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    return cycles;
+}
+
 } // namespace kargus::assess
+

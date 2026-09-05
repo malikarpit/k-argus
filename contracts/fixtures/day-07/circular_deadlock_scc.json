@@ -1,0 +1,71 @@
+{
+  "fixture_id": "circular_deadlock_scc",
+  "description": "3-node circular dependency graph A -> B -> C -> A (FM-07-01)",
+  "target_entity": "TASK_EXEC",
+  "claim_hypothesis": "PROCESS_RUN",
+  "nodes": [
+    {
+      "message_id": "00000000-0000-4000-8000-000000000011",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "PROCESS_RUN",
+      "confidence": 1.0,
+      "t_e": 2000,
+      "t_o": 2010,
+      "t_r": 2020,
+      "t_p": 2030,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 201
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000012",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "PROCESS_RUN",
+      "confidence": 1.0,
+      "t_e": 2050,
+      "t_o": 2060,
+      "t_r": 2070,
+      "t_p": 2080,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 202
+    },
+    {
+      "message_id": "00000000-0000-4000-8000-000000000013",
+      "issuer_node_id": "peer-alpha",
+      "claim_type": "TASK_EXEC",
+      "claim_value": "PROCESS_RUN",
+      "confidence": 1.0,
+      "t_e": 2100,
+      "t_o": 2110,
+      "t_r": 2120,
+      "t_p": 2130,
+      "t_v": 60000,
+      "clock_dispersion_ns": 5,
+      "host_pid": 203
+    }
+  ],
+  "edges": [
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000011",
+      "to_msg": "00000000-0000-4000-8000-000000000012",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000012",
+      "to_msg": "00000000-0000-4000-8000-000000000013",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    },
+    {
+      "from_msg": "00000000-0000-4000-8000-000000000013",
+      "to_msg": "00000000-0000-4000-8000-000000000011",
+      "relation": "DERIVES_FROM",
+      "confidence": 1.0
+    }
+  ],
+  "expected_dag_status": "CYCLE_DETECTED"
+}

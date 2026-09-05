@@ -8,6 +8,11 @@
 #include <unordered_set>
 #include <optional>
 #include <queue>
+#include <atomic>
+#include <functional>
+#include <chrono>
+#include "kargus/assess/evidence_graph.hpp"
+
 
 namespace kargus::assess {
 
@@ -163,4 +168,92 @@ private:
     std::unordered_map<NodeId, size_t> in_degree_;
 };
 
+// ============================================================================
+// Phase ENG-07: Production-Grade Declarative DAG Engine & SCM Intervention
+// ============================================================================
+
+enum class DAGStatus : uint8_t {
+    SUCCESS            = 0,
+    CYCLE_DETECTED     = 1,
+    TIMED_OUT          = 2,
+    SATURATED_SIBLINGS = 3
+};
+
+struct ExecutionStep {
+    NodeHandle node;
+    std::string task_name;
+    std::function<bool()> action;
+};
+
+/// Transition States for Explicit Iterative Tarjan State Machine (FM-07-04)
+enum class TarjanStep : uint8_t {
+    START_NODE      = 0,
+    PROCESS_EDGE    = 1,
+    CHILD_COMPLETED = 2
+};
+
+/// Stack-Safe Iterative Tarjan State Frame (eliminating call-stack recursion, FM-07-04)
+struct TarjanFrame {
+    NodeHandle node;
+    uint32_t current_edge_idx{UINT32_MAX};
+    uint32_t child_edge_idx{UINT32_MAX};
+    NodeHandle child_node;
+    TarjanStep step{TarjanStep::START_NODE};
+};
+
+/// Non-Destructive SCM Interventional Graph Surgery Overlay (P6.8-06, ADR-0023)
+struct InterventionOverlay {
+    NodeHandle intervened_node;
+    std::string forced_state;
+    std::unordered_set<uint32_t> severed_incoming_edges; // Masked edge arena indices
+};
+
+/// Query-Local Execution Scratchpad (eliminating thread contention and in-degree stalls)
+struct ExecutionContext {
+    std::unordered_map<uint32_t, std::atomic<uint32_t>> in_degrees;
+    std::vector<NodeHandle> execution_order;
+    std::vector<std::vector<NodeHandle>> cycles_isolated;
+
+    /// Initializes in-degrees with SCM intervention discount
+    void initialize(const IncrementalEvidenceGraph& graph, const std::optional<InterventionOverlay>& overlay);
+};
+
+struct DAGExecutionResult {
+    DAGStatus status{DAGStatus::SUCCESS};
+    std::vector<NodeHandle> execution_order;
+    std::vector<std::vector<NodeHandle>> cycles_isolated; // Isolated Tarjan SCCs
+    uint64_t duration_ns{0};
+    size_t parallel_branches_executed{0};
+};
+
+/// Declarative DAG Execution Engine (ADR-0014, P6.8-06)
+class DeclarativeDAGEngine {
+public:
+    explicit DeclarativeDAGEngine(size_t worker_threads = 4);
+    ~DeclarativeDAGEngine() = default;
+
+    /// Executes topological sorting and parallel branch resolution over a candidate graph.
+    DAGExecutionResult execute_graph(
+        const IncrementalEvidenceGraph& graph,
+        const std::vector<NodeHandle>& roots = {});
+
+    /// Isolates strongly connected components via stack-safe iterative Tarjan SCC.
+    std::vector<std::vector<NodeHandle>> isolate_cycles(const IncrementalEvidenceGraph& graph);
+
+    /// Simulates counterfactual consequence via SCM graph surgery do(A) using an immutable graph & overlay (P6.8-06).
+    DAGExecutionResult simulate_intervention(
+        const IncrementalEvidenceGraph& graph,
+        NodeHandle target_action,
+        const std::string& intervened_state);
+
+private:
+    size_t worker_threads_;
+
+    DAGExecutionResult execute_graph_internal(
+        const IncrementalEvidenceGraph& graph,
+        const std::vector<NodeHandle>& roots,
+        const std::optional<InterventionOverlay>& overlay);
+};
+
 } // namespace kargus::assess
+

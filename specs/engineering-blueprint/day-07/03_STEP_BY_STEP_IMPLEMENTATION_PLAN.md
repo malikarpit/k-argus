@@ -54,13 +54,16 @@ This plan details the step-by-step engineering execution of Phase `ENG-07`, stru
 - `services/kargus-assess/tests/test_evidence_graph.cpp`
 
 ### 2.2 Concrete Implementation Steps
-1. Create header `evidence_graph.hpp` declaring `NodeHandle`, `EdgeRelation`, `ProcessAnchor`, `TemporalCoordinate`, and `IncrementalEvidenceGraph`.
+1. Create header `evidence_graph.hpp` declaring `NodeHandle`, `EdgeRelation`, `ProcessAnchor`, `TemporalCoordinate` (with `clock_dispersion_ns`), `EdgeEntry` (with Forward-Star `next_edge_idx` and reverse `next_rev_edge_idx`), and `IncrementalEvidenceGraph`.
 2. Implement `evidence_graph.cpp` with pre-allocated vector arenas and $O(1)$ generational slot lookups.
 3. Add unit test `test_evidence_graph.cpp` validating:
    - Node insertion and handle generation.
    - All 5 edge relation types (`SUPPORTS`, `CONTRADICTS`, `DUPLICATES`, `DERIVES_FROM`, `CAUSAL_TEMPORAL`).
    - Duplicate message rejection.
-   - Span-based zero-copy outgoing edge retrieval.
+   - Forward and reverse edge traversal callbacks without heap allocation.
+   - Traversal filters out tombstoned/pruned endpoints.
+   - Relativistic causality non-inversion check in `add_edge` rejecting $t_e(B) < t_e(A) - (\epsilon_A + \epsilon_B)$ (INV-E03, FM-07-05).
+   - Out-of-order dynamic edge arrival preserving index chaining.
 
 ---
 
@@ -72,13 +75,15 @@ This plan details the step-by-step engineering execution of Phase `ENG-07`, stru
 - `services/kargus-assess/tests/test_query_window.cpp`
 
 ### 3.2 Concrete Implementation Steps
-1. Create `query_window.hpp` declaring `BoundedQueryWindow`, `AuditTombstone`, and `ContextIntegrity`.
+1. Create `query_window.hpp` declaring `BoundedQueryWindow`, `AuditTombstone` (with `slot_index` and `evicted_generation`), and `ContextIntegrity`.
 2. Implement sliding window epoch eviction:
    - When node count exceeds $W_{\max} = 10{,}000$ or age exceeds $T_{\max} = 60.0\text{ s}$, prune oldest non-critical nodes.
+   - Execute `graph_.compact_edges()` upon eviction to reclaim orphaned edge arena slots and prevent edge exhaustion (FM-07-02).
    - Record pruned items into the circular tombstone ring buffer (`tombstones_`).
    - Mark incomplete context queries with `ContextIntegrity::INCOMPLETE_PRUNED_CONTEXT`.
 3. Add unit test `test_query_window.cpp` validating:
    - Automated eviction under synthetic flood (15,000 nodes).
+   - Edge arena compaction reclaims orphaned edge slots.
    - Tombstone registry lookup for evicted nodes.
    - Total resident memory usage remains $\le 32\text{ MB}$.
 
@@ -92,17 +97,19 @@ This plan details the step-by-step engineering execution of Phase `ENG-07`, stru
 - `services/kargus-assess/tests/test_baselines.cpp`
 
 ### 4.2 Concrete Implementation Steps
-1. Create `baselines.hpp` declaring the `IBaselineEvaluator` interface and implementations:
+1. Create `baselines.hpp` declaring the `IBaselineEvaluator` interface, mathematical guards, and implementations:
    - `BaselineB0Evaluator`: Local-only heuristic filtering out non-local nodes.
    - `BaselineB1Evaluator`: Centralized authority evaluator.
-   - `BaselineB2Evaluator`: Simple majority quorum ("voting on truth", $\tau = 1.0, N_{\text{eff}} = N$).
-   - `BaselineB3Evaluator`: Trust-weighted quorum without structural clustering.
+   - `BaselineB2Evaluator`: Simple majority quorum ("voting on truth", $\tau = 1.0, N_{\text{eff}} = N$) with zero-division guard.
+   - `BaselineB3Evaluator`: Trust-weighted quorum with zero-weight guard.
+   - `compute_conflict_mass`: Explicit paraconsistent conflict mass exposure ($m_c$) with non-negative clamping $[0.0, 1.0]$.
    - `MultiBaselineRunner`: Runs all evaluators over identical input slices and outputs structured comparison vectors.
 2. Implement `baselines.cpp` with mathematically exact scoring equations conforming to `DOC-05 §13`.
 3. Add unit test `test_baselines.cpp` validating:
    - All 4 baselines evaluate the exact same golden fixtures.
    - B2 and B3 exhibit vulnerability to simulated Sybil / duplicate injection.
-   - Comparison matrix generates without floating point divergence.
+   - Comparison matrix generates without floating point divergence or division-by-zero errors.
+   - Negative and zero weight inputs clamp safely to $m_c \in [0.0, 1.0]$.
 
 ---
 
@@ -115,14 +122,17 @@ This plan details the step-by-step engineering execution of Phase `ENG-07`, stru
 
 ### 5.2 Concrete Implementation Steps
 1. Upgrade `dag_engine.hpp` and `dag_engine.cpp`:
-   - Implement Kahn's iterative topological sorting algorithm with parallel worker thread pool.
-   - Implement Tarjan's Strongly Connected Components (SCC) algorithm to isolate cycles when in-degree resolution stalls.
-   - Implement interventional graph surgery simulation ($do(A)$) via causal edge severance.
+   - Implement Kahn's parallel topological sorting algorithm with query-local scratchpad (`ExecutionContext`).
+   - Implement `ExecutionContext::initialize` to discount severed incoming edges under `InterventionOverlay` so the intervened node enqueues as a root immediately.
+   - Implement an explicit-stack, iterative Tarjan's Strongly Connected Components (SCC) algorithm (`TarjanFrame`) to isolate cycles safely without call-stack recursion, with explicit self-loop guards ($v \to v$).
+   - Implement interventional graph surgery simulation ($do(A)$) via non-destructive `InterventionOverlay` without mutating live graph state.
 2. Add unit test `test_dag_execution.cpp` validating:
    - Clean DAGs execute in valid topological order.
    - Independent branches execute concurrently across worker threads.
-   - Intentional circular dependency ($A \to B \to C \to A$) is detected and rejected with `CYCLE_DETECTED`.
-   - Stack remains bounded without recursion.
+   - SCM intervention $do(A)$ discounts severed edges and executes root step without stalling.
+   - Intentional circular dependency ($A \to B \to C \to A$) and self-loop ($A \to A$) are detected and rejected with `CYCLE_DETECTED`.
+   - Deep linear and cyclic chains ($10{,}000$ nodes) execute safely without call-stack overflow.
+   - Live graph remains immutable during counterfactual simulation.
 
 ---
 
