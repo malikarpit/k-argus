@@ -160,12 +160,60 @@ void test_tombstoning_and_edge_compaction() {
     std::cout << "  [PASS] Tombstoning, filtered traversal, and edge compaction (FM-07-02) verified.\n";
 }
 
+void test_slot_recycling() {
+    IncrementalEvidenceGraph graph(10, 50);
+    ProcessAnchor a{};
+    TemporalCoordinate t{100, 110, 120, 130, 200, 5};
+
+    // Allocate node 0 (slot 0, gen 1)
+    auto h0 = *graph.add_node("orig-0", a, t, "p1", "EXEC", "val0", 1.0);
+    assert(h0.slot_index == 0 && h0.generation == 1);
+
+    // Allocate node 1 (slot 1, gen 1)
+    auto h1 = *graph.add_node("orig-1", a, t, "p1", "EXEC", "val1", 1.0);
+    assert(h1.slot_index == 1 && h1.generation == 1);
+    assert(graph.active_node_count() == 2);
+
+    // PASS condition: Tombstone node 0
+    assert(graph.tombstone_node(h0));
+    assert(graph.active_node_count() == 1);
+
+    // FAIL condition: Stale handle h0 MUST return nullptr
+    assert(graph.get_node(h0) == nullptr);
+    // FAIL condition: Repeated tombstone of h0 MUST return false
+    assert(!graph.tombstone_node(h0));
+
+    // PASS condition: Add new node, MUST recycle slot 0 with generation 2
+    auto h_recycled = *graph.add_node("recycled-0", a, t, "p1", "EXEC", "new_val", 1.0);
+    assert(h_recycled.slot_index == 0);
+    assert(h_recycled.generation == 2);
+    assert(graph.active_node_count() == 2);
+
+    // PASS condition: New handle retrieves new node data
+    const auto* slot_recycled = graph.get_node(h_recycled);
+    assert(slot_recycled != nullptr);
+    assert(slot_recycled->message_id == "recycled-0");
+    assert(slot_recycled->claim_value == "new_val");
+
+    // FAIL condition: Stale handle h0 still returns nullptr (generation mismatch 1 != 2)
+    assert(graph.get_node(h0) == nullptr);
+
+    // FAIL condition: Invalid slot index returns nullptr
+    assert(graph.get_node(NodeHandle{999, 1}) == nullptr);
+
+    (void)h0; (void)h1; (void)h_recycled; (void)slot_recycled;
+    std::cout << "  [PASS] Free-list slot recycling and generational safety verified (both pass & fail).\n";
+}
+
+
 int main() {
     std::cout << "=== Running Evidence Graph Unit Tests (ENG-07-B01) ===\n";
     test_node_addition_and_lookup();
     test_all_edge_relations_and_chaining();
     test_relativistic_causality_guard();
     test_tombstoning_and_edge_compaction();
+    test_slot_recycling();
     std::cout << "All Evidence Graph tests passed successfully!\n";
     return 0;
 }
+

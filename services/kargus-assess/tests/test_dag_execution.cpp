@@ -156,6 +156,43 @@ void test_deep_chain_stack_safety() {
     std::cout << "  [PASS] Deep 5,000-node linear chain executed without stack overflow (FM-07-04).\n";
 }
 
+void test_sibling_saturation_bound() {
+    IncrementalEvidenceGraph graph(50, 100);
+    ProcessAnchor a{};
+    TemporalCoordinate t{100, 110, 120, 130, 200, 5};
+
+    auto nRoot = *graph.add_node("root-entity", a, t, "p", "E", "v_root", 1.0);
+
+    // Create 17 contradictory sibling hypotheses (P6.9-05: cap is 16)
+    std::vector<NodeHandle> siblings;
+    for (size_t i = 0; i < 17; ++i) {
+        auto s = *graph.add_node("sibling-" + std::to_string(i), a, t, "p", "E", "v_" + std::to_string(i), 1.0);
+        siblings.push_back(s);
+        assert(graph.add_edge(nRoot, s, EdgeRelation::CONTRADICTS, 1.0));
+    }
+
+    DeclarativeDAGEngine engine(4);
+
+    // FAIL condition: 17 contradictions > 16 MUST trigger SATURATED_SIBLINGS
+    auto res_saturated = engine.execute_graph(graph);
+    assert(res_saturated.status == DAGStatus::SATURATED_SIBLINGS);
+
+    // PASS condition: In a graph with 16 contradictions (at boundary), must SUCCEED
+    IncrementalEvidenceGraph graph_ok(50, 100);
+    auto nRoot2 = *graph_ok.add_node("root-2", a, t, "p", "E", "v_root", 1.0);
+    for (size_t i = 0; i < 16; ++i) {
+        auto s = *graph_ok.add_node("sibling-ok-" + std::to_string(i), a, t, "p", "E", "v_" + std::to_string(i), 1.0);
+        assert(graph_ok.add_edge(nRoot2, s, EdgeRelation::CONTRADICTS, 1.0));
+        (void)s;
+    }
+    auto res_ok = engine.execute_graph(graph_ok);
+    assert(res_ok.status == DAGStatus::SUCCESS);
+
+    (void)nRoot; (void)nRoot2; (void)res_saturated; (void)res_ok;
+    std::cout << "  [PASS] P6.9-05 sibling saturation bound verified (>16 saturated vs <=16 success).\n";
+}
+
+
 int main() {
     std::cout << "=== Running Declarative DAG Engine Tests (ENG-07-B04) ===\n";
     test_clean_dag_topological_sort();
@@ -163,6 +200,8 @@ int main() {
     test_self_loop_cycle_detection();
     test_scm_intervention_graph_surgery();
     test_deep_chain_stack_safety();
+    test_sibling_saturation_bound();
     std::cout << "All Declarative DAG Engine tests passed successfully!\n";
     return 0;
 }
+

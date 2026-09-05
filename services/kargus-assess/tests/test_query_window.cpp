@@ -96,10 +96,48 @@ void test_capacity_pruning() {
     std::cout << "  [PASS] Sliding window capacity pruning verified.\n";
 }
 
+void test_ring_buffer_overwrite_eviction() {
+    IncrementalEvidenceGraph graph(1100, 1100);
+    BoundedQueryWindow window(graph, 1100, 1000); // 1000ns retention
+    ProcessAnchor a{};
+
+    // Insert 1050 nodes (exceeding TOMBSTONE_CAPACITY = 1024)
+    for (size_t i = 0; i < 1050; ++i) {
+        TemporalCoordinate t{100, 100, 100, 100, 500, 5}; // expired at 500ns
+        graph.add_node("msg-tomb-" + std::to_string(i), a, t, "p", "E", "v", 1.0);
+    }
+    assert(graph.active_node_count() == 1050);
+
+    // Evict all expired nodes at 600ns -> 1050 nodes tombstoned
+    size_t pruned = window.evict_expired(600);
+    assert(pruned == 1050);
+    assert(graph.active_node_count() == 0);
+    (void)pruned;
+
+    // First (1050 - 1024) = 26 items (indices 0..25) MUST be overwritten and return nullopt!
+    // FAIL condition: Overwritten tombstone must NOT be found
+    assert(!window.lookup_tombstone("msg-tomb-0").has_value());
+    assert(!window.lookup_tombstone("msg-tomb-10").has_value());
+    assert(!window.lookup_tombstone("msg-tomb-25").has_value());
+
+    // FAIL condition: Non-existent message ID must return nullopt
+    assert(!window.lookup_tombstone("nonexistent-message-id").has_value());
+
+    // PASS condition: Recent items (indices 26..1049) MUST still be present in the ring buffer
+    auto t_recent = window.lookup_tombstone("msg-tomb-1049");
+    assert(t_recent.has_value());
+    assert(t_recent->message_id == "msg-tomb-1049");
+    assert(t_recent->reason == "VALIDITY_HORIZON_EXPIRED");
+
+    std::cout << "  [PASS] Tombstone ring buffer overwrite cleanup verified (both pass & fail).\n";
+}
+
 int main() {
     std::cout << "=== Running Bounded Query Window Unit Tests (ENG-07-B02) ===\n";
     test_epoch_eviction_and_tombstones();
     test_capacity_pruning();
+    test_ring_buffer_overwrite_eviction();
     std::cout << "All Bounded Query Window tests passed successfully!\n";
     return 0;
 }
+
