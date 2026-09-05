@@ -21,33 +21,24 @@ EvaluationResult BaselineB0Evaluator::evaluate(
     double pos = 0.0;
     double neg = 0.0;
 
-    const size_t total_slots = graph.total_node_count();
-    for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            const auto* slot = graph.get_node(NodeHandle{i, g});
-            if (!slot || slot->is_tombstone) continue;
-
-            // Target matching: matches claim_type or claim_value or message_id
-            if (slot->claim_type != target_entity &&
-                slot->claim_value != target_entity &&
-                slot->message_id != target_entity) {
-                continue;
-            }
-
-            // B0 heuristic: only consider local node evidence
-            if (slot->issuer_node_id != local_node_id_) {
-                continue;
-            }
-
-            res.evidence_considered++;
-            if (slot->claim_value == claim_hypothesis) {
-                pos += slot->confidence;
-            } else {
-                neg += slot->confidence;
-            }
-            break;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (slot.claim_type != target_entity &&
+            slot.claim_value != target_entity &&
+            slot.message_id != target_entity) {
+            return;
         }
-    }
+
+        if (slot.issuer_node_id != local_node_id_) {
+            return;
+        }
+
+        res.evidence_considered++;
+        if (slot.claim_value == claim_hypothesis) {
+            pos += slot.confidence;
+        } else {
+            neg += slot.confidence;
+        }
+    });
 
     res.score = safe_score(pos, pos + neg);
     res.conflict_mass = compute_conflict_mass(pos, neg);
@@ -80,32 +71,24 @@ EvaluationResult BaselineB1Evaluator::evaluate(
     double max_pos_conf = 0.0;
     double max_neg_conf = 0.0;
 
-    const size_t total_slots = graph.total_node_count();
-    for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            const auto* slot = graph.get_node(NodeHandle{i, g});
-            if (!slot || slot->is_tombstone) continue;
-
-            if (slot->claim_type != target_entity &&
-                slot->claim_value != target_entity &&
-                slot->message_id != target_entity) {
-                continue;
-            }
-
-            // B1 authority: only consider centralized root
-            if (slot->issuer_node_id != central_authority_id_) {
-                continue;
-            }
-
-            res.evidence_considered++;
-            if (slot->claim_value == claim_hypothesis) {
-                max_pos_conf = std::max(max_pos_conf, slot->confidence);
-            } else {
-                max_neg_conf = std::max(max_neg_conf, slot->confidence);
-            }
-            break;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (slot.claim_type != target_entity &&
+            slot.claim_value != target_entity &&
+            slot.message_id != target_entity) {
+            return;
         }
-    }
+
+        if (slot.issuer_node_id != central_authority_id_) {
+            return;
+        }
+
+        res.evidence_considered++;
+        if (slot.claim_value == claim_hypothesis) {
+            max_pos_conf = std::max(max_pos_conf, slot.confidence);
+        } else {
+            max_neg_conf = std::max(max_neg_conf, slot.confidence);
+        }
+    });
 
     res.score = (res.evidence_considered > 0) ? max_pos_conf : 0.0;
     res.conflict_mass = 0.0; // Centralized authoritative point-claim (DOC-05 §13)
@@ -139,27 +122,20 @@ EvaluationResult BaselineB2Evaluator::evaluate(
     double pos_count = 0.0;
     double neg_count = 0.0;
 
-    const size_t total_slots = graph.total_node_count();
-    for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            const auto* slot = graph.get_node(NodeHandle{i, g});
-            if (!slot || slot->is_tombstone) continue;
-
-            if (slot->claim_type != target_entity &&
-                slot->claim_value != target_entity &&
-                slot->message_id != target_entity) {
-                continue;
-            }
-
-            res.evidence_considered++;
-            if (slot->claim_value == claim_hypothesis) {
-                pos_count += 1.0;
-            } else {
-                neg_count += 1.0;
-            }
-            break;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (slot.claim_type != target_entity &&
+            slot.claim_value != target_entity &&
+            slot.message_id != target_entity) {
+            return;
         }
-    }
+
+        res.evidence_considered++;
+        if (slot.claim_value == claim_hypothesis) {
+            pos_count += 1.0;
+        } else {
+            neg_count += 1.0;
+        }
+    });
 
     const double n = pos_count + neg_count;
     res.score = safe_score(pos_count, n);
@@ -198,34 +174,27 @@ EvaluationResult BaselineB3Evaluator::evaluate(
     double pos_weight = 0.0;
     double neg_weight = 0.0;
 
-    const size_t total_slots = graph.total_node_count();
-    for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            const auto* slot = graph.get_node(NodeHandle{i, g});
-            if (!slot || slot->is_tombstone) continue;
-
-            if (slot->claim_type != target_entity &&
-                slot->claim_value != target_entity &&
-                slot->message_id != target_entity) {
-                continue;
-            }
-
-            res.evidence_considered++;
-            double trust = 1.0;
-            auto it = peer_trust_ratings_.find(slot->issuer_node_id);
-            if (it != peer_trust_ratings_.end()) {
-                trust = it->second;
-            }
-
-            const double weight = trust * slot->confidence;
-            if (slot->claim_value == claim_hypothesis) {
-                pos_weight += weight;
-            } else {
-                neg_weight += weight;
-            }
-            break;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (slot.claim_type != target_entity &&
+            slot.claim_value != target_entity &&
+            slot.message_id != target_entity) {
+            return;
         }
-    }
+
+        res.evidence_considered++;
+        double trust = 1.0;
+        auto it = peer_trust_ratings_.find(slot.issuer_node_id);
+        if (it != peer_trust_ratings_.end()) {
+            trust = it->second;
+        }
+
+        const double weight = trust * slot.confidence;
+        if (slot.claim_value == claim_hypothesis) {
+            pos_weight += weight;
+        } else {
+            neg_weight += weight;
+        }
+    });
 
     const double total_weight = pos_weight + neg_weight;
     res.score = safe_score(pos_weight, total_weight);

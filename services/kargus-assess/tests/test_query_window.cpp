@@ -32,6 +32,7 @@ void test_epoch_eviction_and_tombstones() {
     // Evict at t = 55s: Node 1 should be evicted and tombstoned
     size_t pruned = window.evict_expired(55'000'000'000ULL);
     assert(pruned == 1);
+    (void)pruned;
     assert(graph.active_node_count() == 1);
     assert(graph.get_node(h1) == nullptr);
     assert(graph.get_node(h2) != nullptr);
@@ -55,6 +56,7 @@ void test_epoch_eviction_and_tombstones() {
     // Integrity after pruning should be INCOMPLETE_PRUNED_CONTEXT
     integ = window.evaluate_integrity({h1, h2}, 55'000'000'000ULL);
     assert(integ == ContextIntegrity::INCOMPLETE_PRUNED_CONTEXT);
+    (void)integ;
 
     std::cout << "  [PASS] Epoch eviction, edge reclamation, and tombstone tracking verified.\n";
 }
@@ -72,12 +74,14 @@ void test_capacity_pruning() {
     auto h3 = *graph.add_node("cap-3", a, t, "p1", "E", "v3", 1.0);
     auto h4 = *graph.add_node("cap-4", a, t, "p1", "E", "v4", 1.0);
     auto h5 = *graph.add_node("cap-5", a, t, "p1", "E", "v5", 1.0);
+    (void)h1; (void)h2; (void)h3; (void)h4; (void)h5;
 
     assert(graph.active_node_count() == 5);
 
     // Evict with capacity limit 3
     size_t pruned = window.evict_expired(200);
     assert(pruned == 2); // cap-1 and cap-2 pruned
+    (void)pruned;
     assert(graph.active_node_count() == 3);
     assert(graph.get_node(h1) == nullptr);
     assert(graph.get_node(h2) == nullptr);

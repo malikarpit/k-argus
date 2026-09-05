@@ -16,6 +16,7 @@ void test_clean_dag_topological_sort() {
     auto nB = *graph.add_node("B", a, t, "p", "E", "vB", 1.0);
     auto nC = *graph.add_node("C", a, t, "p", "E", "vC", 1.0);
     auto nD = *graph.add_node("D", a, t, "p", "E", "vD", 1.0);
+    (void)nB; (void)nC;
 
     assert(graph.add_edge(nA, nB, EdgeRelation::DERIVES_FROM, 1.0));
     assert(graph.add_edge(nA, nC, EdgeRelation::DERIVES_FROM, 1.0));
@@ -30,6 +31,7 @@ void test_clean_dag_topological_sort() {
     assert(res.execution_order[0] == nA);
     assert(res.execution_order[3] == nD);
     assert(res.cycles_isolated.empty());
+    (void)nA; (void)nD;
 
     std::cout << "  [PASS] Clean DAG topological execution and diamond dependency resolved.\n";
 }
@@ -44,6 +46,7 @@ void test_cycle_detection_and_scc_isolation() {
     auto nA = *graph.add_node("A", a, t, "p", "E", "vA", 1.0);
     auto nB = *graph.add_node("B", a, t, "p", "E", "vB", 1.0);
     auto nC = *graph.add_node("C", a, t, "p", "E", "vC", 1.0);
+    (void)nA; (void)nB; (void)nC;
 
     assert(graph.add_edge(nA, nB, EdgeRelation::DERIVES_FROM, 1.0));
     assert(graph.add_edge(nB, nC, EdgeRelation::DERIVES_FROM, 1.0));
@@ -76,6 +79,7 @@ void test_self_loop_cycle_detection() {
     assert(!res.cycles_isolated.empty());
     assert(res.cycles_isolated[0].size() == 1);
     assert(res.cycles_isolated[0][0] == nA);
+    (void)nA;
 
     std::cout << "  [PASS] Self-loop (A -> A) detected and isolated safely.\n";
 }
@@ -93,6 +97,7 @@ void test_scm_intervention_graph_surgery() {
     auto nC2 = *graph.add_node("C2", a, t, "p", "E", "vC2", 1.0);
     auto nA  = *graph.add_node("A",  a, t, "p", "E", "vA",  1.0);
     auto nO  = *graph.add_node("O",  a, t, "p", "E", "vO",  1.0);
+    (void)nC1; (void)nC2; (void)nO;
 
     assert(graph.add_edge(nC1, nA, EdgeRelation::DERIVES_FROM, 1.0));
     assert(graph.add_edge(nC2, nA, EdgeRelation::DERIVES_FROM, 1.0));
@@ -110,9 +115,11 @@ void test_scm_intervention_graph_surgery() {
 
     // Live graph remains completely immutable (FM-07-08)
     assert(graph.edge_count() == initial_edge_count);
+    (void)initial_edge_count;
     const auto* slotA = graph.get_node(nA);
     assert(slotA != nullptr);
     assert(slotA->incoming_edge_count == 2);
+    (void)slotA;
 
     std::cout << "  [PASS] Non-destructive SCM do(A) intervention surgery verified.\n";
 }

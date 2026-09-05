@@ -71,6 +71,7 @@ void test_fixture_1_clean_diamond() {
     assert(res.execution_order.size() == 4);
     assert(res.cycles_isolated.empty());
     assert(res.duration_ns < 5'000'000ULL); // L_assess <= 5ms
+    (void)h1; (void)h2; (void)h3; (void)h4;
 
     std::cout << "  [PASS] Fixture 1 (clean_diamond_dag) verified: L_assess = "
               << (res.duration_ns / 1000) << " us.\n";
@@ -98,6 +99,7 @@ void test_fixture_2_circular_deadlock() {
     assert(res.status == DAGStatus::CYCLE_DETECTED);
     assert(!res.cycles_isolated.empty());
     assert(res.cycles_isolated[0].size() == 3);
+    (void)h1; (void)h2; (void)h3;
 
     std::cout << "  [PASS] Fixture 2 (circular_deadlock_scc) isolated via iterative Tarjan.\n";
 }
@@ -118,6 +120,7 @@ void test_fixture_3_self_loop() {
     assert(res.status == DAGStatus::CYCLE_DETECTED);
     assert(res.cycles_isolated.size() == 1);
     assert(res.cycles_isolated[0][0] == h1);
+    (void)h1;
 
     std::cout << "  [PASS] Fixture 3 (self_loop_cycle) isolated safely.\n";
 }
@@ -143,6 +146,7 @@ void test_fixture_4_deep_chain() {
     auto res = engine.execute_graph(graph);
     assert(res.status == DAGStatus::SUCCESS);
     assert(res.execution_order.size() == 4);
+    (void)h1; (void)h2; (void)h3; (void)h4;
 
     std::cout << "  [PASS] Fixture 4 (deep_linear_chain) executed iteratively.\n";
 }
@@ -164,6 +168,7 @@ void test_fixture_5_temporal_inversion() {
     // Relativistic causality guard must reject inverted edge (INV-E03, FM-07-05)
     bool edge_added = graph.add_edge(h1, h2, EdgeRelation::CAUSAL_TEMPORAL, 1.0);
     assert(!edge_added);
+    (void)h1; (void)h2; (void)edge_added;
 
     std::cout << "  [PASS] Fixture 5 (stale_temporal_inversion) rejected by relativistic causality guard.\n";
 }
@@ -196,6 +201,7 @@ void test_fixture_6_sybil_burst_ladder() {
     const auto& b0 = results[0];
     assert(b0.baseline_id == "B0");
     assert(b0.decision == "REJECT");
+    (void)b2; (void)b0;
 
     std::cout << "  [PASS] Fixture 6 (sybil_burst_flood) demonstrates B2 Sybil vulnerability.\n";
 }
@@ -217,6 +223,7 @@ void test_fixture_7_conflict_mass() {
     assert(res.score == 0.5);
     assert(res.conflict_mass == 1.0); // 2 * min(1, 1) / 2 = 1.0 (Belnap-Dunn Top)
     assert(res.decision == "REJECT");
+    (void)b2; (void)res;
 
     std::cout << "  [PASS] Fixture 7 (conflicting_contradiction) verified: conflict mass mc = "
               << res.conflict_mass << ".\n";
@@ -248,10 +255,13 @@ void test_fixture_8_counterfactual_intervention() {
     // Verify live graph remains unmodified (FM-07-08)
     assert(graph.edge_count() == 3);
     const auto* slotA = graph.get_node(nA);
+    assert(slotA != nullptr);
     assert(slotA->incoming_edge_count == 2);
+    (void)nC1; (void)nC2; (void)nA; (void)nO; (void)slotA; (void)sim_res;
 
     std::cout << "  [PASS] Fixture 8 (counterfactual_intervention) executed non-destructively.\n";
 }
+
 
 int main() {
     std::cout << "=== Running Day 7 End-to-End Integration Suite (ENG-07-B05) ===\n";

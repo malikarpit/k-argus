@@ -16,19 +16,29 @@ std::optional<NodeHandle> IncrementalEvidenceGraph::add_node(
     const std::string& claim_type,
     const std::string& claim_value,
     double confidence) {
-    if (nodes_.size() >= max_nodes_) {
-        return std::nullopt;
-    }
-
     if (message_id_to_handle_.find(message_id) != message_id_to_handle_.end()) {
         return std::nullopt; // Duplicate message ID rejected
     }
 
-    const uint32_t slot = static_cast<uint32_t>(nodes_.size());
-    const uint32_t gen = 1;
+    uint32_t slot = 0;
+    uint32_t gen = 1;
+
+    if (!free_slots_.empty()) {
+        slot = free_slots_.back();
+        free_slots_.pop_back();
+        gen = nodes_[slot].handle.generation; // Already incremented by tombstone_node
+    } else {
+        if (nodes_.size() >= max_nodes_) {
+            return std::nullopt; // Arena capacity reached and no reclaimed slots available
+        }
+        slot = static_cast<uint32_t>(nodes_.size());
+        gen = 1;
+        nodes_.push_back(EvidenceNodeSlot{});
+    }
+
     NodeHandle handle{slot, gen};
 
-    EvidenceNodeSlot slot_data;
+    EvidenceNodeSlot& slot_data = nodes_[slot];
     slot_data.handle = handle;
     slot_data.message_id = message_id;
     slot_data.process_anchor = anchor;
@@ -43,7 +53,6 @@ std::optional<NodeHandle> IncrementalEvidenceGraph::add_node(
     slot_data.outgoing_edge_count = 0;
     slot_data.incoming_edge_count = 0;
 
-    nodes_.push_back(std::move(slot_data));
     message_id_to_handle_[message_id] = handle;
     active_nodes_++;
 
@@ -77,11 +86,11 @@ bool IncrementalEvidenceGraph::add_edge(
 
     // Relativistic causality non-inversion check (INV-E03, FM-07-05)
     if (relation == EdgeRelation::CAUSAL_TEMPORAL) {
-        const int64_t te_tgt = static_cast<int64_t>(tgt->temporal.t_e);
-        const int64_t te_src = static_cast<int64_t>(src->temporal.t_e);
-        const int64_t dispersion_budget = static_cast<int64_t>(src->temporal.clock_dispersion_ns) +
-                                          static_cast<int64_t>(tgt->temporal.clock_dispersion_ns);
-        if (te_tgt + dispersion_budget < te_src) {
+        const uint64_t te_src = src->temporal.t_e;
+        const uint64_t te_tgt = tgt->temporal.t_e;
+        const uint64_t dispersion_budget = static_cast<uint64_t>(src->temporal.clock_dispersion_ns) +
+                                           static_cast<uint64_t>(tgt->temporal.clock_dispersion_ns);
+        if (te_src > te_tgt && (te_src - te_tgt) > dispersion_budget) {
             return false; // Inverted relativistic causality rejected
         }
     }
@@ -142,6 +151,9 @@ bool IncrementalEvidenceGraph::tombstone_node(NodeHandle handle) {
 
     slot.is_tombstone = true;
     slot.handle.generation++; // Invalidate existing NodeHandles
+    message_id_to_handle_.erase(slot.message_id); // Clean up lookup map
+    free_slots_.push_back(handle.slot_index); // Reclaim slot for future insertions (FM-07-02)
+
     if (active_nodes_ > 0) {
         active_nodes_--;
     }
@@ -212,6 +224,7 @@ std::optional<NodeHandle> IncrementalEvidenceGraph::lookup_by_message_id(const s
 void IncrementalEvidenceGraph::clear() noexcept {
     nodes_.clear();
     edges_.clear();
+    free_slots_.clear();
     message_id_to_handle_.clear();
     active_nodes_ = 0;
 }

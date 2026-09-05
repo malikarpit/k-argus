@@ -240,36 +240,35 @@ void ExecutionContext::initialize(
 
     const size_t total_slots = graph.total_node_count();
     for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            NodeHandle h{i, g};
-            const auto* slot = graph.get_node(h);
-            if (!slot || slot->is_tombstone) continue;
+        auto h_opt = graph.get_active_handle(i);
+        if (!h_opt) continue;
+        NodeHandle h = *h_opt;
+        const auto* slot = graph.get_node(h);
+        if (!slot || slot->is_tombstone) continue;
 
-            uint32_t count = 0;
-            uint32_t curr = slot->head_incoming_edge;
-            while (curr != UINT32_MAX && curr < graph.edge_count()) {
-                const auto* edge = graph.get_edge(curr);
-                if (edge) {
-                    const auto* src = graph.get_node(edge->source);
-                    if (src && !src->is_tombstone) {
-                        bool severed = false;
-                        if (overlay.has_value() && h == overlay->intervened_node) {
-                            if (overlay->severed_incoming_edges.count(curr) > 0) {
-                                severed = true; // SCM do(A) discount (ADR-0023)
-                            }
-                        }
-                        if (!severed) {
-                            count++;
+        uint32_t count = 0;
+        uint32_t curr = slot->head_incoming_edge;
+        while (curr != UINT32_MAX && curr < graph.edge_count()) {
+            const auto* edge = graph.get_edge(curr);
+            if (edge) {
+                const auto* src = graph.get_node(edge->source);
+                if (src && !src->is_tombstone) {
+                    bool severed = false;
+                    if (overlay.has_value() && h == overlay->intervened_node) {
+                        if (overlay->severed_incoming_edges.count(curr) > 0) {
+                            severed = true; // SCM do(A) discount (ADR-0023)
                         }
                     }
-                    curr = edge->next_rev_edge_idx;
-                } else {
-                    curr = UINT32_MAX;
+                    if (!severed) {
+                        count++;
+                    }
                 }
+                curr = edge->next_rev_edge_idx;
+            } else {
+                curr = UINT32_MAX;
             }
-            in_degrees[i].store(count, std::memory_order_relaxed);
-            break;
         }
+        in_degrees[i].store(count, std::memory_order_relaxed);
     }
 }
 
@@ -325,16 +324,15 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     } else {
         const size_t total_slots = graph.total_node_count();
         for (uint32_t i = 0; i < total_slots; ++i) {
-            for (uint32_t g = 1; g <= 10; ++g) {
-                NodeHandle h{i, g};
-                const auto* slot = graph.get_node(h);
-                if (!slot || slot->is_tombstone) continue;
+            auto h_opt = graph.get_active_handle(i);
+            if (!h_opt) continue;
+            NodeHandle h = *h_opt;
+            const auto* slot = graph.get_node(h);
+            if (!slot || slot->is_tombstone) continue;
 
-                auto it = ctx.in_degrees.find(i);
-                if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
-                    work_queue.push(h);
-                }
-                break;
+            auto it = ctx.in_degrees.find(i);
+            if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
+                work_queue.push(h);
             }
         }
     }
@@ -380,11 +378,81 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
         }
     }
 
+    // Check P6.9-05: Strict Sibling Bound (max 16 conflicting hypotheses)
+    bool saturated = false;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (saturated) return;
+        size_t contradicts_count = 0;
+        graph.for_each_outgoing_edge(slot.handle, [&](const EdgeEntry& e) {
+            if (e.relation == EdgeRelation::CONTRADICTS) {
+                contradicts_count++;
+            }
+        });
+        graph.for_each_incoming_edge(slot.handle, [&](const EdgeEntry& e) {
+            if (e.relation == EdgeRelation::CONTRADICTS) {
+                contradicts_count++;
+            }
+        });
+        if (contradicts_count > 16) {
+            saturated = true;
+        }
+    });
+
     DAGExecutionResult result;
+    if (saturated) {
+        result.status = DAGStatus::SATURATED_SIBLINGS;
+        const auto end_time = std::chrono::steady_clock::now();
+        result.duration_ns = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
+        return result;
+    }
+
+    size_t expected_nodes = 0;
+    if (roots.empty()) {
+        expected_nodes = graph.active_node_count();
+    } else {
+        std::unordered_set<uint32_t> reachable;
+        std::queue<NodeHandle> rq;
+        for (const auto& r : roots) {
+            const auto* s = graph.get_node(r);
+            if (s && !s->is_tombstone && reachable.insert(r.slot_index).second) {
+                rq.push(r);
+            }
+        }
+        while (!rq.empty()) {
+            auto curr_h = rq.front();
+            rq.pop();
+            const auto* curr_slot = graph.get_node(curr_h);
+            if (!curr_slot) continue;
+            uint32_t edge_idx = curr_slot->head_outgoing_edge;
+            while (edge_idx != UINT32_MAX && edge_idx < graph.edge_count()) {
+                const auto* edge = graph.get_edge(edge_idx);
+                if (edge) {
+                    bool severed = false;
+                    if (overlay.has_value() && edge->target == overlay->intervened_node) {
+                        if (overlay->severed_incoming_edges.count(edge_idx) > 0) {
+                            severed = true;
+                        }
+                    }
+                    if (!severed) {
+                        const auto* tgt = graph.get_node(edge->target);
+                        if (tgt && !tgt->is_tombstone && reachable.insert(edge->target.slot_index).second) {
+                            rq.push(edge->target);
+                        }
+                    }
+                    edge_idx = edge->next_edge_idx;
+                } else {
+                    edge_idx = UINT32_MAX;
+                }
+            }
+        }
+        expected_nodes = reachable.size();
+    }
+
     result.execution_order = std::move(ctx.execution_order);
     result.parallel_branches_executed = std::min(worker_threads_, parallel_branches);
 
-    if (result.execution_order.size() < graph.active_node_count()) {
+    if (result.execution_order.size() < expected_nodes) {
         result.status = DAGStatus::CYCLE_DETECTED;
         result.cycles_isolated = isolate_cycles(graph);
     } else {
@@ -410,18 +478,19 @@ std::vector<std::vector<NodeHandle>> DeclarativeDAGEngine::isolate_cycles(
     uint32_t timer = 0;
 
     for (uint32_t i = 0; i < total_slots; ++i) {
-        for (uint32_t g = 1; g <= 10; ++g) {
-            NodeHandle h{i, g};
-            const auto* root_slot = graph.get_node(h);
-            if (!root_slot || root_slot->is_tombstone || dfn[i] != 0) continue;
+        auto h_opt = graph.get_active_handle(i);
+        if (!h_opt) continue;
+        NodeHandle h = *h_opt;
+        const auto* root_slot = graph.get_node(h);
+        if (!root_slot || root_slot->is_tombstone || dfn[i] != 0) continue;
 
-            call_stack.push_back(TarjanFrame{
-                h,
-                root_slot->head_outgoing_edge,
-                UINT32_MAX,
-                {},
-                TarjanStep::START_NODE
-            });
+        call_stack.push_back(TarjanFrame{
+            h,
+            root_slot->head_outgoing_edge,
+            UINT32_MAX,
+            {},
+            TarjanStep::START_NODE
+        });
 
             while (!call_stack.empty()) {
                 auto& top = call_stack.back();
@@ -517,12 +586,9 @@ std::vector<std::vector<NodeHandle>> DeclarativeDAGEngine::isolate_cycles(
                     }
                 }
             }
-            break;
         }
+
+        return cycles;
     }
-
-    return cycles;
-}
-
 } // namespace kargus::assess
 

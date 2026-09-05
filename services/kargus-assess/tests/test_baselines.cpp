@@ -54,12 +54,14 @@ void test_baseline_evaluations() {
     assert(b0.evidence_considered == 1);
     assert(b0.score == 1.0);
     assert(b0.decision == "ADMIT");
+    (void)b0;
 
     // B1: Evaluates ONLY CentralAuthorityRoot. CentralAuthorityRoot reported CLEAN (not SUSPICIOUS) -> REJECT
     const auto& b1 = results[1];
     assert(b1.baseline_id == "B1");
     assert(b1.evidence_considered == 1);
     assert(b1.decision == "REJECT");
+    (void)b1;
 
     // B2: Majority voting (N=5: 4 SUSPICIOUS vs 1 CLEAN) -> 4/5 = 0.80 >= 2/3 -> ADMIT
     const auto& b2 = results[2];
@@ -69,15 +71,18 @@ void test_baseline_evaluations() {
     assert(b2.decision == "ADMIT");
     // Notice conflict mass is non-zero: 2 * min(4, 1) / 5 = 2/5 = 0.40
     assert(b2.conflict_mass == 0.40);
+    (void)b2;
 
     // B3: Trust-weighted: default trust 1.0 -> 4.0 weight pos vs 0.95 neg -> ADMIT
     const auto& b3 = results[3];
     assert(b3.baseline_id == "B3");
     assert(b3.decision == "ADMIT");
+    (void)b3;
 
     // Validate latency: all evaluators ran in microsecond timescale (< 5ms)
     for (const auto& r : results) {
         assert(r.evaluation_duration_ns < 5'000'000ULL); // L_assess <= 5ms
+        (void)r;
     }
 
     std::cout << "  [PASS] Multi-baseline comparative ladder B0-B3 verified.\n";

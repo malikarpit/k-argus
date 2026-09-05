@@ -164,6 +164,24 @@ public:
         return nullptr;
     }
 
+    /// Efficient iteration over active nodes without generation guessing
+    template <typename Callback>
+    void for_each_active_node(Callback&& cb) const {
+        for (const auto& slot : nodes_) {
+            if (!slot.is_tombstone) {
+                cb(slot);
+            }
+        }
+    }
+
+    /// O(1) active handle retrieval by slot index
+    [[nodiscard]] std::optional<NodeHandle> get_active_handle(uint32_t slot_idx) const noexcept {
+        if (slot_idx < nodes_.size() && !nodes_[slot_idx].is_tombstone) {
+            return nodes_[slot_idx].handle;
+        }
+        return std::nullopt;
+    }
+
     /// Clears the graph arena completely.
     void clear() noexcept;
 
@@ -174,6 +192,7 @@ private:
 
     std::vector<EvidenceNodeSlot> nodes_;
     std::vector<EdgeEntry> edges_;
+    std::vector<uint32_t> free_slots_; // Free-list for generational slot recycling (P6.9, FM-07-02)
     std::unordered_map<std::string, NodeHandle> message_id_to_handle_;
 };
 

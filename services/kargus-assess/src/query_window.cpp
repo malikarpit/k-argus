@@ -19,6 +19,13 @@ void BoundedQueryWindow::record_tombstone(
     const std::string& claim_value,
     uint64_t prune_timestamp_ns,
     const std::string& reason) {
+    if (tombstone_size_ == TOMBSTONE_CAPACITY) {
+        const auto& old_tombstone = tombstones_[tombstone_head_];
+        if (!old_tombstone.message_id.empty()) {
+            message_id_to_tombstone_.erase(old_tombstone.message_id);
+        }
+    }
+
     AuditTombstone tombstone;
     tombstone.message_id = message_id;
     tombstone.slot_index = slot_index;
@@ -49,35 +56,33 @@ size_t BoundedQueryWindow::evict_expired(uint64_t current_time_ns) {
 
     // Pass 1: Prune time-expired nodes
     for (uint32_t i = 0; i < total_slots; ++i) {
-        // Find active node at slot i
-        for (uint32_t g = 1; g <= 10; ++g) {
-            NodeHandle h{i, g};
-            const auto* slot = graph_.get_node(h);
-            if (!slot || slot->is_tombstone) continue;
+        auto h_opt = graph_.get_active_handle(i);
+        if (!h_opt) continue;
+        NodeHandle h = *h_opt;
+        const auto* slot = graph_.get_node(h);
+        if (!slot || slot->is_tombstone) continue;
 
-            bool is_expired = false;
-            std::string reason;
+        bool is_expired = false;
+        std::string reason;
 
-            if (slot->temporal.t_v > 0 && current_time_ns > slot->temporal.t_v) {
-                is_expired = true;
-                reason = "VALIDITY_HORIZON_EXPIRED";
-            } else if (current_time_ns > slot->temporal.t_o &&
-                       (current_time_ns - slot->temporal.t_o > max_retention_window_ns_)) {
-                is_expired = true;
-                reason = "RETENTION_WINDOW_EXPIRED";
-            }
+        if (slot->temporal.t_v > 0 && current_time_ns > slot->temporal.t_v) {
+            is_expired = true;
+            reason = "VALIDITY_HORIZON_EXPIRED";
+        } else if (current_time_ns > slot->temporal.t_o &&
+                   (current_time_ns - slot->temporal.t_o > max_retention_window_ns_)) {
+            is_expired = true;
+            reason = "RETENTION_WINDOW_EXPIRED";
+        }
 
-            if (is_expired) {
-                record_tombstone(
-                    slot->message_id,
-                    slot->handle.slot_index,
-                    slot->handle.generation,
-                    slot->claim_value,
-                    current_time_ns,
-                    reason);
-                to_prune.push_back(h);
-            }
-            break;
+        if (is_expired) {
+            record_tombstone(
+                slot->message_id,
+                slot->handle.slot_index,
+                slot->handle.generation,
+                slot->claim_value,
+                current_time_ns,
+                reason);
+            to_prune.push_back(h);
         }
     }
 
@@ -91,12 +96,28 @@ size_t BoundedQueryWindow::evict_expired(uint64_t current_time_ns) {
     // Pass 2: Capacity enforcement (Drop oldest non-critical nodes if active > max_window_nodes_)
     if (graph_.active_node_count() > max_window_nodes_) {
         const size_t excess = graph_.active_node_count() - max_window_nodes_;
-        for (uint32_t i = 0; i < total_slots && to_prune.size() < excess; ++i) {
-            for (uint32_t g = 1; g <= 10; ++g) {
-                NodeHandle h{i, g};
-                const auto* slot = graph_.get_node(h);
-                if (!slot || slot->is_tombstone) continue;
+        struct CandidateNode {
+            NodeHandle handle;
+            uint64_t timestamp{0};
+        };
+        std::vector<CandidateNode> active_candidates;
+        for (uint32_t i = 0; i < total_slots; ++i) {
+            auto h_opt = graph_.get_active_handle(i);
+            if (!h_opt) continue;
+            const auto* slot = graph_.get_node(*h_opt);
+            if (slot && !slot->is_tombstone) {
+                active_candidates.push_back({*h_opt, slot->temporal.t_o});
+            }
+        }
+        std::stable_sort(active_candidates.begin(), active_candidates.end(),
+            [](const CandidateNode& a, const CandidateNode& b) {
+                return a.timestamp < b.timestamp;
+            });
 
+        for (size_t i = 0; i < excess && i < active_candidates.size(); ++i) {
+            NodeHandle h = active_candidates[i].handle;
+            const auto* slot = graph_.get_node(h);
+            if (slot && !slot->is_tombstone) {
                 record_tombstone(
                     slot->message_id,
                     slot->handle.slot_index,
@@ -105,7 +126,6 @@ size_t BoundedQueryWindow::evict_expired(uint64_t current_time_ns) {
                     current_time_ns,
                     "CAPACITY_LIMIT_EXCEEDED");
                 to_prune.push_back(h);
-                break;
             }
         }
         for (const auto& h : to_prune) {
@@ -151,7 +171,11 @@ std::optional<AuditTombstone> BoundedQueryWindow::lookup_tombstone(const std::st
     if (it == message_id_to_tombstone_.end()) {
         return std::nullopt;
     }
-    return tombstones_[it->second];
+    const auto& tomb = tombstones_[it->second];
+    if (tomb.message_id != message_id) {
+        return std::nullopt;
+    }
+    return tomb;
 }
 
 std::optional<AuditTombstone> BoundedQueryWindow::lookup_tombstone_by_handle(NodeHandle handle) const {

@@ -23,18 +23,21 @@ void test_node_addition_and_lookup() {
     // Duplicate message ID rejection
     auto h1_dup = graph.add_node("msg-001", anchor, temp, "peer-2", "PROCESS_EXEC", "/usr/bin/python3", 0.90);
     assert(!h1_dup.has_value());
+    (void)h1_dup;
     assert(graph.active_node_count() == 1);
 
     // Lookup by message ID
     auto looked_up = graph.lookup_by_message_id("msg-001");
     assert(looked_up.has_value());
     assert(*looked_up == *h1);
+    (void)looked_up;
 
     const auto* slot = graph.get_node(*h1);
     assert(slot != nullptr);
     assert(slot->message_id == "msg-001");
     assert(slot->claim_value == "/usr/bin/python3");
     assert(slot->confidence == 0.95);
+    (void)slot;
 
     std::cout << "  [PASS] Node insertion, duplicate rejection, and lookup verified.\n";
 }
@@ -50,6 +53,7 @@ void test_all_edge_relations_and_chaining() {
     auto n2 = *graph.add_node("msg-2", a, t, "p1", "CONNECT", "1.1.1.1", 0.8);
     auto n3 = *graph.add_node("msg-3", a, t, "p1", "CONTRADICT", "denied", 0.5);
     auto n4 = *graph.add_node("msg-4", a, t, "p1", "CHILD", "fork", 1.0);
+    (void)n2; (void)n3; (void)n4;
 
     // Test all 5 relations
     assert(graph.add_edge(n0, n1, EdgeRelation::DERIVES_FROM, 0.9));
@@ -102,6 +106,7 @@ void test_relativistic_causality_guard() {
     TemporalCoordinate t_d{900, 910, 920, 930, 2000, 10};
     auto n_d = *graph.add_node("msg-d", a, t_d, "p1", "EXEC", "proc_d", 1.0);
     assert(!graph.add_edge(n_a, n_d, EdgeRelation::CAUSAL_TEMPORAL, 1.0));
+    (void)n_a; (void)n_b; (void)n_c; (void)n_d;
 
     std::cout << "  [PASS] Relativistic causality non-inversion guard (INV-E03, FM-07-05) verified.\n";
 }
@@ -115,6 +120,8 @@ void test_tombstoning_and_edge_compaction() {
     auto n0 = *graph.add_node("m0", a, t, "p1", "A", "val0", 1.0);
     auto n1 = *graph.add_node("m1", a, t, "p1", "B", "val1", 1.0);
     auto n2 = *graph.add_node("m2", a, t, "p1", "C", "val2", 1.0);
+    (void)n0; (void)n1; (void)n2;
+
 
     assert(graph.add_edge(n0, n1, EdgeRelation::SUPPORTS, 1.0));
     assert(graph.add_edge(n1, n2, EdgeRelation::DERIVES_FROM, 1.0));
@@ -130,6 +137,7 @@ void test_tombstoning_and_edge_compaction() {
     size_t active_outgoing = 0;
     graph.for_each_outgoing_edge(n0, [&](const EdgeEntry& e) {
         assert(e.target == n2);
+        (void)e;
         active_outgoing++;
     });
     assert(active_outgoing == 1);
@@ -137,12 +145,14 @@ void test_tombstoning_and_edge_compaction() {
     // Compact edges to reclaim dead edge slots (FM-07-02)
     size_t reclaimed = graph.compact_edges();
     assert(reclaimed == 2); // (n0->n1) and (n1->n2) are dead and reclaimed
+    (void)reclaimed;
     assert(graph.edge_count() == 1); // Only (n0->n2) remains
 
     // Re-verify n0 outgoing edges after compaction
     active_outgoing = 0;
     graph.for_each_outgoing_edge(n0, [&](const EdgeEntry& e) {
         assert(e.target == n2);
+        (void)e;
         active_outgoing++;
     });
     assert(active_outgoing == 1);
