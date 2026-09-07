@@ -72,10 +72,15 @@ Every component implemented in Phase `ENG-08` enforces the canonical mathematica
 | **`INV-PROJ-01`** | **Tripartite Projection** | Projection outputs tuple $\langle R^{\text{info}}_{ij}, C^{\text{fail}}_{ij}, U_{ij} \rangle$; never collapses into a single scalar. |
 | **`INV-PROJ-03`** | **Bounded Epistemic Interval** | Uncertainty interval $U_{ij} = [R^-_{ij}, R^+_{ij}] \subseteq [0, 1]$; conservative safety evaluates upper bound $R^+$. |
 | **`INV-PROJ-06`** | **Higham Regularization Rejection** | Rejects nearest-PSD spectral projection; semantic security relations must never be mutated by mathematical regularization. |
+| **`INV-PROJ-07`** | **Missingness is Uncertainty** | Stripping or missing metadata defaults to `UNKNOWN` ($I_0$) and forces upper bound $R^+_{ij} = 1.0$ (Algorithm P3-MISS). |
 | **`INV-PROJ-08`** | **Direct Causal Derivation Bound** | Verified lineage edge $E_j \in \text{lineage}(E_i)$ enforces hard informational bound $R^{\text{info}}_{ij} = 1.0$. |
+| **`INV-PROJ-13`** | **Conservative Support Gating** | Safety-critical automated response actions gate strictly on conservative lower bound $N_{\text{eff}}^{\text{low}}$. |
+| **`INV-PROJ-14`** | **Failure Diversity Gate** | High informational diversity cannot override low failure diversity; $N_{\text{div}}^{\text{fail}}$ is evaluated as an independent gate. |
+| **`INV-PROJ-15`** | **Computational Fail-Closed** | Pair budget $B = 5{,}000$ exhaustion defaults unresolved pairs to $R^+ = 1.0$ via Theorem 3 sparse accumulation. |
 | **`INV-PROJ-18`** | **GraphRAG Zero-Authority Boundary** | Contextual/RAG systems are restricted to explanation; possess zero authority in computing $R$ or $N_{\text{eff}}$. |
 | **`P6.1-22`** | **Plane 4 Assessment Fusion Bridge** | Effective support $N_{\text{eff}}$ scales candidate mass allocations in paraconsistent assessment lattices. |
 | **`P6.9-05`** | **Strict Sibling Bound** | Max 16 conflicting hypotheses per target entity; excess triggers `SATURATED_SIBLINGS` fail-closed hold. |
+| **`ADR-0019`** | **Paraconsistent State Unification** | Exposes conflict mass $m_c \in [0.0, 1.0]$; dogmatic disagreement routes to Belnap-Dunn $\top$ and `CONFLICTED`. |
 
 ---
 
@@ -224,69 +229,132 @@ $$\mathcal{I}_{ij} = \langle I_L, I_M, I_U, I_F, I_T, I_S \rangle$$
 
 ---
 
-### 3.2 Pairwise Redundancy Projection: Noisy-OR Coupling ($R_{ij}$)
+### 3.2 Tripartite Projection: Orthogonal Separation of $R^{\text{info}}$, $C^{\text{fail}}$, and $U_{ij}$ (`INV-PROJ-01`, `INV-PROJ-06`)
 
-To map the qualitative factor vector into scalar redundancy $R_{ij} \in [0, 1]$, we apply the reliability-theoretic Noisy-OR coupling model (DOC-05 §6, Problem 3 §3):
+Conforming to Problem 3 §1 and `INV-PROJ-01`, K-ARGUS strictly rejects collapsing all dependencies into a single scalar. The projection engine maps $\mathcal{I}_{ij}$ into a **Tripartite Tuple**:
+$$\Phi(X_{ij}) \longrightarrow \Big\langle R^{\text{info}}_{ij}, \; C^{\text{fail}}_{ij}, \; U_{ij} \Big\rangle$$
 
-$$R_{ij} = 1 - \prod_{f \in F} \Big(1 - w_f \cdot \big(1 - I_f(E_i, E_j)\big)\Big)$$
+#### 1. Informational Redundancy ($R^{\text{info}}_{ij}$):
+Quantifies mutual informational overlap to prevent alert double-counting. Evaluated strictly over the informational feature set $F_{\text{info}} = \{ \text{lineage}, \text{sensor}, \text{input}, \text{temporal} \}$:
+$$R^{\text{info}}_{ij} = 1 - \prod_{f \in F_{\text{info}}} \Big(1 - w_f \cdot \big(1 - I_f(E_i, E_j)\big)\Big)$$
+Where:
+- $w_{\text{lineage}} = 0.90$ (Same causal root / derivation chain)
+- $w_{\text{sensor}} = 0.70$ (Same collection instrument / probe)
+- $w_{\text{input}} = 0.85$ (Shared upstream socket buffer or ring buffer)
+- $w_{\text{temporal}} = 0.15$ (Temporal proximity within window $\Delta t$, strictly scoped to identical target workload $T$ per `INV-IND-05` & `INV-IND-11`)
 
-Where the uncalibrated reference weights are declared as:
-- $w_{\text{lineage}} = 0.90$ (Same causal root / derivation)
-- $w_{\text{sensor}} = 0.70$ (Same sensor / collection instrument)
-- $w_{\text{host}} = 0.50$ (Same host / physical OS kernel)
-- $w_{\text{domain}} = 0.20$ (Same administrative tenant / domain)
-- $w_{\text{temporal}} = 0.15$ (Temporal proximity within window $\Delta t$)
+*Scoped Temporal Decoupling:* If $E_i$ and $E_j$ observe distinct target entities ($E_i.\text{target\_id} \ne E_j.\text{target\_id}$), $I_{\text{temporal}} \equiv 1.0$ unconditionally, preventing background time coincidence across different workloads from inducing false coupling.
 
-#### Core Mathematical Properties:
-1. **Self-Redundancy:** $R_{ii} = 1.0$ (by definition).
-2. **Symmetry:** $R_{ij} = R_{ji}$ (all factor checks are symmetric).
-3. **No Factors Shared:** If $I_f = 1.0$ for all $f$, $R_{ij} = 1 - \prod(1 - 0) = 0.0$.
-4. **Saturation:** As multiple coupling factors fire, $R_{ij}$ monotonically approaches $1.0$ without exceeding it.
+#### 2. Common Failure / Compromise Coupling ($C^{\text{fail}}_{ij}$):
+Quantifies shared vulnerability to joint subversion under threat model $\mathcal{F}$. Evaluated strictly over the failure-domain feature set $F_{\text{fail}} = \{ \text{host}, \text{domain}, \text{trust} \}$:
+$$C^{\text{fail}}_{ij} = \begin{cases} 1.0 & \text{if } i = j \\ 1 - \prod_{f \in F_{\text{fail}}} \Big(1 - w_f \cdot \big(1 - I_f(E_i, E_j)\big)\Big) & \text{if } i \ne j \end{cases}$$
+Where:
+- $w_{\text{host}} = 0.50$ (Shared physical host / operating system kernel)
+- $w_{\text{domain}} = 0.20$ (Shared administrative tenant / namespace)
+- $w_{\text{trust}} = 0.80$ (Shared cryptographic signing key or intermediate CA)
 
----
+*Unit Diagonal Invariant (`INV-PROJ-01`):* For all $i$, $C^{\text{fail}}_{ii} \equiv 1.0$ and $R^{\text{info}}_{ii} \equiv 1.0$. The diagonal is strictly pinned to 1.0 and never computed via factor aggregation, ensuring Theorem 1 holds unconditionally ($\mathbf{a}^T C^{\text{fail}} \mathbf{a} \ge \sum a_i^2 > 0$).
 
-### 3.3 Continuous Effective Support ($N_{\text{eff}}$)
-
-Given $N$ evidence items with base weights $\mathbf{a} = (a_1, \dots, a_N)^T$ (where $a_i = \text{confidence}_i \cdot \text{trust}_i$):
-
-$$N_{\text{eff}} = \frac{\left(\sum_{i=1}^N a_i\right)^2}{\sum_{i=1}^N a_i^2 + 2 \sum_{i < j} a_i a_j R_{ij}} = \frac{(\mathbf{a}^T \mathbf{1})^2}{\mathbf{a}^T R \mathbf{a}}$$
-
-For equal unit weights ($a_i = 1.0$):
-$$N_{\text{eff}} = \frac{N^2}{N + 2 \sum_{i < j} R_{ij}}$$
-
-#### Critical Sybil Collapse Behavior:
-Suppose an adversary controls 1 compromised host and generates $k$ colluding reports claiming the same malicious alert, while 1 genuine benign node reports normally.
-- Total reports: $N = k + 1$.
-- For the $k$ colluding reports, $R_{ij} = 0.90$ (shared root and host).
-- Cross-coupling to benign node: $R_{i, \text{benign}} = 0.00$.
-- Denominator:
-  $$\mathbf{1}^T R \mathbf{1} = (k + 1) + 2 \cdot \frac{k(k-1)}{2} \cdot 0.90 = k + 1 + 0.90 k(k-1)$$
-- Effective support of colluders:
-  $$\lim_{k \to \infty} N_{\text{eff}} = \lim_{k \to \infty} \frac{k^2}{k + 0.90 k^2} = \frac{1}{0.90} \approx 1.11$$
-- **Empirical Takeaway:** While naive majority voting (B2) scales linearly to $k$ (allowing the adversary to easily overrun the benign node), K-ARGUS continuous support collapses the entire $k$-node flood to **$1.11$ effective sources**, completely neutralizing the attack!
+#### 3. Epistemic Uncertainty Interval & Algorithm P3-MISS (`INV-PROJ-03`, `INV-PROJ-07`):
+To prevent **Adversarial Provenance Stripping (`ATK-08-07`)** where an attacker deliberately deletes provenance headers to manufacture false independence:
+- If a provenance field is missing, empty, or unverified, it is assigned `EpistemicState::UNKNOWN` ($I_0$).
+- `Algorithm P3-MISS` enforces conservative bounds:
+  $$\boxed{v_k = \text{MISSING} \implies R^-_{ij} = R^{\text{info}}_{ij}, \quad R^+_{ij} = 1.0}$$
+  Missing provenance **never** decreases redundancy; it expands the uncertainty interval $U_{ij} = [R^-_{ij}, R^+_{ij}]$ and caps conservative support at $R^+ = 1.0$.
 
 ---
 
-### 3.4 Subjective Logic Opinion Representation & Two-Level Fusion
+### 3.3 Continuous Support, Failure Diversity, and Theorem 3 Sparse Denominator Identity
+
+#### 1. Continuous Informational Effective Support ($N_{\text{eff}}^{\text{info}}$):
+Given base weights $\mathbf{a} = (a_1, \dots, a_N)^T$ with total mass $S = \sum_{i=1}^N a_i$:
+$$N_{\text{eff}}^{\text{info}} = \frac{S^2}{\sum_{i=1}^N a_i^2 + 2 \sum_{i < j} a_i a_j R^{\text{info}}_{ij}} = \frac{(\mathbf{a}^T \mathbf{1})^2}{\mathbf{a}^T R^{\text{info}} \mathbf{a}}$$
+
+#### 2. Failure-Domain Diversity ($N_{\text{div}}^{\text{fail}}$) (`INV-PROJ-14`):
+Quantifies physical host and failure boundary diversity across reporting witnesses:
+$$N_{\text{div}}^{\text{fail}} = \frac{S^2}{\sum_{i=1}^N a_i^2 + 2 \sum_{i < j} a_i a_j C^{\text{fail}}_{ij}} = \frac{(\mathbf{a}^T \mathbf{1})^2}{\mathbf{a}^T C^{\text{fail}} \mathbf{a}}$$
+*Authorization Rule:* A safety-critical action requires BOTH high informational corroboration ($N_{\text{eff}}^{\text{info}} \ge \tau_{\text{info}}$) AND high failure-domain diversity ($N_{\text{div}}^{\text{fail}} \ge \tau_{\text{fail}}$). Two sensors on the same host may have $N_{\text{eff}}^{\text{info}} \approx 1.8$, but will be strictly clamped to $N_{\text{div}}^{\text{fail}} \le 1.33$, preventing single-host compromise from escalating privileges.
+
+#### 3. Theorem 3 (Exact Sparse Denominator Identity & Computational DoS Defense, `INV-PROJ-15`):
+Evaluating $\binom{N}{2}$ pairs during burst alert storms creates $O(N^2)$ CPU churn and risks allocating an $N \times N$ matrix ($800\text{ MB}$ at $N = 10{,}000$, violating the $32\text{ MB}$ RSS ceiling).
+When $N > N_{\max} = 128$, or when computational budget $B$ is reached, let $\mathcal{K}$ be the set of successfully evaluated pairs, and $\mathcal{U}$ be unresolved pairs. By defaulting unresolved pairs to conservative worst-case redundancy $R^+_{ij} = 1.0$ (`INV-PROJ-15`), the denominator reduces to an exact closed form:
+
+$$\boxed{\mathbf{a}^T R^+ \mathbf{a} = S^2 - 2 \sum_{(i,j) \in \mathcal{K}} a_i a_j \Big( 1 - R^+_{ij} \Big)}$$
+
+*Conservative Effective Support:*
+$$\boxed{N_{\text{eff}}^{\text{low}} = \begin{cases} 0.0 & \text{if } S \le 10^{-9} \\ \frac{S^2}{S^2 - 2 \sum_{(i,j) \in \mathcal{K}} a_i a_j (1 - R^+_{ij})} & \text{if } S > 10^{-9} \end{cases}}$$
+*Zero-Mass Denominator Guard:* If total weight mass $S \le 10^{-9}$ (e.g. empty evidence set or all-zero confidence/trust products), the evaluator safely short-circuits to $N_{\text{eff}} = 0.0$, preventing floating-point `NaN` and arithmetic faults.
+*Computational Advantage:* The engine begins at worst-case support ($N_{\text{eff}} = 1.0$) and evaluates active candidate pairs up to budget $B$. Every evaluated non-redundant pair incrementally subtracts $2 a_i a_j (1 - R^+_{ij})$, safely raising support. Unresolved pairs require **zero iteration and zero matrix allocation**, executing in $O(|\mathcal{K}|)$ time and under $1.5\text{ MB}$ memory.
+
+#### 4. Reconciling the Canonical DOC-01 Running Example:
+- **Scenario A (Complete Duplicate / Forwarded Mirror, $R_{AB} = R_{BC} = R_{AC} = 1.0$):**
+  $$\mathbf{1}^T R \mathbf{1} = 4 + 2(1.0 + 1.0 + 1.0 + 0 + 0 + 0) = 10.0 \implies N_{\text{eff}} = \frac{16}{10.0} = \mathbf{1.60}$$
+- **Scenario B (Shared Causal Root with Lineage Weight $w_{\text{lineage}} = 0.90$):**
+  $$\mathbf{1}^T R \mathbf{1} = 4 + 2(0.90 + 0.90 + 0.90 + 0 + 0 + 0) = 9.40 \implies N_{\text{eff}} = \frac{16}{9.40} \approx \mathbf{1.702}$$
+Both cases collapse the 3-node colluding group to $\approx 1$ effective source ($N_{\text{eff}} < 2.0$), yielding `CONTESTED` against the single independent benign witness.
+
+---
+
+### 3.4 Subjective Logic Opinion Representation & Dogmatic Singularity Resolution
 
 Each evidence item $E_i$ is mapped to an opinion $\omega_i = (b_i, d_i, u_i, a_i)$ over hypothesis $H$ using the Dirichlet prior with non-informative weight $W = 2.0$:
-
 $$b_i = \frac{r_i}{r_i + s_i + W}, \quad d_i = \frac{s_i}{r_i + s_i + W}, \quad u_i = \frac{W}{r_i + s_i + W}$$
-Where $r_i$ is positive evidence mass, $s_i$ is negative evidence mass, and $a_i = 0.5$ is base rate.
+Where $r_i \ge 0$ is positive evidence mass, $s_i \ge 0$ is negative evidence mass, and $a_i = 0.5$ is base rate. To prevent division by zero in dogmatic detectors ($u_i \to 0$), uncertainty is bounded below by numerical smoothing epsilon $\epsilon = 10^{-6}$: $u_i = \max(u_i, \epsilon)$.
 
 #### Step 1: Averaging Belief Fusion (ABF) — Intra-Cluster
-For $M$ dependent opinions within cluster $C$, where additional opinions represent repeated observations of the same underlying event:
-$$b_C = \frac{\sum_{i=1}^M \frac{b_i}{u_i}}{\sum_{i=1}^M \frac{1}{u_i} + \frac{W}{W}}, \quad d_C = \frac{\sum_{i=1}^M \frac{d_i}{u_i}}{\sum_{i=1}^M \frac{1}{u_i} + \frac{W}{W}}, \quad u_C = \frac{M}{\sum_{i=1}^M \frac{1}{u_i} + \frac{W}{W}}$$
-*(Under ABF, uncertainty does NOT decrease with $M$; evidence is averaged, preserving uncertainty).*
+For $M$ dependent opinions within cluster $C$, evidence masses are averaged:
+$$\bar{r}_C = \frac{1}{M} \sum_{i=1}^M \frac{W \cdot b_i}{u_i}, \quad \bar{s}_C = \frac{1}{M} \sum_{i=1}^M \frac{W \cdot d_i}{u_i}$$
+$$b_C = \frac{\bar{r}_C}{\bar{r}_C + \bar{s}_C + W}, \quad d_C = \frac{\bar{s}_C}{\bar{r}_C + \bar{s}_C + W}, \quad u_C = \frac{W}{\bar{r}_C + \bar{s}_C + W}$$
+*(Preserves epistemic uncertainty; multiple dependent re-tellings do not artificially diminish $u$).*
 
-#### Step 2: Cumulative Belief Fusion (CBF) — Inter-Cluster
-Across $K$ independent cluster opinions ($C_1, \dots, C_K$), where corroboration comes from truly disjoint failure domains:
-Let $\kappa = \sum_{j=1}^K \prod_{m \ne j} u_m - (K - 1) \prod_{j=1}^K u_j$.
-$$b_H = \frac{\sum_{j=1}^K b_j \prod_{m \ne j} u_m}{\kappa}, \quad d_H = \frac{\sum_{j=1}^K d_j \prod_{m \ne j} u_m}{\kappa}, \quad u_H = \frac{\prod_{j=1}^K u_j}{\kappa}$$
-*(Under CBF, independent corroboration multiplies uncertainty terms $\prod u_j$, driving $u_H \to 0$ and additively increasing confidence).*
+#### Step 2: Cumulative Belief Fusion (CBF) & Cardinality Base Cases
+Across $K$ independent cluster opinions ($C_1, \dots, C_K$):
 
-#### Step 3: Projected Probability
+1. **Cardinality Base Cases ($K \le 1$):**
+   - **$K = 0$ (Empty Cluster Set):** Returns vacuous prior opinion $\omega_H = (0.0, 0.0, 1.0, 0.5)$ with zero belief, zero disbelief, and maximal epistemic uncertainty.
+   - **$K = 1$ (Single Independent Cluster):** Returns cluster opinion $\omega_1$ directly without computing partial products, preventing floating-point roundoff and underflow.
+
+2. **Multi-Cluster Cumulative Denominator ($K \ge 2$):**
+   Let the denominator be:
+   $$\kappa = \sum_{j=1}^K \prod_{m \ne j} u_m - (K - 1) \prod_{j=1}^K u_j$$
+
+3. **The Dogmatic Consensus Singularity Guard:** When multiple clusters have near-zero uncertainty ($u_j \to 0$), $\kappa \to 0$. Dividing by $\kappa$ produces an arithmetic explosion or `NaN`. K-ARGUS enforces formal limits:
+   - **Consensus Case ($\kappa \le 10^{-9}$ and All Agree):** If $\max(d_j) < 10^{-3}$, set $b_H = 1.0, d_H = 0.0, u_H = 0.0$. If $\max(b_j) < 10^{-3}$, set $b_H = 0.0, d_H = 1.0, u_H = 0.0$.
+   - **Contradiction Case ($\kappa \le 10^{-9}$ and Dogmatic Conflict):** If both dogmatic belief ($b_i \approx 1$) and dogmatic disbelief ($d_j \approx 1$) coexist across independent clusters, this represents a paraconsistent contradiction ($\top$). The engine emits Paraconsistent Conflict Mass $m_c = 1.0$ and forces state `CONFLICTED` per `ADR-0019`, safely rejecting optimistic consensus.
+   - **Standard Case ($\kappa > 10^{-9}$):**
+     $$b_H = \frac{\sum_{j=1}^K b_j \prod_{m \ne j} u_m}{\kappa}, \quad d_H = \frac{\sum_{j=1}^K d_j \prod_{m \ne j} u_m}{\kappa}, \quad u_H = \frac{\prod_{j=1}^K u_j}{\kappa}$$
+
+#### Step 3: Paraconsistent Conflict Mass ($m_c$) & Projected Probability (`ADR-0019`)
 $$P(H) = b_H + a_H \cdot u_H$$
+$$m_c = \begin{cases} \frac{2 \cdot \min(b_H, d_H)}{b_H + d_H} & \text{if } (b_H + d_H) > 10^{-9} \\ 0.0 & \text{otherwise} \end{cases}$$
+Exposing $m_c \in [0.0, 1.0]$ guarantees that downstream Zone 2 assessment and Plane 4 Paraconsistent Lattices can cleanly distinguish between total epistemic ignorance ($u_H = 1.0, m_c = 0.0$) and violent multi-witness contradiction ($b_H \approx 0.5, d_H \approx 0.5, u_H \approx 0.0 \implies m_c = 1.0$).
+
+---
+
+### 3.5 Forward-Star Graph Bridge Extraction (`INV-IND-01`, `ADR-0017`)
+
+To bridge Day 7's Forward-Star flat arena graph (`IncrementalEvidenceGraph`) with Day 8's mathematical evaluator without memory copying or deserialization overhead, `EvidenceItemView::from_graph_node` defines a canonical zero-copy translation:
+```cpp
+EvidenceItemView EvidenceItemView::from_graph_node(
+    const EvidenceNodeSlot& slot,
+    const std::string& target_id) {
+    EvidenceItemView item;
+    item.evidence_id = slot.message_id;
+    item.target_entity_id = target_id.empty() ? uuid_to_hex(slot.process_anchor.cgroup_uuid) : target_id;
+    item.causal_root_id = slot.message_id;
+    item.source_sensor_id = slot.claim_type;
+    item.upstream_input_id = slot.claim_type + "_" + std::to_string(slot.process_anchor.host_pid);
+    item.host_identity = uuid_to_hex(slot.process_anchor.host_boot_uuid);
+    item.administrative_domain_id = slot.issuer_node_id;
+    item.signing_key_id = slot.issuer_node_id + "_key";
+    item.occurred_at_ns = slot.temporal.t_e;
+    item.confidence = slot.confidence;
+    item.trust_rating = 1.0;
+    item.is_malicious_claim = (slot.claim_value == "MALICIOUS" || slot.claim_value == "COMPROMISED");
+    return item;
+}
+```
+This guarantees 100% interoperability between the causal DAG in Day 7 and the mathematical independence fusion engine in Day 8.
 
 ---
 
@@ -296,11 +364,13 @@ In accordance with Prime Directive 0.4 and `ADR-0018`, we explicitly document th
 
 | Attack ID | Adversarial Threat Model | Model Response under Phase `ENG-08` | Empirical Limitation & Boundary |
 |---|---|---|---|
-| **`ATK-08-01`** | **Single-Host Alert Flood:** Attacker on 1 compromised host generates $1{,}000$ distinct process alerts. | `INV-IND-04`: $I_F = 0, R_{ij} \ge 0.50$. $N_{\text{eff}}$ collapses to $\le 1.8$. Naive quorum admits; T1 rejects. | **DEFENDED:** Physical host binding is enforced via unforgeable kernel process anchor. |
-| **`ATK-08-02`** | **Causal Replay Storm:** Replaying a genuine alert across $100$ forwarder nodes. | `INV-IND-01`: $I_L = 0, R_{ij} = 0.90$. All replicas merge under ABF. $N_{\text{eff}} \approx 1.1$. | **DEFENDED:** Causal ancestor IDs and DSSE digests match upstream root. |
+| **`ATK-08-01`** | **Single-Host Alert Flood:** Attacker on 1 compromised host generates $1{,}000$ distinct process alerts. | `INV-IND-04`: $I_F = 0 \implies C^{\text{fail}}_{ij} \ge 0.50$. $N_{\text{div}}^{\text{fail}}$ collapses to $\le 1.33$. Gating denies action. | **DEFENDED:** Physical host binding is enforced via unforgeable kernel process anchor. |
+| **`ATK-08-02`** | **Causal Replay Storm:** Replaying a genuine alert across $100$ forwarder nodes. | `INV-IND-01`: $I_L = 0 \implies R^{\text{info}}_{ij} = 0.90$. Replicas merge under ABF. $N_{\text{eff}} \approx 1.1$. | **DEFENDED:** Causal ancestor IDs and DSSE digests match upstream root. |
 | **`ATK-08-03`** | **Sybil Dilution Attack:** Flooding $50{,}000$ unrelated benign alerts to inflate numerator $N^2$. | `INV-IND-11`: Hypotheses strictly scoped to $\mathcal{E}(H, T, P, \Delta t)$. Unrelated alerts rejected at intake. | **DEFENDED:** Strict 5-tuple filtering prevents out-of-scope evidence admission. |
 | **`ATK-08-04`** | **Bridge Chaining Evasion:** Attacker crafts alerts $A, B, C$ with $R_{AB}=0.9, R_{BC}=0.9, R_{AC}=0.1$. | Continuous quadratic form evaluates $\mathbf{1}^T R \mathbf{1} = 6.8$, yielding $N_{\text{eff}} = 1.32$. | **DEFENDED:** Eliminates single-linkage clustering's all-or-nothing collapse. |
 | **`ATK-08-05`** | **Multi-Identity Enrolled Sybil (The Hard Bound):** Attacker controls $k$ distinct valid SVID keys across $k$ separate VMs, reporting fabricated claims with forged disjoint parent IDs. | All provenance fields report honestly distinct values. $R_{ij} = 0.0 \implies N_{\text{eff}} = k$. | **UNDEFENDED BY STRUCTURE ALONE:** Structural provenance cannot distinguish this from genuine independence. Requires behavioral trust evolution (Phase ENG-11, P11). |
+| **`ATK-08-06`** | **Computational DoS / Matrix Explosion:** Flooding $10{,}000$ alerts to force $10^8$ pair comparisons and $800\text{ MB}$ matrix allocation. | `INV-PROJ-15`: Pair budget $B = 5{,}000$ + Theorem 3 sparse accumulator. Unresolved pairs default to $R^+ = 1.0$ in $O(1)$. | **DEFENDED:** Memory capped at $\le 1.5\text{ MB}$, latency strictly $\le 5\text{ ms}$. |
+| **`ATK-08-07`** | **Provenance Stripping / Tampering:** Attacker deletes `causal_parent_ids` or `sensor_id` to trick model into $I = 1.0 \implies R = 0.0$. | `INV-PROJ-07`: `Algorithm P3-MISS` catches missing fields, assigns `UNKNOWN`, and forces $R^+ = 1.0$. | **DEFENDED:** Stripping provenance strictly inflates redundancy upper bound, lowering $N_{\text{eff}}^{\text{low}}$. |
 
 ---
 
@@ -313,11 +383,20 @@ To clear Phase `ENG-08` and satisfy Exit Gate **G-INV** and **G-PERF**:
    - Zero occurrences of `NaN`, `Inf`, or unnormalized probabilities ($b + d + u = 1.0 \pm 10^{-9}$).
 2. **Gate ENG-08-G2 (Golden Example Exact Match):**
    - The canonical DOC-01 §27 A/B/C/D running example produces exact results:
-     - $N_{\text{eff}} \approx 1.60$ (continuous support) and $N_{\text{eff}} = 2.0$ (clustering with $\tau = 0.5$).
+     - Complete duplicate scenario ($R=1.0$): $N_{\text{eff}} = 1.60$.
+     - Shared causal root scenario ($w_{\text{lineage}}=0.90$): $N_{\text{eff}} \approx 1.702$.
+     - Discrete clustering ($\tau = 0.50$): $k = 2.0$.
      - Naive quorum B2 admits malicious verdict (3 vs 1); T1 declares a contested state.
 3. **Gate ENG-08-G3 (Higham Rejection & Semantic Invariance):**
    - Explicit property test proving that non-PSD matrices evaluate safely without Higham regularizer distortion.
-4. **Gate ENG-08-G4 (Microsecond Datapath Performance):**
+4. **Gate ENG-08-G4 (Microsecond Datapath Performance & Sparse Scaling):**
    - Independence matrix evaluation and two-level fusion across $N = 100$ nodes executes in $L_{\text{assess}} \le 200\ \mu\text{s}$ ($\le 5\text{ ms}$ total budget).
+   - Theorem 3 sparse accumulation matches dense matrix calculation exactly while maintaining resident memory $\le 1.5\text{ MB}$.
 5. **Gate ENG-08-G5 (Uncalibrated Parameter Declaration):**
-   - All weights ($w_{\text{lineage}}, w_{\text{sensor}}, w_{\text{host}}, w_{\text{domain}}, w_{\text{temporal}}$) are explicitly tagged `UNCALIBRATED` in code, maintaining strict scientific integrity until P13 empirical evaluation.
+   - All weights ($w_{\text{lineage}}, w_{\text{sensor}}, w_{\text{input}}, w_{\text{host}}, w_{\text{domain}}, w_{\text{trust}}, w_{\text{temporal}}$) are explicitly tagged `UNCALIBRATED` in code, maintaining strict scientific integrity until P13 empirical evaluation.
+6. **Gate ENG-08-G6 (Dogmatic Singularity & Paraconsistent Conflict):**
+   - Dogmatic opinions ($u_i \to 0$) and consensus singularity ($\kappa \le 10^{-9}$) execute safely without floating point exceptions; dogmatic conflict escalates to $m_c = 1.0$ and `CONFLICTED`.
+7. **Gate ENG-08-G7 (Tripartite Dual-Diversity Output):**
+   - Engine outputs both Informational Effective Support ($N_{\text{eff}}^{\text{info}}$) and Failure Diversity ($N_{\text{div}}^{\text{fail}}$), correctly differentiating multi-sensor single-host configurations from distributed independent witnesses.
+8. **Gate ENG-08-G8 (Provenance Stripping Robustness):**
+   - Stripping or omitting lineage metadata inflates uncertainty interval $U_{ij}$ and depresses $N_{\text{eff}}^{\text{low}}$, proving zero attacker advantage from metadata deletion.

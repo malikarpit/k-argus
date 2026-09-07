@@ -35,6 +35,7 @@ add_library(kargus_assess_core STATIC
     src/query_window.cpp
     src/baselines.cpp
     src/dag_engine.cpp
+    src/independence.cpp
     src/ipc_server.cpp
     src/baseline_b0.cpp
 )
@@ -102,6 +103,13 @@ target_link_libraries(kargus_day07_integration_tests PRIVATE
     kargus_assess_core
 )
 
+add_executable(kargus_independence_tests
+    tests/test_independence_t1.cpp
+)
+target_link_libraries(kargus_independence_tests PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
@@ -109,8 +117,4 @@ add_test(NAME kargus_query_window_tests COMMAND kargus_query_window_tests)
 add_test(NAME kargus_baselines_tests COMMAND kargus_baselines_tests)
 add_test(NAME kargus_dag_execution_tests COMMAND kargus_dag_execution_tests)
 add_test(NAME kargus_day07_integration_tests COMMAND kargus_day07_integration_tests)
-
-
-
-
-
+add_test(NAME kargus_independence_tests COMMAND kargus_independence_tests)
