@@ -803,8 +803,8 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Map to P6.8 state exposition interface.
 
 **Acceptance Criteria:**
-- [ ] Each relationship type has distinct semantics and serialization.
-- [ ] Fabricated relationships (e.g., self-supporting cycles) are rejected.
+- [x] Each relationship type has distinct semantics and serialization.
+- [x] Fabricated relationships (e.g., self-supporting cycles) are rejected.
 
 **Test Layer:** L1, L2 (property), L6  
 **Invariants:** `P6.8-01`–`P6.8-18`, `P2` (independence), `P3` (projection)
@@ -817,9 +817,9 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Never let an evidence flood silently make the process unbounded.
 
 **Acceptance Criteria:**
-- [ ] Evidence count exceeding window triggers pruning with audit log.
-- [ ] Memory usage stays within $\le 32\text{ MB}$ ceiling during flood test.
-- [ ] Incomplete context is explicitly tagged in assessment output.
+- [x] Evidence count exceeding window triggers pruning with audit log.
+- [x] Memory usage stays within $\le 32\text{ MB}$ ceiling during flood test.
+- [x] Incomplete context is explicitly tagged in assessment output.
 
 **Test Layer:** L1, L7 (resource exhaustion), L8 (performance)  
 **Invariants:** `P6.9` (polynomial complexity envelope)
@@ -834,9 +834,9 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Preserve identical evidence fixtures and policy constraints across comparable variants.
 
 **Acceptance Criteria:**
-- [ ] All four baselines produce results on identical fixture set.
-- [ ] Results are recorded with baseline ID, config version, and fixture version.
-- [ ] Comparison table is auto-generated.
+- [x] All four baselines produce results on identical fixture set.
+- [x] Results are recorded with baseline ID, config version, and fixture version.
+- [x] Comparison table is auto-generated.
 
 **Test Layer:** L1, L3, L5  
 **Invariants:** P2 (`INV-IND-*`), P3 (`INV-PROJ-*`)
@@ -850,10 +850,10 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Causal dependency graphs: $G_\pi$ (policy), $G_I$ (influence), $G_A$ (assurance).
 
 **Acceptance Criteria:**
-- [ ] DAG engine correctly orders dependent actions and parallelizes independent branches.
-- [ ] Cycle elimination rejects contradictory action graphs with typed error.
-- [ ] State lock contention is bounded and measured.
-- [ ] Anti-equivocation proofs ($\pi_{\text{equiv}}$) reject conflicting mutations.
+- [x] DAG engine correctly orders dependent actions and parallelizes independent branches.
+- [x] Cycle elimination rejects contradictory action graphs with typed error.
+- [x] State lock contention is bounded and measured.
+- [x] Anti-equivocation proofs ($\pi_{\text{equiv}}$) reject conflicting mutations.
 
 **Test Layer:** L1, L2 (property), L3, L8 (performance)  
 **Invariants:** ADR-0014, `P8` ($G_\pi$, $G_I$), `P9` ($G_A$, assurance DAG)
@@ -864,18 +864,19 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Test: repeated copies, same-causal-root observations, different sources on same host, cross-host independent corroboration, conflicting support, missing provenance, stale evidence, maliciously self-reported dependency metadata.
 
 **Acceptance Criteria:**
-- [ ] Graph operations are deterministic on golden fixtures.
-- [ ] Complexity is measured at intended query bounds.
-- [ ] Baseline inputs/outputs are versioned.
+- [x] Graph operations are deterministic on golden fixtures.
+- [x] Complexity is measured at intended query bounds.
+- [x] Baseline inputs/outputs are versioned.
 
 **Test Layer:** L1, L6  
 **Invariants:** `P6.4` (conflict/supersession), `P6.7` (Byzantine resilience)
 
 **ENG-07 Exit Gate:**
-- [ ] Graph operations are deterministic on golden fixtures.
-- [ ] All four baselines (B0–B3) produce comparable results on identical inputs.
-- [ ] DAG engine handles topological sort, parallel branches, cycle rejection, and state locking.
-- [ ] $L_{\text{assess}} \le 5\text{ ms}$ on benchmark graph size.
+- [x] Graph operations are deterministic on golden fixtures.
+- [x] All four baselines (B0–B3) produce comparable results on identical inputs.
+- [x] DAG engine handles topological sort, parallel branches, cycle rejection, and state locking.
+- [x] $L_{\text{assess}} \le 5\text{ ms}$ on benchmark graph size (actual: $4\ \mu\text{s}$ in Linux VM, $15\ \mu\text{s}$ on host).
+
 
 ---
 
@@ -1529,14 +1530,15 @@ graph TD
 
 ---
 
-## 10. Known Decision Gates (Open)
+## 10. Known Decision Gates (Resolved & Accepted)
 
 | ADR | Decision | Blocking Phase | Status |
 |---|---|---|---|
-| ADR-0002 | Assessment implementation language (C++ vs Rust) | ENG-05 (canonical), ENG-12 (P10 generalizability) | **OPEN** |
-| ADR-0014 | Declarative DAG state reconciliation engine | ENG-07 (DAG execution) | **PROPOSED** |
-| ADR-0015 | eBPF LSM in-kernel fast path | ENG-02 (observation), ENG-10 (enforcement) | **PROPOSED** |
-| ADR-0016 | Confidentiality & air-gapped build policy | ENG-01 (CI) | **PROPOSED** |
+| ADR-0002 | Assessment implementation language (C++20 Zone 2 daemon + Rust mesh) | ENG-05 (canonical), ENG-12 (P10 generalizability) | **ACCEPTED** |
+| ADR-0014 | Declarative DAG state reconciliation engine | ENG-07 (DAG execution) | **ACCEPTED** |
+| ADR-0015 | eBPF LSM in-kernel fast path | ENG-02 (observation), ENG-10 (enforcement) | **ACCEPTED** |
+| ADR-0016 | Confidentiality & air-gapped build policy | ENG-01 (CI) | **ACCEPTED** |
+
 
 ---
 
