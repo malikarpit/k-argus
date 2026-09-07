@@ -464,14 +464,132 @@ static void test_day07_graph_bridge() {
     ALWAYS_ASSERT(item.is_malicious_claim == true);
     assert_near(item.confidence, 0.95, 1e-3);
 
-    std::cout << "  [PASS] Day 7 graph node cleanly bridged to Day 8 assessment.\n";
+    // Multi-hop Forward-Star derivation root resolution test
+    // Graph topology: Root (h1) -> Derived1 (h2) -> Derived2 (h3)
+    auto h2 = graph.add_node("msg_uuid_002", anchor, temporal, "node_agent_2", "FILE_WRITE", "MALICIOUS", 0.90);
+    ALWAYS_ASSERT(h2.has_value());
+    ALWAYS_ASSERT(graph.add_edge(*h1, *h2, EdgeRelation::DERIVES_FROM, 0.95));
+
+    auto h3 = graph.add_node("msg_uuid_003", anchor, temporal, "node_agent_3", "NETWORK_EGRESS", "MALICIOUS", 0.85);
+    ALWAYS_ASSERT(h3.has_value());
+    ALWAYS_ASSERT(graph.add_edge(*h2, *h3, EdgeRelation::DERIVES_FROM, 0.90));
+
+    const auto* slot3 = graph.get_node(*h3);
+    ALWAYS_ASSERT(slot3 != nullptr);
+
+    EvidenceItemView item3 = EvidenceItemView::from_graph_node(*slot3, &graph, "cgroup_target_svc");
+    ALWAYS_ASSERT(item3.evidence_id == "msg_uuid_003");
+    ALWAYS_ASSERT(item3.causal_root_id == "msg_uuid_001"); // Successfully resolved 2-hop ancestor to root!
+
+    EvidenceItemView item1 = EvidenceItemView::from_graph_node(*slot, &graph, "cgroup_target_svc");
+    CandidateIndependenceModel model;
+    auto res_lineage = model.evaluate({item1, item3});
+    // Since item3 derived from item1, lineage factor w_lineage = 0.90 applies
+    ALWAYS_ASSERT(res_lineage.n_eff_info < 1.70);
+
+    std::cout << "  [PASS] Day 7 graph node and multi-hop Forward-Star derivation root verified.\n";
 }
 
 // -----------------------------------------------------------------------------
-// 7. Parametric Sensitivity Sweep & Audit Ledger (ENG-08-B05)
+// 7. Algorithm P3-MISS Conservative Support Gating (INV-PROJ-13)
+// -----------------------------------------------------------------------------
+static void test_algorithm_p3_miss_conservative_gating() {
+    std::cout << "[TEST] 7. Algorithm P3-MISS Conservative Support Gating (INV-PROJ-13)...\n";
+    CandidateIndependenceModel model;
+
+    // Item 1: Complete provenance
+    EvidenceItemView full_item;
+    full_item.evidence_id = "full_1";
+    full_item.target_entity_id = "target_A";
+    full_item.causal_root_id = "root_A";
+    full_item.source_sensor_id = "sensor_A";
+    full_item.host_identity = "host_A";
+    full_item.signing_key_id = "key_A";
+    full_item.confidence = 1.0;
+    full_item.trust_rating = 1.0;
+
+    // Item 2: Stripped provenance (adversarial attempt to appear independent)
+    EvidenceItemView stripped_item;
+    stripped_item.evidence_id = "stripped_2";
+    stripped_item.target_entity_id = "target_A";
+    stripped_item.causal_root_id = ""; // Stripped lineage!
+    stripped_item.source_sensor_id = "sensor_B";
+    stripped_item.host_identity = "host_B";
+    stripped_item.signing_key_id = "key_B";
+    stripped_item.confidence = 1.0;
+    stripped_item.trust_rating = 1.0;
+
+    // Evaluate pair in dense mode (N = 2 <= 128)
+    auto res = model.evaluate({full_item, stripped_item});
+    std::cout << "  Stripped pair: N_eff^info = " << res.n_eff_info 
+              << ", N_eff^low = " << res.n_eff_low << "\n";
+
+    // Because provenance is stripped, u_high is forced to 1.0 (Algorithm P3-MISS)
+    // Thus conservative lower bound N_eff^low MUST collapse to 1.0 (INV-PROJ-13)
+    assert_near(res.n_eff_low, 1.0, 1e-3, "P3-MISS conservative support collapses to 1.0");
+
+    std::cout << "  [PASS] Algorithm P3-MISS conservative gating verified.\n";
+}
+
+// -----------------------------------------------------------------------------
+// 8. Dogmatic Singularity & Asymmetric Paraconsistent Contradiction (ADR-0019)
+// -----------------------------------------------------------------------------
+static void test_dogmatic_singularity_and_contradiction() {
+    std::cout << "[TEST] 8. Dogmatic Singularity & Paraconsistent Contradiction (ADR-0019)...\n";
+    CandidateIndependenceModel model;
+
+    // Asymmetric conflicting dogmatic opinions with zero uncertainty
+    std::vector<SubjectiveOpinion> dogmatic_asymmetric = {
+        {0.80, 0.20, 0.0, 0.5},
+        {0.10, 0.90, 0.0, 0.5}
+    };
+    auto fused = model.fuse_cbf(dogmatic_asymmetric);
+
+    // Contradictory dogmatic opinions must route to Belnap-Dunn Top (ADR-0019)
+    assert_near(fused.belief, 0.50, 1e-3, "Dogmatic contradiction balanced belief");
+    assert_near(fused.disbelief, 0.50, 1e-3, "Dogmatic contradiction balanced disbelief");
+    ALWAYS_ASSERT(fused.uncertainty <= SubjectiveOpinion::EPSILON_U * 2.0);
+
+    // Test dogmatic agreement with zero uncertainty
+    std::vector<SubjectiveOpinion> dogmatic_pure_agree = {
+        {1.0, 0.0, 0.0, 0.5},
+        {1.0, 0.0, 0.0, 0.5}
+    };
+    auto fused_agree = model.fuse_cbf(dogmatic_pure_agree);
+    ALWAYS_ASSERT(fused_agree.belief >= 0.99);
+
+    std::cout << "  [PASS] Dogmatic singularity and paraconsistent contradiction verified.\n";
+}
+
+// -----------------------------------------------------------------------------
+// 9. Matrix Safety Bounds Checks (Defense against buffer overrun)
+// -----------------------------------------------------------------------------
+static void test_matrix_bounds_safety() {
+    std::cout << "[TEST] 9. Matrix Safety Bounds Checks...\n";
+    CandidateIndependenceModel model;
+
+    EvidenceItemView item1, item2;
+    item1.evidence_id = "safe1";
+    item2.evidence_id = "safe2";
+    std::vector<EvidenceItemView> items = {item1, item2};
+
+    // Passing truncated matrix (size 2 instead of 4) must safely return 0.0
+    std::vector<double> truncated_matrix = {1.0, 0.5};
+    double safe_neff = model.compute_continuous_n_eff(items, truncated_matrix);
+    ALWAYS_ASSERT(safe_neff == 0.0);
+
+    // Passing truncated matrix to clustering must safely return empty
+    auto safe_clusters = model.cluster_evidence(2, truncated_matrix, 0.5);
+    ALWAYS_ASSERT(safe_clusters.empty());
+
+    std::cout << "  [PASS] Matrix safety bounds verified.\n";
+}
+
+// -----------------------------------------------------------------------------
+// 10. Parametric Sensitivity Sweep & Audit Ledger (ENG-08-B05)
 // -----------------------------------------------------------------------------
 static void test_parametric_sensitivity_sweep() {
-    std::cout << "[TEST] 7. Parametric Sensitivity Sweeps across Tau and Weights...\n";
+    std::cout << "[TEST] 10. Parametric Sensitivity Sweeps across Tau and Weights...\n";
     CandidateIndependenceModel model;
     ALWAYS_ASSERT(model.weights().is_calibrated == false); // Conforms to INV-IND-11
 
@@ -503,6 +621,9 @@ int main() {
     test_theorem_3_sparse_accumulator();
     test_adversarial_sybil_collapse();
     test_day07_graph_bridge();
+    test_algorithm_p3_miss_conservative_gating();
+    test_dogmatic_singularity_and_contradiction();
+    test_matrix_bounds_safety();
     test_parametric_sensitivity_sweep();
 
     std::cout << "======================================================================\n";

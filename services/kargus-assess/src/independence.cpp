@@ -21,14 +21,65 @@ std::string uuid_to_hex(const std::array<uint8_t, 16>& uuid) {
 
 EvidenceItemView EvidenceItemView::from_graph_node(
     const EvidenceNodeSlot& slot,
-    const std::string& target_id) {
+    const std::string& target_id,
+    const IncrementalEvidenceGraph* graph) {
     EvidenceItemView item;
     item.evidence_id = slot.message_id;
-    item.target_entity_id = target_id.empty() ? uuid_to_hex(slot.process_anchor.cgroup_uuid) : target_id;
-    item.causal_root_id = slot.message_id;
+
+    // Check if cgroup_uuid is all zeros (unassigned)
+    const bool is_zero_cgroup = std::all_of(
+        slot.process_anchor.cgroup_uuid.begin(),
+        slot.process_anchor.cgroup_uuid.end(),
+        [](uint8_t b) { return b == 0; });
+    if (!target_id.empty()) {
+        item.target_entity_id = target_id;
+    } else if (!is_zero_cgroup) {
+        item.target_entity_id = uuid_to_hex(slot.process_anchor.cgroup_uuid);
+    } else {
+        item.target_entity_id = "";
+    }
+
+    // Multi-hop causal root resolution via Forward-Star incoming derivation edges
+    std::string root_id = slot.message_id;
+    if (graph != nullptr) {
+        NodeHandle curr = slot.handle;
+        size_t depth = 0;
+        while (depth < 64) {
+            NodeHandle next_parent = curr;
+            bool found_parent = false;
+            graph->for_each_incoming_edge(curr, [&](const EdgeEntry& edge) {
+                if (!found_parent &&
+                    (edge.relation == EdgeRelation::DERIVES_FROM ||
+                     edge.relation == EdgeRelation::DUPLICATES ||
+                     edge.relation == EdgeRelation::CAUSAL_TEMPORAL)) {
+                    next_parent = edge.source;
+                    found_parent = true;
+                }
+            });
+            if (!found_parent || next_parent == curr) {
+                break;
+            }
+            const auto* parent_slot = graph->get_node(next_parent);
+            if (!parent_slot || parent_slot->is_tombstone) {
+                break;
+            }
+            root_id = parent_slot->message_id;
+            curr = next_parent;
+            depth++;
+        }
+    }
+    item.causal_root_id = root_id;
+
     item.source_sensor_id = slot.claim_type;
     item.upstream_input_id = slot.claim_type + "_" + std::to_string(slot.process_anchor.host_pid);
-    item.host_identity = uuid_to_hex(slot.process_anchor.host_boot_uuid);
+
+    // Check if host_boot_uuid is all zeros (unassigned)
+    const bool is_zero_host = std::all_of(
+        slot.process_anchor.host_boot_uuid.begin(),
+        slot.process_anchor.host_boot_uuid.end(),
+        [](uint8_t b) { return b == 0; });
+    item.host_identity = is_zero_host ? "" : uuid_to_hex(slot.process_anchor.host_boot_uuid);
+
     item.administrative_domain_id = slot.issuer_node_id;
     item.signing_key_id = slot.issuer_node_id + "_key";
     item.occurred_at_ns = slot.temporal.t_e;
@@ -48,8 +99,10 @@ IndependenceVector CandidateIndependenceModel::compute_independence_vector(
     // 1. Lineage Independence (I_L)
     if (a.causal_root_id.empty() || b.causal_root_id.empty()) {
         vec.lineage = 0.0; // Missing lineage -> conservative coupling
-    } else if (a.causal_root_id == b.causal_root_id) {
-        vec.lineage = 0.0; // Shared causal ancestor
+    } else if (a.causal_root_id == b.causal_root_id ||
+               a.evidence_id == b.causal_root_id ||
+               b.evidence_id == a.causal_root_id) {
+        vec.lineage = 0.0; // Shared causal ancestor or direct derivation
     } else {
         vec.lineage = 1.0; // Distinct causal lineage
     }
@@ -145,6 +198,7 @@ TripartiteProjection CandidateIndependenceModel::project_tripartite(
     proj.c_fail = std::clamp(proj.c_fail, 0.0, 1.0);
 
     // 3. Epistemic Uncertainty Interval (Algorithm P3-MISS, INV-PROJ-07)
+    // Any missing core provenance metadata forces conservative upper bound R^+ = 1.0
     proj.u_low = proj.r_info;
     const bool has_missing = a.causal_root_id.empty() || b.causal_root_id.empty() ||
                              a.source_sensor_id.empty() || b.source_sensor_id.empty() ||
@@ -197,6 +251,7 @@ double CandidateIndependenceModel::compute_continuous_n_eff(
     const size_t n = evidence_set.size();
     if (n == 0) return 0.0;
     if (n == 1) return 1.0;
+    if (matrix.size() < n * n) return 0.0;
 
     double s = 0.0;
     for (const auto& item : evidence_set) {
@@ -290,6 +345,7 @@ std::vector<std::vector<size_t>> CandidateIndependenceModel::cluster_evidence(
     const std::vector<double>& r_matrix,
     double tau) const {
     if (n == 0) return {};
+    if (r_matrix.size() < n * n) return {};
     DisjointSet dsu(n);
 
     for (size_t i = 0; i < n; ++i) {
@@ -318,7 +374,9 @@ SubjectiveOpinion CandidateIndependenceModel::to_opinion(
     const EvidenceItemView& item,
     double dirichlet_prior_w) const noexcept {
     SubjectiveOpinion op;
-    const double effective_weight = std::clamp(item.confidence * item.trust_rating, 0.0, 1.0) * 2.0;
+    const double conf = std::isfinite(item.confidence) ? std::max(0.0, item.confidence) : 0.0;
+    const double trust = std::isfinite(item.trust_rating) ? std::max(0.0, item.trust_rating) : 0.0;
+    const double effective_weight = std::clamp(conf * trust, 0.0, 1.0) * 2.0;
 
     double r = item.is_malicious_claim ? effective_weight : 0.0;
     double s = (!item.is_malicious_claim) ? effective_weight : 0.0;
@@ -347,11 +405,13 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_abf(
     const double m = static_cast<double>(opinions.size());
     double sum_r = 0.0;
     double sum_s = 0.0;
+    double sum_a = 0.0;
 
     for (const auto& op : opinions) {
         const double u_safe = std::max(op.uncertainty, SubjectiveOpinion::EPSILON_U);
         sum_r += (dirichlet_prior_w * op.belief) / u_safe;
         sum_s += (dirichlet_prior_w * op.disbelief) / u_safe;
+        sum_a += op.base_rate;
     }
 
     const double avg_r = sum_r / m;
@@ -362,7 +422,7 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_abf(
     fused.belief = avg_r / denom;
     fused.disbelief = avg_s / denom;
     fused.uncertainty = std::max(dirichlet_prior_w / denom, SubjectiveOpinion::EPSILON_U);
-    fused.base_rate = 0.5;
+    fused.base_rate = std::clamp(sum_a / m, 0.0, 1.0);
 
     const double sum = fused.belief + fused.disbelief + fused.uncertainty;
     fused.belief /= sum;
@@ -379,9 +439,19 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
 
     const size_t k = cluster_opinions.size();
     std::vector<double> u(k);
+    std::vector<double> raw_u(k);
+    double sum_a = 0.0;
+    bool all_dogmatic = true;
+
     for (size_t i = 0; i < k; ++i) {
-        u[i] = std::max(cluster_opinions[i].uncertainty, SubjectiveOpinion::EPSILON_U);
+        raw_u[i] = std::max(0.0, cluster_opinions[i].uncertainty);
+        u[i] = std::max(raw_u[i], SubjectiveOpinion::EPSILON_U);
+        sum_a += cluster_opinions[i].base_rate;
+        if (raw_u[i] > 1e-4) {
+            all_dogmatic = false;
+        }
     }
+    const double avg_a = std::clamp(sum_a / static_cast<double>(k), 0.0, 1.0);
 
     // Product of all uncertainties
     double prod_all_u = 1.0;
@@ -406,8 +476,9 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
 
     const double kappa = sum_p - (static_cast<double>(k) - 1.0) * prod_all_u;
 
-    // Dogmatic Consensus Singularity Guard (kappa <= 1e-9)
-    if (kappa <= 1e-9) {
+    // Dogmatic Consensus Singularity Guard (ADR-0019)
+    // Fires when uncertainties are dogmatic (raw_u -> 0) or numerical kappa underflows
+    if (all_dogmatic || kappa <= 1e-9) {
         double max_b = 0.0;
         double max_d = 0.0;
         for (const auto& op : cluster_opinions) {
@@ -416,16 +487,17 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
         }
 
         // Case 1: Dogmatic Paraconsistent Contradiction (Belnap-Dunn Top, ADR-0019)
-        if (max_b >= 0.70 && max_d >= 0.70) {
-            return SubjectiveOpinion{0.5, 0.5, SubjectiveOpinion::EPSILON_U, 0.5};
+        // If there is significant belief AND significant disbelief across dogmatic opinions
+        if (max_b >= 1e-2 && max_d >= 1e-2) {
+            return SubjectiveOpinion{0.5, 0.5, SubjectiveOpinion::EPSILON_U, avg_a};
         }
         // Case 2: Dogmatic Agreement on Belief
-        if (max_d <= 1e-3) {
-            return SubjectiveOpinion{1.0 - SubjectiveOpinion::EPSILON_U, 0.0, SubjectiveOpinion::EPSILON_U, 0.5};
+        if (max_d <= 1e-2) {
+            return SubjectiveOpinion{1.0 - SubjectiveOpinion::EPSILON_U, 0.0, SubjectiveOpinion::EPSILON_U, avg_a};
         }
         // Case 3: Dogmatic Agreement on Disbelief
-        if (max_b <= 1e-3) {
-            return SubjectiveOpinion{0.0, 1.0 - SubjectiveOpinion::EPSILON_U, SubjectiveOpinion::EPSILON_U, 0.5};
+        if (max_b <= 1e-2) {
+            return SubjectiveOpinion{0.0, 1.0 - SubjectiveOpinion::EPSILON_U, SubjectiveOpinion::EPSILON_U, avg_a};
         }
     }
 
@@ -441,7 +513,7 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
     fused.belief = sum_b / safe_kappa;
     fused.disbelief = sum_d / safe_kappa;
     fused.uncertainty = std::max(prod_all_u / safe_kappa, SubjectiveOpinion::EPSILON_U);
-    fused.base_rate = 0.5;
+    fused.base_rate = avg_a;
 
     const double sum = fused.belief + fused.disbelief + fused.uncertainty;
     fused.belief /= sum;
@@ -453,7 +525,8 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
 
 IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     const std::vector<EvidenceItemView>& evidence_set,
-    double admission_threshold) const {
+    double admission_threshold,
+    uint64_t temporal_window_ns) const {
     const auto start = std::chrono::steady_clock::now();
     IndependenceEvaluationResult res;
     res.raw_evidence_count = evidence_set.size();
@@ -467,13 +540,14 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     const size_t n = evidence_set.size();
     // Compute dense matrices if n <= max_matrix_dim, otherwise sparse accumulator
     if (n <= weights_.max_matrix_dim) {
-        compute_redundancy_matrices(evidence_set, res.redundancy_matrix_flat, res.failure_coupling_flat);
+        compute_redundancy_matrices(evidence_set, res.redundancy_matrix_flat, res.failure_coupling_flat, temporal_window_ns);
         res.n_eff_info = compute_continuous_n_eff(evidence_set, res.redundancy_matrix_flat);
         res.n_div_fail = compute_continuous_n_eff(evidence_set, res.failure_coupling_flat);
-        res.n_eff_low = res.n_eff_info;
+        // Enforce INV-PROJ-13: n_eff_low gates on conservative upper bound R^+
+        res.n_eff_low = compute_sparse_n_eff_low(evidence_set, weights_.pair_budget, temporal_window_ns);
     } else {
         res.budget_exhausted = (n * (n - 1) / 2) > weights_.pair_budget;
-        res.n_eff_info = compute_sparse_n_eff_low(evidence_set, weights_.pair_budget);
+        res.n_eff_info = compute_sparse_n_eff_low(evidence_set, weights_.pair_budget, temporal_window_ns);
         res.n_eff_low = res.n_eff_info;
         res.n_div_fail = 1.0; // Conservative fallback under budget exhaustion
     }

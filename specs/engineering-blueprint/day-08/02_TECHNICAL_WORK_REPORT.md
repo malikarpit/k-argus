@@ -151,10 +151,19 @@ struct EvidenceItemView {
     double trust_rating{1.0};            ///< [0.0, 1.0] node static trust rating
     bool is_malicious_claim{true};
 
-    /// Factory bridging Day 7 Forward-Star arena slot to Day 8 mathematical view
+    /// Factory bridging Day 7 Forward-Star arena slot to Day 8 mathematical view.
+    /// If graph is provided, resolves multi-hop causal root via Forward-Star incoming edges.
     static EvidenceItemView from_graph_node(
         const struct EvidenceNodeSlot& slot,
-        const std::string& target_id = "");
+        const std::string& target_id = "",
+        const class IncrementalEvidenceGraph* graph = nullptr);
+
+    static EvidenceItemView from_graph_node(
+        const struct EvidenceNodeSlot& slot,
+        const class IncrementalEvidenceGraph* graph,
+        const std::string& target_id = "") {
+        return from_graph_node(slot, target_id, graph);
+    }
 };
 
 /// Result of evaluating Candidate Independence Model T1 over an evidence set
@@ -240,7 +249,8 @@ public:
     /// Full end-to-end evaluation pipeline over a hypothesis-scoped evidence set
     [[nodiscard]] IndependenceEvaluationResult evaluate(
         const std::vector<EvidenceItemView>& evidence_set,
-        double admission_threshold = 0.70) const;
+        double admission_threshold = 0.70,
+        uint64_t temporal_window_ns = 5'000'000'000ULL) const;
 
     [[nodiscard]] const CouplingWeights& weights() const noexcept { return weights_; }
     void set_weights(const CouplingWeights& w) noexcept { weights_ = w; }
