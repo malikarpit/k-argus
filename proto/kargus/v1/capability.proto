@@ -4,18 +4,47 @@ package kargus.v1;
 
 import "contracts/protobuf/kargus/v1/common.proto";
 import "contracts/protobuf/kargus/v1/proposal.proto";
+import "contracts/protobuf/kargus/v1/evidence.proto";
+
+message ParameterBounds {
+  uint64 max_duration_ms = 1;                // Hard lease limit (default <= 10,000ms)
+  bool allow_kill_signal = 2;                // Strictly false for autonomous actions
+  bool preserve_volatile_state = 3;          // Obligatory state preservation flag
+  uint64 bandwidth_floor_kbps = 4;           // Minimum bandwidth floor for throttling
+}
+
+message FreshnessEpochs {
+  uint64 policy_epoch = 1;                   // Minimum global policy version counter
+  uint64 topology_epoch = 2;                 // Cluster topology incarnation counter
+}
+
+message ValidityWindow {
+  uint64 not_before_ns = 1;                  // UNIX epoch timestamp in nanoseconds
+  uint64 not_after_ns = 2;                   // not_after_ns - not_before_ns <= 10s
+}
 
 // CapabilityToken (O5): Scoped 10-tuple capability token minted by Zone 3 Authority.
 message CapabilityToken {
-  string cap_id = 1;
-  string issuer_authority_id = 2;
-  EntityUid target_entity = 3;
-  ContainmentActionType action_type = 4;
-  uint64 lease_duration_ms = 5;      // TTL <= 10,000ms
-  uint64 issue_time_ns = 6;
-  uint64 expiry_time_ns = 7;
-  uint64 monotonic_nonce = 8;        // Single-shot anti-replay nonce
-  uint32 blast_radius_max_nodes = 9;
-  string undo_saga_id = 10;
-  bytes authority_signature = 11;    // Ed25519 signature over canonical bytes
+  string capability_id = 1;                  // RFC 4122 UUIDv4
+  string issuer_authority_id = 2;            // Zone 3A authority identifier
+  string presenter_spiffe_id = 3;            // Presenter identity (e.g. spiffe://...)
+  bytes presenter_key_hash = 4;              // BLAKE3-256 of presenter public key
+  ProcessAnchor target_process = 5;          // Canonical 5-Tuple Process Anchor
+  ContainmentActionType action_type = 6;     // Finite allow-listed action class
+  bytes canonical_action_digest = 7;         // BLAKE3-256 digest of action parameters
+  ParameterBounds parameter_bounds = 8;      // Mathematical limits on actuation
+  string consequence_cert_hash = 9;          // Bound Problem 4 consequence cert hash
+  FreshnessEpochs epochs = 10;               // Freshness generation epochs
+  ValidityWindow validity = 11;              // Strict validity window
+  uint64 target_sequence_number = 12;        // Strictly monotonic sequence counter
+  string nonce_uuid = 13;                    // Anti-replay single-shot UUID
+  uint32 blast_radius_max_nodes = 14;        // Blast radius ceiling (default 1)
+  string undo_saga_id = 15;                  // Saga compensation workflow ID
+}
+
+// DSSE-wrapped capability envelope conforming to RFC 8785 / in-toto specs
+message CapabilityEnvelope {
+  string payload_type = 1;                   // "application/vnd.kargus.capability+proto"
+  bytes payload = 2;                         // Deterministically serialized CapabilityToken
+  repeated SignatureEntry signatures = 3;    // Authority Ed25519 signatures over PAE
 }

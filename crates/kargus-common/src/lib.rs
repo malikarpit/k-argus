@@ -185,4 +185,55 @@ mod tests {
 
         assert_eq!(record.comm_str(), "curl");
     }
+
+    #[test]
+    fn test_parse_uuid_to_bytes() {
+        let valid_uuid = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+        let parsed = parse_uuid_to_bytes(valid_uuid);
+        assert!(parsed.is_some());
+        let bytes = parsed.unwrap();
+        assert_eq!(bytes[0], 0xa1);
+        assert_eq!(bytes[1], 0xb2);
+        assert_eq!(bytes[15], 0x5d);
+
+        assert!(parse_uuid_to_bytes("invalid-uuid-too-short").is_none());
+        assert!(parse_uuid_to_bytes("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5g").is_none());
+    }
+}
+
+// Re-export generated protobuf contracts (ADR-0004, Phase ENG-09)
+pub mod proto {
+    include!(concat!(env!("OUT_DIR"), "/kargus.v1.rs"));
+}
+pub use proto::*;
+
+/// Helper function to parse 36-character RFC 4122 UUID strings into 16-byte canonical arrays
+/// with ZERO heap allocation (INV-AUTH-21, O(1) time and memory, Safeguard 5).
+pub fn parse_uuid_to_bytes(uuid_str: &str) -> Option<[u8; 16]> {
+    let mut bytes = [0u8; 16];
+    let mut nibble_idx = 0;
+    for &b in uuid_str.as_bytes() {
+        if b == b'-' {
+            continue;
+        }
+        let val = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return None,
+        };
+        if nibble_idx >= 32 {
+            return None;
+        }
+        if nibble_idx % 2 == 0 {
+            bytes[nibble_idx / 2] = val << 4;
+        } else {
+            bytes[nibble_idx / 2] |= val;
+        }
+        nibble_idx += 1;
+    }
+    if nibble_idx != 32 {
+        return None;
+    }
+    Some(bytes)
 }

@@ -6,4 +6,10 @@ license.workspace = true
 
 [dependencies]
 kargus-common = { path = "../kargus-common" }
+kargus-auth = { path = "../kargus-auth" }
 blake3 = { workspace = true }
+ed25519-dalek = { workspace = true }
+prost = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

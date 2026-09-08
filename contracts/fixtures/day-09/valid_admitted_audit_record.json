@@ -1,0 +1,15 @@
+{
+  "audit_id": "audit-freeze-001",
+  "capability_id": "cap-freeze-001",
+  "proposal_id": "prop-freeze-001",
+  "outcome": 1,
+  "outcome_name": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+  "admission_time_ns": 1000000500,
+  "actuation_latency_ns": 18200,
+  "executing_pep_id": "pep-node-01",
+  "prev_audit_record_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "current_audit_record_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "confirmation_level": 2,
+  "confirmation_level_name": "CONFIRMATION_LEVEL_COMMITTED",
+  "fencing_token": 1
+}

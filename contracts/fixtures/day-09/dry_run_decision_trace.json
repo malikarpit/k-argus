@@ -1,0 +1,9 @@
+{
+  "capability_id": "cap-dry-001",
+  "target_process_pid": 42,
+  "evaluated_outcome": "DRY_RUN_ADMITTED",
+  "outcome_code": 2,
+  "admission_timestamp_ns": 1000000500,
+  "dry_run_mode": true,
+  "zero_side_effects_guaranteed": true
+}

@@ -6,21 +6,24 @@ import "contracts/protobuf/kargus/v1/common.proto";
 
 enum ContainmentActionType {
   ACTION_TYPE_UNSPECIFIED = 0;
-  ACTION_TYPE_CGROUP_FREEZE = 1;      // E1: Reversible cgroup freeze
+  ACTION_TYPE_CGROUP_FREEZE = 1;      // E1: Reversible cgroup v2 freeze (<2ms restore)
   ACTION_TYPE_BPF_LSM_BLOCK = 2;       // E2: In-kernel LSM packet/exec drop
-  ACTION_TYPE_NETWORK_ISOLATE = 3;     // E3: Host veth isolation
+  ACTION_TYPE_NETWORK_ISOLATE = 3;     // E3: Host veth/TC rate limit & isolation
   ACTION_TYPE_PROCESS_TERMINATE = 4;   // E4: Hard SIGKILL (Human/Strict gated)
+  ACTION_TYPE_NODE_DRAIN = 5;          // E5: Fleet-level node quarantine
+  ACTION_TYPE_SAFE_HOLD = 6;           // E0: Observation hold & monitoring
 }
 
 // ActionProposalObject (O4): Emitted by Zone 2 Analytical Assessment.
-// STRICT INVARIANT: Carries ZERO intrinsic execution authority.
+// STRICT INVARIANT: Carries ZERO intrinsic execution authority (INV-AUTH-01).
 message ActionProposalObject {
-  string proposal_id = 1;
-  EntityUid target_entity = 2;
-  ContainmentActionType action_type = 3;
-  double estimated_availability_impact = 4; // SLA loss prediction
-  double estimated_security_benefit = 5;    // Threat containment gain
-  repeated string supporting_evidence_ids = 6;
-  string analytical_model_version = 7;
-  uint64 proposal_time_ns = 8;
+  string proposal_id = 1;                     // RFC 4122 UUIDv4
+  ProcessAnchor target_process = 2;           // 5-Tuple immutable process anchor
+  ContainmentActionType action_type = 3;      // Proposed containment action class
+  double estimated_availability_impact = 4;  // Predicted SLA loss in [0.0, 1.0]
+  double estimated_security_benefit = 5;     // Threat containment gain in [0.0, 1.0]
+  repeated string supporting_evidence_ids = 6;// Upstream evidence references
+  string consequence_certificate_hash = 7;   // SHA-256 digest of SCM do(A) cert
+  uint64 proposal_time_ns = 8;               // Syscall entry timestamp t_e
+  string analytical_model_version = 9;       // e.g. "T1-v2.1.0"
 }

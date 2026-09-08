@@ -449,8 +449,12 @@ dependencies = [
 name = "kargus-auth"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "ed25519-dalek",
  "kargus-common",
+ "prost",
+ "serde",
+ "thiserror",
  "zeroize",
 ]
 
@@ -465,6 +469,9 @@ dependencies = [
 name = "kargus-common"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "prost",
+ "prost-build",
  "serde",
 ]
 
@@ -521,7 +528,13 @@ name = "kargus-pep"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "ed25519-dalek",
+ "kargus-auth",
  "kargus-common",
+ "prost",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

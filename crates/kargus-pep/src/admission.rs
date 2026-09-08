@@ -1,0 +1,249 @@
+//! # admission.rs
+//! Target-Side Admission Gate evaluating the 10-Point Admission Predicate (Phi_admit).
+//! Conforms to ADR-0004, ADR-0005, ADR-0017, ADR-0020, and Grand Safety Composition Lemma 7.2-A.
+
+use crate::replay::SlidingBitmaskReplayTracker;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use kargus_auth::canonical::{action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding};
+use kargus_common::{
+    parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
+};
+use prost::Message;
+
+pub const MAX_LEASE_DURATION_NS: u64 = 10_000_000_000; // 10 seconds ceiling (INV-AUTH-11)
+pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11)
+pub const CAPABILITY_PAYLOAD_TYPE: &str = "application/vnd.kargus.capability+proto";
+
+pub struct AdmissionContext<'a> {
+    pub local_boot_uuid: [u8; 16],
+    pub local_cgroup_uuid: [u8; 16],
+    pub local_pidfd_birth_nsec: u64,
+    pub local_host_pid: u32,
+    pub local_mnt_ns_id: u64,
+    pub min_policy_epoch: u64,
+    pub current_topology_epoch: u64,
+    pub current_time_ns: u64,
+    pub authority_public_key: &'a [u8; 32],
+    pub dry_run_mode: bool,
+    pub actuator_ready: bool,
+    pub active_affected_nodes: u32,
+    pub is_essential_service: bool,
+}
+
+/// Evaluates the 10-point admission predicate Phi_admit on the target PEP.
+pub fn evaluate_admission(
+    envelope: &CapabilityEnvelope,
+    token: &CapabilityToken,
+    proof_of_possession_sig: Option<&[u8]>,
+    presenter_pubkey: Option<&[u8; 32]>,
+    replay_tracker: &mut SlidingBitmaskReplayTracker,
+    ctx: &AdmissionContext,
+) -> ExecutionOutcome {
+    // -------------------------------------------------------------------------
+    // Phi_1: Cryptographic Integrity & Payload Type Authentication (INV-AUTH-25)
+    // -------------------------------------------------------------------------
+    if envelope.payload_type != CAPABILITY_PAYLOAD_TYPE {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    }
+    if envelope.signatures.is_empty() {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    }
+    let pae = dsse_pre_authentication_encoding(&envelope.payload_type, &envelope.payload);
+    let Ok(authority_vk) = VerifyingKey::from_bytes(ctx.authority_public_key) else {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    };
+
+    let mut sig_valid = false;
+    for sig_entry in &envelope.signatures {
+        if let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) {
+            let signature = Signature::from_bytes(&sig_bytes);
+            if authority_vk.verify(&pae, &signature).is_ok() {
+                sig_valid = true;
+                break;
+            }
+        }
+    }
+    if !sig_valid {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    }
+
+    if token.issuer_authority_id.trim().is_empty() {
+        return ExecutionOutcome::RejectedUnauthorizedIssuer;
+    }
+
+    // Cryptographic Payload Binding: Verify signed envelope contains identical token identity, authority, presenter, target, freshness, replay, and digest
+    let Ok(signed_token) = CapabilityToken::decode(envelope.payload.as_slice()) else {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    };
+    if signed_token.issuer_authority_id.trim().is_empty() {
+        return ExecutionOutcome::RejectedUnauthorizedIssuer;
+    }
+    if signed_token.capability_id != token.capability_id
+        || signed_token.canonical_action_digest != token.canonical_action_digest
+        || signed_token.issuer_authority_id != token.issuer_authority_id
+        || signed_token.presenter_key_hash != token.presenter_key_hash
+        || signed_token.presenter_spiffe_id != token.presenter_spiffe_id
+        || signed_token.target_process != token.target_process
+        || signed_token.validity != token.validity
+        || signed_token.epochs != token.epochs
+        || signed_token.target_sequence_number != token.target_sequence_number
+        || signed_token.nonce_uuid != token.nonce_uuid
+        || signed_token.blast_radius_max_nodes != token.blast_radius_max_nodes
+        || signed_token.consequence_cert_hash != token.consequence_cert_hash
+        || signed_token.undo_saga_id != token.undo_saga_id
+    {
+        return ExecutionOutcome::RejectedSignatureInvalid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_2: Presenter Proof-of-Possession DPoP (INV-AUTH-04, Safeguard 1)
+    // -------------------------------------------------------------------------
+    if let (Some(sig_bytes), Some(pk)) = (proof_of_possession_sig, presenter_pubkey) {
+        let pk_hash = blake3::hash(pk);
+        if pk_hash.as_bytes() != token.presenter_key_hash.as_slice() {
+            return ExecutionOutcome::RejectedPresenterMismatch;
+        }
+
+        // Verify presenter signature over H(O_5) || t_exec
+        let Ok(presenter_vk) = VerifyingKey::from_bytes(pk) else {
+            return ExecutionOutcome::RejectedPresenterMismatch;
+        };
+        let payload_hash = blake3::hash(&envelope.payload);
+        let mut dpop_msg = [0u8; 40];
+        dpop_msg[..32].copy_from_slice(payload_hash.as_bytes());
+        dpop_msg[32..40].copy_from_slice(&ctx.current_time_ns.to_be_bytes());
+
+        let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes) else {
+            return ExecutionOutcome::RejectedPresenterMismatch;
+        };
+        let presenter_sig = Signature::from_bytes(&sig_arr);
+        if presenter_vk.verify(&dpop_msg, &presenter_sig).is_err() {
+            return ExecutionOutcome::RejectedPresenterMismatch;
+        }
+    } else {
+        return ExecutionOutcome::RejectedPresenterMismatch;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_3: Immutable 5-Tuple Target Process Anchor Match (ADR-0017, Safeguard 7)
+    // -------------------------------------------------------------------------
+    let Some(target) = &token.target_process else {
+        return ExecutionOutcome::RejectedTargetMismatch;
+    };
+    let (Some(target_boot_uuid), Some(target_cgroup_uuid)) = (
+        parse_uuid_to_bytes(&target.host_boot_uuid),
+        parse_uuid_to_bytes(&target.cgroup_uuid),
+    ) else {
+        return ExecutionOutcome::RejectedTargetMismatch;
+    };
+    if target_boot_uuid != ctx.local_boot_uuid
+        || target_cgroup_uuid != ctx.local_cgroup_uuid
+        || target.pidfd_birth_nsec != ctx.local_pidfd_birth_nsec
+        || target.host_pid != ctx.local_host_pid
+        || target.mnt_ns_id != ctx.local_mnt_ns_id
+    {
+        return ExecutionOutcome::RejectedTargetMismatch;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_4: Action & Parameter Bounds Match (INV-AUTH-07, Safeguard 8)
+    // -------------------------------------------------------------------------
+    if token.action_type() == ContainmentActionType::ActionTypeUnspecified {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+    let Some(params) = &token.parameter_bounds else {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    };
+    let Ok(subsystem) = action_type_subsystem(token.action_type()) else {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    };
+    let Ok(expected_digest) = compute_canonical_action_digest(
+        token.action_type(),
+        subsystem,
+        target.host_pid,
+        params,
+    ) else {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    };
+    if token.canonical_action_digest.as_slice() != expected_digest {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_5: Temporal Freshness Window & Lease Ceiling (INV-AUTH-11, Safeguard 8)
+    // -------------------------------------------------------------------------
+    if let Some(val) = &token.validity {
+        if val.not_after_ns < val.not_before_ns {
+            return ExecutionOutcome::RejectedLeaseExpired;
+        }
+        if val.not_after_ns.saturating_sub(val.not_before_ns) > MAX_LEASE_DURATION_NS {
+            return ExecutionOutcome::RejectedLeaseExpired;
+        }
+        if ctx.current_time_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS) < val.not_before_ns
+            || ctx.current_time_ns > val.not_after_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+        {
+            return ExecutionOutcome::RejectedLeaseExpired;
+        }
+    } else {
+        return ExecutionOutcome::RejectedLeaseExpired;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_6: Epoch Freshness (INV-AUTH-10)
+    // -------------------------------------------------------------------------
+    if let Some(epochs) = &token.epochs {
+        if epochs.policy_epoch < ctx.min_policy_epoch {
+            return ExecutionOutcome::RejectedStalePolicyEpoch;
+        }
+        if epochs.topology_epoch != ctx.current_topology_epoch {
+            return ExecutionOutcome::RejectedTopologyEpochMismatch;
+        }
+    } else {
+        return ExecutionOutcome::RejectedStalePolicyEpoch;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_7: Sliding Replay Filter - Zero Side-Effect Check (INV-AUTH-05, Safeguard 6)
+    // -------------------------------------------------------------------------
+    let Some(uuid_bytes) = parse_uuid_to_bytes(&token.nonce_uuid) else {
+        return ExecutionOutcome::RejectedNonceReplayed;
+    };
+    if !replay_tracker.check_replay(token.target_sequence_number, &uuid_bytes) {
+        return ExecutionOutcome::RejectedNonceReplayed;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_8: Local Invariant Veto (Grand Safety Composition Lemma 7.2-A, ADR-0020)
+    // -------------------------------------------------------------------------
+    if ctx.is_essential_service && token.action_type() != ContainmentActionType::ActionTypeSafeHold {
+        return ExecutionOutcome::RejectedLocalInvariantVeto;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_9: Actuator Readiness (INV-AUTH-18)
+    // -------------------------------------------------------------------------
+    if !ctx.actuator_ready {
+        return ExecutionOutcome::RejectedActuatorUnavailable;
+    }
+
+    // -------------------------------------------------------------------------
+    // Phi_10: Blast Radius Constraint (INV-AUTH-23)
+    // -------------------------------------------------------------------------
+    if ctx.active_affected_nodes + 1 > token.blast_radius_max_nodes {
+        return ExecutionOutcome::RejectedBlastRadiusExceeded;
+    }
+
+    // -------------------------------------------------------------------------
+    // Evaluation Verdict & Side-Effect Commit Isolation (Safeguard 6)
+    // -------------------------------------------------------------------------
+    if ctx.dry_run_mode {
+        // Zero state mutation in dry-run mode
+        ExecutionOutcome::DryRunAdmitted
+    } else {
+        // Commit sequence number and nonce to persistent filter ONLY upon successful admission
+        if !replay_tracker.commit_replay(token.target_sequence_number, &uuid_bytes) {
+            return ExecutionOutcome::RejectedNonceReplayed;
+        }
+        ExecutionOutcome::AdmittedAndEnforced
+    }
+}

@@ -1,0 +1,32 @@
+{
+  "capability_id": "cap-tampered-001",
+  "target_process": {
+    "host_boot_uuid": "11111111-1111-1111-1111-111111111111",
+    "cgroup_uuid": "22222222-2222-2222-2222-222222222222",
+    "pidfd_birth_nsec": 1000000,
+    "host_pid": 42,
+    "mnt_ns_id": 4026531840
+  },
+  "action_type": 1,
+  "action_name": "ACTION_TYPE_CGROUP_FREEZE",
+  "parameter_bounds": {
+    "max_duration_ms": 999999,
+    "allow_kill_signal": false,
+    "preserve_volatile_state": true,
+    "bandwidth_floor_kbps": 0
+  },
+  "validity": {
+    "not_before_ns": 1000000000,
+    "not_after_ns": 1005000000
+  },
+  "canonical_action_digest": "33b708b7d42cfb2a64c58f00122241680beab90833b708b7d42cfb2a64c58f00",
+  "epochs": {
+    "policy_epoch": 1,
+    "topology_epoch": 1
+  },
+  "nonce_uuid": "00000000-0000-0000-0000-000000000016",
+  "target_sequence_number": 1,
+  "blast_radius_max_nodes": 1,
+  "expected_outcome": "REJECTED_PARAMETER_OUT_OF_BOUNDS",
+  "expected_outcome_code": 6
+}
