@@ -41,7 +41,8 @@ typedef unsigned long long __u64;
 #define __type(name, val) typeof(val) *name
 
 struct kernfs_node { unsigned long long id; };
-struct cgroup { struct cgroup *parent; struct kernfs_node *kn; };
+struct cgroup_subsys_state { struct cgroup_subsys_state *parent; struct cgroup *cgroup; };
+struct cgroup { struct cgroup_subsys_state self; struct kernfs_node *kn; };
 struct css_set { struct cgroup *dfl_cgrp; };
 struct path { void *dentry; void *mnt; };
 struct file { struct path f_path; unsigned int f_flags; };
@@ -66,6 +67,19 @@ static inline long bpf_probe_read_kernel_str(void *dst, __u32 sz, const void *sr
 #include "../include/kargus_bpf_common.h"
 
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
+
+#ifndef O_WRONLY
+#define O_WRONLY 00000001
+#endif
+#ifndef O_RDWR
+#define O_RDWR   00000002
+#endif
+#ifndef O_CREAT
+#define O_CREAT  00000100
+#endif
+#ifndef O_TRUNC
+#define O_TRUNC  00001000
+#endif
 
 /*
  * BPF Map 1: Lock-Free Shared Memory Ring Buffer
@@ -116,6 +130,43 @@ static __always_inline void record_telemetry_drop(__u64 now_ns)
 }
 
 /*
+ * Helper: Hierarchical Cgroup Denial Lookup (CO-RE Ancestor Traversal)
+ * Defeats sub-cgroup escape attacks where child processes spawn in nested sub-cgroups.
+ * Evaluates immediate leaf cgroup first, then traverses up to 8 ancestor levels via BPF CO-RE.
+ */
+static __always_inline __u32 lookup_hierarchical_denied_flags(void)
+{
+    __u64 leaf_cgroup_id = bpf_get_current_cgroup_id();
+    __u32 *denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &leaf_cgroup_id);
+    if (denied_flags)
+        return *denied_flags;
+
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    if (!task)
+        return 0;
+
+    /* Traverse cgroup v2 ancestry via BPF CO-RE (bounded loop passes verifier) */
+    struct cgroup *cg = BPF_CORE_READ(task, cgroups, dfl_cgrp);
+    #pragma unroll
+    for (int i = 0; i < 8; i++) {
+        if (!cg)
+            break;
+        struct cgroup_subsys_state *parent_css = BPF_CORE_READ(cg, self.parent);
+        if (!parent_css)
+            break;
+        struct cgroup *parent = BPF_CORE_READ(parent_css, cgroup);
+        if (!parent)
+            break;
+        __u64 parent_id = BPF_CORE_READ(parent, kn, id);
+        denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
+        if (denied_flags)
+            return *denied_flags;
+        cg = parent;
+    }
+    return 0;
+}
+
+/*
  * LSM Hook: bprm_check_security
  * Intercepts binary execution attempts in fs/exec.c after file is opened
  * but before process memory is overwritten (flush_old_exec).
@@ -134,10 +185,10 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     __u64 now_ns = bpf_ktime_get_ns();
     __u64 cgroup_id = bpf_get_current_cgroup_id();
 
-    /* Step 2: In-Kernel Fast-Path Denial (ADR-0015) */
-    __u32 *denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &cgroup_id);
-    if (denied_flags) {
-        /* Workload cgroup is marked contained: deny immediately with -EPERM */
+    /* Step 2: In-Kernel Fast-Path Denial (ADR-0015, Phase ENG-10) */
+    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    if (denied_flags & KARGUS_DENY_EXEC) {
+        /* Workload cgroup or ancestor is marked contained: deny immediately with -EPERM */
         return -1; /* -EPERM */
     }
 
@@ -220,3 +271,48 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     /* Allow execution to proceed */
     return 0;
 }
+
+/*
+ * LSM Hook 2: socket_connect
+ * Intercepts outbound socket connection attempts in net/socket.c.
+ * Operationalizes Tier E2 (ISOLATE) by dropping egress network packets inline.
+ */
+SEC("lsm/socket_connect")
+int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *address, int addrlen)
+{
+    if (!sock)
+        return 0;
+
+    (void)address;
+    (void)addrlen;
+
+    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    if (denied_flags & KARGUS_DENY_SOCKET) {
+        return -13; /* -EACCES: Block outbound C2 / exfiltration immediately */
+    }
+
+    return 0;
+}
+
+/*
+ * LSM Hook 3: file_open
+ * Intercepts filesystem open operations in fs/open.c.
+ * Operationalizes containment against ransomware and disk tampering.
+ */
+SEC("lsm/file_open")
+int BPF_PROG(kargus_file_open, struct file *file)
+{
+    if (!file)
+        return 0;
+
+    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    if (denied_flags & KARGUS_DENY_FILE) {
+        /* Deny write/truncate operations on contained workload */
+        if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {
+            return -13; /* -EACCES: Read-only freeze */
+        }
+    }
+
+    return 0;
+}
+

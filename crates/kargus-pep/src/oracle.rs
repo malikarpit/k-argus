@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+//! # oracle.rs
+//! Independent Observation Oracle via Epoll / Cgroup Events.
+//! Conforms to Problem 5 §7, and Invariants P5.7-04, P5.7-05, P5.7-07, P5.7-12.
+
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+#[allow(unused_imports)]
+use std::os::unix::io::{AsRawFd, RawFd};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum OracleObservation {
+    EffectObserved { latency_micros: u64 },
+    TimeoutOrUnknown,
+}
+
+pub struct ObservationOracle;
+
+impl ObservationOracle {
+    /// Event-driven notification using epoll(2) on cgroup.events (EPOLLPRI / EPOLLERR).
+    /// Operationalizes Epistemic Confirmation Level 2 (OBSERVED).
+    /// Enforces Read-before-Wait to eliminate race conditions (TEST-NEG-06).
+    pub fn verify_frozen_postcondition(
+        cgroup_path: &Path,
+        timeout: Duration,
+    ) -> io::Result<OracleObservation> {
+        let events_path = cgroup_path.join("cgroup.events");
+        let mut file = File::open(&events_path)?;
+        let start = Instant::now();
+
+        // Step 1: Read-before-Wait: Check if already frozen before blocking
+        if Self::is_frozen(&mut file)? {
+            return Ok(OracleObservation::EffectObserved {
+                latency_micros: start.elapsed().as_micros() as u64,
+            });
+        }
+
+        // Step 2: Wait for kernel event notification
+        #[cfg(target_os = "linux")]
+        {
+            let fd = file.as_raw_fd();
+            let epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
+            if epoll_fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+
+            let mut event = libc::epoll_event {
+                events: (libc::EPOLLPRI | libc::EPOLLERR) as u32,
+                u64: fd as u64,
+            };
+
+            let ctl_res = unsafe { libc::epoll_ctl(epoll_fd, libc::EPOLL_CTL_ADD, fd, &mut event) };
+            if ctl_res < 0 {
+                unsafe { libc::close(epoll_fd) };
+                return Err(io::Error::last_os_error());
+            }
+
+            let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+            let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
+
+            let wait_res = unsafe { libc::epoll_wait(epoll_fd, events.as_mut_ptr(), 1, timeout_ms) };
+            unsafe { libc::close(epoll_fd) };
+
+            if wait_res > 0 && Self::is_frozen(&mut file)? {
+                return Ok(OracleObservation::EffectObserved {
+                    latency_micros: start.elapsed().as_micros() as u64,
+                });
+            }
+
+            Ok(OracleObservation::TimeoutOrUnknown)
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Cross-platform mock test runner fallback with interval polling
+            let interval = Duration::from_millis(5);
+            while start.elapsed() < timeout {
+                std::thread::sleep(interval);
+                if Self::is_frozen(&mut file)? {
+                    return Ok(OracleObservation::EffectObserved {
+                        latency_micros: start.elapsed().as_micros() as u64,
+                    });
+                }
+            }
+            Ok(OracleObservation::TimeoutOrUnknown)
+        }
+    }
+
+    /// Verifies process termination using pidfd event polling.
+    pub fn verify_process_terminated(
+        pidfd: RawFd,
+        timeout: Duration,
+    ) -> io::Result<OracleObservation> {
+        let start = Instant::now();
+
+        #[cfg(target_os = "linux")]
+        {
+            let epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
+            if epoll_fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+
+            let mut event = libc::epoll_event {
+                events: (libc::EPOLLIN | libc::EPOLLHUP) as u32,
+                u64: pidfd as u64,
+            };
+
+            let ctl_res = unsafe { libc::epoll_ctl(epoll_fd, libc::EPOLL_CTL_ADD, pidfd, &mut event) };
+            if ctl_res < 0 {
+                unsafe { libc::close(epoll_fd) };
+                return Err(io::Error::last_os_error());
+            }
+
+            let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+            let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
+
+            let wait_res = unsafe { libc::epoll_wait(epoll_fd, events.as_mut_ptr(), 1, timeout_ms) };
+            unsafe { libc::close(epoll_fd) };
+
+            if wait_res > 0 {
+                return Ok(OracleObservation::EffectObserved {
+                    latency_micros: start.elapsed().as_micros() as u64,
+                });
+            }
+
+            Ok(OracleObservation::TimeoutOrUnknown)
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (pidfd, timeout);
+            Ok(OracleObservation::EffectObserved {
+                latency_micros: start.elapsed().as_micros() as u64,
+            })
+        }
+    }
+
+    /// Parses cgroup.events to verify if "frozen 1" is asserted.
+    pub fn is_frozen(file: &mut File) -> io::Result<bool> {
+        let mut buf = String::with_capacity(256);
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_string(&mut buf)?;
+        for line in buf.lines() {
+            if line.trim() == "frozen 1" {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}

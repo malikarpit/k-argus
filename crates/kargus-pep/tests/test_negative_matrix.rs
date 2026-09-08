@@ -671,3 +671,286 @@ fn test_v2_symmetric_clock_skew_tolerance_at_expiry_boundary() {
     );
     assert_eq!(outcome2, ExecutionOutcome::RejectedLeaseExpired);
 }
+
+// =============================================================================
+// PHASE ENG-10: EXHAUSTIVE NEGATIVE & BOUNDARY TEST MATRIX (TEST-NEG-01..08)
+// Conforms to 03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md §3.1 & Invariants P5.6, P5.7
+// =============================================================================
+
+#[allow(unused_imports)]
+use kargus_common::enforcement::{
+    ActionContract, ContainmentInstruction, ContainmentTier, EpistemicConfirmationLevel,
+    IdempotencyClass,
+};
+use kargus_pep::{
+    BpfLsmActuator, CgroupFreezerActuator, ConflictDomainLockTable, DedupCheckResult,
+    DeduplicationStore, ExecutionReceipt, ObservationOracle, OracleObservation, RecheckResult,
+    RollbackSagaCoordinator, SagaOutcome, StateRechecker, ERR_FENCE_SUPERSEDED,
+};
+use std::fs;
+use std::time::Duration;
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-01: Procfs Comm Injection (CVE-2018-1124 Class)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_01_procfs_comm_injection_cve_2018_1124() {
+    // Adversarial process sets comm containing spaces, closing paren, and fake stat numbers
+    let adversarial_stat = "4242 (worker) 0 0 0 0 0) S 1 4242 4242 0 0 4194304 300 0 0 0 10 20 0 0 20 0 1 0 777888 100000 500 18446744073709551615";
+
+    let (comm, starttime_ticks) = StateRechecker::parse_proc_stat_content(adversarial_stat)
+        .expect("StateRechecker must parse correctly even with parentheses in comm");
+
+    assert_eq!(comm, "worker) 0 0 0 0 0");
+    // True starttime (field 22 in stat, token 19 after ')') is 777888
+    assert_eq!(starttime_ticks, 777888);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-02: Jiffies Dimensionality & Tick Skew Tolerance
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_02_jiffies_dimensionality_and_tick_skew() {
+    let clk_tck = 100u64; // 10 ms (10,000,000 ns) per tick
+    let starttime_ticks = 5_000u64; // Approx 50,000,000,000 ns
+
+    // 1. Within +/- 2 tick tolerance window (<= 20 ms / 20,000,000 ns) -> ACCEPTED
+    let anchor_birth_within_tolerance = 50_015_000_000u64; // 15 ms diff (1.5 ticks <= 2 ticks)
+    assert!(StateRechecker::verify_process_timing(
+        anchor_birth_within_tolerance,
+        starttime_ticks,
+        clk_tck
+    ).is_ok());
+
+    // 2. Beyond +/- 2 tick tolerance window (> 20 ms / 20,000,000 ns) -> REJECTED (PID recycled)
+    let anchor_birth_beyond_tolerance = 50_035_000_000u64; // 35 ms diff (3.5 ticks > 2 ticks)
+    let err = StateRechecker::verify_process_timing(
+        anchor_birth_beyond_tolerance,
+        starttime_ticks,
+        clk_tck
+    ).unwrap_err();
+    assert!(err.contains("PID recycled"));
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-03: PID Recycling & Handle Pinning (P5.6-02)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_03_pid_recycling_and_handle_pinning() {
+    // Synthetic anchor targeting non-existent or recycled process
+    let anchor = ProcessAnchor {
+        host_boot_uuid: TEST_BOOT_UUID.to_string(),
+        cgroup_uuid: TEST_CGROUP_UUID.to_string(),
+        pidfd_birth_nsec: 99_999_999,
+        host_pid: 999_999, // Unallocated PID
+        mnt_ns_id: 4026531840,
+    };
+
+    let temp_dir = std::env::temp_dir().join(format!("kargus_test_proc_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_dir);
+
+    // If target process does not exist in procfs, must return TargetExited without side effects
+    let res = StateRechecker::verify_and_pin_target_with_root(&anchor, &temp_dir).unwrap();
+    match res {
+        RecheckResult::TargetExited => {}
+        other => panic!("Expected TargetExited for missing process, got {:?}", other),
+    }
+
+    let _ = fs::remove_dir_all(&temp_dir);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-04: Cgroup Mount Spoofing / Symlinks
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_04_cgroup_mount_spoofing_rejected() {
+    let temp_cgroup = std::env::temp_dir().join(format!("kargus_spoof_cgroup_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_cgroup);
+
+    // Create a mock magic file indicating a spoofed non-cgroup2 filesystem (e.g. tmpfs: 0x01021994)
+    let magic_file = temp_cgroup.join(".cgroup2_magic");
+    fs::write(&magic_file, "0x01021994\n").unwrap();
+
+    let res = CgroupFreezerActuator::verify_cgroup2_filesystem(&temp_cgroup);
+    assert!(res.is_err());
+    let err_msg = res.unwrap_err().to_string();
+    assert!(err_msg.contains("CGROUP2_SUPER_MAGIC mismatch") || err_msg.contains("Security violation"));
+
+    // Now test with genuine CGROUP2_SUPER_MAGIC (0x63677270)
+    fs::write(&magic_file, "0x63677270\n").unwrap();
+    assert!(CgroupFreezerActuator::verify_cgroup2_filesystem(&temp_cgroup).is_ok());
+
+    let _ = fs::remove_dir_all(&temp_cgroup);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-05: D-State Freeze Hang Timeout (P5.7-05)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_05_d_state_freeze_hang_timeout() {
+    let temp_cgroup = std::env::temp_dir().join(format!("kargus_dstate_cgroup_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_cgroup);
+
+    // cgroup.events indicates workload is NOT frozen ("frozen 0")
+    let events_file = temp_cgroup.join("cgroup.events");
+    fs::write(&events_file, "populated 1\nfrozen 0\n").unwrap();
+
+    // Call oracle with small timeout (30 ms) simulating freeze hang in uninterruptible sleep
+    let obs = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_millis(30)).unwrap();
+    assert_eq!(obs, OracleObservation::TimeoutOrUnknown);
+
+    let _ = fs::remove_dir_all(&temp_cgroup);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-06: Epoll Zero-Spin & Read-before-Wait (P5.7-04, P5.7-07)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_06_epoll_zero_spin_and_read_before_wait() {
+    let temp_cgroup = std::env::temp_dir().join(format!("kargus_readbeforewait_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_cgroup);
+
+    // cgroup.events ALREADY asserts "frozen 1"
+    let events_file = temp_cgroup.join("cgroup.events");
+    fs::write(&events_file, "populated 1\nfrozen 1\n").unwrap();
+
+    // Read-before-Wait must observe immediately without sleeping
+    let obs = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_secs(1)).unwrap();
+    match obs {
+        OracleObservation::EffectObserved { latency_micros } => {
+            // Must complete virtually instantaneously (< 10 ms)
+            assert!(latency_micros < 10_000);
+        }
+        OracleObservation::TimeoutOrUnknown => panic!("Expected EffectObserved via Read-before-Wait"),
+    }
+
+    let _ = fs::remove_dir_all(&temp_cgroup);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-07: Monotonic Fencing Split-Brain (P5.7-09, P5.6-11)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_07_monotonic_fencing_split_brain() {
+    let lock_table = ConflictDomainLockTable::new();
+    let domain = "cgroup:/system.slice/payment.service";
+
+    // Epoch 10 acquires lock successfully
+    assert!(lock_table.try_acquire(domain, 10).is_ok());
+    assert_eq!(lock_table.current_token(domain), Some(10));
+
+    // Stale or duplicate Epoch <= 10 rejected with REJECTED_FENCE_SUPERSEDED
+    let err_stale = lock_table.try_acquire(domain, 8).unwrap_err();
+    assert_eq!(err_stale, ERR_FENCE_SUPERSEDED);
+
+    let err_dup = lock_table.try_acquire(domain, 10).unwrap_err();
+    assert_eq!(err_dup, ERR_FENCE_SUPERSEDED);
+
+    // Monotonically higher Epoch 11 supersedes previous reservation
+    assert!(lock_table.try_acquire(domain, 11).is_ok());
+    assert_eq!(lock_table.current_token(domain), Some(11));
+
+    // Release clears lock
+    lock_table.release(domain);
+    assert!(!lock_table.is_locked(domain));
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-08: eBPF LSM Multi-Hook Denial & Sub-Cgroup Flags (ADR-0015, P5.7-03)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_neg_08_ebpf_lsm_multi_hook_denial_and_sub_cgroups() {
+    let bpf_actuator = BpfLsmActuator::new();
+    let target_cgroup_id = 123456789u64;
+
+    // Multi-hook containment: block execution, outbound sockets, and file writes
+    let flags = kargus_pep::actuator::bpf::KARGUS_DENY_EXEC
+        | kargus_pep::actuator::bpf::KARGUS_DENY_SOCKET
+        | kargus_pep::actuator::bpf::KARGUS_DENY_FILE;
+
+    bpf_actuator.set_containment_flags(target_cgroup_id, flags).unwrap();
+    assert_eq!(bpf_actuator.get_containment_flags(target_cgroup_id).unwrap(), Some(flags));
+
+    // Removing containment (compensating saga)
+    bpf_actuator.remove_containment(target_cgroup_id).unwrap();
+    assert_eq!(bpf_actuator.get_containment_flags(target_cgroup_id).unwrap(), None);
+}
+
+// -----------------------------------------------------------------------------
+// Deduplication Store: Class I, II, III Semantics (P5.6-04, P5.6-06, P5.7-06)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_dedup_store_class_i_ii_iii_semantics() {
+    let dedup = DeduplicationStore::new(1024);
+    let cap_id = "00000000-0000-0000-0000-000000000099";
+    let action_digest = [0x5au8; 32];
+    let key = DeduplicationStore::derive_key(cap_id, &action_digest);
+
+    // 1. Initial check: NewExecution
+    assert_eq!(dedup.check(&key, IdempotencyClass::ClassI), DedupCheckResult::NewExecution);
+
+    // Record receipt
+    let receipt = ExecutionReceipt {
+        execution_id: "exec-1".to_string(),
+        capability_id: cap_id.to_string(),
+        timestamp_ns: 1_000_000,
+        outcome_code: 0,
+        message: "COMMITTED".to_string(),
+    };
+    dedup.record(key, IdempotencyClass::ClassI, receipt.clone());
+
+    // 2. Class I repeated check: CachedReceipt
+    match dedup.check(&key, IdempotencyClass::ClassI) {
+        DedupCheckResult::CachedReceipt(cached) => assert_eq!(cached, receipt),
+        other => panic!("Expected CachedReceipt for Class I, got {:?}", other),
+    }
+
+    // 3. Class III repeated check: RejectedDuplicateClassIII (P5.6-06)
+    assert_eq!(
+        dedup.check(&key, IdempotencyClass::ClassIII),
+        DedupCheckResult::RejectedDuplicateClassIII
+    );
+}
+
+// -----------------------------------------------------------------------------
+// Rollback Sagas & Fail-Closed SAFE_HOLD (P5.7-10, P5.7-16, ADR-0024)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_rollback_saga_and_safe_hold_transition() {
+    let temp_cgroup = std::env::temp_dir().join(format!("kargus_saga_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_cgroup);
+
+    // Provide mock magic and freeze file
+    fs::write(temp_cgroup.join(".cgroup2_magic"), "0x63677270\n").unwrap();
+    let freeze_file = temp_cgroup.join("cgroup.freeze");
+    fs::write(&freeze_file, "1\n").unwrap();
+
+    // Successful rollback (thaw hierarchy)
+    let outcome = RollbackSagaCoordinator::rollback_freeze(&temp_cgroup);
+    match outcome {
+        SagaOutcome::CompensatedSuccessfully { latency_micros } => {
+            // Recovery budget SLA < 2 ms (2,000 µs)
+            assert!(latency_micros < 2_000);
+            assert_eq!(fs::read_to_string(&freeze_file).unwrap().trim(), "0");
+        }
+        SagaOutcome::CompensationFailedTransitionSafeHold { reason } => {
+            panic!("Expected compensation success, got {}", reason);
+        }
+    }
+
+    // Failure on non-existent cgroup -> Unconditional transition to SAFE_HOLD (E0) (P5.7-16)
+    let invalid_path = temp_cgroup.join("non_existent_subdir");
+    let failure_outcome = RollbackSagaCoordinator::rollback_freeze(&invalid_path);
+    match failure_outcome {
+        SagaOutcome::CompensationFailedTransitionSafeHold { reason } => {
+            assert!(reason.contains("P5.7-16"));
+            assert!(reason.contains("SAFE_HOLD"));
+        }
+        SagaOutcome::CompensatedSuccessfully { .. } => {
+            panic!("Expected SAFE_HOLD transition on compensation failure");
+        }
+    }
+
+    let _ = fs::remove_dir_all(&temp_cgroup);
+}
+

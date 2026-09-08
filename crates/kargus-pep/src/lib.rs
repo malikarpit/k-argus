@@ -7,7 +7,23 @@ pub mod audit;
 pub mod dry_run;
 pub mod replay;
 
+// Phase ENG-10: Bounded Local Enforcement via eBPF LSM & Actuators
+pub mod actuator;
+pub mod conflict;
+pub mod dedup;
+pub mod oracle;
+pub mod recheck;
+pub mod saga;
+
 pub use admission::{evaluate_admission, AdmissionContext, MAX_LEASE_DURATION_NS};
 pub use audit::AuditLogger;
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{SlidingBitmaskReplayTracker, TargetReplayManager, MAX_FORWARD_WINDOW};
+
+pub use actuator::{ActuatorError, BpfLsmActuator, CgroupFreezerActuator, PidfdActuator};
+pub use conflict::{ConflictDomainLockTable, ERR_FENCE_SUPERSEDED};
+pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
+pub use oracle::{ObservationOracle, OracleObservation};
+pub use recheck::{RecheckResult, StateRechecker};
+pub use saga::{RollbackSagaCoordinator, SagaOutcome};
+

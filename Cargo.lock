@@ -532,6 +532,7 @@ dependencies = [
  "ed25519-dalek",
  "kargus-auth",
  "kargus-common",
+ "libc",
  "prost",
  "serde",
  "serde_json",
