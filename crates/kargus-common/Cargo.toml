@@ -6,9 +6,12 @@ license.workspace = true
 build = "build.rs"
 
 [dependencies]
-serde = { workspace = true, features = ["derive"] }
+serde = { workspace = true, features = ["derive", "alloc"] }
 prost = { workspace = true }
 bytes = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
 
 [build-dependencies]
 prost-build = "0.12"

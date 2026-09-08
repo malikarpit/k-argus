@@ -40,10 +40,15 @@ typedef unsigned long long __u64;
 #define __uint(name, val) int (*name)[val]
 #define __type(name, val) typeof(val) *name
 
+struct kernfs_node { unsigned long long id; };
+struct cgroup { struct cgroup *parent; struct kernfs_node *kn; };
+struct css_set { struct cgroup *dfl_cgrp; };
 struct path { void *dentry; void *mnt; };
-struct file { struct path f_path; };
+struct file { struct path f_path; unsigned int f_flags; };
+struct socket { void *sk; };
+struct sockaddr { unsigned short sa_family; };
 struct linux_binprm { struct file *file; const char *filename; };
-struct task_struct { unsigned long long start_boottime; void *nsproxy; struct task_struct *real_parent; unsigned int tgid; };
+struct task_struct { unsigned long long start_boottime; void *nsproxy; struct task_struct *real_parent; unsigned int tgid; struct css_set *cgroups; };
 
 static inline __u64 bpf_ktime_get_ns(void) { return 0; }
 static inline __u64 bpf_get_current_cgroup_id(void) { return 0; }

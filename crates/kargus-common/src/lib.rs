@@ -207,6 +207,10 @@ pub mod proto {
 }
 pub use proto::*;
 
+// Phase ENG-10: Typed Containment ISA, Risk Tiers, and Action Contracts
+pub mod enforcement;
+pub use enforcement::*;
+
 /// Helper function to parse 36-character RFC 4122 UUID strings into 16-byte canonical arrays
 /// with ZERO heap allocation (INV-AUTH-21, O(1) time and memory, Safeguard 5).
 pub fn parse_uuid_to_bytes(uuid_str: &str) -> Option<[u8; 16]> {

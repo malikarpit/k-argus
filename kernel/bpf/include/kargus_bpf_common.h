@@ -15,6 +15,11 @@
 #define KARGUS_EXEC_FLAG_PATH_TRUNCATED (1U << 1) /* Path exceeded KARGUS_MAX_PATH_LEN */
 #define KARGUS_EXEC_FLAG_INTERPRETER    (1U << 2) /* Script shebang / dynamic linker execution */
 
+/* In-Kernel Containment Policy Flags (ADR-0015, Phase ENG-10) */
+#define KARGUS_DENY_EXEC    (1U << 0) /* Drop binary execution in bprm_check_security (-EPERM) */
+#define KARGUS_DENY_SOCKET  (1U << 1) /* Drop outbound socket connect in socket_connect (-EACCES) */
+#define KARGUS_DENY_FILE    (1U << 2) /* Drop unauthorized write/trunc in file_open (-EACCES) */
+
 /* Sizing & Memory Limits */
 #define KARGUS_RINGBUF_SIZE        (4 * 1024 * 1024) /* 4 MB unified lock-free ring buffer */
 #define KARGUS_MAX_DENIED_CGROUPS  1024              /* Max entries for fast-path blocked cgroups */
