@@ -13,7 +13,6 @@ use std::os::unix::io::{FromRawFd, OwnedFd};
 use std::path::Path;
 use kargus_common::ProcessAnchor;
 
-
 #[derive(Debug)]
 pub enum RecheckResult {
     Verified { pinned_pidfd: OwnedFd },
@@ -35,6 +34,11 @@ impl StateRechecker {
         anchor: &ProcessAnchor,
         proc_root: &Path,
     ) -> io::Result<RecheckResult> {
+        // Zero Host PID guard: PID 0 is swapper/idle and can never be targeted
+        if anchor.host_pid == 0 {
+            return Ok(RecheckResult::StateDiverged("Invalid target host_pid: 0 is swapper/idle".into()));
+        }
+
         // Step 1: Pin process handle via pidfd_open (Linux >= 5.3)
         #[cfg(target_os = "linux")]
         let pinned_pidfd = {
@@ -66,7 +70,13 @@ impl StateRechecker {
         let pid_stat_path = proc_root.join(format!("{}/stat", anchor.host_pid));
         let mut stat_file = match File::open(&pid_stat_path) {
             Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                #[cfg(not(target_os = "linux"))]
+                if proc_root == Path::new("/proc") {
+                    return Ok(RecheckResult::Verified { pinned_pidfd });
+                }
+                return Ok(RecheckResult::TargetExited);
+            }
             Err(e) => return Err(e),
         };
 
@@ -159,6 +169,10 @@ impl StateRechecker {
         starttime_ticks: u64,
         clk_tck: u64,
     ) -> Result<(), String> {
+        if anchor_birth_nsec == 0 {
+            return Err("Uninitialized target birth nsec (0): anchor must possess non-zero birth time".into());
+        }
+
         let valid_clk_tck = if clk_tck > 0 { clk_tck } else { 100 };
         let tick_ns = 1_000_000_000u64 / valid_clk_tck;
         let live_birth_approx_ns = starttime_ticks.saturating_mul(tick_ns);

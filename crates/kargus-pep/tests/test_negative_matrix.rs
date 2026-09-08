@@ -685,7 +685,7 @@ use kargus_common::enforcement::{
 use kargus_pep::{
     BpfLsmActuator, CgroupFreezerActuator, ConflictDomainLockTable, DedupCheckResult,
     DeduplicationStore, ExecutionReceipt, ObservationOracle, OracleObservation, RecheckResult,
-    RollbackSagaCoordinator, SagaOutcome, StateRechecker, ERR_FENCE_SUPERSEDED,
+    RollbackSagaCoordinator, SagaOutcome, StateRechecker, TargetPepPipeline, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED,
 };
 use std::fs;
 use std::time::Duration;
@@ -846,6 +846,13 @@ fn test_neg_07_monotonic_fencing_split_brain() {
     let err_dup = lock_table.try_acquire(domain, 10).unwrap_err();
     assert_eq!(err_dup, ERR_FENCE_SUPERSEDED);
 
+    // Active in-flight reservation blocks concurrent acquisition (P5.7-09)
+    let err_concurrent = lock_table.try_acquire(domain, 11).unwrap_err();
+    assert_eq!(err_concurrent, ERR_CONFLICT_CONCURRENT);
+
+    // Release in-flight lock (preserving watermark)
+    lock_table.release(domain);
+
     // Monotonically higher Epoch 11 supersedes previous reservation
     assert!(lock_table.try_acquire(domain, 11).is_ok());
     assert_eq!(lock_table.current_token(domain), Some(11));
@@ -954,3 +961,123 @@ fn test_rollback_saga_and_safe_hold_transition() {
     let _ = fs::remove_dir_all(&temp_cgroup);
 }
 
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-09: Concurrent In-Flight Mutation Lock Conflict (P5.7-09)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_conflict_domain_concurrent_in_flight_rejection() {
+    let lock_table = ConflictDomainLockTable::new();
+    let domain = "cgroup:/system.slice/auth.service";
+
+    // First operation acquires lock with fencing token 10
+    assert!(lock_table.try_acquire(domain, 10).is_ok());
+
+    // Concurrent in-flight attempt with higher fencing token 11 is rejected
+    let err_concurrent = lock_table.try_acquire(domain, 11).unwrap_err();
+    assert_eq!(err_concurrent, ERR_CONFLICT_CONCURRENT);
+
+    // Release active lock
+    lock_table.release(domain);
+
+    // Now attempt with higher token 11 succeeds
+    assert!(lock_table.try_acquire(domain, 11).is_ok());
+
+    // Stale token <= 11 rejected even after release
+    lock_table.release(domain);
+    let err_stale = lock_table.try_acquire(domain, 10).unwrap_err();
+    assert_eq!(err_stale, ERR_FENCE_SUPERSEDED);
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-10: Uninitialized Target Birth Timestamp Rejection
+// -----------------------------------------------------------------------------
+#[test]
+fn test_uninitialized_target_birth_time_rejected() {
+    let clk_tck = 100u64;
+    let starttime_ticks = 5_000u64;
+    let err = StateRechecker::verify_process_timing(0, starttime_ticks, clk_tck).unwrap_err();
+    assert!(err.contains("Uninitialized target birth nsec (0)"));
+}
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-11: Full Target PEP Pipeline End-to-End Execution
+// -----------------------------------------------------------------------------
+#[test]
+fn test_target_pep_pipeline_end_to_end() {
+    use kargus_pep::AuditLogger;
+
+    let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
+    let proposal = valid_proposal();
+    let (token, envelope) = minter
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000088",
+            1_000_000_500,
+            5000,
+        )
+        .unwrap();
+
+    let ctx = standard_context(&auth_pubkey);
+    let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
+
+    let conflict_table = ConflictDomainLockTable::new();
+    let dedup_store = DeduplicationStore::new(1024);
+    let mut audit_logger = AuditLogger::new("pep-test-node".to_string());
+    let bpf_actuator = BpfLsmActuator::new();
+
+    let mut pipeline = TargetPepPipeline::new(
+        &conflict_table,
+        &dedup_store,
+        &mut audit_logger,
+        &bpf_actuator,
+    );
+
+    let temp_cgroup_root = std::env::temp_dir().join(format!("kargus_pipeline_{}", std::process::id()));
+    let target_cg_dir = temp_cgroup_root.join(TEST_CGROUP_UUID);
+    let _ = fs::create_dir_all(&target_cg_dir);
+    fs::write(target_cg_dir.join(".cgroup2_magic"), "0x63677270
+").unwrap();
+    fs::write(target_cg_dir.join("cgroup.freeze"), "0
+").unwrap();
+    fs::write(target_cg_dir.join("cgroup.events"), "populated 1
+frozen 1
+").unwrap();
+
+    let result = pipeline.execute_containment(
+        "audit-pip-01".to_string(),
+        proposal.proposal_id.clone(),
+        &envelope,
+        &token,
+        Some(&dpop_sig),
+        Some(&pres_pubkey),
+        &mut tracker,
+        &ctx,
+        &temp_cgroup_root,
+    );
+
+    assert_eq!(result.outcome, ExecutionOutcome::AdmittedAndEnforced);
+    assert_eq!(result.confirmation_level, kargus_common::ConfirmationLevel::Observed);
+    assert_eq!(result.audit_record.audit_id, "audit-pip-01");
+
+    // Second execution with same token returns cached receipt via DeduplicationStore
+    let result_dedup = pipeline.execute_containment(
+        "audit-pip-02".to_string(),
+        proposal.proposal_id,
+        &envelope,
+        &token,
+        Some(&dpop_sig),
+        Some(&pres_pubkey),
+        &mut tracker,
+        &ctx,
+        &temp_cgroup_root,
+    );
+
+    assert_eq!(result_dedup.outcome, ExecutionOutcome::AdmittedAndEnforced);
+    assert_eq!(result_dedup.confirmation_level, kargus_common::ConfirmationLevel::Committed);
+
+    let _ = fs::remove_dir_all(&temp_cgroup_root);
+}

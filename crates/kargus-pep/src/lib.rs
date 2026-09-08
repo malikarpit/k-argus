@@ -12,6 +12,7 @@ pub mod actuator;
 pub mod conflict;
 pub mod dedup;
 pub mod oracle;
+pub mod pipeline;
 pub mod recheck;
 pub mod saga;
 
@@ -21,9 +22,9 @@ pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{SlidingBitmaskReplayTracker, TargetReplayManager, MAX_FORWARD_WINDOW};
 
 pub use actuator::{ActuatorError, BpfLsmActuator, CgroupFreezerActuator, PidfdActuator};
-pub use conflict::{ConflictDomainLockTable, ERR_FENCE_SUPERSEDED};
+pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
 pub use oracle::{ObservationOracle, OracleObservation};
+pub use pipeline::{PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
-

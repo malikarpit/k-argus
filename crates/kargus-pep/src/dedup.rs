@@ -5,7 +5,7 @@
 //! In-Memory Execution Deduplication Cache and Idempotency Enforcement.
 //! Conforms to Problem 5 §6, ADR-0004, and Invariants P5.6-04, P5.6-06, P5.7-06.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::RwLock;
 use kargus_common::enforcement::IdempotencyClass;
 use serde::{Deserialize, Serialize};
@@ -29,15 +29,23 @@ pub enum DedupCheckResult {
     RejectedDuplicateClassIII,
 }
 
+struct StoreState {
+    cache: HashMap<[u8; 32], (IdempotencyClass, ExecutionReceipt)>,
+    order: VecDeque<[u8; 32]>,
+}
+
 pub struct DeduplicationStore {
-    cache: RwLock<HashMap<[u8; 32], (IdempotencyClass, ExecutionReceipt)>>,
+    state: RwLock<StoreState>,
     max_entries: usize,
 }
 
 impl DeduplicationStore {
     pub fn new(max_entries: usize) -> Self {
         Self {
-            cache: RwLock::new(HashMap::new()),
+            state: RwLock::new(StoreState {
+                cache: HashMap::new(),
+                order: VecDeque::new(),
+            }),
             max_entries: max_entries.max(1024),
         }
     }
@@ -53,8 +61,8 @@ impl DeduplicationStore {
 
     /// Evaluates deduplication cache before physical execution.
     pub fn check(&self, key: &[u8; 32], idempotency: IdempotencyClass) -> DedupCheckResult {
-        let cache = self.cache.read().unwrap();
-        if let Some((_, receipt)) = cache.get(key) {
+        let state = self.state.read().unwrap();
+        if let Some((_, receipt)) = state.cache.get(key) {
             match idempotency {
                 IdempotencyClass::ClassI | IdempotencyClass::ClassII => {
                     DedupCheckResult::CachedReceipt(receipt.clone())
@@ -68,26 +76,35 @@ impl DeduplicationStore {
         }
     }
 
-    /// Records completed execution receipt in deduplication cache.
+    /// Records completed execution receipt in deduplication cache with deterministic FIFO eviction.
     pub fn record(
         &self,
         key: [u8; 32],
         idempotency: IdempotencyClass,
         receipt: ExecutionReceipt,
     ) {
-        let mut cache = self.cache.write().unwrap();
-        if cache.len() >= self.max_entries {
-            // Evict arbitrary entry when capacity is reached (bounded memory)
-            if let Some(first_key) = cache.keys().next().cloned() {
-                cache.remove(&first_key);
+        let mut state = self.state.write().unwrap();
+        if state.cache.contains_key(&key) {
+            state.cache.insert(key, (idempotency, receipt));
+            return;
+        }
+
+        while state.cache.len() >= self.max_entries {
+            if let Some(oldest_key) = state.order.pop_front() {
+                state.cache.remove(&oldest_key);
+            } else {
+                break;
             }
         }
-        cache.insert(key, (idempotency, receipt));
+
+        state.order.push_back(key);
+        state.cache.insert(key, (idempotency, receipt));
     }
 
     /// Clears cache (primarily for unit testing).
     pub fn clear(&self) {
-        let mut cache = self.cache.write().unwrap();
-        cache.clear();
+        let mut state = self.state.write().unwrap();
+        state.cache.clear();
+        state.order.clear();
     }
 }

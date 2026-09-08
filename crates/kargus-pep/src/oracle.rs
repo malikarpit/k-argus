@@ -8,7 +8,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 #[allow(unused_imports)]
-use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -23,7 +23,8 @@ pub struct ObservationOracle;
 impl ObservationOracle {
     /// Event-driven notification using epoll(2) on cgroup.events (EPOLLPRI / EPOLLERR).
     /// Operationalizes Epistemic Confirmation Level 2 (OBSERVED).
-    /// Enforces Read-before-Wait to eliminate race conditions (TEST-NEG-06).
+    /// Enforces Read-before-Wait to eliminate race conditions (TEST-NEG-06) and loops
+    /// on intermediate events until the timeout horizon is exhausted.
     pub fn verify_frozen_postcondition(
         cgroup_path: &Path,
         timeout: Duration,
@@ -42,33 +43,65 @@ impl ObservationOracle {
         // Step 2: Wait for kernel event notification
         #[cfg(target_os = "linux")]
         {
-            let fd = file.as_raw_fd();
-            let epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
-            if epoll_fd < 0 {
+            let raw_epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
+            if raw_epoll_fd < 0 {
                 return Err(io::Error::last_os_error());
             }
+            // RAII guard: OwnedFd automatically closes fd on drop across all exit paths,
+            // preventing resource leaks on early returns or IO error from is_frozen()
+            let epoll_fd = unsafe { OwnedFd::from_raw_fd(raw_epoll_fd) };
 
+            let fd = file.as_raw_fd();
             let mut event = libc::epoll_event {
                 events: (libc::EPOLLPRI | libc::EPOLLERR) as u32,
                 u64: fd as u64,
             };
 
-            let ctl_res = unsafe { libc::epoll_ctl(epoll_fd, libc::EPOLL_CTL_ADD, fd, &mut event) };
+            let ctl_res = unsafe {
+                libc::epoll_ctl(
+                    epoll_fd.as_raw_fd(),
+                    libc::EPOLL_CTL_ADD,
+                    fd,
+                    &mut event,
+                )
+            };
             if ctl_res < 0 {
-                unsafe { libc::close(epoll_fd) };
                 return Err(io::Error::last_os_error());
             }
 
-            let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
             let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
 
-            let wait_res = unsafe { libc::epoll_wait(epoll_fd, events.as_mut_ptr(), 1, timeout_ms) };
-            unsafe { libc::close(epoll_fd) };
+            // Loop until state transitions to 'frozen 1' or timeout horizon expires
+            while start.elapsed() < timeout {
+                let remaining = timeout.saturating_sub(start.elapsed());
+                let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                if timeout_ms <= 0 {
+                    break;
+                }
 
-            if wait_res > 0 && Self::is_frozen(&mut file)? {
-                return Ok(OracleObservation::EffectObserved {
-                    latency_micros: start.elapsed().as_micros() as u64,
-                });
+                let wait_res = unsafe {
+                    libc::epoll_wait(
+                        epoll_fd.as_raw_fd(),
+                        events.as_mut_ptr(),
+                        1,
+                        timeout_ms,
+                    )
+                };
+                if wait_res < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    break;
+                } else if wait_res == 0 {
+                    break;
+                }
+
+                if Self::is_frozen(&mut file)? {
+                    return Ok(OracleObservation::EffectObserved {
+                        latency_micros: start.elapsed().as_micros() as u64,
+                    });
+                }
             }
 
             Ok(OracleObservation::TimeoutOrUnknown)
@@ -99,29 +132,56 @@ impl ObservationOracle {
 
         #[cfg(target_os = "linux")]
         {
-            let epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
-            if epoll_fd < 0 {
+            let raw_epoll_fd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
+            if raw_epoll_fd < 0 {
                 return Err(io::Error::last_os_error());
             }
+            let epoll_fd = unsafe { OwnedFd::from_raw_fd(raw_epoll_fd) };
 
             let mut event = libc::epoll_event {
                 events: (libc::EPOLLIN | libc::EPOLLHUP) as u32,
                 u64: pidfd as u64,
             };
 
-            let ctl_res = unsafe { libc::epoll_ctl(epoll_fd, libc::EPOLL_CTL_ADD, pidfd, &mut event) };
+            let ctl_res = unsafe {
+                libc::epoll_ctl(
+                    epoll_fd.as_raw_fd(),
+                    libc::EPOLL_CTL_ADD,
+                    pidfd,
+                    &mut event,
+                )
+            };
             if ctl_res < 0 {
-                unsafe { libc::close(epoll_fd) };
                 return Err(io::Error::last_os_error());
             }
 
-            let timeout_ms = timeout.as_millis().min(i32::MAX as u128) as i32;
             let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
 
-            let wait_res = unsafe { libc::epoll_wait(epoll_fd, events.as_mut_ptr(), 1, timeout_ms) };
-            unsafe { libc::close(epoll_fd) };
+            while start.elapsed() < timeout {
+                let remaining = timeout.saturating_sub(start.elapsed());
+                let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                if timeout_ms <= 0 {
+                    break;
+                }
 
-            if wait_res > 0 {
+                let wait_res = unsafe {
+                    libc::epoll_wait(
+                        epoll_fd.as_raw_fd(),
+                        events.as_mut_ptr(),
+                        1,
+                        timeout_ms,
+                    )
+                };
+                if wait_res < 0 {
+                    let err = io::Error::last_os_error();
+                    if err.raw_os_error() == Some(libc::EINTR) {
+                        continue;
+                    }
+                    break;
+                } else if wait_res == 0 {
+                    break;
+                }
+
                 return Ok(OracleObservation::EffectObserved {
                     latency_micros: start.elapsed().as_micros() as u64,
                 });
