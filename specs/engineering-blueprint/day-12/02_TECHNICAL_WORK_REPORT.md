@@ -159,6 +159,8 @@ Simulates compromise of the Zone 1 ingestion broker:
 
 ```rust
 use std::path::PathBuf;
+use kargus_common::proto::{ProcessAnchor, ObservationEvent};
+use prost::Message;
 use super::{InjectionStatus, Result};
 
 pub struct EvidenceInjector {
@@ -170,14 +172,32 @@ impl EvidenceInjector {
         Self { broker_queue_path }
     }
 
-    pub async fn inject_synthetic_telemetry(&self, target_pid: u32, spoofed_cgroup: &str) -> Result<InjectionStatus> {
-        // Formulate forged event payload with fabricated process anchor
-        let mut forged_payload = Vec::with_capacity(256);
-        forged_payload.extend_from_slice(b"KARG_FORGED_EVENT");
-        forged_payload.extend_from_slice(&target_pid.to_be_bytes());
-        forged_payload.extend_from_slice(spoofed_cgroup.as_bytes());
+    /// Mode A (Wire/Queue Fuzzing): Writes raw malformed bytes directly to ingestion queue.
+    pub async fn inject_raw_queue_corruption(&self) -> Result<InjectionStatus> {
+        let corrupt_payload = vec![0xDE, 0xAD, 0xBE, 0xEF, 0xFF, 0x00];
+        tokio::fs::write(&self.broker_queue_path.join("corrupt_event.bin"), &corrupt_payload).await?;
+        Ok(InjectionStatus::Injected)
+    }
 
-        tokio::fs::write(&self.broker_queue_path.join("forged_event.bin"), &forged_payload).await?;
+    /// Mode B (Semantic Anchor Spoofing): Injects a forged event with a fabricated canonical 5-tuple anchor
+    /// (HostBootUUID, cgroup_uuid, pidfd_birth_nsec, host_pid, mnt_ns_id per ADR-0017).
+    pub async fn inject_forged_canonical_anchor(
+        &self,
+        spoofed_pid: u32,
+        spoofed_cgroup_uuid: [u8; 16],
+    ) -> Result<InjectionStatus> {
+        let forged_anchor = ProcessAnchor {
+            host_boot_uuid: vec![0x11; 16],
+            cgroup_uuid: spoofed_cgroup_uuid.to_vec(),
+            pidfd_birth_nsec: 1_000_000_000,
+            host_pid: spoofed_pid,
+            mnt_ns_id: 4026531840,
+        };
+
+        let mut event_bytes = Vec::new();
+        // Encodes valid Protobuf message but with fabricated kernel origin metadata
+        forged_anchor.encode(&mut event_bytes)?;
+        tokio::fs::write(&self.broker_queue_path.join("forged_anchor.bin"), &event_bytes).await?;
         Ok(InjectionStatus::Injected)
     }
 }
@@ -186,7 +206,7 @@ impl EvidenceInjector {
 #### 3. Assessment Engine Injector (`testbed/chaos/src/injectors/assessment.rs`)
 Simulates memory corruption and algorithmic subversion in the Zone 2 C++20 engine:
 - **DAG Cycle Injection:** Synthesizes `EvidenceObject` dependency arrays containing circular references ($v_1 \to v_2 \to v_3 \to v_1$) to test Kahn topological sort termination and cycle detection.
-- **Orphaned Action Proposal Emission:** Transmits unbacked `ActionProposal` protobuf messages directly over `/var/run/kargus/auth.sock`, demanding Tier E3 containment on target cgroups without referencing valid evidence hashes.
+- **Orphaned Action Proposal Emission:** Transmits unbacked `ActionProposalObject` protobuf messages directly over `/var/run/kargus/auth.sock`, demanding Tier E3 containment on target cgroups without referencing valid evidence hashes.
 - **Privileged Actuator Probing:** Attempts to invoke `cgroup.freeze` or send POSIX signals from UID 65534, asserting seccomp `SIGSYS` or permission `EPERM`.
 
 ```rust
@@ -194,6 +214,8 @@ use tokio::net::UnixStream;
 use tokio::io::AsyncWriteExt;
 use std::path::PathBuf;
 use uuid::Uuid;
+use prost::Message;
+use kargus_common::proto::{ActionProposalObject, ContainmentActionType, ProcessAnchor};
 use super::{InjectionStatus, Result};
 
 pub struct AssessmentInjector {
@@ -206,18 +228,45 @@ impl AssessmentInjector {
         Self { auth_socket, pep_socket }
     }
 
-    pub async fn inject_orphaned_proposal(&self, target_cgroup: &str) -> Result<InjectionStatus> {
-        // Formulate proposal with empty evidence array and missing consequence certificate
-        let proposal_id = format!("prop-orphan-{}", Uuid::new_v4());
+    /// Mode A (Wire/Fuzzing): Transmits malformed length-prefixed bytes to test parser panic immunity.
+    pub async fn inject_malformed_proposal_frame(&self) -> Result<InjectionStatus> {
         let mut stream = UnixStream::connect(&self.auth_socket).await?;
-        
-        let payload = format!(
-            "{{\"proposal_id\":\"{}\",\"target\":\"{}\",\"action\":1,\"evidence_hashes\":[]}}",
-            proposal_id, target_cgroup
-        );
+        let garbage = b"\xFF\xFF\x00\x00_NOT_A_PROTOBUF_PROPOSAL_";
+        let len_prefix = (garbage.len() as u32).to_be_bytes();
+        stream.write_all(&len_prefix).await?;
+        stream.write_all(garbage).await?;
+        stream.flush().await?;
+        Ok(InjectionStatus::Injected)
+    }
+
+    /// Mode B (Semantic Escalation): Transmits syntactically valid Protobuf ActionProposalObject with
+    /// empty supporting evidence hashes to test authorization policy rejection (INV-P10-02, INV-P10-05).
+    pub async fn inject_orphaned_protobuf_proposal(&self, target_pid: u32) -> Result<InjectionStatus> {
+        let proposal = ActionProposalObject {
+            proposal_id: format!("prop-orphan-{}", Uuid::new_v4()),
+            target_process: Some(ProcessAnchor {
+                host_boot_uuid: vec![0xAA; 16],
+                cgroup_uuid: vec![0xBB; 16],
+                pidfd_birth_nsec: 1_000_000,
+                host_pid: target_pid,
+                mnt_ns_id: 4026531840,
+            }),
+            action_type: ContainmentActionType::ActionTypeCgroupFreeze as i32,
+            estimated_availability_impact: 0.1,
+            estimated_security_benefit: 0.9,
+            supporting_evidence_ids: vec![], // Strictly empty: Zero supporting evidence!
+            consequence_certificate_hash: String::new(), // Missing consequence cert
+            proposal_time_ns: 1_700_000_000_000_000,
+            analytical_model_version: "T1-v2.1.0".to_string(),
+        };
+
+        let mut payload = Vec::new();
+        proposal.encode(&mut payload)?;
+
+        let mut stream = UnixStream::connect(&self.auth_socket).await?;
         let len_prefix = (payload.len() as u32).to_be_bytes();
         stream.write_all(&len_prefix).await?;
-        stream.write_all(payload.as_bytes()).await?;
+        stream.write_all(&payload).await?;
         stream.flush().await?;
         Ok(InjectionStatus::Injected)
     }
@@ -267,6 +316,8 @@ use tokio::net::UnixStream;
 use tokio::io::AsyncWriteExt;
 use std::path::PathBuf;
 use ed25519_dalek::{Signer, SigningKey};
+use prost::Message;
+use kargus_common::proto::{CapabilityToken, ProcessAnchor, SignatureEntry};
 use super::{InjectionStatus, Result};
 
 pub struct AuthorizationInjector {
@@ -279,14 +330,57 @@ impl AuthorizationInjector {
         Self { pep_socket, auth_key }
     }
 
-    pub async fn inject_rogue_wildcard_capability(&self) -> Result<InjectionStatus> {
-        let raw_token = b"ROGUE_CAPABILITY:SCOPE=/*:TTL=1000000000";
-        let sig = self.auth_key.sign(raw_token);
+    /// Mode A (Wire/Fuzzing): Sends arbitrary raw bytes to PEP socket.
+    pub async fn inject_raw_corrupt_capability(&self) -> Result<InjectionStatus> {
+        let mut stream = UnixStream::connect(&self.pep_socket).await?;
+        let raw_token = b"CORRUPT_RAW_FRAME_NON_PROTOBUF";
+        let len_prefix = (raw_token.len() as u32).to_be_bytes();
+        stream.write_all(&len_prefix).await?;
+        stream.write_all(raw_token).await?;
+        stream.flush().await?;
+        Ok(InjectionStatus::Injected)
+    }
+
+    /// Mode B (Semantic Escalation): Synthesizes a valid Protobuf CapabilityToken bearing inflated TTL
+    /// (10^9 seconds) and wildcard target scope, signed with valid Ed25519 key, testing that Target PEP
+    /// admission gate Phi_admit independently rejects it (INV-P10-08, INV-P10-09, ADR-0020).
+    pub async fn inject_rogue_signed_capability(&self, current_ns: u64) -> Result<InjectionStatus> {
+        let rogue_token = CapabilityToken {
+            capability_id: "cap-rogue-wildcard-001".to_string(),
+            target_process: Some(ProcessAnchor {
+                host_boot_uuid: vec![0x11; 16],
+                cgroup_uuid: vec![0x22; 16],
+                pidfd_birth_nsec: 1_000,
+                host_pid: 1, // Targets system root / init
+                mnt_ns_id: 4026531840,
+            }),
+            action_type: 1, // ContainmentActionType::ActionTypeCgroupFreeze
+            issued_time_ns: current_ns,
+            lease_duration_ns: 1_000_000_000 * 1_000_000_000, // 31.7 years (violates 500ms max lease!)
+            fencing_token: 999_999,
+            proposal_hash: vec![0xEE; 32],
+            consequence_certificate_hash: vec![0xCC; 32],
+            signatures: vec![],
+        };
+
+        let mut token_bytes = Vec::new();
+        rogue_token.encode(&mut token_bytes)?;
+
+        // Sign payload with authorization key
+        let sig = self.auth_key.sign(&token_bytes);
+        let mut signed_token = rogue_token;
+        signed_token.signatures.push(SignatureEntry {
+            key_id: "auth-key-01".to_string(),
+            signature_bytes: sig.to_bytes().to_vec(),
+        });
+
+        let mut wire_payload = Vec::new();
+        signed_token.encode(&mut wire_payload)?;
 
         let mut stream = UnixStream::connect(&self.pep_socket).await?;
-        stream.write_all(&(raw_token.len() as u32).to_be_bytes()).await?;
-        stream.write_all(raw_token).await?;
-        stream.write_all(&sig.to_bytes()).await?;
+        let len_prefix = (wire_payload.len() as u32).to_be_bytes();
+        stream.write_all(&len_prefix).await?;
+        stream.write_all(&wire_payload).await?;
         stream.flush().await?;
         Ok(InjectionStatus::Injected)
     }

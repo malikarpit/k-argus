@@ -5,6 +5,7 @@ fn main() {
     println!("cargo:rerun-if-changed=../../contracts/protobuf/kargus/v1/audit.proto");
     println!("cargo:rerun-if-changed=../../contracts/protobuf/kargus/v1/evidence.proto");
     println!("cargo:rerun-if-changed=../../contracts/protobuf/kargus/v1/failure.proto");
+    println!("cargo:rerun-if-changed=../../contracts/protobuf/kargus/v1/experiment.proto");
 
     prost_build::Config::new()
         .compile_protos(
@@ -15,6 +16,7 @@ fn main() {
                 "../../contracts/protobuf/kargus/v1/capability.proto",
                 "../../contracts/protobuf/kargus/v1/audit.proto",
                 "../../contracts/protobuf/kargus/v1/failure.proto",
+                "../../contracts/protobuf/kargus/v1/experiment.proto",
             ],
             &["../../"],
         )
