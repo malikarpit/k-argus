@@ -1,0 +1,235 @@
+//! # backpressure.rs
+//! Bounded Resource Controllers, Memory Ceilings, and Ring Buffer Backpressure.
+//! Conforms to System Resource Ceilings (RSS <= 32 MB, CPU <= 0.5%), Problem 11 (INV-P11-01), and ADR-0016.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub const DEFAULT_MAX_QUEUE_CAPACITY: usize = 10_000; // ~8 MB resident bounded queue
+pub const DEFAULT_MAX_DEDUP_CAPACITY: usize = 50_000; // ~2 MB resident bounded dedup cache
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackpressureError {
+    /// Buffer full; item dropped to maintain resident memory ceiling
+    QueueSaturated { dropped_total: u64 },
+    /// Burst rate exceeded CPU throttle ceiling
+    RateLimited,
+}
+
+impl std::fmt::Display for BackpressureError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::QueueSaturated { dropped_total } => {
+                write!(f, "STREAM_DEGRADATION: event queue saturated (total drops: {})", dropped_total)
+            }
+            Self::RateLimited => write!(f, "STREAM_DEGRADATION: CPU quota burst rate limited"),
+        }
+    }
+}
+
+impl std::error::Error for BackpressureError {}
+
+/// Pre-allocated bounded FIFO queue with atomic drop counters.
+/// Guarantees O(1) non-blocking insertion and never triggers dynamic heap reallocations beyond capacity.
+#[derive(Debug)]
+pub struct BoundedEventQueue<T> {
+    queue: VecDeque<T>,
+    capacity: usize,
+    dropped_counter: AtomicU64,
+}
+
+impl<T> BoundedEventQueue<T> {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            queue: VecDeque::with_capacity(capacity),
+            capacity,
+            dropped_counter: AtomicU64::new(0),
+        }
+    }
+
+    pub fn with_default_capacity() -> Self {
+        Self::new(DEFAULT_MAX_QUEUE_CAPACITY)
+    }
+
+    /// Enqueues an item if capacity allows. If saturated, drops item and increments drop counter.
+    pub fn try_push(&mut self, item: T) -> Result<(), BackpressureError> {
+        if self.queue.len() >= self.capacity {
+            let drops = self.dropped_counter.fetch_add(1, Ordering::Relaxed) + 1;
+            return Err(BackpressureError::QueueSaturated {
+                dropped_total: drops,
+            });
+        }
+        self.queue.push_back(item);
+        Ok(())
+    }
+
+    /// Dequeues an item.
+    pub fn pop(&mut self) -> Option<T> {
+        self.queue.pop_front()
+    }
+
+    pub fn len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn dropped_count(&self) -> u64 {
+        self.dropped_counter.load(Ordering::Relaxed)
+    }
+
+    pub fn is_degraded(&self) -> bool {
+        self.dropped_count() > 0
+    }
+}
+
+/// Fixed-capacity deduplication arena using a bounded circular history.
+#[derive(Debug)]
+pub struct BoundedDedupArena {
+    hashes: VecDeque<[u8; 32]>,
+    capacity: usize,
+}
+
+impl BoundedDedupArena {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            hashes: VecDeque::with_capacity(capacity),
+            capacity,
+        }
+    }
+
+    pub fn with_default_capacity() -> Self {
+        Self::new(DEFAULT_MAX_DEDUP_CAPACITY)
+    }
+
+    /// Checks if a hash exists; if not, inserts it, evicting the oldest if full.
+    pub fn check_and_insert(&mut self, hash: [u8; 32]) -> bool {
+        // Fast search
+        if self.hashes.contains(&hash) {
+            return false; // Duplicate
+        }
+
+        if self.hashes.len() >= self.capacity {
+            self.hashes.pop_front();
+        }
+        self.hashes.push_back(hash);
+        true // Fresh
+    }
+
+    pub fn len(&self) -> usize {
+        self.hashes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hashes.is_empty()
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+}
+
+/// Token-bucket CPU burst rate limiter for post-partition recovery sync.
+#[derive(Debug)]
+pub struct RecoveryRateLimiter {
+    tokens: f64,
+    max_tokens: f64,
+    refill_rate_per_sec: f64,
+    last_update_ns: u64,
+}
+
+impl RecoveryRateLimiter {
+    pub fn new(max_tokens: f64, refill_rate_per_sec: f64, initial_ns: u64) -> Self {
+        Self {
+            tokens: max_tokens,
+            max_tokens,
+            refill_rate_per_sec,
+            last_update_ns: initial_ns,
+        }
+    }
+
+    /// Attempts to consume tokens. Returns true if permitted, false if throttled.
+    pub fn try_consume(&mut self, tokens: f64, current_ns: u64) -> bool {
+        let elapsed_secs = (current_ns.saturating_sub(self.last_update_ns) as f64) / 1_000_000_000.0;
+        self.last_update_ns = current_ns;
+
+        self.tokens = (self.tokens + elapsed_secs * self.refill_rate_per_sec).min(self.max_tokens);
+
+        if self.tokens >= tokens {
+            self.tokens -= tokens;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bounded_queue_saturation_and_drops() {
+        let mut queue = BoundedEventQueue::new(5);
+        for i in 0..5 {
+            assert!(queue.try_push(i).is_ok());
+        }
+        assert_eq!(queue.len(), 5);
+        assert_eq!(queue.dropped_count(), 0);
+
+        // 6th item must be dropped with BackpressureError
+        let err = queue.try_push(5);
+        assert_eq!(
+            err,
+            Err(BackpressureError::QueueSaturated { dropped_total: 1 })
+        );
+        assert_eq!(queue.dropped_count(), 1);
+        assert!(queue.is_degraded());
+
+        // Popping makes room for new items
+        assert_eq!(queue.pop(), Some(0));
+        assert!(queue.try_push(6).is_ok());
+    }
+
+    #[test]
+    fn test_bounded_dedup_arena() {
+        let mut arena = BoundedDedupArena::new(3);
+        let h1 = [1u8; 32];
+        let h2 = [2u8; 32];
+        let h3 = [3u8; 32];
+        let h4 = [4u8; 32];
+
+        assert!(arena.check_and_insert(h1));
+        assert!(arena.check_and_insert(h2));
+        assert!(!arena.check_and_insert(h1)); // Duplicate rejected
+
+        assert!(arena.check_and_insert(h3));
+        assert_eq!(arena.len(), 3);
+
+        // Inserting h4 evicts h1 (oldest)
+        assert!(arena.check_and_insert(h4));
+        assert_eq!(arena.len(), 3);
+
+        // h1 is now evicted, can be inserted again
+        assert!(arena.check_and_insert(h1));
+    }
+
+    #[test]
+    fn test_recovery_rate_limiter() {
+        let mut limiter = RecoveryRateLimiter::new(10.0, 5.0, 1_000_000_000);
+        // Consume 10 tokens
+        assert!(limiter.try_consume(10.0, 1_000_000_000));
+        // Next attempt fails immediately
+        assert!(!limiter.try_consume(1.0, 1_000_000_000));
+
+        // After 1 second (5 tokens refilled), can consume 5 tokens
+        assert!(limiter.try_consume(5.0, 2_000_000_000));
+        assert!(!limiter.try_consume(1.0, 2_000_000_000));
+    }
+}

@@ -4,10 +4,15 @@
 pub mod normalizer;
 pub mod validator;
 pub mod evidence;
+pub mod backpressure;
 
 pub use normalizer::{FramingError, ObservationEvent, ReusableNormalizer};
 pub use validator::{ObservationValidator, ValidationError};
 pub use evidence::{
     current_session_epoch, EvidenceObject, EvidenceSigner, EvidenceVerifier, PaeEncoder,
     ShardedReplayCache, SignatureEntry,
+};
+pub use backpressure::{
+    BackpressureError, BoundedDedupArena, BoundedEventQueue, RecoveryRateLimiter,
+    DEFAULT_MAX_DEDUP_CAPACITY, DEFAULT_MAX_QUEUE_CAPACITY,
 };
