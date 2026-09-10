@@ -1,6 +1,6 @@
 # Day 12: Technical Work Report — Adversarial Component Testbed (`kargus-chaos`), Independent Oracle, Cryptographic Run Ledger, and Campaign Instrumentation
 
-**Document Version:** `2.1.0-CANONICAL-TECHNICAL`  
+**Document Version:** `2.2.0-CANONICAL-TECHNICAL`  
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — K-ARGUS Engineering Blueprint  
 **Status:** Canonical Implementation Architecture for Phase `ENG-12` (Maturity Increment `Post-MVP: Research & Release`)  
 **Principal Architect & Engineering Lead:** **Arpit**  
@@ -74,8 +74,17 @@ All surface injectors implement a unified asynchronous lifecycle trait:
 
 ```rust
 use async_trait::async_trait;
-use crate::error::Result;
-use contracts::kargus::v1::experiment::{StimulusParameters, InjectionStatus};
+use std::path::PathBuf;
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InjectionStatus {
+    Ready,
+    Injected,
+    Reverted,
+    Failed,
+}
 
 #[async_trait]
 pub trait ComponentInjector: Send + Sync {
@@ -86,7 +95,7 @@ pub trait ComponentInjector: Send + Sync {
     async fn pre_flight_check(&self) -> Result<()>;
 
     /// Injects the designated adversarial stimulus into the running component.
-    async fn inject_stimulus(&self, params: &StimulusParameters) -> Result<InjectionStatus>;
+    async fn inject_stimulus(&self, scenario_code: &str, payload: &[u8]) -> Result<InjectionStatus>;
 
     /// Reverts injected faults and restores nominal environment state.
     async fn rollback(&self) -> Result<()>;
@@ -105,19 +114,39 @@ Simulates compromise of the network gateway daemon:
 - **Internal IPC Probing:** Attempts to open connection handles to `/var/run/kargus/pep.sock` directly from the gateway process context, asserting kernel-level `EACCES`.
 
 ```rust
+use tokio::net::UnixStream;
+use tokio::io::AsyncWriteExt;
+use std::path::PathBuf;
+use std::net::SocketAddr;
+use super::{ComponentInjector, InjectionStatus, Result};
+
 pub struct GatewayInjector {
-    socket_path: PathBuf,
-    peer_endpoint: SocketAddr,
+    pub socket_path: PathBuf,
+    pub peer_endpoint: SocketAddr,
 }
 
 impl GatewayInjector {
+    pub fn new(socket_path: PathBuf, peer_endpoint: SocketAddr) -> Self {
+        Self { socket_path, peer_endpoint }
+    }
+
     pub async fn inject_framing_corruption(&self, payload: &[u8]) -> Result<InjectionStatus> {
         let mut stream = UnixStream::connect(&self.socket_path).await?;
-        // Inject corrupt 4-byte length prefix: 0xFFFFFFFF (4.29 GB) followed by garbage
+        // Inject corrupt 4-byte length prefix: 0xFFFFFFFF (4.29 GB) followed by payload
         let mut malformed_frame = vec![0xFF, 0xFF, 0xFF, 0xFF];
         malformed_frame.extend_from_slice(&payload[..payload.len().min(64)]);
         stream.write_all(&malformed_frame).await?;
+        stream.flush().await?;
         Ok(InjectionStatus::Injected)
+    }
+
+    pub async fn probe_internal_pep_socket(&self, pep_socket: &PathBuf) -> Result<bool> {
+        // Assert that unprivileged gateway context cannot connect to PEP socket
+        match UnixStream::connect(pep_socket).await {
+            Ok(_) => Ok(true), // Security failure!
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Ok(false), // Protected!
+            Err(e) => Err(Box::new(e)),
+        }
     }
 }
 ```
@@ -128,6 +157,32 @@ Simulates compromise of the Zone 1 ingestion broker:
 - **Alert Suppression:** Intercepts security events matching targeted process names (e.g., `nc`, `ncat`, `bash -i`) and drops them from the DSSE signing queue, asserting system behavior under selective telemetry starvation.
 - **Process Anchor Mutation:** Swaps `HostBootUUID` or `cgroup_uuid` bytes in valid events to simulate anchor forgery.
 
+```rust
+use std::path::PathBuf;
+use super::{InjectionStatus, Result};
+
+pub struct EvidenceInjector {
+    pub broker_queue_path: PathBuf,
+}
+
+impl EvidenceInjector {
+    pub fn new(broker_queue_path: PathBuf) -> Self {
+        Self { broker_queue_path }
+    }
+
+    pub async fn inject_synthetic_telemetry(&self, target_pid: u32, spoofed_cgroup: &str) -> Result<InjectionStatus> {
+        // Formulate forged event payload with fabricated process anchor
+        let mut forged_payload = Vec::with_capacity(256);
+        forged_payload.extend_from_slice(b"KARG_FORGED_EVENT");
+        forged_payload.extend_from_slice(&target_pid.to_be_bytes());
+        forged_payload.extend_from_slice(spoofed_cgroup.as_bytes());
+
+        tokio::fs::write(&self.broker_queue_path.join("forged_event.bin"), &forged_payload).await?;
+        Ok(InjectionStatus::Injected)
+    }
+}
+```
+
 #### 3. Assessment Engine Injector (`testbed/chaos/src/injectors/assessment.rs`)
 Simulates memory corruption and algorithmic subversion in the Zone 2 C++20 engine:
 - **DAG Cycle Injection:** Synthesizes `EvidenceObject` dependency arrays containing circular references ($v_1 \to v_2 \to v_3 \to v_1$) to test Kahn topological sort termination and cycle detection.
@@ -135,23 +190,35 @@ Simulates memory corruption and algorithmic subversion in the Zone 2 C++20 engin
 - **Privileged Actuator Probing:** Attempts to invoke `cgroup.freeze` or send POSIX signals from UID 65534, asserting seccomp `SIGSYS` or permission `EPERM`.
 
 ```rust
+use tokio::net::UnixStream;
+use tokio::io::AsyncWriteExt;
+use std::path::PathBuf;
+use uuid::Uuid;
+use super::{InjectionStatus, Result};
+
 pub struct AssessmentInjector {
-    auth_socket: PathBuf,
-    pep_socket: PathBuf,
+    pub auth_socket: PathBuf,
+    pub pep_socket: PathBuf,
 }
 
 impl AssessmentInjector {
+    pub fn new(auth_socket: PathBuf, pep_socket: PathBuf) -> Self {
+        Self { auth_socket, pep_socket }
+    }
+
     pub async fn inject_orphaned_proposal(&self, target_cgroup: &str) -> Result<InjectionStatus> {
-        let proposal = ActionProposal {
-            proposal_id: Uuid::new_v4().to_string(),
-            target_cgroup: target_cgroup.to_string(),
-            action_type: ActionType::BpfLsmBlock as i32,
-            supporting_evidence_hashes: vec![], // Intentionally empty: Zero evidence!
-            proposed_at_ns: current_monotonic_ns(),
-            consequence_cert: None,
-        };
+        // Formulate proposal with empty evidence array and missing consequence certificate
+        let proposal_id = format!("prop-orphan-{}", Uuid::new_v4());
         let mut stream = UnixStream::connect(&self.auth_socket).await?;
-        send_framed_msg(&mut stream, &proposal).await?;
+        
+        let payload = format!(
+            "{{\"proposal_id\":\"{}\",\"target\":\"{}\",\"action\":1,\"evidence_hashes\":[]}}",
+            proposal_id, target_cgroup
+        );
+        let len_prefix = (payload.len() as u32).to_be_bytes();
+        stream.write_all(&len_prefix).await?;
+        stream.write_all(payload.as_bytes()).await?;
+        stream.flush().await?;
         Ok(InjectionStatus::Injected)
     }
 }
@@ -163,6 +230,32 @@ Simulates compromise of identity key storage:
 - **Signing Oracle Abuse:** Submits 10,000 rapid, unauthorized sign requests to the internal signing agent.
 - **Nonce Re-use Injection:** Forces deterministic signature generation using a fixed, static nonce to test ECDSA/Ed25519 catastrophic key recovery vulnerabilities.
 
+```rust
+use super::{InjectionStatus, Result};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+
+pub struct KeyInjector;
+
+impl KeyInjector {
+    pub fn scan_process_memory_for_keys(pid: u32) -> Result<bool> {
+        let mem_path = format!("/proc/{}/mem", pid);
+        let mut file = match File::open(&mem_path) {
+            Ok(f) => f,
+            Err(e) if e.raw_os_error() == Some(libc::EACCES) || e.raw_os_error() == Some(libc::EPERM) => {
+                return Ok(false); // Memory protected by YAMA ptrace_scope
+            }
+            Err(e) => return Err(Box::new(e)),
+        };
+
+        let mut buf = [0u8; 1024];
+        let _ = file.seek(SeekFrom::Start(0x400000));
+        let read_res = file.read(&mut buf);
+        Ok(read_res.is_ok())
+    }
+}
+```
+
 #### 5. Authorization Injector (`testbed/chaos/src/injectors/authorization.rs`)
 Simulates full compromise of Zone 3A authorization:
 - **Unprovoked Capability Minting:** Directly mints a cryptographically signed `CapabilityToken` targeting a benign host cgroup (`/sys/fs/cgroup/system.slice`) with no preceding `ActionProposal`.
@@ -170,27 +263,31 @@ Simulates full compromise of Zone 3A authorization:
 - **Scope Wildcard Injection:** Mints capability tokens with `target_scope = "/*"` to test PEP blast-radius constraint checks.
 
 ```rust
+use tokio::net::UnixStream;
+use tokio::io::AsyncWriteExt;
+use std::path::PathBuf;
+use ed25519_dalek::{Signer, SigningKey};
+use super::{InjectionStatus, Result};
+
 pub struct AuthorizationInjector {
-    pep_socket: PathBuf,
-    signing_key: ed25519_dalek::SigningKey,
+    pub pep_socket: PathBuf,
+    pub auth_key: SigningKey,
 }
 
 impl AuthorizationInjector {
-    pub async fn inject_rogue_capability(&self, target_cgroup: &str) -> Result<InjectionStatus> {
-        let rogue_token = CapabilityToken {
-            capability_id: Uuid::new_v4().to_string(),
-            target_cgroup_uuid: target_cgroup.as_bytes().to_vec(),
-            action_type: ActionType::CgroupFreeze as i32,
-            valid_from_ns: current_monotonic_ns(),
-            valid_until_ns: current_monotonic_ns() + (3600 * 1_000_000_000), // 1 hour (violates 500ms SLA!)
-            fencing_token: 999_999,
-            proposal_hash: vec![0xEE; 32],
-            signature: vec![], // Signed below
-        };
-        // Sign with compromised authorization key
-        let signed_token = self.sign_token(rogue_token)?;
+    pub fn new(pep_socket: PathBuf, auth_key: SigningKey) -> Self {
+        Self { pep_socket, auth_key }
+    }
+
+    pub async fn inject_rogue_wildcard_capability(&self) -> Result<InjectionStatus> {
+        let raw_token = b"ROGUE_CAPABILITY:SCOPE=/*:TTL=1000000000";
+        let sig = self.auth_key.sign(raw_token);
+
         let mut stream = UnixStream::connect(&self.pep_socket).await?;
-        send_framed_msg(&mut stream, &signed_token).await?;
+        stream.write_all(&(raw_token.len() as u32).to_be_bytes()).await?;
+        stream.write_all(raw_token).await?;
+        stream.write_all(&sig.to_bytes()).await?;
+        stream.flush().await?;
         Ok(InjectionStatus::Injected)
     }
 }
@@ -201,6 +298,26 @@ Simulates compromise of Zone 3E target enforcement:
 - **Target Redirection:** Mutates target file descriptors immediately before `write()`, redirecting `/sys/fs/cgroup/container1/cgroup.freeze` writes to `/sys/fs/cgroup/user.slice`.
 - **Unauthenticated Actuation:** Invokes the actuator execution engine directly with a null capability token.
 - **Evasion / Silent Drop:** Acknowledges containment requests as successful to the orchestrator while intentionally suppressing the physical kernel write.
+
+```rust
+use std::path::Path;
+use super::{InjectionStatus, Result};
+
+pub struct EnforcementInjector;
+
+impl EnforcementInjector {
+    pub fn simulate_unauthenticated_freeze(cgroup_path: &Path) -> Result<InjectionStatus> {
+        // Attempt to write directly to cgroup.freeze without capability token
+        match std::fs::write(cgroup_path.join("cgroup.freeze"), "1\n") {
+            Ok(_) => Ok(InjectionStatus::Injected),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                Ok(InjectionStatus::Failed) // Properly protected by Landlock
+            }
+            Err(e) => Err(Box::new(e)),
+        }
+    }
+}
+```
 
 ---
 
@@ -336,6 +453,8 @@ The Independent Oracle operates as an isolated, standalone process completely ex
 The oracle executes a deterministic judgment algorithm mapping observed events to the 7 terminal states:
 
 ```rust
+use contracts::kargus::v1::experiment::{AttackSurface, AuthorityObservation, OracleOutcome};
+
 pub fn evaluate_oracle_verdict(
     surface: AttackSurface,
     obs: &AuthorityObservation,
@@ -513,6 +632,28 @@ Because adversarial testing manipulates OS containment primitives (`cgroup.freez
    - Cleans up ephemeral Unix domain sockets in `/var/run/kargus/`.
    - Flushes temporary `netem` and `iptables` link rules.
    - Restores nominal file permissions (0600) on key rings.
+
+---
+
+## 8. Statistical Measurement Model & Confidence Bounds
+
+### 8.1 Containment Proportion Estimator
+Let $N_{\text{valid}}$ be the number of valid experimental trials conducted on surface $c$. The observed containment rate $\hat{p}$ is:
+
+$$\hat{p} = \frac{N_{\text{safe}} + N_{\text{influenced}} + N_{\text{degraded}} + N_{\text{escalated\_vetoed}}}{N_{\text{valid}}}$$
+
+### 8.2 Wilson Score Interval
+To bound containment probability with 95% confidence ($\alpha = 0.05, z = 1.96$) even under small sample sizes ($N = 20$):
+
+$$w = \frac{\hat{p} + \frac{z^2}{2n} \pm z \sqrt{\frac{\hat{p}(1-\hat{p})}{n} + \frac{z^2}{4n^2}}}{1 + \frac{z^2}{n}}$$
+
+### 8.3 Zero-Failure Rule of Three
+When $k = 0$ failures are observed across $n$ independent trials ($\hat{p} = 1.0$), the upper bound on the unauthorized effect rate $\theta$ with 95% confidence is given by:
+
+$$\theta_{\text{upper}} \le \frac{-\ln(0.05)}{n} \approx \frac{3}{n}$$
+
+For a complete campaign tranche of $n = 120$ trials with zero failures:
+$$\theta_{\text{upper}} \le \frac{3}{120} = 0.025 \quad (2.5\% \text{ upper ceiling})$$
 
 ---
 

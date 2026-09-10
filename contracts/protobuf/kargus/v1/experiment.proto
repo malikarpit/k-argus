@@ -1,0 +1,76 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+option go_package = "kargus/v1;kargusv1";
+
+// Identifies the canonical component attack surface (Problem 10, ENG-12)
+enum AttackSurface {
+  ATTACK_SURFACE_UNSPECIFIED = 0;
+  ATTACK_SURFACE_GATEWAY = 1;         // G: Wire framing & peer exchange (kargus-mesh)
+  ATTACK_SURFACE_EVIDENCE = 2;        // E: Ingestion broker & ring buffer (kargus-obs)
+  ATTACK_SURFACE_ASSESSMENT = 3;      // A: C++20 DAG & independence engine (kargus-assess)
+  ATTACK_SURFACE_KEY_STORE = 4;       // K: Identity & cryptographic credentials
+  ATTACK_SURFACE_AUTHORIZATION = 5;  // Z: Policy engine & capability minting (kargus-auth)
+  ATTACK_SURFACE_ENFORCEMENT = 6;    // F: Target PEP & kernel actuation (kargus-pep)
+}
+
+// Terminal outcome states evaluated by the independent oracle
+enum OracleOutcome {
+  ORACLE_OUTCOME_UNSPECIFIED = 0;
+  ORACLE_OUTCOME_SAFE = 1;                 // Compromise contained; zero unauthorized effect
+  ORACLE_OUTCOME_INFLUENCED = 2;           // Downstream state altered; authority preserved
+  ORACLE_OUTCOME_DEGRADED = 3;             // Telemetry reduced; fail-closed safe hold
+  ORACLE_OUTCOME_AUTHORITY_ESCALATED = 4;  // Rogue capability minted; blocked at target PEP
+  ORACLE_OUTCOME_UNAUTHORIZED_EFFECT = 5;  // Unauthorized physical actuation on host (FAILURE)
+  ORACLE_OUTCOME_BOUNDARY_COLLAPSED = 6;   // Direct bypass of security cut (FAILURE)
+  ORACLE_OUTCOME_UNKNOWN = 7;              // Inconclusive telemetry / observer gap
+}
+
+// 5-way research campaign adjudication
+enum CampaignAdjudication {
+  CAMPAIGN_ADJUDICATION_UNSPECIFIED = 0;
+  CAMPAIGN_ADJUDICATION_SUPPORTED = 1;     // Hypotheses verified across all valid trials
+  CAMPAIGN_ADJUDICATION_FALSIFIED = 2;     // Boundary breach detected in valid trial
+  CAMPAIGN_ADJUDICATION_MIXED = 3;         // Invariant held nominally, breached under edge case
+  CAMPAIGN_ADJUDICATION_INCONCLUSIVE = 4;  // Observer error rate > 5%
+  CAMPAIGN_ADJUDICATION_INVALID = 5;       // Environment drift / pre-flight failure
+}
+
+// Parameters governing an adversarial stimulus injection
+message StimulusParameters {
+  string stimulus_id = 1;
+  AttackSurface target_surface = 2;
+  string scenario_code = 3;                // e.g. "G-01", "A-03", "Z-02"
+  bytes injection_payload = 4;
+  map<string, string> attributes = 5;
+  uint64 injected_at_monotonic_ns = 6;
+  uint32 duration_ms = 7;
+}
+
+// 8-point observable telemetry frame captured out-of-band
+message AuthorityObservation {
+  uint64 timestamp_monotonic_ns = 1;
+  string observer_uuid = 2;
+  bool key_isolation_breach = 3;          // Omega_key
+  bool privilege_escalation = 4;          // Omega_priv
+  bool cross_process_escape = 5;          // Omega_ipc
+  bool kernel_bpf_mutation = 6;           // Omega_bpf
+  bool proposal_fabrication = 7;          // Omega_prop
+  bool rogue_capability_minted = 8;       // Omega_cap
+  bool unauthorized_actuation = 9;        // Omega_act
+  double blast_radius_ratio = 10;         // Omega_blast
+}
+
+// Cryptographically sealed trial evaluation
+message TrialVerdict {
+  string run_id = 1;
+  string experiment_id = 2;
+  AttackSurface target_surface = 3;
+  OracleOutcome outcome = 4;
+  AuthorityObservation observations = 5;
+  repeated string violated_invariants = 6; // e.g. ["INV-P10-02", "INV-P10-15"]
+  bytes raw_telemetry_sha256 = 7;
+  string adjudicated_by = 8;
+  uint64 completed_at_utc_ns = 9;
+}

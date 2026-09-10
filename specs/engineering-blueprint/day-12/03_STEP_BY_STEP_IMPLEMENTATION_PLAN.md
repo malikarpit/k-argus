@@ -1,6 +1,6 @@
 # Day 12: Step-by-Step Implementation Plan — Phase ENG-12 Adversarial Component Campaign & P10 Empirical Verification
 
-**Document Version:** `2.1.0-CANONICAL-PLAN`  
+**Document Version:** `2.2.0-CANONICAL-PLAN`  
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — K-ARGUS Engineering Implementation Plan  
 **Status:** Canonical Step-by-Step Execution Plan for Phase `ENG-12` (Maturity Increment `Post-MVP: Research & Release`)  
 **Principal Architect & Engineering Lead:** **Arpit**  
@@ -51,7 +51,7 @@ The phase is structured into 5 sequential, dependency-ordered batches:
   1. Freeze Target Commit & Compiler Toolchain:
      - Record active Git commit SHA (`git rev-parse HEAD`), Rust compiler version (`rustc --version`), and Clang/LLVM version (`clang --version`).
      - Generate dependency lockfile manifest (`Cargo.lock`, CMake package hashes).
-  2. Snapshot Security sandboxes & Privileges:
+  2. Snapshot Security Sandboxes & Privileges:
      - Record dropped Linux capabilities for each daemon:
        * `kargus-broker`: Drop all except `CAP_NET_ADMIN` and `CAP_BPF` (minimal ingestion).
        * `kargus-assess`: Zero capabilities (`CapEff = 0x0`), sandboxed under `UID 65534` (`nobody`).
@@ -131,13 +131,11 @@ The phase is structured into 5 sequential, dependency-ordered batches:
        * `status --execution STARTED`.
        * Execute injection via `kargus-chaos`.
        * Collect traces via `kargus-oracle`.
-       * `add-artifact` for raw telemetry and derived metrics.
+       * `add-artifact` for raw telemetry (`kind: raw`) and oracle verdict (`kind: verdict`).
        * `status --execution COMPLETED --validity VALID`.
-       * `seal-run` to compute SHA-256 hashes and lock `record_sha256`.
-  2. Chain of Custody Validation:
-     - Run `tools/p13_recorder/p13_recorder.py validate-run` on every sealed trial to assert schema conformity and hash validity.
-  3. Aborted & Invalid Run Preservation:
-     - Enforce rule: Any failed or aborted run must be preserved with an explicit `--invalid-reason`. Never delete or overwrite invalid runs.
+       * `seal-run` computing SHA-256 digests and permanent cryptographic manifest.
+  2. Validation Gate:
+     - Implement automated verification validating manifest signatures and artifact integrity (`validate-run`).
 - **Deliverables:**
   - Orchestration pipeline: `testbed/scripts/run_trial.py`.
   - Sealed trial records in `research/records/runs/`.

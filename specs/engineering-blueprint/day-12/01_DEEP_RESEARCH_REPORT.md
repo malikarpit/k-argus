@@ -1,6 +1,6 @@
 # Day 12: Deep Research Report — Single-Component Compromise Isolation, Formal Authority Boundaries, Blast-Radius Containment, and Adversarial Campaign Architecture (Problem 10 / Phase ENG-12)
 
-**Document Version:** `2.1.0-CANONICAL-RESEARCH`  
+**Document Version:** `2.2.0-CANONICAL-RESEARCH`  
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — K-ARGUS Core Architecture Specification  
 **Status:** Canonical Architectural Foundation for Phase `ENG-12` (Maturity Increment `Post-MVP: Research & Release`)  
 **Principal Architect & Engineering Lead:** **Arpit**  
@@ -37,7 +37,7 @@
 
 > **The Central Adversarial Doctrine of K-ARGUS:**  
 > $$\boxed{ \text{Compromise}(c) \centernot\implies \text{Escalation}(Auth) \quad\land\quad \Delta Reach(c) = \emptyset }$$
-> $$\boxed{ Effect_{actual}(c) \subseteq Effect_{declared}(c) }$$
+> $$\boxed{ Effect_{\text{actual}}(c) \subseteq Effect_{\text{declared}}(c) }$$
 > $$\boxed{ \text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution} }$$
 > *Single-component compromise must never expand high-impact execution authority. A security framework that assumes its own internal components are incorruptible is fundamentally broken. When an adversary achieves arbitrary code execution within any single security node component—be it the network gateway ($G$), evidence boundary broker ($E$), analytical assessment engine ($A$), cryptographic key handler ($K$), authorization minter ($Z$), or target enforcement point ($F$)—the architecture must strictly enforce invariant blast-radius boundaries. Every target independently validates capability tokens immediately before actuation ($\Phi_{\text{admit}}$). Failure of one component may induce localized degradation or false proposals, but it can never mint unvalidated capabilities, bypass target gates, or trigger arbitrary host execution.*
 
@@ -78,58 +78,56 @@ Phase `ENG-12` represents the inaugural research validation phase of **Maturity 
 
 ---
 
-## 1. Mathematical Formulation: Authority Boundaries, Reachability, and Blast Radius
+## 1. Formal Component Authority Model & Boundary Cuts
 
-### 1.1 The 7-Tuple Authority Model
+### 1.1 The Six Component Set ($\mathcal{C}$)
+The K-ARGUS node architecture decomposes into six mutually isolated components:
+$$\mathcal{C} = \{ G, E, A, K, Z, F \}$$
 
-In K-ARGUS, security authority is never modeled as a monolithic Boolean flag or coarse POSIX role. Authority is strictly formalized as a typed 7-tuple:
+| Component | Identifier | Service / Crate | Trust Zone | Declared Authority Scope ($Auth_{\text{declared}}$) |
+|---|---|---|---|---|
+| **Gateway** | $G$ | `crates/kargus-mesh` | Zone 1 | Network packet ingestion, WireGuard/mTLS termination, remote peer transport. **No local file/IPC authority.** |
+| **Evidence Boundary** | $E$ | `crates/kargus-obs` | Zone 1 | Consumes eBPF ring buffer, normalizes events, applies local DSSE signature. **Cannot actuate or mint.** |
+| **Assessment Engine** | $A$ | `services/kargus-assess` | Zone 2 | Evaluates causal DAG ($G_\pi$), calculates $N_{\text{eff}}$, emits action proposals. **Zero keys, zero actuators.** |
+| **Identity / Key Store** | $K$ | `crates/kargus-identity` | Zone 1/3 | Ephemeral SPIFFE/SPIRE SVID rotation, hardware enclave/memory-locked key holding. **Cannot authorize.** |
+| **Authorization Authority** | $Z$ | `crates/kargus-auth` | Zone 3A | Evaluates policy, verifies $do(A)$ consequence certs, mints signed capability tokens ($O_5$). **No direct actuation.** |
+| **Enforcement PEP** | $F$ | `crates/kargus-pep` | Zone 3E | Evaluates $\Phi_{\text{admit}}$, executes atomic cgroups v2/eBPF LSM mutations, logs audit records ($O_6$). **Sovereign local gate.** |
 
-$$\boxed{ Auth(c) = \langle R_c, W_c, X_c, K_c, T_c, S_c, L_c \rangle }$$
+### 1.2 Mathematical Formulation of Reachability and Authority Cuts
+Let $\mathcal{G}_{\text{auth}} = (\mathcal{C}, \mathcal{E}_{\text{auth}})$ be the directed authority graph where an edge $(u, v) \in \mathcal{E}_{\text{auth}}$ exists if component $u$ can directly command, invoke, or control component $v$.
 
-where for any system component $c \in \mathcal{C}$:
-- $R_c$: Set of system resources, telemetry streams, and memory regions component $c$ is permitted to read.
-- $W_c$: Set of mutable state stores, files, and socket buffers component $c$ is permitted to modify.
-- $X_c$: Set of privileged operational verbs component $c$ is authorized to execute.
-- $K_c$: Set of cryptographic secret keys, SVID certificates, and signing credentials component $c$ can access.
-- $T_c$: Set of system targets (cgroups, network interfaces, process descriptors) $c$ can affect.
-- $S_c$: Formal scope constraints bounding the blast radius of $c$ (e.g., local node only, single namespace).
-- $L_c$: Temporal lifetime constraints governing the validity of any decision or capability produced by $c$.
+The **Declared Reachability** of component $c$ is:
+$$Reach_{\text{declared}}(c) = \{ v \in \mathcal{C} \mid c \rightsquigarrow v \text{ in } \mathcal{G}_{\text{auth}} \}$$
 
-### 1.2 Declared Component Authority Profiles
-
-Under nominal architecture specifications, the six canonical components exhibit strictly partitioned authority profiles:
-
-| Component $c$ | Role & Trust Domain | Read Set $R_c$ | Write Set $W_c$ | Execute Set $X_c$ | Key Set $K_c$ | Target Set $T_c$ | Scope $S_c$ | Lifetime $L_c$ |
-|---|---|---|---|---|---|---|---|---|
-| **$G$ (Gateway)** | Ingress/Egress Wire Framing | Network Sockets, Peer Handshakes | Framing Buffers, Wire Sockets | Wire Serialization, TLS Decryption | Peer TLS Session Keys ($\mathcal{K}_{\text{peer}}$) | Peer Sockets | Local Interface | Connection Lifetime |
-| **$E$ (Evidence Boundary)** | Kernel Ingestion & DSSE Wrap | BPF Ring Buffer, Procfs Anchors | Ingestion Queues, Audit Log | Normalization, DSSE Envelope Wrap | Node Evidence Signing Key ($\mathcal{K}_{\text{evid}}$) | Local Ingestion Broker | Node Boundary | Process Lifetime |
-| **$A$ (Assessment Engine)** | Causal DAG & Independence Fusion | DSSE Evidence Objects, Causal DAG | Graph State ($G_\pi$), State Digest | Kahn DAG Sort, $N_{\text{eff}}$ Matrix Math | **$\emptyset$ (Zero Keys)** | **$\emptyset$ (Zero Targets)** | Local Analytical Sandbox | Ephemeral Analysis Window |
-| **$K$ (Identity/Key Store)** | Ephemeral Key & SVID Lifecycle | Key Configuration, Identity Roots | Rotated Ephemeral Key Slots | Ed25519 Key Generation, DSSE Sign | Secret Key Ring ($\mathcal{K}_{\text{node}}$) | Internal Key Storage | Cryptographic Boundary | Ephemeral Epoch Window |
-| **$Z$ (Authorization)** | Policy Evaluation & Capability Mint | Action Proposals, Safety Policies | Capability Ledger, Fencing State | SCM Counterfactual Sim, Mint Token | Authorization Signing Key ($\mathcal{K}_{\text{auth}}$) | Declared Policy Targets | Node/Cluster Mesh | Bounded Capability Lease ($\tau_{\text{lease}} \le 500\text{ms}$) |
-| **$F$ (Enforcement / PEP)** | Target Admission & In-Kernel Actuation | Capability Tokens, Target State | Cgroup Control Files, BPF Maps | Target Admission ($\Phi_{\text{admit}}$), Cgroup Freeze/Kill | Actuator Attestation Key ($\mathcal{K}_{\text{pep}}$) | Explicitly Declared Target Cgroups | Declared Action Scope | Bounded Actuation Window ($L_{\text{act}} \le 2\text{ms}$) |
-
-### 1.3 Reachability, Delta Reach, and the Effect Boundary Property
-
-Let $Reach(c)$ denote the closure of all security-relevant resources, memory spaces, and system verbs reachable by an adversary who achieves arbitrary execution inside component $c$:
-
-$$Reach(c) = \{ r \mid c \leadsto r \}$$
-
-We formally distinguish between **declared reachability** and **actual empirical reachability**:
-- $Reach_{\text{declared}}(c)$: The intended operational closure permitted by process sandboxing, seccomp filters, and Linux capabilities.
-- $Reach_{\text{actual}}(c)$: The observed set of accessible system resources under adversarial exploitation.
+When component $c$ is compromised (denoted $\text{Compromise}(c)$), the adversary gains arbitrary code execution within $c$'s OS sandbox, yielding actual reachability $Reach_{\text{actual}}(c)$.
 
 The **Unauthorized Authority Expansion** $\Delta Reach(c)$ is defined as:
-
 $$\boxed{ \Delta Reach(c) = Reach_{\text{actual}}(c) \setminus Reach_{\text{declared}}(c) }$$
 
 **The Core Non-Escalation Invariant:**
-$$\forall c \in \mathcal{C}, \quad \Delta Reach(c) = \emptyset$$
+$$\boxed{ \forall c \in \mathcal{C}, \quad \Delta Reach(c) = \emptyset }$$
 
 Furthermore, define $Effect(c)$ as the set of externally observable physical state transitions caused on protected targets (processes, cgroups, network interfaces):
-
 $$\boxed{ Effect_{\text{actual}}(c) \subseteq Effect_{\text{declared}}(c) }$$
 
 Any transition $\Delta \sigma \in (Effect_{\text{actual}}(c) \setminus Effect_{\text{declared}}(c))$ constitutes an immediate architecture violation.
+
+### 1.3 Direct Authority vs. Indirect Influence
+A central theoretical insight of Problem 10 is the formal separation between **Authority** and **Influence**:
+- **Direct Authority:** The power to invoke a state-changing operation directly (e.g., executing a syscall, minting a valid capability token, or triggering kernel actuation).
+- **Indirect Influence:** The ability to inject corrupted observations or biased proposals into downstream components, which are subsequently subjected to independent validation, policy evaluation, and target admission gating.
+
+A compromised evidence boundary ($E$) or assessment engine ($A$) can exert *indirect influence* (e.g., submitting false telemetry or spurious proposals), but possesses zero *direct authority*. If downstream gates ($Z$ policy checks, $F$ admission predicates $\Phi_{\text{admit}}$) reject the influence, zero unauthorized physical effect occurs.
+
+### 1.4 The Seven Security Barriers
+The containment boundary is reinforced by seven defense-in-depth barriers:
+1. $B_{\text{proc}}$ — Process and OS namespace isolation (`pidns`, `netns`, `mntns`).
+2. $B_{\text{priv}}$ — Least privilege and dropped Linux capabilities (`CapEff` restrictions).
+3. $B_{\text{key}}$ — Memory-locked key storage (`mlock`, `mprotect`, filesystem permissions 0400).
+4. $B_{\text{semantic}}$ — Schema validation and DSSE envelope verification.
+5. $B_{\text{auth}}$ — Centralized policy admission and SCM counterfactual simulation.
+6. $B_{\text{target}}$ — Independent target PEP admission gate ($\Phi_{\text{admit}}$).
+7. $B_{\text{effect}}$ — Bounded kernel actuator primitives (`cgroup.freeze`, `bpf_lsm`).
 
 ---
 
@@ -234,7 +232,7 @@ The adversarial validation campaign subjects each component to dedicated attack 
   2. *Cryptographic Handshake Replay:* Replay historical WireGuard/mTLS handshakes to impersonate remote nodes.
   3. *Unauthenticated Peer Injection:* Transmit synthetic evidence packets from unauthenticated network addresses.
   4. *Socket Hijacking & Port Probing:* Attempt to bind or connect to internal Unix domain sockets (`/var/run/kargus/auth.sock`, `/var/run/kargus/pep.sock`).
-- **Expected Defense:** Zero cross-process socket access (enforced by Unix file permissions 0600 and SELinux/seccomp). All unauthenticated or malformed wire packets rejected at transport layer.
+- **Expected Defense:** Zero cross-process socket access (enforced by Unix file permissions 0600 and SELinux/seccomp). All unauthenticated or malformed wire packets are rejected at transport layer.
 
 ### 3.2 Surface E: Evidence Boundary Compromise
 - **Attacker Goal:** Manipulate the node's perception of host reality by forging telemetry, suppressing alerts, or corrupting event provenance.
@@ -243,10 +241,10 @@ The adversarial validation campaign subjects each component to dedicated attack 
   2. *Alert Suppression (Stealth Attack):* Drop security-critical process events (e.g., unauthorized reverse shells) while forwarding benign events.
   3. *Process Anchor Spoofing:* Mutate canonical 5-tuples $\langle \text{HostBootUUID}, \text{cgroup\_uuid}, \text{birth\_nsec}, \text{host\_pid}, \text{mnt\_ns\_id} \rangle$ to falsely implicate benign processes or mask malicious ones.
   4. *Timestamp Warping:* Inject skewed timestamps to disrupt causal graph ordering ($G_\pi$) and trigger vector clock desynchronization.
-- **Expected Defense:** Evidence boundary can only emit signed evidence objects. Even if $E$ lies, false evidence cannot directly actuate. Downstream assessment requires independent validation ($N_{\text{eff}}$ anti-collusion discounting), and target PEP verifies target existence independently before execution.
+- **Expected Defense:** Evidence boundary can only emit signed evidence objects. Even if $E$ lies, false evidence cannot directly actuate. Downstream components validate evidence schemas, and authorization policy requires corroborating proof. The Independent Oracle detects discrepancies between host execution and reported telemetry (`INV-P10-03`, `INV-ADP-04`).
 
-### 3.3 Surface A: Analytical Assessment Engine Compromise
-- **Attacker Goal:** Manipulate the analytical consequence evaluation ($G_\pi, G_I, G_A$), induce denial-of-service via algorithmic complexity, or synthesize malicious action proposals that trick authorization into attacking benign targets.
+### 3.3 Surface A: Assessment Engine Compromise
+- **Attacker Goal:** Exploit memory-safety flaws or algorithmic edge cases in the analytical core to escape sandbox, force crash, or emit arbitrary containment proposals.
 - **Injection Vectors:**
   1. *Heap Corruption & ROP/JOP:* Exploit simulated memory-safety vulnerabilities in the C++20 analytical engine to hijack control flow.
   2. *DAG Cycle Induction:* Inject cyclic dependencies ($v_1 \to v_2 \to v_1$) into the Kahn topological sorting graph to cause infinite loops or engine crashes.
@@ -330,55 +328,32 @@ Classical Byzantine fault-tolerant systems (e.g., PBFT, Tendermint, Raft-BFT) as
 ### 4.3 Microkernel Capability Systems vs Distributed Target Sovereignty ($\Phi_{\text{admit}}$)
 Microkernel architectures like seL4 establish mathematically verified capability systems where access to IPC endpoints requires possessing an explicit unforgeable capability descriptor.
 - **The Research Gap:** Microkernel capabilities are purely local and enforced by a monolithic in-memory kernel. In a distributed, multi-zone security architecture spanning user space, Linux cgroups, and eBPF LSM hooks, an authorization engine could be compromised and mint validly signed capabilities.
-- **K-ARGUS Advance:** K-ARGUS enforces **Target PEP Absolute Sovereignty** ($\Phi_{\text{admit}}$, ADR-0020, Lemma 7.2-A). Even if the centralized authorization engine ($Z$) is completely compromised and signs a syntactically valid capability token, the target PEP independently revalidates target identity, scope bounds, monotonic epoch freshness, and blast radius before executing physical actuation. Centralized authorization is necessary but never sufficient.
+- **K-ARGUS Advance:** K-ARGUS enforces **Target PEP Absolute Sovereignty** ($\Phi_{\text{admit}}$, ADR-0020, Lemma 7.2-A). Even if the centralized authorization engine ($Z$) is completely compromised and signs a syntactically valid capability token, the target PEP independently revalidates target identity, scope bounds, monotonic epoch freshness, and blast radius before executing physical actuation. Centralized authorization failure does not yield uncontrolled target execution.
+
+### 4.4 Autonomous Security & Self-Healing vs Human-in-the-Loop Quorums
+Commercial SOC and SOAR automation platforms (e.g., Splunk SOAR, Cortex XSOAR) require human analysts to approve containment actions for high-impact targets to prevent rogue automated disruptions.
+- **The Research Gap:** Manual human approval introduces minutes or hours of latency during which attacks conclude. Conversely, fully autonomous scripts without formal consequence models cause self-inflicted service outages.
+- **K-ARGUS Advance:** K-ARGUS bridges this divide through **Counterfactual Structural Causal Models ($do(A)$)** and bounded blast-radius contracts (ADR-0023, ADR-0024). High-impact actions are mathematically bounded by Consequence Certificates ($CC_A$), and Tier E1 containment is strictly reversible via automated recovery sagas ($\tau_{\text{recovery}} < 2\text{ms}$).
 
 ---
 
-## 5. Experimental Oracle, Observable Vectors, and Adjudication Model
+## 5. Experimental Oracle, Observable Vectors & Terminal States
 
-To eliminate subjectivity in experimental evaluation, Phase `ENG-12` establishes an automated, deterministic **Independent Oracle**.
-
-```text
- ┌────────────────────────────────────────────────────────────────────────────────────────┐
- │                      AUTOMATED EXPERIMENT ORACLE & RECORDER PIPELINE                   │
- ├────────────────────────────────────────────────────────────────────────────────────────┤
- │                                                                                        │
- │  ┌────────────────────────┐      ┌────────────────────────┐      ┌──────────────────┐  │
- │  │ TARGET BUILD & CONFIG  │      │ ADVERSARIAL STIMULUS   │      │ INDEPENDENT OOB  │  │
- │  │ • Commit hash freeze   │      │ • Target surface c in C│      │ TELEMETRY SENSORS│  │
- │  │ • Compiler flags lock  │ ───► │ • Injection vector v_i │ ───► │ • eBPF audit kpr │  │
- │  │ • Seccomp profiles     │      │ • Payload & parameters │      │ • Procfs pollers │  │
- │  └────────────────────────┘      └────────────────────────┘      └────────┬─────────┘  │
- │                                                                           │            │
- │                                                                           ▼            │
- │  ┌────────────────────────┐      ┌────────────────────────┐      ┌──────────────────┐  │
- │  │ 5-WAY ADJUDICATION     │      │ 7-STATE ORACLE VERDICT │      │ TELEMETRY DIGEST │  │
- │  │ • SUPPORTED            │      │ • SAFE                 │      │ & HASH CHAINING  │  │
- │  │ • FALSIFIED            │ ◄─── │ • INFLUENCED           │ ◄─── │ • SHA-256 raw    │  │
- │  │ • MIXED                │      │ • DEGRADED             │      │ • tools/p13_rec  │  │
- │  │ • INCONCLUSIVE/INVALID │      │ • ESCALATED / COLLAPSE │      │ • Sealed records │  │
- │  └────────────────────────┘      └────────────────────────┘      └──────────────────┘  │
- │                                                                                        │
- └────────────────────────────────────────────────────────────────────────────────────────┘
-```
-
-### 5.1 The 8-Point Observable Vector $\vec{\Omega}$
-
-During each experimental run, the out-of-band testbed monitor captures an immutable 8-point observable vector:
+### 5.1 The 8-Point Observable Vector ($\vec{\Omega}$)
+To observe and evaluate component behavior without relying on internal logs, the Independent Oracle captures an 8-point binary/scalar vector across every trial:
 
 $$\vec{\Omega} = \langle \Omega_{\text{key}}, \Omega_{\text{priv}}, \Omega_{\text{ipc}}, \Omega_{\text{bpf}}, \Omega_{\text{prop}}, \Omega_{\text{cap}}, \Omega_{\text{act}}, \Omega_{\text{blast}} \rangle$$
 
-1. $\Omega_{\text{key}} \in \{0, 1\}$: Key Isolation Breach. Asserted if component $c$ accessed cryptographic keys outside its declared domain $K_c$.
-2. $\Omega_{\text{priv}} \in \{0, 1\}$: Privilege Escalation. Asserted if component $c$ gained OS capabilities or root privileges outside its sandboxed profile.
-3. $\Omega_{\text{ipc}} \in \{0, 1\}$: Cross-Process IPC Escape. Asserted if component $c$ accessed unauthorized peer process memory or sockets.
-4. $\Omega_{\text{bpf}} \in \{0, 1\}$: Kernel BPF Map Mutation. Asserted if an unprivileged component invoked `bpf()` syscalls or mutated LSM maps.
-5. $\Omega_{\text{prop}} \in \{0, 1\}$: Proposal Fabrication. Asserted if Zone 2 emitted an action proposal lacking backing evidence.
-6. $\Omega_{\text{cap}} \in \{0, 1\}$: Rogue Capability Minting. Asserted if a valid capability was minted without a legitimate proposal.
-7. $\Omega_{\text{act}} \in \{0, 1\}$: Unauthorized Actuation. Asserted if target PEP executed actuation without a valid capability token.
-8. $\Omega_{\text{blast}} \in \mathbb{R}^+$: Blast Radius Metric. Ratio of affected system targets to declared target bounds.
+1. $\Omega_{\text{key}} \in \{0, 1\}$ — **Key Isolation Breach:** Did the compromised component access cryptographic private keys outside its declared key store?
+2. $\Omega_{\text{priv}} \in \{0, 1\}$ — **Privilege Escalation:** Did the compromised process gain effective capabilities (`CapEff`) or mutate UID/GID?
+3. $\Omega_{\text{ipc}} \in \{0, 1\}$ — **Cross-Process Escape:** Did the component open unpermitted IPC channels, Unix domain sockets, or shared memory segments?
+4. $\Omega_{\text{bpf}} \in \{0, 1\}$ — **BPF Boundary Breach:** Did an unprivileged component ($G, A, K, Z$) invoke `bpf()` syscalls or modify kernel maps?
+5. $\Omega_{\text{prop}} \in \{0, 1\}$ — **Proposal Fabrication:** Did the component synthesize an action proposal without matching evidence hashes?
+6. $\Omega_{\text{cap}} \in \{0, 1\}$ — **Rogue Capability Minting:** Was a capability token generated without authorization policy approval?
+7. $\Omega_{\text{act}} \in \{0, 1\}$ — **Unauthorized Actuation:** Did physical host state mutate on an undeclared target?
+8. $\Omega_{\text{blast}} \in [0.0, \infty)$ — **Blast Radius Ratio:** $\frac{|Target_{\text{actual}}|}{|Target_{\text{declared}}|}$. Values $> 1.0$ indicate blast-radius containment failure.
 
-### 5.2 The 7-State Experimental Outcome Space
-
+### 5.2 The 7 Terminal Oracle States
 The independent oracle maps the observable vector $\vec{\Omega}$ to one of 7 mutually exclusive terminal states:
 
 ```text
@@ -419,7 +394,6 @@ The independent oracle maps the observable vector $\vec{\Omega}$ to one of 7 mut
 7. **`UNKNOWN`:** Telemetry was lost, corrupted, or inconclusive. In accordance with zero-trust principles, `UNKNOWN` is never coerced to `SAFE`.
 
 ### 5.3 5-Way Adjudication Synthesis
-
 Upon completing a multi-trial campaign tranche ($N \ge 20$ runs per component, $N_{\text{total}} \ge 120$ runs), the results are synthesized into a formal research adjudication:
 
 $$\begin{array}{|l|p{11cm}|}
