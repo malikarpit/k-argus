@@ -7,11 +7,12 @@ build = "build.rs"
 
 [dependencies]
 serde = { workspace = true, features = ["derive", "alloc"] }
+serde_json = { workspace = true }
 prost = { workspace = true }
 bytes = { workspace = true }
+libc = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 
 [build-dependencies]
 prost-build = "0.12"

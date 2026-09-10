@@ -470,6 +470,7 @@ name = "kargus-common"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "libc",
  "prost",
  "prost-build",
  "serde",

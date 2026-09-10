@@ -247,3 +247,76 @@ pub fn evaluate_admission(
         ExecutionOutcome::AdmittedAndEnforced
     }
 }
+
+/// Admission errors for epoch freshness and sequence fencing (INV-P11-09).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmissionError {
+    StaleEpochRejected { token_epoch: u64, node_current_epoch: u64 },
+    FutureEpochRejected { token_epoch: u64, node_current_epoch: u64 },
+}
+
+impl std::fmt::Display for AdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::StaleEpochRejected { token_epoch, node_current_epoch } => {
+                write!(f, "stale epoch rejected: token {} < node {}", token_epoch, node_current_epoch)
+            }
+            Self::FutureEpochRejected { token_epoch, node_current_epoch } => {
+                write!(f, "future epoch rejected: token {} > node {}", token_epoch, node_current_epoch)
+            }
+        }
+    }
+}
+
+impl std::error::Error for AdmissionError {}
+
+/// Verifies epoch freshness under crash recovery and partition state transitions.
+/// Enforces INV-P11-09: No authority resurrection across restarts.
+pub fn verify_epoch_freshness(
+    token_epoch: u64,
+    node_current_epoch: u64,
+) -> Result<(), AdmissionError> {
+    if token_epoch < node_current_epoch {
+        return Err(AdmissionError::StaleEpochRejected {
+            token_epoch,
+            node_current_epoch,
+        });
+    }
+    if token_epoch > node_current_epoch {
+        return Err(AdmissionError::FutureEpochRejected {
+            token_epoch,
+            node_current_epoch,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_verify_epoch_freshness_anti_resurrection() {
+        // Current epoch 5
+        assert_eq!(verify_epoch_freshness(5, 5), Ok(()));
+
+        // Stale epoch 4 rejected (INV-P11-09)
+        assert_eq!(
+            verify_epoch_freshness(4, 5),
+            Err(AdmissionError::StaleEpochRejected {
+                token_epoch: 4,
+                node_current_epoch: 5,
+            })
+        );
+
+        // Future epoch 6 rejected
+        assert_eq!(
+            verify_epoch_freshness(6, 5),
+            Err(AdmissionError::FutureEpochRejected {
+                token_epoch: 6,
+                node_current_epoch: 5,
+            })
+        );
+    }
+}
+

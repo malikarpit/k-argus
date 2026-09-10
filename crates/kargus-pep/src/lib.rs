@@ -16,7 +16,10 @@ pub mod pipeline;
 pub mod recheck;
 pub mod saga;
 
-pub use admission::{evaluate_admission, AdmissionContext, MAX_LEASE_DURATION_NS};
+pub use admission::{
+    evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
+    MAX_LEASE_DURATION_NS,
+};
 pub use audit::AuditLogger;
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{SlidingBitmaskReplayTracker, TargetReplayManager, MAX_FORWARD_WINDOW};

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+syntax = "proto3";
+
+package kargus.v1;
+
+option go_package = "github.com/kargus/k-mesh/proto/kargus/v1";
+
+// Epistemic state markers under distributed failure and partition.
+// Conforms to Problem 11 §4 and Invariant INV-P11-03.
+enum EpistemicStatus {
+  EPISTEMIC_STATUS_UNSPECIFIED = 0;
+  EPISTEMIC_STATUS_VERIFIED = 1;      // Corroborated by independent peer telemetry
+  EPISTEMIC_STATUS_DEGRADED = 2;      // Locally evaluated during active network partition
+  EPISTEMIC_STATUS_SUSPECT = 3;       // Peer heartbeat missing; timers counting toward lease expiration
+  EPISTEMIC_STATUS_UNKNOWN = 4;       // Outcome ambiguous; automated retries strictly prohibited
+}
+
+// Peer node network partition state machine.
+// Conforms to Problem 11 §5 and Invariant INV-P11-02.
+enum NodePartitionState {
+  NODE_PARTITION_STATE_UNSPECIFIED = 0;
+  NODE_PARTITION_STATE_HEALTHY = 1;   // Full multi-node mesh connectivity
+  NODE_PARTITION_STATE_SUSPECT = 2;   // Transient heartbeat miss; probe in flight
+  NODE_PARTITION_STATE_PARTITIONED = 3;// Confirmed partition; Tiers E3–E5 frozen
+  NODE_PARTITION_STATE_RECOVERING = 4; // Reconnected; paraconsistent join active; in dwell window
+}
+
+// Epoch-aware wire fencing header bound to every DSSE envelope and capability token.
+// Conforms to Problem 6 §3.9 (P6.2-01..12) and Invariant INV-P11-09.
+message EpochFencingHeader {
+  uint64 sender_epoch = 1;            // Monotonic reboot generation of sender
+  uint64 target_epoch = 2;            // Expected monotonic epoch of target node
+  uint64 sequence_number = 3;        // Strictly increasing sequence number within epoch
+  uint64 issued_monotonic_ns = 4;    // Monotonic clock tick of issuance
+  uint64 lease_duration_ns = 5;      // Maximum allowable validity duration (tau_st <= 500ms)
+  EpistemicStatus epistemic_status = 6;
+  string sender_node_id = 7;         // Originating peer node identity
+  string target_node_id = 8;         // Intended recipient node identity
+  bytes nonce_uuid = 9;              // 16-byte single-shot anti-replay nonce
+}
+
+// Peer liveness heartbeat message exchanged across the mesh.
+// Conforms to Problem 11 §3 and ADR-0006.
+message PeerHeartbeat {
+  string node_id = 1;                // Originating node identity
+  uint64 current_epoch = 2;          // Active monotonic epoch
+  uint64 sequence_number = 3;        // Heartbeat sequence number
+  uint64 timestamp_ns = 4;           // Local observation timestamp
+  bytes state_digest = 5;            // BLAKE3-256 digest of active local security state
+  uint64 fencing_token = 6;          // Current monotonic fencing watermark
+  bytes signature = 7;               // Ed25519 DSSE signature over heartbeat payload
+}

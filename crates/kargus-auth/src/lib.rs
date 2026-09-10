@@ -5,6 +5,8 @@
 pub mod canonical;
 pub mod minter;
 pub mod policy;
+pub mod partition_policy;
+pub mod liveness;
 
 pub use canonical::{
     action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding,
@@ -12,3 +14,11 @@ pub use canonical::{
 };
 pub use minter::{CapabilityMinter, MintingError, CAPABILITY_PAYLOAD_TYPE};
 pub use policy::{PolicyEngine, PolicyEvaluationError, PolicyRuleSet};
+pub use partition_policy::{
+    AuthorizationOutcome, PartitionPolicyController, DEFAULT_MAX_STALE_LEASE_NS,
+    DEFAULT_RECOVERY_DWELL_NS,
+};
+pub use liveness::{
+    LivenessTransition, PeerLivenessMonitor, PeerState, FAILURE_THRESHOLD_MISSES,
+    HEARTBEAT_CADENCE_NS, RECOVERY_DWELL_NS,
+};

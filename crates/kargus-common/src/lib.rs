@@ -211,6 +211,19 @@ pub use proto::*;
 pub mod enforcement;
 pub use enforcement::*;
 
+// Phase ENG-11: Distributed Failure Behavior, Epoch State Machine, Deduplication & History Ledger
+pub mod epoch;
+pub use epoch::{crc32_ieee, EpochSlot, PersistentEpochStore};
+
+pub mod dedup;
+pub use dedup::{
+    DeduplicationError, PerSenderDeduplicator, SlidingBitmaskDeduplicator, DEDUP_WINDOW_BITS,
+    DEDUP_WINDOW_WORDS, MAX_FORWARD_WINDOW,
+};
+
+pub mod history;
+pub use history::{bytes_to_hex, sha256_bytes, HistoryLedgerRecorder, HistoryRecord};
+
 /// Helper function to parse 36-character RFC 4122 UUID strings into 16-byte canonical arrays
 /// with ZERO heap allocation (INV-AUTH-21, O(1) time and memory, Safeguard 5).
 pub fn parse_uuid_to_bytes(uuid_str: &str) -> Option<[u8; 16]> {
