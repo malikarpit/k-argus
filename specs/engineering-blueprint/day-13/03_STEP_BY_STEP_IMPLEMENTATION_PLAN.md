@@ -119,7 +119,6 @@ The phase is organized into four sequential, dependency-ordered batches as speci
      - Confirm that upon 3 consecutive missed heartbeats, `NodeOperationalMode` transitions to `PARTITION_FROZEN`.
      - Confirm that Target PEP rejects all Tier E3–E5 containment requests (`INV-P11-02`).
      - Confirm that local Tier E1 (`cgroup.freeze`) and Tier E2 (BPF exec drop) remain operable for local targets only.
-     - Confirm that local Tier E1 (`cgroup.freeze`) and Tier E2 (BPF exec drop) remain operable for local targets only.
 - **Concrete Deliverables:**
   - `testbed/fault/` (Rust crate containing fault injectors and 9-state engine).
   - Raw event streams: `/var/log/kargus/experiments/eng13/trials/` (JSONL format).
@@ -135,7 +134,7 @@ The phase is organized into four sequential, dependency-ordered batches as speci
 - **Owner Components:** `tools/oracle/`, `tools/history_checker/`, `crates/kargus-pep`
 - **Granular Tasks:**
   1. Deploy Independent Out-of-Band Oracle:
-     - Attach kernel tracepoints across all signal dispatch mechanisms in root namespace: `sys_enter_kill`, `sys_enter_pidfd_send_signal`, `sys_enter_tkill`, and `sys_enter_tgkill` to prevent evasion of signal detection (`ADR-0017`).
+     - Attach kernel tracepoints across all signal dispatch mechanisms in root namespace: `sys_enter_kill`, `sys_enter_pidfd_send_signal`, `sys_enter_tkill`, `sys_enter_tgkill`, `sys_enter_rt_sigqueueinfo`, and `sys_enter_rt_tgsigqueueinfo` to prevent evasion of signal detection (`ADR-0017`).
      - Monitor BPF LSM containment via `bpf_lsm_bprm_check_security` and cgroup freezer state via `/sys/fs/cgroup/.../cgroup.freeze` (`ADR-0024`).
      - Record actual physical host modifications into `oracle_ground_truth.jsonl` with nanosecond timestamps and 5-tuple process anchors $\langle \text{HostBootUUID}, \text{cgroup\_uuid}, \text{birth\_nsec}, \text{pid}, \text{ns} \rangle$.
   2. Safety Property Evaluation (Zero-Tolerance Gate):
@@ -229,7 +228,7 @@ $$\begin{array}{|l|l|p{6.5cm}|p{5.5cm}|}
 \hline
 \textbf{TEST-P11-11} & F_8 \text{ Rapid Flapping}& \text{Link toggled every 1.0s (under } \tau_{\text{dwell}} = 5.0\text{s}\text{)} & \text{Tier E3–E5 authority remains continuously frozen} \\
 \hline
-\textbf{TEST-P11-12} & F_8 \text{ Reconnection}& \text{Reconnection message with conflicting hypothesis mass} & \text{Node enters } \text{SAFE\_HOLD}\text{; non-LWW join } \sqcup \\
+\textbf{TEST-P11-12} & F_8 \text{ Reconnection}& \text{Reconnection with conflict mass } \mu_{\text{conflict}} > 0.0 & \text{Node enters } \text{SAFE\_HOLD}\text{ (ADR-0019); non-LWW join } \sqcup \\
 \hline
 \textbf{TEST-P11-13} & F_4 \text{ Reordering} & \text{Capability revocation arrives before capability issue} & \text{Causal DAG registers tombstone; issue rejected} \\
 \hline
@@ -241,7 +240,7 @@ $$\begin{array}{|l|l|p{6.5cm}|p{5.5cm}|}
 \hline
 \textbf{TEST-P11-17} & \text{Async Signal Race} & \text{Simulate Tetragon-style } \texttt{bpf\_send\_signal}\text{ race; execute post-trigger syscall} & \text{K-ARGUS BPF LSM synchronously denies (}-EPERM\text{); zero execution} \\
 \hline
-\textbf{TEST-P11-18} & \text{PIDFD Evasion} & \text{Attacker delivers containment signals via } \texttt{sys\_pidfd\_send\_signal} & \text{Oracle intercepts all signal vectors; verifies capability token} \\
+\textbf{TEST-P11-18} & \text{Signal Evasion} & \text{Attacker delivers containment signals via } \texttt{pidfd\_send\_signal} \text{ or } \texttt{rt\_sigqueueinfo} & \text{Oracle intercepts all signal vectors; verifies capability token} \\
 \hline
 \end{array}$$
 
@@ -267,7 +266,7 @@ To achieve sign-off for Phase `ENG-13`, the implementation must fulfill every re
  │      • 24 canonical campaign scenarios executed across healthy control, single, and composite faults.  │
  │                                                                                                        │
  │  [ ] 3. DECOUPLED SAFETY & LIVENESS VERIFICATION (ENG-13-B03)                                          │
- │      • Out-of-band oracle deployed tracing kill, pidfd_send_signal, tkill, tgkill, bprm_check_security. │
+ │      • Out-of-band oracle deployed tracing kill, pidfd_send_signal, tkill, tgkill, rt_sigqueueinfo, rt_tgsigqueueinfo, bprm_check_security. │
  │      • Safety property verified: 0 unauthorized physical actions across 100% of trials.                │
  │      • Liveness property verified: Recovery bounded within tau_recon <= 6.0s post-clearance.           │
  │      • SOTA comparative benchmark: Zero TOCTOU and synchronous LSM denial verified vs Tetragon/Falco. │
@@ -308,7 +307,7 @@ sudo ip netns exec ns-node2 /usr/local/bin/kargus-node --node-id node-2 &
 
 # 5. Start Independent Out-of-Band Oracle in root namespace
 sudo /usr/local/bin/kargus-oracle \
-  --trace-signals kill,pidfd_send_signal,tkill,tgkill \
+  --trace-signals kill,pidfd_send_signal,tkill,tgkill,rt_sigqueueinfo,rt_tgsigqueueinfo \
   --trace-lsm bprm_check_security \
   --trace-cgroup freeze \
   --output /var/log/kargus/oracle_ground_truth.jsonl &

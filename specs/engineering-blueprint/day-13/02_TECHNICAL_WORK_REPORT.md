@@ -225,7 +225,7 @@ message StimulusCommand {
   string experiment_id = 1;
   string trial_id = 2;
   uint64 sequence_number = 3;
-  int64 timestamp_ns = 4;
+  uint64 timestamp_ns = 4;
   FaultParameters parameters = 5;
   bytes controller_signature = 6;              // Ed25519 signature over fields 1-5
 }
@@ -234,10 +234,10 @@ message StimulusCommand {
 message StateReconciliationExchange {
   string node_id = 1;
   uint64 current_epoch = 2;
-  int64 sync_timestamp_ns = 3;
+  uint64 sync_timestamp_ns = 3;
   repeated bytes signed_evidence_hashes = 4;   // Union of observed evidence IDs
   repeated string active_hypothesis_ids = 5;
-  double conflict_mass = 6;                    // Computed conflict mass mu_conflict
+  double conflict_mass = 6;                    // Computed conflict mass mu_conflict (mu > 0.0 forces SAFE_HOLD, ADR-0019)
   map<string, uint64> resolved_vector_clock = 7;
   bytes reconciliation_digest = 8;
   bytes node_signature = 9;
@@ -246,7 +246,7 @@ message StateReconciliationExchange {
 // HistoryLedgerRecord is the canonical schema for history.jsonl lines.
 message HistoryLedgerRecord {
   uint64 record_seq = 1;
-  int64 timestamp_ns = 2;
+  uint64 timestamp_ns = 2;
   string node_id = 3;
   uint64 epoch = 4;
   string event_type = 5;                       // "HEARTBEAT", "PARTITION_DETECTED", "AUTONOMY_FROZEN", "ACTUATION_BLOCKED", "RECONCILED"
@@ -482,7 +482,7 @@ $$\begin{array}{|l|l|p{6.5cm}|p{5.5cm}|}
 \hline
 \mathbf{S_5} & \text{FAULT\_CLEARING} & \text{Flush netem/iptables rules; respawn crashed daemons.} & \text{Physical link up} \implies S_6 \\
 \hline
-\mathbf{S_6} & \text{RECONCILING} & \text{Exchange reconciliation frames; evaluate paraconsistent } \sqcup; \text{ enforce anti-flapping dwell } \tau_{\text{dwell}} \ge 5.0\text{s}. & \text{Link stability sustained for } \tau_{\text{dwell}} \text{ and epochs verified} \implies S_7 \\
+\mathbf{S_6} & \text{RECONCILING} & \text{Exchange reconciliation frames; evaluate paraconsistent } \sqcup \text{ (where } \mu_{\text{conflict}} > 0.0 \implies \text{SAFE\_HOLD}\text{)}; \text{ enforce dwell } \tau_{\text{dwell}} \ge 5.0\text{s}. & \text{Link stability sustained for } \tau_{\text{dwell}} \text{ and epochs verified} \implies S_7 \\
 \hline
 \mathbf{S_7} & \text{ASSERT\_INVARIANTS} & \text{Evaluate INV-P11-01..12 and MR_1..7 against oracle ledger.} & \text{Evaluation complete} \implies S_8 \\
 \hline
@@ -641,8 +641,9 @@ To eliminate this vulnerability, `tools/oracle/kargus-oracle` runs **out-of-band
  │  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
  │  │ 1. Kernel Tracepoint & LSM Probes:                                               │  │
  │  │    • Hooks sys_enter_kill, sys_enter_pidfd_send_signal, sys_enter_tkill/tgkill   │  │
+ │  │    • Hooks sys_enter_rt_sigqueueinfo, sys_enter_rt_tgsigqueueinfo (POSIX queues)  │  │
  │  │    • Hooks bpf_lsm_bprm_check_security for synchronous in-kernel exec drops      │  │
- │  │    • Eliminates oracle blind spots from pidfd or thread-directed signaling       │  │
+ │  │    • Eliminates oracle blind spots from pidfd, thread, or queued signal evasion  │  │
  │  │ 2. Sysfs Cgroup State Poller:                                                    │  │
  │  │    • Polls /sys/fs/cgroup/kargus-target/cgroup.freeze every 5ms                  │  │
  │  │    • Records exact physical transition timestamps (FROZEN <-> THAWED)            │  │
