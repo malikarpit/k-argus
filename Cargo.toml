@@ -9,6 +9,8 @@ members = [
     "crates/kargus-pep",
     "crates/kargus-cli",
     "crates/kargus-mesh",
+    "testbed/chaos",
+    "tools/oracle",
 ]
 
 [workspace.package]

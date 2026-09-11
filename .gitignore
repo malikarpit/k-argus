@@ -70,11 +70,20 @@ testbed/lima/.lima/
 
 # 7. Scratch, Temporary Files & Logs
 scratch/
+artifacts/
+**/artifacts/
 *.tmp
 *.temp
 *.log
 *.out
 .cache/
+
+# 8. Local Research Run Records & Ephemeral Artifacts (Per ADR-0012)
+# Summary reports (research/analysis/) and manifests (research/manifests/) are tracked.
+# Raw telemetry traces, local run manifests, and local root metadata are quarantined locally.
+research/records/
+research/artifacts/
+research/project_manifest.json
 
 # 8. Redundant Modular Research Packages (Per ADR-0012; Master Specs Retained)
 # Consolidated master specifications (10_...md through 13_...md) are tracked in git.

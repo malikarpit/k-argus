@@ -459,6 +459,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kargus-chaos"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "bytes",
+ "ed25519-dalek",
+ "kargus-common",
+ "kargus-obs",
+ "libc",
+ "prost",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "kargus-cli"
 version = "0.1.0"
 dependencies = [
@@ -523,6 +542,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "kargus-oracle"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "bytes",
+ "kargus-common",
+ "libc",
+ "prost",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

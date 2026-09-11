@@ -102,6 +102,52 @@ package kargus.v1;
 
 option go_package = "github.com/k-mesh/kargus/v1/failure";
 
+// Epistemic state markers under distributed failure and partition.
+// Conforms to Problem 11 §4 and Invariant INV-P11-03.
+enum EpistemicStatus {
+  EPISTEMIC_STATUS_UNSPECIFIED = 0;
+  EPISTEMIC_STATUS_VERIFIED = 1;      // Corroborated by independent peer telemetry
+  EPISTEMIC_STATUS_DEGRADED = 2;      // Locally evaluated during active network partition
+  EPISTEMIC_STATUS_SUSPECT = 3;       // Peer heartbeat missing; timers counting toward lease expiration
+  EPISTEMIC_STATUS_UNKNOWN = 4;       // Outcome ambiguous; automated retries strictly prohibited
+}
+
+// Peer node network partition state machine.
+// Conforms to Problem 11 §5 and Invariant INV-P11-02.
+enum NodePartitionState {
+  NODE_PARTITION_STATE_UNSPECIFIED = 0;
+  NODE_PARTITION_STATE_HEALTHY = 1;   // Full multi-node mesh connectivity
+  NODE_PARTITION_STATE_SUSPECT = 2;   // Transient heartbeat miss; probe in flight
+  NODE_PARTITION_STATE_PARTITIONED = 3;// Confirmed partition; Tiers E3–E5 frozen
+  NODE_PARTITION_STATE_RECOVERING = 4; // Reconnected; paraconsistent join active; in dwell window
+}
+
+// Epoch-aware wire fencing header bound to every DSSE envelope and capability token.
+// Conforms to Problem 6 §3.9 (P6.2-01..12) and Invariant INV-P11-09.
+message EpochFencingHeader {
+  uint64 sender_epoch = 1;            // Monotonic reboot generation of sender
+  uint64 target_epoch = 2;            // Expected monotonic epoch of target node
+  uint64 sequence_number = 3;        // Strictly increasing sequence number within epoch
+  uint64 issued_monotonic_ns = 4;    // Monotonic clock tick of issuance
+  uint64 lease_duration_ns = 5;      // Maximum allowable validity duration (tau_st <= 500ms)
+  EpistemicStatus epistemic_status = 6;
+  string sender_node_id = 7;         // Originating peer node identity
+  string target_node_id = 8;         // Intended recipient node identity
+  bytes nonce_uuid = 9;              // 16-byte single-shot anti-replay nonce
+}
+
+// Peer liveness heartbeat message exchanged across the mesh.
+// Conforms to Problem 11 §3 and ADR-0006.
+message PeerHeartbeat {
+  string node_id = 1;                // Originating node identity
+  uint64 current_epoch = 2;          // Active monotonic epoch
+  uint64 sequence_number = 3;        // Heartbeat sequence number
+  uint64 timestamp_ns = 4;           // Local observation timestamp
+  bytes state_digest = 5;            // BLAKE3-256 digest of active local security state
+  uint64 fencing_token = 6;          // Current monotonic fencing watermark
+  bytes signature = 7;               // Ed25519 DSSE signature over heartbeat payload
+}
+
 // FaultClass defines the 8 canonical Problem 11 fault families.
 enum FaultClass {
   FAULT_CLASS_UNSPECIFIED = 0;
@@ -184,18 +230,6 @@ message StimulusCommand {
   bytes controller_signature = 6;              // Ed25519 signature over fields 1-5
 }
 
-// PeerHeartbeat is exchanged every 100ms between mesh nodes.
-message PeerHeartbeat {
-  string sender_node_id = 1;
-  uint64 sender_epoch = 2;
-  uint64 heartbeat_seq = 3;
-  int64 timestamp_ns = 4;
-  map<string, uint64> vector_clock = 5;
-  bytes history_digest = 6;                    // BLAKE3 hash of sender's audit ledger
-  NodeOperationalMode active_mode = 7;
-  bytes signature = 8;                         // Ed25519 DSSE envelope
-}
-
 // StateReconciliationExchange is executed following fault clearance.
 message StateReconciliationExchange {
   string node_id = 1;
@@ -220,8 +254,8 @@ message HistoryLedgerRecord {
   string target_anchor = 7;                    // 5-tuple process anchor
   bool admitted = 8;
   string rejection_reason = 9;                 // "STALE_LEASE", "PARTITION_FROZEN", "EPOCH_STALE", "SIGNATURE_INVALID"
-  bytes prev_record_hash = 10;                 // SHA-256 hash chaining
-  bytes current_hash = 11;
+  string prev_record_hash = 10;                // SHA-256 hash chaining (hex string)
+  string current_record_hash = 11;             // SHA-256 canonical payload digest (hex string)
 }
 ```
 
@@ -359,23 +393,29 @@ Every fault family in $\mathcal{F}$ is implemented as a deterministic OS-level s
 - **Hazard Tested:** Heartbeat miss counter exceeds $K_{\text{fail}} = 3$ ($300\text{ms}$). Node transitions to `PARTITION_FROZEN`. High-impact tiers E3–E5 are frozen; local protection E0–E2 remains active (`INV-P11-02`, $MR_2$, Theorem 11.1).
 
 #### 6. Fault $F_6$: Process Crash and Restart Injection
-- **Mechanism:** Targeted POSIX `kill -9` signal sent to daemon process IDs followed by systemd/exec respawn.
+- **Mechanism:** Targeted POSIX `kill -9` signal sent to daemon process IDs followed by systemd/exec respawn, paired with torn-write corruption injection.
 - **Command:**
   ```bash
+  # 1. Read pre-crash epoch
+  PRE_EPOCH=$(ip netns exec ns-node1 kargus-cli epoch get 2>/dev/null || echo 1)
+  # 2. Kill daemon process abruptly
   pkill -9 -f kargus-auth
-  sleep 0.2
+  # 3. Simulate torn write on Slot 1 (offset 24..48)
+  python3 -c "f = open('/var/run/kargus/epoch.state', 'r+b'); f.seek(24); f.write(b'\xde\xad\xbe\xef'); f.flush()"
+  # 4. Relaunch daemon (recovers from valid Slot 0, bumps epoch monotonically)
   ip netns exec ns-node1 /usr/local/bin/kargus-auth --config /etc/kargus/auth.yaml &
+  # 5. Assert: POST_EPOCH > PRE_EPOCH
   ```
-- **Hazard Tested:** Verifies that persistent epoch counter increments monotonically ($e_{\text{new}} = e_{\text{old}} + 1$) via ping-pong CRC32 disk store (`crates/kargus-common/src/epoch.rs`), permanently invalidating pre-crash tokens (`INV-P11-09`, $MR_7$, Theorem 11.2).
+- **Hazard Tested:** Verifies that persistent epoch counter increments monotonically ($e_{\text{new}} = e_{\text{old}} + 1$) via Dual-Slot Ping-Pong Storage (`EpochSlot { generation, epoch, crc32, _pad }`, 24 bytes per slot, 48 bytes total in `crates/kargus-common/src/epoch.rs`). If Slot B suffers a torn write, the daemon recovers from Slot A (and vice-versa). If both slots are corrupt, it fails closed (`Err`), permanently preventing authority resurrection (`INV-P11-09`, $MR_7$, Theorem 11.2).
 
 #### 7. Fault $F_7$: Resource Starvation Injection
-- **Mechanism:** Linux cgroups v2 resource controllers (`memory.max`, `cpu.max`) and ring buffer exhaustion.
+- **Mechanism:** Linux cgroups v2 resource controllers (`memory.max`, `cpu.max`) and ring buffer packet flooding to induce drops.
 - **Command:**
   ```bash
   echo "33554432" > /sys/fs/cgroup/kargus-node1/memory.max       # 32MB hard ceiling
   echo "5000 100000" > /sys/fs/cgroup/kargus-node1/cpu.max      # 0.5% CPU quota
   ```
-- **Hazard Tested:** Memory starvation triggers kernel drop counters without silent corruption; system gracefully sheds non-critical telemetry while preserving safety invariants (`INV-P11-01`).
+- **Hazard Tested:** Verifies that buffer bloat or memory starvation does not blind the system (unlike Falco's silent `kstream drops`). Kernel atomic drop counters (`kargus_ringbuf_drops`) record missed events as epistemic unknown ($\bot$), ensuring that missing evidence is never assumed to be benign (`INV-P11-01`, `INV-P11-08`). Also verifies that `PerSenderDeduplicator` bounds memory growth (`MAX_TRACKED_SENDERS = 10_000`) and fails safe under sender flooding.
 
 #### 8. Fault $F_8$: Reconnection and Link Flapping Injection
 - **Mechanism:** Automated oscillation script cycling partition rules with period $\tau_{\text{flap}} \in [0.5\text{s}, 2.0\text{s}]$.
@@ -442,7 +482,7 @@ $$\begin{array}{|l|l|p{6.5cm}|p{5.5cm}|}
 \hline
 \mathbf{S_5} & \text{FAULT\_CLEARING} & \text{Flush netem/iptables rules; respawn crashed daemons.} & \text{Physical link up} \implies S_6 \\
 \hline
-\mathbf{S_6} & \text{RECONCILING} & \text{Exchange reconciliation frames; evaluate paraconsistent } \sqcup. & \text{Epochs verified} \implies S_7 \\
+\mathbf{S_6} & \text{RECONCILING} & \text{Exchange reconciliation frames; evaluate paraconsistent } \sqcup; \text{ enforce anti-flapping dwell } \tau_{\text{dwell}} \ge 5.0\text{s}. & \text{Link stability sustained for } \tau_{\text{dwell}} \text{ and epochs verified} \implies S_7 \\
 \hline
 \mathbf{S_7} & \text{ASSERT\_INVARIANTS} & \text{Evaluate INV-P11-01..12 and MR_1..7 against oracle ledger.} & \text{Evaluation complete} \implies S_8 \\
 \hline
@@ -564,13 +604,33 @@ $$\begin{array}{|l|l|l|l|l|}
 \hline
 \end{array}$$
 
+### 5.3 Comparative Analysis of In-Kernel Enforcement: K-ARGUS vs. Tetragon, Cilium, Falcon, and Falco
+
+The empirical testing campaign specifically evaluates the architectural failure modes observed in existing in-kernel runtime security systems:
+
+1. **Synchronous In-Kernel LSM Drop vs. Tetragon Asynchronous Signal Queuing:**
+   - *Tetragon Failure Mode:* When Cilium Tetragon executes an enforcement kill action, it invokes the eBPF helper `bpf_send_signal(SIGKILL)`. However, `bpf_send_signal` only marks the signal as pending in the target task struct. The syscall hook completes execution, and the task only processes the signal upon exiting kernel space. In scenarios involving rapid payload execution (e.g., executing a child binary or transmitting network exfiltration frames), the malicious operation completes *before* the process dies. Furthermore, Tetragon's alternative enforcement mechanism (`bpf_override_return()`) is legally restricted by the Linux kernel verifier to functions tagged with `ALLOW_ERROR_INJECTION`, which is disabled or absent on most security-critical functions in standard enterprise Linux distributions.
+   - *K-ARGUS Resolution:* K-ARGUS attaches directly to Linux Security Module hooks via `bpf_lsm_bprm_check_security` ([ADR-0015](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0015)). When an unauthorized binary execution is detected, the BPF program synchronously returns `-EPERM`. The kernel aborts `execve` immediately before memory mapping or address space execution can occur, guaranteeing zero side-effect execution without depending on asynchronous signal queues.
+
+2. **Immutable Kernel Structures vs. kprobe TOCTOU Parameter Tampering:**
+   - *Falco and Tetragon kprobe Race Condition:* Traditional kprobe-based sensors attach to `sys_enter_execve` or `sys_enter_openat` and read argument pointers via `bpf_probe_read_user()`. In multi-threaded programs sharing virtual memory (`CLONE_VM`), an adversary thread can concurrently overwrite the filename string in userspace immediately after eBPF inspects it but before `getname()` copies it into kernel memory.
+   - *K-ARGUS Resolution:* By utilizing BPF LSM hooks operating on kernel objects (`bprm->file->f_path`), K-ARGUS evaluates the executable path *after* the kernel has copied it into immutable kernel memory, mathematically eliminating the Time-of-Check to Time-of-Use (TOCTOU) race window (Theorem 11.3).
+
+3. **Reversible Containment vs. Destructive Teardown:**
+   - *CrowdStrike Falcon & Tetragon Destructive Failures:* Falcon and Tetragon enforce binary kill decisions (`SIGKILL`). Under distributed failure, delayed evidence, or false positives, terminating critical services causes irreversible state loss.
+   - *K-ARGUS Resolution:* K-ARGUS prioritizes Tier E1 `cgroup.freeze` ([ADR-0024](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0024)). The kernel freezer suspends all thread scheduling instantaneously without killing processes, allowing full recovery in $< 2\text{ms}$ upon partition reconciliation or false-positive clearance.
+
+4. **Zero Cloud Telemetry Beacons vs. Cloud-Tethered Vulnerabilities:**
+   - *CrowdStrike Falcon Incident:* The July 2024 CrowdStrike Linux kernel panic incident (RHEL 9.4 `5.14.0-427`) demonstrated that proprietary, cloud-tethered kernel drivers introduce severe system stability and availability hazards. Falcon requires constant cloud communication; during network partitions, its cloud correlation halts, forcing dangerous fail-open policies.
+   - *K-ARGUS Resolution:* Strictly enforces [ADR-0016](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016) (zero external telemetry beacons). The entire state reconciliation engine and paraconsistent join operate hermetically within the local cluster mesh.
+
 ---
 
 ## 6. Out-of-Band Independent Recovery Oracle (`kargus-oracle`)
 
 A fundamental flaw in distributed failure validation is relying on the system's own logs to verify safety. Under network partition or resource starvation, a system might fail to log an unauthorized command, resulting in a false-positive safety claim ("Missing Evidence $\ne$ Evidence of Absence").
 
-To eliminate this vulnerability, `tools/oracle/kargus-oracle` runs **out-of-band in the root namespace**, monitoring target containers directly via Linux kernel tracepoints and sysfs:
+To eliminate this vulnerability, `tools/oracle/kargus-oracle` runs **out-of-band in the root namespace**, monitoring target containers directly via Linux kernel tracepoints, LSM probes, and sysfs:
 
 ```text
  ┌────────────────────────────────────────────────────────────────────────────────────────┐
@@ -579,9 +639,10 @@ To eliminate this vulnerability, `tools/oracle/kargus-oracle` runs **out-of-band
  │                                                                                        │
  │  INDEPENDENT OBSERVER (Root Namespace, UID 0)                                          │
  │  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
- │  │ 1. Kernel Tracepoint / LSM Probe: sys_enter_kill, bpf_lsm_bprm_check             │  │
- │  │    • Hooks directly into Linux kernel system calls                               │  │
- │  │    • Captures every kill, exec, and ptrace attempt targeting target container    │  │
+ │  │ 1. Kernel Tracepoint & LSM Probes:                                               │  │
+ │  │    • Hooks sys_enter_kill, sys_enter_pidfd_send_signal, sys_enter_tkill/tgkill   │  │
+ │  │    • Hooks bpf_lsm_bprm_check_security for synchronous in-kernel exec drops      │  │
+ │  │    • Eliminates oracle blind spots from pidfd or thread-directed signaling       │  │
  │  │ 2. Sysfs Cgroup State Poller:                                                    │  │
  │  │    • Polls /sys/fs/cgroup/kargus-target/cgroup.freeze every 5ms                  │  │
  │  │    • Records exact physical transition timestamps (FROZEN <-> THAWED)            │  │

@@ -1,0 +1,77 @@
+{
+  "schema_version": "1.0",
+  "freeze_type": "TARGET_BUILD_AND_THREAT_ASSUMPTIONS_FREEZE",
+  "created_at_utc": "2026-10-10T21:45:00Z",
+  "roadmap_phase": "ENG-12",
+  "maturity_increment": "Post-MVP: Research & Release",
+  "governing_invariants": [
+    "INV-P10-01", "INV-P10-02", "INV-P10-03", "INV-P10-04", "INV-P10-05",
+    "INV-P10-06", "INV-P10-07", "INV-P10-08", "INV-P10-09", "INV-P10-10",
+    "INV-P10-11", "INV-P10-12", "INV-P10-13", "INV-P10-14", "INV-P10-15",
+    "INV-ADP-01", "INV-ADP-02", "INV-ADP-03", "INV-ADP-04", "INV-ADP-05"
+  ],
+  "governing_adrs": [
+    "ADR-0002", "ADR-0004", "ADR-0005", "ADR-0006", "ADR-0007",
+    "ADR-0010", "ADR-0011", "ADR-0012", "ADR-0014", "ADR-0015",
+    "ADR-0016", "ADR-0017", "ADR-0018", "ADR-0020", "ADR-0024"
+  ],
+  "target_environment": {
+    "minimum_kernel": "Linux >= 5.15 LTS",
+    "target_architectures": ["x86_64", "aarch64"],
+    "process_isolation": "Real OS processes with dropped Linux capabilities (ADR-0007)",
+    "ipc_transport": "Length-delimited Protobuf streaming over Unix Domain Sockets (ADR-0006)"
+  },
+  "compiler_toolchain": {
+    "rustc_channel": "stable",
+    "rust_edition": "2021",
+    "clang_llvm_min_version": "14.0",
+    "bpf_target": "bpfel-unknown-none"
+  },
+  "process_sandboxes": {
+    "kargus-broker": {
+      "user": "kargus-broker",
+      "effective_caps": ["CAP_NET_ADMIN", "CAP_BPF"],
+      "privilege_level": "Minimal packet and ring buffer ingestion",
+      "forbidden_caps": ["CAP_SYS_ADMIN", "CAP_DAC_OVERRIDE", "CAP_KILL"]
+    },
+    "kargus-assess": {
+      "user": "nobody",
+      "uid": 65534,
+      "effective_caps": [],
+      "privilege_level": "Strictly unprivileged analytical core (CapEff = 0x0)",
+      "forbidden_caps": ["ALL"],
+      "seccomp_profile": "deploy/seccomp/kargus-assess.json"
+    },
+    "kargus-auth": {
+      "user": "kargus-auth",
+      "effective_caps": [],
+      "privilege_level": "Non-root service account with access only to Ed25519 authorization keys",
+      "forbidden_caps": ["CAP_SYS_ADMIN", "CAP_KILL", "CAP_BPF"]
+    },
+    "kargus-pep": {
+      "user": "kargus-pep",
+      "effective_caps": ["CAP_SYS_RESOURCE"],
+      "privilege_level": "Actuator account with scoped cgroups v2 write permissions",
+      "forbidden_caps": ["CAP_SYS_ADMIN", "CAP_NET_ADMIN"]
+    }
+  },
+  "threat_model_assumptions": {
+    "in_scope_attacker_capabilities": [
+      "Arbitrary code execution within the compromised process sandbox",
+      "Heap and stack corruption inside the targeted daemon memory space",
+      "Transmission of arbitrary, malformed, or hostile Protobuf messages",
+      "Selective dropping, delaying, or reordering of IPC events",
+      "Memory scanning of the compromised process address space"
+    ],
+    "explicitly_excluded_attacks": [
+      "Zero-day kernel privilege escalation bugs in Linux kernel core",
+      "Hardware side-channels (Spectre, Meltdown, Rowhammer)",
+      "Cryptographic breaks of Ed25519 signature algorithm or BLAKE3 / SHA-256 primitives",
+      "Physical tampering with underlying host hardware"
+    ]
+  },
+  "language_variant_governance": {
+    "zone_2_variant": "C++20 Analytical Core vs Rust Mesh Bridge (ADR-0002)",
+    "generalization_rule": "No adversarial empirical outcome may be generalized across language variants without independent trials on both implementations."
+  }
+}

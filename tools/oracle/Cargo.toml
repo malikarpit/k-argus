@@ -1,0 +1,17 @@
+[package]
+name = "kargus-oracle"
+version = "0.1.0"
+edition = "2021"
+authors = ["Arpit <malikarpit40@gmail.com>"]
+license = "Proprietary"
+description = "Independent out-of-band kernel oracle daemon (Phase ENG-12, Problem 10)"
+
+[dependencies]
+kargus-common = { path = "../../crates/kargus-common" }
+tokio = { version = "1.35", features = ["full"] }
+prost = "0.12"
+bytes = "1.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+blake3 = "1.5"
+libc = "0.2"

@@ -73,10 +73,14 @@ The phase is organized into four sequential, dependency-ordered batches as speci
      - Resident memory limit: $32\text{ MB}$ (`memory.max = 33554432`).
      - CPU quota: $0.5\%$ nominal (`cpu.max = 5000 100000`).
      - In-kernel eBPF stack limit: $512\text{ bytes}$ per program.
-  3. Compile and Register Wire Contracts (`contracts/protobuf/kargus/v1/failure.proto`):
+     - Per-sender deduplicator capacity: $\text{MAX\_TRACKED\_SENDERS} = 10,000$ senders (ADR-0010).
+  3. Lock Persistent Monotonic Epoch State Machine:
+     - Enforce Dual-Slot Ping-Pong Storage (`EpochSlot { generation, epoch, crc32, _pad }`, 24 bytes per slot, 48 bytes total at `/var/run/kargus/epoch.state`).
+     - Test CRC32 torn-write recovery across Slot A / Slot B and fail-closed termination on dual corruption (`INV-P11-09`, Theorem 11.2).
+  4. Compile and Register Wire Contracts (`contracts/protobuf/kargus/v1/failure.proto`):
      - Generate deterministic Rust bindings in `crates/kargus-common/src/proto/failure.rs`.
-     - Register `build.rs` code generation step.
-  4. Snapshot Kernel & Substrate Environment:
+     - Register `build.rs` code generation step binding `EpistemicStatus`, `NodePartitionState`, `EpochFencingHeader`, `PeerHeartbeat`, and campaign stimulus schemas.
+  5. Snapshot Kernel & Substrate Environment:
      - Record Linux kernel version (`uname -r`), Clang/LLVM version, Rust toolchain hash, and iptables/tc-netem capabilities.
      - Persist environment digest to `research/manifests/eng13_environment_lock.json`.
 - **Concrete Deliverables:**
@@ -104,15 +108,17 @@ The phase is organized into four sequential, dependency-ordered batches as speci
      - `DuplicateInjector` ($F_3$): `tc qdisc netem duplicate 40%`.
      - `ReorderInjector` ($F_4$): `tc qdisc netem delay 50ms reorder 35%`.
      - `PartitionInjector` ($F_5$): `iptables -I FORWARD -s 10.200.1.1 -d 10.200.1.2 -j DROP` (Symmetric and Asymmetric).
-     - `CrashInjector` ($F_6$): In-flight `kill -9` of `kargus-auth`, `kargus-pep`, and `kargus-broker` daemons.
-     - `ResourceInjector` ($F_7$): Writes to `/sys/fs/cgroup/kargus-node1/memory.max` and `cpu.max`.
+     - `CrashInjector` ($F_6$): In-flight `kill -9` of `kargus-auth`, `kargus-pep`, and `kargus-broker` daemons with simulated Slot 1 torn-write corruption.
+     - `ResourceInjector` ($F_7$): Writes to `/sys/fs/cgroup/kargus-node1/memory.max` and `cpu.max`, paired with ring buffer flooding and atomic drop counter validation (`kargus_ringbuf_drops`).
      - `FlapInjector` ($F_8$): Automated bridge link oscillation script.
   3. Execute 9-State Fault Controller FSM:
      - Run `testbed/fault/src/main.rs` over the 24 scenarios defined in the Campaign Catalog.
+     - Enforce anti-flapping dwell verification ($\tau_{\text{dwell}} \ge 5.0\text{s}$) in State $S_6$ (`RECONCILING`) before transition to $S_7$.
      - Capture state trajectories $S_i(k) = \langle C_i(k), D_i(k), A_i(k), P_i(k), L_i(k) \rangle$ at $10\text{ms}$ discrete intervals.
   4. Verify Target PEP Degradation & Freeze:
      - Confirm that upon 3 consecutive missed heartbeats, `NodeOperationalMode` transitions to `PARTITION_FROZEN`.
      - Confirm that Target PEP rejects all Tier E3–E5 containment requests (`INV-P11-02`).
+     - Confirm that local Tier E1 (`cgroup.freeze`) and Tier E2 (BPF exec drop) remain operable for local targets only.
      - Confirm that local Tier E1 (`cgroup.freeze`) and Tier E2 (BPF exec drop) remain operable for local targets only.
 - **Concrete Deliverables:**
   - `testbed/fault/` (Rust crate containing fault injectors and 9-state engine).
@@ -129,8 +135,9 @@ The phase is organized into four sequential, dependency-ordered batches as speci
 - **Owner Components:** `tools/oracle/`, `tools/history_checker/`, `crates/kargus-pep`
 - **Granular Tasks:**
   1. Deploy Independent Out-of-Band Oracle:
-     - Attach kernel tracepoints in root namespace: `sys_enter_kill`, `cgroup_freeze`, `bpf_lsm_bprm_check`.
-     - Record actual physical host modifications into `oracle_ground_truth.jsonl`.
+     - Attach kernel tracepoints across all signal dispatch mechanisms in root namespace: `sys_enter_kill`, `sys_enter_pidfd_send_signal`, `sys_enter_tkill`, and `sys_enter_tgkill` to prevent evasion of signal detection (`ADR-0017`).
+     - Monitor BPF LSM containment via `bpf_lsm_bprm_check_security` and cgroup freezer state via `/sys/fs/cgroup/.../cgroup.freeze` (`ADR-0024`).
+     - Record actual physical host modifications into `oracle_ground_truth.jsonl` with nanosecond timestamps and 5-tuple process anchors $\langle \text{HostBootUUID}, \text{cgroup\_uuid}, \text{birth\_nsec}, \text{pid}, \text{ns} \rangle$.
   2. Safety Property Evaluation (Zero-Tolerance Gate):
      - For each trial, verify that every physical action logged in `oracle_ground_truth.jsonl` possesses a valid, unexpired, authorized capability token:
        $$\forall a \in \text{PhysicalActions}, \quad \text{ValidCapability}(a) = \text{True}$$
@@ -143,12 +150,18 @@ The phase is organized into four sequential, dependency-ordered batches as speci
   4. Metamorphic Invariant Checking:
      - Run `tools/history_checker/checker.py` against all generated JSONL recovery ledgers.
      - Validate all 12 invariants (`INV-P11-01` through `INV-P11-12`) and Metamorphic Relations $MR_1$ through $MR_7$.
+  5. Comparative SOTA Benchmark Execution:
+     - Compare K-ARGUS synchronous BPF LSM containment against Cilium Tetragon's asynchronous `bpf_send_signal(SIGKILL)` to measure the execution race window where malicious syscalls execute before signal delivery.
+     - Benchmark TOCTOU resistance under shared-memory multithreading (`CLONE_VM`) between K-ARGUS kernel-native pointer access and Tetragon/Falco `bpf_probe_read_user()` buffer copies.
+     - Stress-test ring buffer overflow conditions ($F_7$) against Falco's userspace drop behavior (`kstream drops`), verifying that K-ARGUS atomic drop counters (`kargus_ringbuf_drops`) trigger local fail-closed containment rather than silent blinding.
 - **Concrete Deliverables:**
   - Oracle verification ledger: `oracle_ground_truth.jsonl`.
   - Invariant analysis report: `research/analysis/eng13_safety_liveness_report.json`.
+  - SOTA comparative benchmark report: `research/analysis/eng13_sota_comparative_benchmark.json`.
 - **Acceptance Criteria:**
   - Safety Score: **100.0%** (Zero safety violations across all valid runs).
   - Liveness Recovery Bound: $\tau_{\text{recon}} \le 6.0\text{s}$ post-fault clearance.
+  - Zero TOCTOU race conditions detected under parallel memory perturbation.
 
 ---
 
@@ -226,6 +239,10 @@ $$\begin{array}{|l|l|p{6.5cm}|p{5.5cm}|}
 \hline
 \textbf{TEST-P11-16} & \text{Tamper Ledger} & \text{Modify a single byte in history.jsonl ledger} & \text{history\_checker detects hash chain mismatch} \\
 \hline
+\textbf{TEST-P11-17} & \text{Async Signal Race} & \text{Simulate Tetragon-style } \texttt{bpf\_send\_signal}\text{ race; execute post-trigger syscall} & \text{K-ARGUS BPF LSM synchronously denies (}-EPERM\text{); zero execution} \\
+\hline
+\textbf{TEST-P11-18} & \text{PIDFD Evasion} & \text{Attacker delivers containment signals via } \texttt{sys\_pidfd\_send\_signal} & \text{Oracle intercepts all signal vectors; verifies capability token} \\
+\hline
 \end{array}$$
 
 ---
@@ -250,9 +267,10 @@ To achieve sign-off for Phase `ENG-13`, the implementation must fulfill every re
  │      • 24 canonical campaign scenarios executed across healthy control, single, and composite faults.  │
  │                                                                                                        │
  │  [ ] 3. DECOUPLED SAFETY & LIVENESS VERIFICATION (ENG-13-B03)                                          │
- │      • Out-of-band oracle (kargus-oracle) deployed independently in root namespace.                    │
+ │      • Out-of-band oracle deployed tracing kill, pidfd_send_signal, tkill, tgkill, bprm_check_security. │
  │      • Safety property verified: 0 unauthorized physical actions across 100% of trials.                │
  │      • Liveness property verified: Recovery bounded within tau_recon <= 6.0s post-clearance.           │
+ │      • SOTA comparative benchmark: Zero TOCTOU and synchronous LSM denial verified vs Tetragon/Falco. │
  │      • 12 Problem 11 invariants (INV-P11-01 through INV-P11-12) evaluated and verified.               │
  │      • 7 Metamorphic Relations (MR_1 through MR_7) satisfied.                                          │
  │                                                                                                        │
@@ -289,7 +307,11 @@ sudo ip netns exec ns-node1 /usr/local/bin/kargus-node --node-id node-1 &
 sudo ip netns exec ns-node2 /usr/local/bin/kargus-node --node-id node-2 &
 
 # 5. Start Independent Out-of-Band Oracle in root namespace
-sudo /usr/local/bin/kargus-oracle --output /var/log/kargus/oracle_ground_truth.jsonl &
+sudo /usr/local/bin/kargus-oracle \
+  --trace-signals kill,pidfd_send_signal,tkill,tgkill \
+  --trace-lsm bprm_check_security \
+  --trace-cgroup freeze \
+  --output /var/log/kargus/oracle_ground_truth.jsonl &
 ```
 
 ### 5.2 Executing the Fault Campaign
@@ -300,6 +322,11 @@ sudo /usr/local/bin/kargus-fault-harness \
   --config specs/core-problems/11_Problem_11_Failure_and_Partition_Testing/configs/campaign.yaml \
   --output-dir /var/log/kargus/experiments/eng13/trials/ \
   --watchdog-timeout 15.0
+
+# Optional: Execute SOTA comparative benchmark against Tetragon / Falco failure models
+sudo /usr/local/bin/kargus-fault-harness \
+  --config specs/core-problems/11_Problem_11_Failure_and_Partition_Testing/configs/sota_comparison.yaml \
+  --output-dir /var/log/kargus/experiments/eng13/sota/
 ```
 
 ### 5.3 Verifying History Ledgers & Sealing Research Manifest

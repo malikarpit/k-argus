@@ -1,0 +1,29 @@
+[package]
+name = "kargus-chaos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kargus-chaos"
+path = "src/main.rs"
+
+[dependencies]
+kargus-common = { path = "../../crates/kargus-common" }
+kargus-obs = { path = "../../crates/kargus-obs" }
+tokio = { version = "1.36", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+prost = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+ed25519-dalek = { workspace = true }
+blake3 = { workspace = true }
+libc = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3.8"
