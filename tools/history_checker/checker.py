@@ -38,11 +38,14 @@ def verify_history_ledger(log_path):
             rec_prev_hash = event.get("prev_record_hash")
             rec_curr_hash = event.get("current_record_hash")
 
-            if rec_prev_hash is not None and rec_prev_hash != prev_hash and line_num > 1:
+            if rec_prev_hash is None or rec_prev_hash != prev_hash:
                 hash_chain_violations += 1
-                print(f"  [FAIL] Line {line_num}: Hash chain pointer broken! Expected {prev_hash[:16]}..., got {rec_prev_hash[:16]}...")
+                print(f"  [FAIL] Line {line_num}: Hash chain pointer broken! Expected {prev_hash[:16]}..., got {str(rec_prev_hash)[:16]}...")
 
-            if rec_curr_hash:
+            if not rec_curr_hash:
+                hash_chain_violations += 1
+                print(f"  [FAIL] Line {line_num}: Missing current_record_hash!")
+            else:
                 # Recompute cryptographic digest over canonical payload (excluding current_record_hash)
                 payload_to_hash = {k: v for k, v in event.items() if k != "current_record_hash"}
                 canonical_bytes = json.dumps(payload_to_hash, sort_keys=True, separators=(',', ':')).encode('utf-8')
@@ -53,7 +56,11 @@ def verify_history_ledger(log_path):
                 prev_hash = rec_curr_hash
 
             if ev_type == "EPOCH_ADVANCE":
-                current_epoch = event.get("new_epoch", current_epoch + 1)
+                new_ep = event.get("new_epoch", current_epoch + 1)
+                if new_ep <= current_epoch and current_epoch > 0:
+                    resurrected_authorities += 1
+                    print(f"  [FAIL] Line {line_num}: Non-monotonic epoch regression! New {new_ep} <= Current {current_epoch}")
+                current_epoch = new_ep
 
             elif ev_type == "EVIDENCE_INGEST":
                 # Check MR_1 & INV-P11-06: Duplication non-amplification

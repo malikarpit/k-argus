@@ -218,7 +218,7 @@ pub use epoch::{crc32_ieee, EpochSlot, PersistentEpochStore};
 pub mod dedup;
 pub use dedup::{
     DeduplicationError, PerSenderDeduplicator, SlidingBitmaskDeduplicator, DEDUP_WINDOW_BITS,
-    DEDUP_WINDOW_WORDS, MAX_FORWARD_WINDOW,
+    DEDUP_WINDOW_WORDS, MAX_FORWARD_WINDOW, MAX_TRACKED_SENDERS,
 };
 
 pub mod history;

@@ -188,5 +188,61 @@ class TestHistoryChecker(unittest.TestCase):
         finally:
             os.remove(path)
 
+    def test_non_monotonic_epoch_regression_fails(self):
+        entries = [
+            {
+                "timestamp_ns": 1000,
+                "node_id": "node-1",
+                "epoch": 2,
+                "sequence": 1,
+                "event_type": "EPOCH_ADVANCE",
+                "epistemic_status": "VERIFIED",
+                "new_epoch": 2,
+            },
+            {
+                "timestamp_ns": 2000,
+                "node_id": "node-1",
+                "epoch": 1,
+                "sequence": 2,
+                "event_type": "EPOCH_ADVANCE",
+                "epistemic_status": "VERIFIED",
+                "new_epoch": 1,
+            },
+        ]
+        with tempfile.NamedTemporaryFile("w+", delete=False) as f:
+            f.write(create_valid_ledger(entries))
+            path = f.name
+
+        try:
+            self.assertFalse(verify_history_ledger(path))
+        finally:
+            os.remove(path)
+
+    def test_missing_record_hash_fails(self):
+        entries = [
+            {
+                "timestamp_ns": 1000,
+                "node_id": "node-1",
+                "epoch": 1,
+                "sequence": 1,
+                "event_type": "EPOCH_ADVANCE",
+                "epistemic_status": "VERIFIED",
+                "new_epoch": 1,
+            },
+        ]
+        content = create_valid_ledger(entries)
+        parsed = json.loads(content.strip())
+        del parsed["current_record_hash"]
+        corrupted_content = json.dumps(parsed) + "\n"
+
+        with tempfile.NamedTemporaryFile("w+", delete=False) as f:
+            f.write(corrupted_content)
+            path = f.name
+
+        try:
+            self.assertFalse(verify_history_ledger(path))
+        finally:
+            os.remove(path)
+
 if __name__ == "__main__":
     unittest.main()

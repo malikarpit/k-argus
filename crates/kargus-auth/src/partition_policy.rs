@@ -6,6 +6,7 @@ use kargus_common::{ContainmentActionType, NodePartitionState};
 
 pub const DEFAULT_MAX_STALE_LEASE_NS: u64 = 500_000_000; // 500ms hard ceiling (tau_st <= 500ms, INV-P11-05)
 pub const DEFAULT_RECOVERY_DWELL_NS: u64 = 5_000_000_000; // 5,000ms anti-flapping dwell timer (ADR-0026)
+pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11, INV-AUTH-11)
 
 /// Authorization verdict evaluated under partition, degraded mode, or crash recovery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +99,11 @@ impl PartitionPolicyController {
                 token_epoch,
                 node_epoch: self.node_epoch,
             };
+        }
+
+        // Enforce INV-P11-05 & P5.5-11: Reject future token beyond clock dispersion
+        if token_issued_ns > current_monotonic_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS) {
+            return AuthorizationOutcome::ExpiredLeaseRejected;
         }
 
         // Enforce INV-P11-05: Check hard token lease expiry (tau_st <= 500ms)
@@ -288,6 +294,33 @@ mod tests {
         assert_eq!(
             ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, after_dwell - 100, after_dwell),
             AuthorizationOutcome::Permitted
+        );
+    }
+
+    #[test]
+    fn test_future_token_clock_skew_tolerance_and_rejection() {
+        let ctrl = PartitionPolicyController::new(1, DEFAULT_MAX_STALE_LEASE_NS);
+        let current_ns = 1_000_000_000u64;
+
+        // Issued within 100ms tolerance in future: accepted
+        let within_skew = current_ns + 50_000_000;
+        assert_eq!(
+            ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, within_skew, current_ns),
+            AuthorizationOutcome::Permitted
+        );
+
+        // Issued at exact boundary (100ms in future): accepted
+        let exact_skew = current_ns + CLOCK_SKEW_TOLERANCE_NS;
+        assert_eq!(
+            ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, exact_skew, current_ns),
+            AuthorizationOutcome::Permitted
+        );
+
+        // Issued 100ms + 1ns in future: rejected (ExpiredLeaseRejected)
+        let beyond_skew = current_ns + CLOCK_SKEW_TOLERANCE_NS + 1;
+        assert_eq!(
+            ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, beyond_skew, current_ns),
+            AuthorizationOutcome::ExpiredLeaseRejected
         );
     }
 }

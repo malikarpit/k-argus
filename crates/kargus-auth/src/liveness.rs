@@ -8,6 +8,7 @@ use std::collections::HashMap;
 pub const HEARTBEAT_CADENCE_NS: u64 = 100_000_000; // 100 ms (tau_hb)
 pub const FAILURE_THRESHOLD_MISSES: u32 = 3; // K_fail = 3 missed heartbeats (300 ms)
 pub const RECOVERY_DWELL_NS: u64 = 5_000_000_000; // 5,000 ms (tau_dwell, ADR-0026)
+pub const MAX_TRACKED_PEERS: usize = 1_000; // Upper bound on peer tracking memory (ADR-0010, F7 DoS protection)
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LivenessTransition {
@@ -21,7 +22,7 @@ pub enum LivenessTransition {
 pub struct PeerState {
     pub peer_id: String,
     pub current_epoch: u64,
-    pub last_seq: u64,
+    pub last_seq: Option<u64>,
     pub last_heartbeat_ns: u64,
     pub consecutive_misses: u32,
     pub state: NodePartitionState,
@@ -35,6 +36,7 @@ pub struct PeerLivenessMonitor {
     cadence_ns: u64,
     failure_threshold_misses: u32,
     recovery_dwell_ns: u64,
+    max_peers: usize,
 }
 
 impl PeerLivenessMonitor {
@@ -45,6 +47,7 @@ impl PeerLivenessMonitor {
             cadence_ns: HEARTBEAT_CADENCE_NS,
             failure_threshold_misses: FAILURE_THRESHOLD_MISSES,
             recovery_dwell_ns: RECOVERY_DWELL_NS,
+            max_peers: MAX_TRACKED_PEERS,
         }
     }
 
@@ -60,18 +63,42 @@ impl PeerLivenessMonitor {
             cadence_ns,
             failure_threshold_misses,
             recovery_dwell_ns,
+            max_peers: MAX_TRACKED_PEERS,
+        }
+    }
+
+    pub fn with_max_peers(local_node_id: impl Into<String>, max_peers: usize) -> Self {
+        Self {
+            local_node_id: local_node_id.into(),
+            peers: HashMap::new(),
+            cadence_ns: HEARTBEAT_CADENCE_NS,
+            failure_threshold_misses: FAILURE_THRESHOLD_MISSES,
+            recovery_dwell_ns: RECOVERY_DWELL_NS,
+            max_peers,
         }
     }
 
     pub fn register_peer(&mut self, peer_id: impl Into<String>, initial_epoch: u64) {
+        self.register_peer_at(peer_id, initial_epoch, 0);
+    }
+
+    pub fn register_peer_at(
+        &mut self,
+        peer_id: impl Into<String>,
+        initial_epoch: u64,
+        initial_time_ns: u64,
+    ) {
         let id = peer_id.into();
+        if !self.peers.contains_key(&id) && self.peers.len() >= self.max_peers {
+            return;
+        }
         self.peers.insert(
             id.clone(),
             PeerState {
                 peer_id: id,
                 current_epoch: initial_epoch,
-                last_seq: 0,
-                last_heartbeat_ns: 0,
+                last_seq: None,
+                last_heartbeat_ns: initial_time_ns,
                 consecutive_misses: 0,
                 state: NodePartitionState::Healthy,
                 reconnected_at_ns: None,
@@ -86,23 +113,43 @@ impl PeerLivenessMonitor {
         current_time_ns: u64,
     ) -> Vec<LivenessTransition> {
         let mut transitions = Vec::new();
+
+        // Enforce maximum peer capacity to prevent memory exhaustion (ADR-0010)
+        if !self.peers.contains_key(&heartbeat.node_id) && self.peers.len() >= self.max_peers {
+            return transitions;
+        }
+
         let peer = self
             .peers
             .entry(heartbeat.node_id.clone())
             .or_insert_with(|| PeerState {
                 peer_id: heartbeat.node_id.clone(),
                 current_epoch: heartbeat.current_epoch,
-                last_seq: heartbeat.sequence_number,
-                last_heartbeat_ns: current_time_ns,
+                last_seq: None,
+                last_heartbeat_ns: 0,
                 consecutive_misses: 0,
                 state: NodePartitionState::Healthy,
                 reconnected_at_ns: None,
             });
 
+        // Enforce INV-P11-09: Ignore stale epoch heartbeats from prior lifecycles
+        if heartbeat.current_epoch < peer.current_epoch {
+            return transitions;
+        }
+
+        // Enforce INV-P11-06: Ignore stale or replayed sequence numbers within the current epoch
+        if heartbeat.current_epoch == peer.current_epoch {
+            if let Some(last) = peer.last_seq {
+                if heartbeat.sequence_number <= last {
+                    return transitions;
+                }
+            }
+        }
+
         peer.last_heartbeat_ns = current_time_ns;
         peer.consecutive_misses = 0;
         peer.current_epoch = heartbeat.current_epoch;
-        peer.last_seq = heartbeat.sequence_number;
+        peer.last_seq = Some(heartbeat.sequence_number);
 
         if peer.state == NodePartitionState::Partitioned
             || peer.state == NodePartitionState::Suspect
@@ -340,5 +387,121 @@ mod tests {
             }]
         );
         assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Healthy);
+    }
+
+    #[test]
+    fn test_stale_epoch_heartbeat_discarded() {
+        let mut monitor = PeerLivenessMonitor::new("node-local");
+        monitor.register_peer("peer-1", 2);
+
+        let t0 = 100_000_000u64;
+        let hb0 = PeerHeartbeat {
+            node_id: "peer-1".to_string(),
+            current_epoch: 2,
+            sequence_number: 1,
+            timestamp_ns: t0,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        monitor.record_heartbeat(&hb0, t0);
+
+        // Miss 3 heartbeats (300ms) -> Transition to partitioned
+        monitor.tick_liveness(t0 + 300_000_000);
+        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+
+        // Attempt to revive using stale epoch 1 (< current 2)
+        let stale_hb = PeerHeartbeat {
+            node_id: "peer-1".to_string(),
+            current_epoch: 1,
+            sequence_number: 10,
+            timestamp_ns: t0 + 350_000_000,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        let tr = monitor.record_heartbeat(&stale_hb, t0 + 350_000_000);
+        assert!(tr.is_empty(), "Stale epoch heartbeat must not trigger reconnection");
+        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+    }
+
+    #[test]
+    fn test_peer_capacity_exceeded() {
+        let mut monitor = PeerLivenessMonitor::with_max_peers("node-local", 2);
+
+        monitor.register_peer("peer-1", 1);
+        monitor.register_peer("peer-2", 1);
+
+        // Attempt to register a 3rd peer beyond max_peers capacity
+        monitor.register_peer("peer-3", 1);
+        assert_eq!(monitor.peers.len(), 2, "Peer capacity ceiling must be strictly bounded");
+
+        // Attempt to insert via record_heartbeat for an unknown peer beyond capacity
+        let hb_untracked = PeerHeartbeat {
+            node_id: "peer-4".to_string(),
+            current_epoch: 1,
+            sequence_number: 1,
+            timestamp_ns: 100_000_000,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        let tr = monitor.record_heartbeat(&hb_untracked, 100_000_000);
+        assert!(tr.is_empty());
+        assert_eq!(monitor.peers.len(), 2, "Unbounded heartbeat peer insertion must be blocked");
+    }
+
+    #[test]
+    fn test_replayed_sequence_heartbeat_discarded() {
+        let mut monitor = PeerLivenessMonitor::new("node-local");
+        monitor.register_peer("peer-1", 1);
+
+        let hb1 = PeerHeartbeat {
+            node_id: "peer-1".to_string(),
+            current_epoch: 1,
+            sequence_number: 5,
+            timestamp_ns: 100_000_000,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        monitor.record_heartbeat(&hb1, 100_000_000);
+
+        // Miss 3 heartbeats -> partition
+        monitor.tick_liveness(400_000_000);
+        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+
+        // Adversary replays old sequence 3 (< 5) or duplicate sequence 5
+        let replayed_hb = PeerHeartbeat {
+            node_id: "peer-1".to_string(),
+            current_epoch: 1,
+            sequence_number: 5, // Duplicate sequence
+            timestamp_ns: 450_000_000,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        let tr = monitor.record_heartbeat(&replayed_hb, 450_000_000);
+        assert!(tr.is_empty(), "Replayed sequence heartbeat must not trigger reconnection");
+        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+
+        // Fresh sequence 6 successfully triggers reconnection
+        let fresh_hb = PeerHeartbeat {
+            node_id: "peer-1".to_string(),
+            current_epoch: 1,
+            sequence_number: 6,
+            timestamp_ns: 460_000_000,
+            state_digest: vec![],
+            fencing_token: 1,
+            signature: vec![],
+        };
+        let tr_fresh = monitor.record_heartbeat(&fresh_hb, 460_000_000);
+        assert_eq!(
+            tr_fresh,
+            vec![LivenessTransition::PeerReconnected {
+                peer_id: "peer-1".to_string()
+            }]
+        );
+        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Recovering);
     }
 }

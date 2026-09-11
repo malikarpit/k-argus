@@ -15,10 +15,10 @@ pub use canonical::{
 pub use minter::{CapabilityMinter, MintingError, CAPABILITY_PAYLOAD_TYPE};
 pub use policy::{PolicyEngine, PolicyEvaluationError, PolicyRuleSet};
 pub use partition_policy::{
-    AuthorizationOutcome, PartitionPolicyController, DEFAULT_MAX_STALE_LEASE_NS,
-    DEFAULT_RECOVERY_DWELL_NS,
+    AuthorizationOutcome, PartitionPolicyController, CLOCK_SKEW_TOLERANCE_NS,
+    DEFAULT_MAX_STALE_LEASE_NS, DEFAULT_RECOVERY_DWELL_NS,
 };
 pub use liveness::{
     LivenessTransition, PeerLivenessMonitor, PeerState, FAILURE_THRESHOLD_MISSES,
-    HEARTBEAT_CADENCE_NS, RECOVERY_DWELL_NS,
+    HEARTBEAT_CADENCE_NS, MAX_TRACKED_PEERS, RECOVERY_DWELL_NS,
 };

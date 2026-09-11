@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub const DEDUP_WINDOW_BITS: usize = 1024;
 pub const DEDUP_WINDOW_WORDS: usize = 16; // 16 * 64 = 1,024 bits
 pub const MAX_FORWARD_WINDOW: u64 = 65_536; // Guard against massive forward sequence jumps (DoS / overflow)
+pub const MAX_TRACKED_SENDERS: usize = 10_000; // Guard against memory exhaustion via spoofed senders (ADR-0010)
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeduplicationError {
@@ -15,6 +16,7 @@ pub enum DeduplicationError {
     DuplicateSequence(u64),
     ExcessiveJump(u64),
     ArithmeticOverflow,
+    SenderCapacityExceeded,
 }
 
 impl std::fmt::Display for DeduplicationError {
@@ -25,6 +27,7 @@ impl std::fmt::Display for DeduplicationError {
             Self::DuplicateSequence(seq) => write!(f, "sequence {} has already been seen (duplicate)", seq),
             Self::ExcessiveJump(seq) => write!(f, "sequence {} jumped forward beyond safety threshold (DoS protection)", seq),
             Self::ArithmeticOverflow => write!(f, "arithmetic overflow while updating deduplication window"),
+            Self::SenderCapacityExceeded => write!(f, "maximum tracked senders capacity exceeded (DoS protection)"),
         }
     }
 }
@@ -119,15 +122,30 @@ impl SlidingBitmaskDeduplicator {
 }
 
 /// Manages per-sender deduplicators to prevent cross-sender sequence collision.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PerSenderDeduplicator {
     senders: HashMap<String, SlidingBitmaskDeduplicator>,
+    max_senders: usize,
+}
+
+impl Default for PerSenderDeduplicator {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl PerSenderDeduplicator {
     pub fn new() -> Self {
         Self {
             senders: HashMap::new(),
+            max_senders: MAX_TRACKED_SENDERS,
+        }
+    }
+
+    pub fn with_max_senders(max_senders: usize) -> Self {
+        Self {
+            senders: HashMap::new(),
+            max_senders,
         }
     }
 
@@ -138,6 +156,10 @@ impl PerSenderDeduplicator {
         epoch: u64,
         seq: u64,
     ) -> Result<(), DeduplicationError> {
+        if !self.senders.contains_key(sender_id) && self.senders.len() >= self.max_senders {
+            return Err(DeduplicationError::SenderCapacityExceeded);
+        }
+
         let dedup = self.senders.entry(sender_id.to_string()).or_insert_with(|| {
             // Full 1,024-bit window initialization avoids premature sequence expiration
             SlidingBitmaskDeduplicator::new(epoch, seq.saturating_sub(DEDUP_WINDOW_BITS as u64))
@@ -270,5 +292,26 @@ mod tests {
 
         // If Node A bumps epoch to 2, its sequences reset cleanly
         assert!(tracker.check_and_accept("node-a", 2, 1).is_ok());
+    }
+
+    #[test]
+    fn test_per_sender_capacity_exceeded() {
+        let mut tracker = PerSenderDeduplicator::with_max_senders(2);
+
+        // First two senders are accepted
+        assert!(tracker.check_and_accept("node-a", 1, 1).is_ok());
+        assert!(tracker.check_and_accept("node-b", 1, 1).is_ok());
+        assert_eq!(tracker.sender_count(), 2);
+
+        // Third sender exceeds max_senders capacity ceiling
+        assert_eq!(
+            tracker.check_and_accept("node-c", 1, 1),
+            Err(DeduplicationError::SenderCapacityExceeded)
+        );
+        assert_eq!(tracker.sender_count(), 2);
+
+        // Existing senders continue to be served without disruption
+        assert!(tracker.check_and_accept("node-a", 1, 2).is_ok());
+        assert!(tracker.check_and_accept("node-b", 1, 2).is_ok());
     }
 }

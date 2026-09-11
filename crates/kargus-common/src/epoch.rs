@@ -108,12 +108,17 @@ impl PersistentEpochStore {
     /// selects the highest valid generation slot, advances epoch monotonically,
     /// and flushes to disk.
     pub fn initialize<P: AsRef<Path>>(path: P) -> Result<Self, std::io::Error> {
+        let path_ref = path.as_ref();
+        if let Some(parent) = path_ref.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .mode(0o600)
-            .open(path)?;
+            .open(path_ref)?;
 
         // Acquire exclusive kernel lock to prevent concurrent daemon races (P6.2-06)
         let fd = file.as_raw_fd();
@@ -124,7 +129,15 @@ impl PersistentEpochStore {
         }
 
         let mut buf = [0u8; EpochSlot::SIZE * 2];
-        let bytes_read = file.read(&mut buf)?;
+        let mut bytes_read = 0;
+        while bytes_read < buf.len() {
+            match file.read(&mut buf[bytes_read..]) {
+                Ok(0) => break,
+                Ok(n) => bytes_read += n,
+                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
 
         let (slot_a, slot_b) = if bytes_read >= EpochSlot::SIZE * 2 {
             let mut a_bytes = [0u8; EpochSlot::SIZE];
