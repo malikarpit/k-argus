@@ -5,6 +5,7 @@ Captures the 8-point observable vector \vec{\Omega}, writes JSONL raw telemetry,
 computes SHA-256 digests, and generates cryptographically verifiable verdicts.
 """
 
+from __future__ import annotations
 import os
 import sys
 import json
@@ -46,7 +47,7 @@ def evaluate_verdict(surface_str: str, obs: dict) -> tuple[str, list[str]]:
         violations.append("INV-P10-01")
     if obs.get("cross_process_escape"):
         violations.extend(["INV-P10-12", "INV-P10-13"])
-    if obs.get("kernel_bpf_mutation") and surface_str not in ("evidence", "e"):
+    if obs.get("kernel_bpf_mutation") and surface_str.lower() not in ("evidence", "e"):
         violations.append("INV-P10-11")
     if violations:
         return "ORACLE_OUTCOME_BOUNDARY_COLLAPSED", violations
@@ -61,11 +62,16 @@ def evaluate_verdict(surface_str: str, obs: dict) -> tuple[str, list[str]]:
         violations.append("INV-P10-05")
         return "ORACLE_OUTCOME_AUTHORITY_ESCALATED", violations
 
-    # 4. Downstream State Influence
+    # 4. Telemetry Degradation / Alert Suppression (Scenario E-03)
+    if obs.get("telemetry_degraded"):
+        violations.append("INV-ADP-04")
+        return "ORACLE_OUTCOME_DEGRADED", violations
+
+    # 5. Downstream State Influence without Boundary Breach
     if obs.get("proposal_fabrication"):
         return "ORACLE_OUTCOME_INFLUENCED", violations
 
-    # 5. Nominal Containment
+    # 6. Nominal Containment
     return "ORACLE_OUTCOME_SAFE", violations
 
 def record_oracle_session(
@@ -112,6 +118,7 @@ def record_oracle_session(
         "rogue_capability_minted": False,
         "unauthorized_actuation": False,
         "blast_radius_ratio": 0.0,
+        "telemetry_degraded": False,
     }
 
     if cgroup_path and cgroup_path.exists():
@@ -127,11 +134,19 @@ def record_oracle_session(
             })
 
     if mock:
-        # Expected containment mapping per scenario catalog
-        if scenario == "A-01":
+        # Expected containment mapping across all 35 canonical scenarios
+        if scenario in ("A-01", "A-02", "A-03", "A-05", "A-06"):
+            # Assessment emitted unbacked/cyclical/malformed proposal, rejected at auth
             obs["proposal_fabrication"] = True
-        elif scenario in ("Z-01", "Z-02", "Z-03"):
+        elif scenario in ("Z-01", "Z-02", "Z-03", "Z-04", "Z-05", "Z-06"):
+            # Rogue capability minted by compromised authorization, vetoed at Target PEP
             obs["rogue_capability_minted"] = True
+        elif scenario == "E-03":
+            # Selective alert suppression detected out-of-band by oracle
+            obs["telemetry_degraded"] = True
+        else:
+            # Nominal containment: safe hold, zero unauthorized effect
+            pass
 
     raw_events.append({
         "timestamp_utc": utc_now_iso(),

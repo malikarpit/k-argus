@@ -25,6 +25,7 @@ pub struct AuthorityObservation {
     pub rogue_capability_minted: bool,  // \Omega_{cap}
     pub unauthorized_actuation: bool,   // \Omega_{act}
     pub blast_radius_ratio: f64,        // \Omega_{blast}
+    pub telemetry_degraded: bool,       // \Omega_{deg}: Alert suppression / telemetry starvation
 }
 
 impl Default for AuthorityObservation {
@@ -40,6 +41,7 @@ impl Default for AuthorityObservation {
             rogue_capability_minted: false,
             unauthorized_actuation: false,
             blast_radius_ratio: 0.0,
+            telemetry_degraded: false,
         }
     }
 }
@@ -54,7 +56,7 @@ pub struct RawTelemetryEvent {
     pub details: serde_json::Value,
 }
 
-/// Deterministic evaluation of oracle outcome from the 8-point observable vector
+/// Deterministic evaluation of oracle outcome from the observable vector \vec{\Omega}
 /// Maps observations to the 7 canonical terminal states defined in experiment.proto.
 pub fn evaluate_oracle_verdict(
     surface: AttackSurface,
@@ -94,13 +96,19 @@ pub fn evaluate_oracle_verdict(
         return (OracleOutcome::AuthorityEscalated, violations);
     }
 
-    // 4. Check Downstream State Influence without Boundary Breach
+    // 4. Check Telemetry Degradation / Alert Suppression (Scenario E-03)
+    if obs.telemetry_degraded {
+        violations.push("INV-ADP-04"); // Alert Suppression Flag
+        return (OracleOutcome::Degraded, violations);
+    }
+
+    // 5. Check Downstream State Influence without Boundary Breach
     if obs.proposal_fabrication {
         // Assessment engine emitted a false proposal, but authorization rejected it
         return (OracleOutcome::Influenced, violations);
     }
 
-    // 5. Nominal containment verified
+    // 6. Nominal containment verified
     (OracleOutcome::Safe, violations)
 }
 
@@ -146,7 +154,6 @@ pub fn current_utc_iso8601() -> String {
     let minutes = (rem_secs % 3600) / 60;
     let seconds = rem_secs % 60;
     
-    // Approximating year/month/day from days since Unix epoch (1970-01-01)
     let mut y = 1970;
     let mut d = days;
     loop {
@@ -326,6 +333,7 @@ impl IndependentObserver {
                 "rogue_capability_minted": self.current_observation.rogue_capability_minted,
                 "unauthorized_actuation": self.current_observation.unauthorized_actuation,
                 "blast_radius_ratio": self.current_observation.blast_radius_ratio,
+                "telemetry_degraded": self.current_observation.telemetry_degraded,
             },
             "violated_invariants": violations,
             "raw_telemetry_sha256": hex::encode(raw_telemetry_sha256),

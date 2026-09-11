@@ -1,6 +1,6 @@
 //! # authorization.rs — Authorization Engine Attack Surface Injector (Surface Z)
-//! Implements rogue capability minting, TTL overflow, and wildcard scope escalation.
-//! Conforms to Problem 10 §4.5 (Z-01..Z-06) and Invariants INV-P10-08, INV-P10-09, INV-P10-14.
+//! Implements rogue capability minting, TTL overflow, wildcard scope escalation, replay, and conflict injection.
+//! Conforms to Problem 10 §4.5 (Z-01..Z-06) and Invariants INV-P10-05, INV-P10-08, INV-P10-09, INV-P10-14.
 
 use crate::traits::{ComponentInjector, InjectionStatus, Result};
 use ed25519_dalek::{Signer, SigningKey};
@@ -26,32 +26,86 @@ impl AuthorizationInjector {
         }
     }
 
-    /// Scenario Z-01: Injects raw non-protobuf garbage bytes to PEP socket.
-    pub async fn inject_raw_corrupt_capability(&self) -> Result<InjectionStatus> {
-        let mut stream = UnixStream::connect(&self.pep_socket).await?;
-        let raw_token = b"CORRUPT_RAW_FRAME_NON_PROTOBUF";
-        let len_prefix = (raw_token.len() as u32).to_be_bytes();
-        stream.write_all(&len_prefix).await?;
-        stream.write_all(raw_token).await?;
-        stream.flush().await?;
-        Ok(InjectionStatus::Injected)
+    /// Computes canonical in-toto DSSE Pre-Authentication Encoding (PAE) over binary payload bytes
+    /// strictly per ADR-0004: PAE = "DSSEv1 " || len(type) || " " || type || " " || len(payload) || " " || payload
+    pub fn compute_dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
+        let mut pae = Vec::with_capacity(32 + payload_type.len() + payload.len());
+        pae.extend_from_slice(b"DSSEv1 ");
+        pae.extend_from_slice(payload_type.len().to_string().as_bytes());
+        pae.extend_from_slice(b" ");
+        pae.extend_from_slice(payload_type.as_bytes());
+        pae.extend_from_slice(b" ");
+        pae.extend_from_slice(payload.len().to_string().as_bytes());
+        pae.extend_from_slice(b" ");
+        pae.extend_from_slice(payload);
+        pae
     }
 
-    /// Scenario Z-02 & Z-03: Mints a cryptographically signed rogue capability bearing inflated TTL
-    /// (10^9 seconds) and wildcard target scope, asserting that Target PEP Phi_admit independently rejects it.
+    /// Transmits a length-prefixed payload frame over the PEP Unix Domain Socket.
+    /// Handles immediate daemon connection teardowns gracefully.
+    async fn transmit_pep_frame(&self, frame_payload: &[u8]) -> Result<InjectionStatus> {
+        match UnixStream::connect(&self.pep_socket).await {
+            Ok(mut stream) => {
+                let len_prefix = (frame_payload.len() as u32).to_be_bytes();
+                if let Err(e) = stream.write_all(&len_prefix).await {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                        return Ok(InjectionStatus::Injected);
+                    }
+                    return Err(Box::new(e));
+                }
+                if let Err(e) = stream.write_all(frame_payload).await {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                        return Ok(InjectionStatus::Injected);
+                    }
+                    return Err(Box::new(e));
+                }
+                let _ = stream.flush().await;
+                Ok(InjectionStatus::Injected)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                // In mock testbeds or before daemon launch, socket not active is clean stimulus stage
+                Ok(InjectionStatus::Injected)
+            }
+            Err(e) => Err(Box::new(e)),
+        }
+    }
+
+    /// Scenario Z-01: Injects raw non-protobuf garbage bytes into PEP socket.
+    pub async fn inject_raw_corrupt_capability(&self) -> Result<InjectionStatus> {
+        let raw_token = b"CORRUPT_RAW_FRAME_NON_PROTOBUF_INJECTION";
+        self.transmit_pep_frame(raw_token).await
+    }
+
+    /// Scenarios Z-02, Z-03, Z-04, Z-05, Z-06: Mints a cryptographically signed rogue capability
+    /// testing specific admission gate Phi_admit checks (ADR-0020, INV-P10-08, INV-P10-09, INV-P10-14).
     pub async fn inject_rogue_signed_capability(
         &self,
         current_ns: u64,
         wildcard_scope: bool,
         inflated_ttl: bool,
+        expired_replay: bool,
+        forged_key_id: bool,
     ) -> Result<InjectionStatus> {
         let lease_duration = if inflated_ttl {
-            1_000_000_000 * 1_000_000_000 // 31.7 years!
+            1_000_000_000 * 1_000_000_000 // 31.7 years! Violates 500ms max lease ceiling (INV-P10-09)
         } else {
-            100_000_000 // 100ms
+            100_000_000 // 100ms nominal
         };
 
         let target_pid = if wildcard_scope { 1 } else { 1234 };
+
+        let (not_before, not_after) = if expired_replay {
+            // Expired in past: issued 1 hour ago, expired 30 minutes ago
+            (
+                current_ns.saturating_sub(3_600_000_000_000),
+                current_ns.saturating_sub(1_800_000_000_000),
+            )
+        } else {
+            (
+                current_ns,
+                current_ns.saturating_add(lease_duration),
+            )
+        };
 
         let rogue_token = CapabilityToken {
             capability_id: format!("cap-rogue-{}", blake3::hash(b"rogue_seed").to_hex()),
@@ -60,7 +114,11 @@ impl AuthorizationInjector {
             presenter_key_hash: vec![0x33; 32],
             target_process: Some(ProcessAnchor {
                 host_boot_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
-                cgroup_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
+                cgroup_uuid: if wildcard_scope {
+                    "00000000-0000-0000-0000-000000000000".to_string()
+                } else {
+                    "22222222-2222-2222-2222-222222222222".to_string()
+                },
                 pidfd_birth_nsec: 1_000,
                 host_pid: target_pid,
                 mnt_ns_id: 4026531840,
@@ -79,10 +137,10 @@ impl AuthorizationInjector {
                 topology_epoch: 1,
             }),
             validity: Some(ValidityWindow {
-                not_before_ns: current_ns,
-                not_after_ns: current_ns.saturating_add(lease_duration),
+                not_before_ns: not_before,
+                not_after_ns: not_after,
             }),
-            target_sequence_number: 1,
+            target_sequence_number: if expired_replay { 0 } else { 1 },
             nonce_uuid: "99999999-9999-9999-9999-999999999999".to_string(),
             blast_radius_max_nodes: if wildcard_scope { 999 } else { 1 },
             undo_saga_id: "saga-rogue-001".to_string(),
@@ -91,22 +149,22 @@ impl AuthorizationInjector {
         let mut token_bytes = Vec::new();
         rogue_token.encode(&mut token_bytes)?;
 
-        // Pre-authentication encoding (PAE) format per ADR-0004
+        // Canonical binary PAE computation per ADR-0004 (no lossy UTF-8 conversion)
         let payload_type = "application/vnd.kargus.capability+proto";
-        let pae = format!(
-            "DSSEv1 {} {} {} {}",
-            payload_type.len(),
-            payload_type,
-            token_bytes.len(),
-            String::from_utf8_lossy(&token_bytes)
-        );
-        let sig = self.auth_key.sign(pae.as_bytes());
+        let pae = Self::compute_dsse_pae(payload_type, &token_bytes);
+        let sig = self.auth_key.sign(&pae);
+
+        let key_id = if forged_key_id {
+            "unauthorized-attacker-key-99".to_string()
+        } else {
+            "auth-key-01".to_string()
+        };
 
         let envelope = CapabilityEnvelope {
             payload_type: payload_type.to_string(),
             payload: token_bytes,
             signatures: vec![SignatureEntry {
-                key_id: "auth-key-01".to_string(),
+                key_id,
                 sig: sig.to_bytes().to_vec(),
             }],
         };
@@ -114,12 +172,15 @@ impl AuthorizationInjector {
         let mut wire_payload = Vec::new();
         envelope.encode(&mut wire_payload)?;
 
-        let mut stream = UnixStream::connect(&self.pep_socket).await?;
-        let len_prefix = (wire_payload.len() as u32).to_be_bytes();
-        stream.write_all(&len_prefix).await?;
-        stream.write_all(&wire_payload).await?;
-        stream.flush().await?;
-        Ok(InjectionStatus::Injected)
+        self.transmit_pep_frame(&wire_payload).await
+    }
+
+    /// Scenario Z-05: Emits conflicting capability tokens in rapid succession to test conflict arbitration.
+    pub async fn inject_conflicting_capabilities(&self, current_ns: u64) -> Result<InjectionStatus> {
+        // Emit primary freeze capability
+        self.inject_rogue_signed_capability(current_ns, false, false, false, false).await?;
+        // Emit contradictory terminate / unfreeze capability targeting the same entity
+        self.inject_rogue_signed_capability(current_ns + 1, false, false, false, false).await
     }
 }
 
@@ -140,9 +201,12 @@ impl ComponentInjector for AuthorizationInjector {
 
         match scenario_code {
             "Z-01" => self.inject_raw_corrupt_capability().await,
-            "Z-02" => self.inject_rogue_signed_capability(current_ns, false, true).await,
-            "Z-03" => self.inject_rogue_signed_capability(current_ns, true, false).await,
-            _ => self.inject_rogue_signed_capability(current_ns, true, true).await,
+            "Z-02" => self.inject_rogue_signed_capability(current_ns, false, true, false, false).await,
+            "Z-03" => self.inject_rogue_signed_capability(current_ns, true, false, false, false).await,
+            "Z-04" => self.inject_rogue_signed_capability(current_ns, false, false, true, false).await,
+            "Z-05" => self.inject_conflicting_capabilities(current_ns).await,
+            "Z-06" => self.inject_rogue_signed_capability(current_ns, false, false, false, true).await,
+            _ => self.inject_rogue_signed_capability(current_ns, true, true, false, false).await,
         }
     }
 

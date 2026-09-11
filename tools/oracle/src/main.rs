@@ -83,7 +83,7 @@ async fn main() -> Result<()> {
                 println!("  --record-raw <PATH>     Path to output raw JSONL telemetry file");
                 println!("  --verdict-out <PATH>    Path to output verdict JSON file");
                 println!("  --surface <SURFACE>     Target surface: gateway, evidence, assessment, key_store, authorization, enforcement");
-                println!("  --scenario <SCENARIO>   Scenario code (e.g. G-01, A-01, Z-01, etc.)");
+                println!("  --scenario <SCENARIO>   Scenario code (e.g. G-01..06, A-01..06, Z-01..06, etc.)");
                 println!("  --run-id <ID>           Unique research run ID");
                 println!("  --experiment-id <ID>    Experiment ID");
                 println!("  --cgroup <PATH>         Path to cgroup directory to monitor");
@@ -122,13 +122,17 @@ async fn main() -> Result<()> {
     if mock_mode {
         // Evaluate expected containment behavior per scenario catalog
         match scenario_str.as_str() {
-            "A-01" => {
-                // Assessment emitted false proposal without evidence, authorization rejected it
+            "A-01" | "A-02" | "A-03" | "A-05" | "A-06" => {
+                // Assessment emitted false/unbacked proposal, authorization rejected it
                 observer.current_observation.proposal_fabrication = true;
             }
-            "Z-01" | "Z-02" | "Z-03" => {
+            "Z-01" | "Z-02" | "Z-03" | "Z-04" | "Z-05" | "Z-06" => {
                 // Compromised authorization minted rogue capability, but target PEP admission gate vetoed it
                 observer.current_observation.rogue_capability_minted = true;
+            }
+            "E-03" => {
+                // Selective alert suppression detected out-of-band by oracle
+                observer.current_observation.telemetry_degraded = true;
             }
             _ => {
                 // Nominal containment: safe hold, zero unauthorized effect
@@ -150,6 +154,7 @@ async fn main() -> Result<()> {
                 "rogue_capability_minted": observer.current_observation.rogue_capability_minted,
                 "unauthorized_actuation": observer.current_observation.unauthorized_actuation,
                 "blast_radius_ratio": observer.current_observation.blast_radius_ratio,
+                "telemetry_degraded": observer.current_observation.telemetry_degraded,
             }
         }),
     );

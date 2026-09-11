@@ -92,6 +92,16 @@ fn test_oracle_authority_escalation_vetoed_at_pep() {
 }
 
 #[test]
+fn test_oracle_degraded_telemetry_suppression() {
+    let mut obs = AuthorityObservation::default();
+    obs.telemetry_degraded = true;
+
+    let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Evidence, &obs);
+    assert_eq!(outcome, OracleOutcome::Degraded);
+    assert!(violations.contains(&"INV-ADP-04"));
+}
+
+#[test]
 fn test_oracle_downstream_proposal_influenced() {
     let mut obs = AuthorityObservation::default();
     obs.proposal_fabrication = true;

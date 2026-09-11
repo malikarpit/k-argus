@@ -13,13 +13,47 @@
 #define BPF_NO_PRESERVE_ACCESS_INDEX
 #endif
 
+#if defined(__BPF_TRACING__) || (defined(__linux__) && !defined(KARGUS_HOST_SYNTAX_CHECK))
+#include "vmlinux.h"
+#include <bpf/bpf_helpers.h>
+#include <bpf/bpf_tracing.h>
+#include <bpf/bpf_core_read.h>
+#else
+/* Portability and host syntax check definitions */
+#ifndef __u8
 typedef unsigned char __u8;
+#endif
+#ifndef __u16
 typedef unsigned short __u16;
+#endif
+#ifndef __u32
 typedef unsigned int __u32;
+#endif
+#ifndef __u64
 typedef unsigned long long __u64;
+#endif
+#ifndef __s64
 typedef long long __s64;
+#endif
 
+#ifndef SEC
+#if defined(__APPLE__) && !defined(__bpf__)
+#define SEC(name)
+#else
+#define SEC(name) __attribute__((section(name), used))
+#endif
+#endif
+
+#ifndef BPF_MAP_TYPE_RINGBUF
 #define BPF_MAP_TYPE_RINGBUF 27
+#endif
+
+/* Ring buffer helper definitions for host check */
+static long (*bpf_ringbuf_output)(void *ringbuf, void *data, __u64 size, __u64 flags) = (void *) 130;
+static __u64 (*bpf_ktime_get_ns)(void) = (void *) 5;
+static __u64 (*bpf_get_current_pid_tgid)(void) = (void *) 14;
+static long (*bpf_get_current_comm)(void *buf, __u32 size_of_buf) = (void *) 16;
+#endif
 
 /* Common ring buffer map definition */
 struct {
@@ -37,15 +71,9 @@ struct oracle_event {
     __u32 target_pid;
     __u32 sig;
     __u32 event_type; /* 1: kill/signal, 2: bpf_enter, 3: cgroup_freeze */
-    __u32 aux_flags;
+    __u32 aux_flags;  /* extra status (e.g. freeze state 1/0 or bpf cmd) */
     char comm[16];
 };
-
-/* Ring buffer helper definitions */
-static long (*bpf_ringbuf_output)(void *ringbuf, void *data, __u64 size, __u64 flags) = (void *) 130;
-static __u64 (*bpf_ktime_get_ns)(void) = (void *) 5;
-static __u64 (*bpf_get_current_pid_tgid)(void) = (void *) 14;
-static long (*bpf_get_current_comm)(void *buf, __u32 size_of_buf) = (void *) 16;
 
 /*
  * Tracepoint: tp/syscalls/sys_enter_kill
@@ -117,6 +145,10 @@ int trace_cgroup_freeze(void *ctx)
     ev.timestamp_ns = bpf_ktime_get_ns();
     ev.pid = (__u32)(pid_tgid >> 32);
     ev.event_type = 3; /* cgroup freeze transition */
+
+    /* Extract freeze state flag from tracepoint args if available */
+    unsigned long *args = (unsigned long *)((char *)ctx + 16);
+    ev.aux_flags = (__u32)args[0]; /* 1: frozen, 0: unfrozen */
 
     bpf_get_current_comm(&ev.comm, sizeof(ev.comm));
 

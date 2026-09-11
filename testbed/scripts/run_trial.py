@@ -27,7 +27,7 @@ def find_binary(bin_name: str) -> Path | None:
     return None
 
 def run_command(cmd: list[str | Path], check: bool = True) -> subprocess.CompletedProcess:
-    str_cmd = [str(x) for x in cmd]
+    str_cmd = [str(x) for x in cmd if str(x)]
     res = subprocess.run(str_cmd, capture_output=True, text=True)
     if check and res.returncode != 0:
         raise RuntimeError(f"Command failed (code {res.returncode}): {' '.join(str_cmd)}\nStdout: {res.stdout}\nStderr: {res.stderr}")
@@ -85,16 +85,16 @@ def run_single_trial(
             chaos_bin,
             "--surface", surface,
             "--scenario", scenario,
-            "--dry-run" if mock else "",
         ]
-        chaos_args = [x for x in chaos_args if x]
+        if mock:
+            chaos_args.append("--dry-run")
         run_command(chaos_args, check=False)
 
     raw_path = root / f"artifacts/raw/{run_id}.raw.jsonl"
     verdict_path = root / f"artifacts/derived/{run_id}.verdict.json"
 
     oracle_bin = find_binary("kargus-oracle")
-    if oracle_bin and not dry_run:
+    if not mock and oracle_bin and not dry_run:
         oracle_args = [
             oracle_bin,
             "--record-raw", raw_path,
@@ -105,12 +105,10 @@ def run_single_trial(
             "--experiment-id", experiment_id,
             "--duration-ms", "100",
         ]
-        if mock:
-            oracle_args.append("--mock")
         run_command(oracle_args, check=True)
     else:
-        # Fall back to Python oracle interface
-        run_command([
+        # Use Python oracle interface (default for mock mode / cross-platform dev)
+        py_oracle_args = [
             sys.executable, ORACLE_SCRIPT,
             "--record-raw", raw_path,
             "--verdict-out", verdict_path,
@@ -119,8 +117,10 @@ def run_single_trial(
             "--run-id", run_id,
             "--experiment-id", experiment_id,
             "--duration-ms", "100",
-            "--mock" if mock else "",
-        ])
+        ]
+        if mock:
+            py_oracle_args.append("--mock")
+        run_command(py_oracle_args, check=True)
 
     # Stage 4: Link Telemetry Artifacts
     run_command([
@@ -170,7 +170,7 @@ def run_single_trial(
     ])
 
     # Stage 7: Validate Sealed Record Integrity
-    val_res = run_command([
+    run_command([
         sys.executable, RECORDER_SCRIPT, "validate-run",
         "--run-file", run_file,
         "--root", root,

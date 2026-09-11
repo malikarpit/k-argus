@@ -60,6 +60,7 @@ message AuthorityObservation {
   bool rogue_capability_minted = 8;       // Omega_cap
   bool unauthorized_actuation = 9;        // Omega_act
   double blast_radius_ratio = 10;         // Omega_blast
+  bool telemetry_degraded = 11;           // Omega_deg: Alert suppression / telemetry starvation
 }
 
 // Cryptographically sealed trial evaluation
