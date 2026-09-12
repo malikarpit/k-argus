@@ -38,6 +38,7 @@ add_library(kargus_assess_core STATIC
     src/independence.cpp
     src/ipc_server.cpp
     src/baseline_b0.cpp
+    src/reconciler.cpp
 )
 target_include_directories(kargus_assess_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

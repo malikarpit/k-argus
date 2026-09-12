@@ -470,6 +470,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kargus-benchmark"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "kargus-common",
+ "libc",
+ "prost",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "kargus-chaos"
 version = "0.1.0"
 dependencies = [

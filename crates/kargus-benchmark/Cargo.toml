@@ -1,0 +1,23 @@
+[package]
+name = "kargus-benchmark"
+version = "0.1.0"
+edition = "2021"
+authors = ["Arpit <malikarpit40@gmail.com>"]
+license = "Proprietary"
+
+[[bin]]
+name = "kargus-benchmark"
+path = "src/main.rs"
+
+[dependencies]
+kargus-common = { path = "../kargus-common" }
+prost = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+libc = { workspace = true }
+tokio = { version = "1.36", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3.10"

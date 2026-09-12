@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0",
+  "freeze_type": "PROBLEM_12_PERFORMANCE_AND_SCALABILITY_WORKLOAD_FREEZE",
+  "created_at_utc": "2026-10-10T23:55:00Z",
+  "roadmap_phase": "ENG-14",
+  "maturity_increment": "Post-MVP: Research & Release",
+  "governing_invariants": [
+    "INV-P12-01",
+    "INV-P12-02",
+    "INV-P12-03",
+    "INV-P12-04",
+    "INV-P12-05",
+    "INV-P12-06",
+    "INV-P12-07",
+    "INV-P12-08",
+    "INV-P12-09",
+    "INV-P12-10",
+    "INV-P12-11",
+    "INV-P12-12",
+    "INV-P12-13",
+    "INV-P12-14",
+    "INV-P12-15",
+    "INV-P12-16"
+  ],
+  "governing_adrs": [
+    "ADR-0003",
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0006",
+    "ADR-0007",
+    "ADR-0008",
+    "ADR-0010",
+    "ADR-0011",
+    "ADR-0012",
+    "ADR-0014",
+    "ADR-0015",
+    "ADR-0016",
+    "ADR-0017",
+    "ADR-0018",
+    "ADR-0019",
+    "ADR-0020",
+    "ADR-0022",
+    "ADR-0023",
+    "ADR-0024",
+    "ADR-0026"
+  ],
+  "baseline_ladder_tiers": {
+    "B0": {
+      "tier_name": "Bare-Metal Linux Baseline",
+      "description": "Uninstrumented kernel and OS without any security hooks or daemons"
+    },
+    "B1": {
+      "tier_name": "Kernel Observation Only",
+      "description": "In-kernel BPF LSM probe attaching to bprm_check_security and socket_connect committing to ringbuf"
+    },
+    "B2": {
+      "tier_name": "Observation + Ingestion + Provenance",
+      "description": "BPF LSM probe + Zone 1 kargus-obs broker + canonical JSON serialization + Ed25519 DSSE envelope signing"
+    },
+    "B3": {
+      "tier_name": "Distributed Assessment & Causal DAG",
+      "description": "Zone 1 broker + Zone 2 C++20 kargus-assess Causal DAG Kahn sort + N_eff pairwise anti-collusion solver"
+    },
+    "B4": {
+      "tier_name": "Full Closed-Loop Containment",
+      "description": "Complete pipeline: Zone 0 BPF LSM + Zone 1 obs + Zone 2 assess + Zone 3 auth/PEP + cgroup.freeze actuation"
+    }
+  },
+  "workload_profiles": {
+    "W1_quiescent_idle": {
+      "target_rate_events_sec": 50,
+      "distribution": "uniform",
+      "target_cpu_ceiling_pct": 0.1,
+      "target_rss_ceiling_bytes": 16777216
+    },
+    "W2_nominal_normal": {
+      "target_rate_events_sec": 1000,
+      "distribution": "poisson_open_loop",
+      "target_cpu_ceiling_pct": 0.5,
+      "target_rss_ceiling_bytes": 33554432
+    },
+    "W3_adversarial_burst": {
+      "target_rate_events_sec": 100000,
+      "distribution": "poisson_burst",
+      "burst_duration_seconds": 10.0,
+      "target_cpu_ceiling_pct": 2.0,
+      "target_rss_ceiling_bytes": 33554432
+    },
+    "W4_endurance_soak": {
+      "target_rate_events_sec": 10000,
+      "distribution": "poisson_open_loop",
+      "duration_seconds": 86400,
+      "max_rss_growth_bytes": 512000
+    }
+  },
+  "stagewise_latency_budgets_ns": {
+    "l_obs_max_ns": 5000,
+    "l_norm_max_ns": 50000,
+    "l_evid_max_ns": 200000,
+    "l_dist_max_ns": 2000000,
+    "l_assess_max_ns": 5000000,
+    "l_auth_max_ns": 500000,
+    "l_act_max_ns": 2000000,
+    "l_e2e_total_max_ns": 10000000,
+    "l_fast_path_veto_max_ns": 5000
+  },
+  "resource_ceilings": {
+    "total_rss_max_bytes": 33554432,
+    "nominal_cpu_max_pct": 0.5,
+    "quiescent_cpu_max_pct": 0.1,
+    "quiescent_rss_max_bytes": 16777216,
+    "drift_reconciler_cpu_max_pct": 0.1,
+    "drift_reconciler_scan_max_ms": 5.0
+  },
+  "hardware_environment_lock": {
+    "target_arch": "x86_64",
+    "min_kernel_version": "5.15.0",
+    "isolated_cores": [2, 3],
+    "ring_buffer_size_bytes": 1048576,
+    "pmu_observer_overhead_max_pct": 0.05
+  }
+}

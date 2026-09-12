@@ -9,6 +9,7 @@ members = [
     "crates/kargus-pep",
     "crates/kargus-cli",
     "crates/kargus-mesh",
+    "crates/kargus-benchmark",
     "testbed/chaos",
     "testbed/fault",
     "tools/oracle",

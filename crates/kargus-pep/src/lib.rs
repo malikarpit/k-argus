@@ -15,6 +15,7 @@ pub mod oracle;
 pub mod pipeline;
 pub mod recheck;
 pub mod saga;
+pub mod timing;
 
 pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
@@ -31,3 +32,4 @@ pub use oracle::{ObservationOracle, OracleObservation};
 pub use pipeline::{PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
+pub use timing::PepTimingAdapter;

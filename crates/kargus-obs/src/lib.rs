@@ -5,6 +5,7 @@ pub mod normalizer;
 pub mod validator;
 pub mod evidence;
 pub mod backpressure;
+pub mod timing;
 
 pub use normalizer::{FramingError, ObservationEvent, ReusableNormalizer};
 pub use validator::{ObservationValidator, ValidationError};
@@ -16,3 +17,4 @@ pub use backpressure::{
     BackpressureError, BoundedDedupArena, BoundedEventQueue, RecoveryRateLimiter,
     DEFAULT_MAX_DEDUP_CAPACITY, DEFAULT_MAX_QUEUE_CAPACITY,
 };
+pub use timing::{monotonic_raw_nanos, StageTimingAdapter, TemporalCoordinate};
