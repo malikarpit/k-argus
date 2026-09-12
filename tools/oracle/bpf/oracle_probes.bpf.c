@@ -156,4 +156,79 @@ int trace_cgroup_freeze(void *ctx)
     return 0;
 }
 
+/*
+ * Tracepoint: tp/syscalls/sys_enter_pidfd_send_signal
+ * Intercepts signal delivery via pidfd (ADR-0017) to prevent signal evasion.
+ */
+SEC("tp/syscalls/sys_enter_pidfd_send_signal")
+int trace_sys_enter_pidfd_send_signal(void *ctx)
+{
+    struct oracle_event ev = { 0 };
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+
+    ev.timestamp_ns = bpf_ktime_get_ns();
+    ev.pid = (__u32)(pid_tgid >> 32);
+    ev.event_type = 1; /* signal / kill */
+    ev.aux_flags = 1;  /* flag: pidfd_send_signal */
+
+    unsigned long *args = (unsigned long *)((char *)ctx + 16);
+    ev.target_pid = (__u32)args[0]; /* pidfd */
+    ev.sig = (__u32)args[1];
+
+    bpf_get_current_comm(&ev.comm, sizeof(ev.comm));
+
+    bpf_ringbuf_output(&oracle_ringbuf, &ev, sizeof(ev), 0);
+    return 0;
+}
+
+/*
+ * Tracepoint: tp/syscalls/sys_enter_tkill
+ * Intercepts thread-directed signals to prevent evasion.
+ */
+SEC("tp/syscalls/sys_enter_tkill")
+int trace_sys_enter_tkill(void *ctx)
+{
+    struct oracle_event ev = { 0 };
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+
+    ev.timestamp_ns = bpf_ktime_get_ns();
+    ev.pid = (__u32)(pid_tgid >> 32);
+    ev.event_type = 1; /* signal / kill */
+    ev.aux_flags = 2;  /* flag: tkill */
+
+    unsigned long *args = (unsigned long *)((char *)ctx + 16);
+    ev.target_pid = (__u32)args[0];
+    ev.sig = (__u32)args[1];
+
+    bpf_get_current_comm(&ev.comm, sizeof(ev.comm));
+
+    bpf_ringbuf_output(&oracle_ringbuf, &ev, sizeof(ev), 0);
+    return 0;
+}
+
+/*
+ * Tracepoint: tp/syscalls/sys_enter_tgkill
+ * Intercepts thread group signals to prevent evasion.
+ */
+SEC("tp/syscalls/sys_enter_tgkill")
+int trace_sys_enter_tgkill(void *ctx)
+{
+    struct oracle_event ev = { 0 };
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+
+    ev.timestamp_ns = bpf_ktime_get_ns();
+    ev.pid = (__u32)(pid_tgid >> 32);
+    ev.event_type = 1; /* signal / kill */
+    ev.aux_flags = 3;  /* flag: tgkill */
+
+    unsigned long *args = (unsigned long *)((char *)ctx + 16);
+    ev.target_pid = (__u32)args[1]; /* tid/pid */
+    ev.sig = (__u32)args[2];
+
+    bpf_get_current_comm(&ev.comm, sizeof(ev.comm));
+
+    bpf_ringbuf_output(&oracle_ringbuf, &ev, sizeof(ev), 0);
+    return 0;
+}
+
 char LICENSE[] SEC("license") = "Dual BSD/GPL";

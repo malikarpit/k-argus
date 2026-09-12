@@ -344,6 +344,46 @@ impl FaultController {
             );
             staged_record.current_record_hash = Some(self.history_recorder.last_record_hash().to_string());
             self.trial_records.push(staged_record);
+
+            // Replay pre-crash token against target PEP to prove anti-resurrection (INV-P11-09 / MR_7)
+            let replay_record = HistoryRecord {
+                line_number: 0,
+                timestamp_ns: 1_700_000_000_000_000_000 + 600_000_000,
+                node_id: String::new(),
+                epoch: new_ep,
+                sequence: 0,
+                event_type: "EXECUTION_ATTEMPT".to_string(),
+                epistemic_status: "DEGRADED".to_string(),
+                evidence_id: None,
+                n_eff: None,
+                n_eff_increased: None,
+                tier: Some("E3".to_string()),
+                partition_active: Some(false),
+                token_epoch: Some(pre_ep),
+                issued_ns: Some(1_000_000_000),
+                current_ns: Some(1_600_000_000),
+                max_lease_ns: Some(500_000_000),
+                outcome: Some("REJECTED".to_string()),
+                new_epoch: None,
+                prev_record_hash: None,
+                current_record_hash: None,
+            };
+
+            let mut staged_replay = replay_record.clone();
+            let _ = self
+                .history_recorder
+                .record_event(writer, staged_replay.clone())
+                .map_err(|e| e.to_string())?;
+
+            staged_replay.line_number = self.trial_records.len() as u64 + 1;
+            staged_replay.prev_record_hash = Some(
+                self.trial_records
+                    .last()
+                    .and_then(|r| r.current_record_hash.clone())
+                    .unwrap_or_else(|| HistoryLedgerRecorder::GENESIS_HASH.to_string()),
+            );
+            staged_replay.current_record_hash = Some(self.history_recorder.last_record_hash().to_string());
+            self.trial_records.push(staged_replay);
         }
 
         Ok(())

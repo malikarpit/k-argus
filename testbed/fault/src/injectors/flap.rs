@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 
 #[derive(Debug)]
 pub struct FlapInjector {
-    _target: String,
+    target: String,
     parameters: FaultParameters,
     active: bool,
     running: Arc<AtomicBool>,
@@ -21,7 +21,7 @@ pub struct FlapInjector {
 impl FlapInjector {
     pub fn new(target: &str, parameters: FaultParameters) -> Self {
         Self {
-            _target: target.to_string(),
+            target: target.to_string(),
             parameters,
             active: false,
             running: Arc::new(AtomicBool::new(false)),
@@ -40,13 +40,14 @@ impl FaultInjector for FlapInjector {
         FaultClass::F8ReconnectionFlap
     }
 
-    async fn inject(&mut self, _mock: bool) -> Result<(), FaultError> {
+    async fn inject(&mut self, mock: bool) -> Result<(), FaultError> {
         if self.active {
             return Err(FaultError::AlreadyActive);
         }
 
         let flap_period = self.parameters.flap_period_ms.max(200) as u64;
         let half_period = flap_period / 2;
+        let target = self.target.clone();
 
         self.running.store(true, Ordering::SeqCst);
         let running_flag = self.running.clone();
@@ -55,6 +56,12 @@ impl FaultInjector for FlapInjector {
             let mut cut = false;
             while running_flag.load(Ordering::SeqCst) {
                 cut = !cut;
+                if !mock && cfg!(target_os = "linux") {
+                    let state = if cut { "down" } else { "up" };
+                    let _ = std::process::Command::new("ip")
+                        .args(["link", "set", "dev", &target, state])
+                        .output();
+                }
                 tokio::time::sleep(tokio::time::Duration::from_millis(half_period)).await;
             }
         });
@@ -64,7 +71,7 @@ impl FaultInjector for FlapInjector {
         Ok(())
     }
 
-    async fn clear(&mut self, _mock: bool) -> Result<(), FaultError> {
+    async fn clear(&mut self, mock: bool) -> Result<(), FaultError> {
         if !self.active {
             return Ok(());
         }
@@ -72,6 +79,12 @@ impl FaultInjector for FlapInjector {
         self.running.store(false, Ordering::SeqCst);
         if let Some(h) = self.task_handle.take() {
             h.abort();
+        }
+
+        if !mock && cfg!(target_os = "linux") {
+            let _ = std::process::Command::new("ip")
+                .args(["link", "set", "dev", &self.target, "up"])
+                .output();
         }
 
         self.active = false;
