@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package kargus.v1;
+
+option go_package = "kargus/v1;kargusv1";
+option java_package = "io.kargus.proto.v1";
+
+// Baseline comparison tiers per Problem 12 (P12.3, ENG-14)
+enum BaselineTier {
+  BASELINE_TIER_UNSPECIFIED = 0;
+  BASELINE_TIER_B0 = 1; // Bare-metal unmonitored host baseline
+  BASELINE_TIER_B1 = 2; // Kernel observation only (BPF LSM probe + ringbuf commit)
+  BASELINE_TIER_B2 = 3; // Observation + Normalization + DSSE Ed25519 signing
+  BASELINE_TIER_B3 = 4; // Multi-node distributed assessment + C++20 Causal DAG
+  BASELINE_TIER_B4 = 5; // Full closed-loop security path + Target PEP cgroup.freeze
+}
+
+// Canonical benchmark scenario identifier (20-Scenario Campaign Catalog)
+enum BenchmarkScenarioId {
+  BENCHMARK_SCENARIO_UNSPECIFIED = 0;
+  BENCHMARK_SCENARIO_P12_C01 = 1;  // B0: Bare-metal CPU cycles & IPC baseline
+  BENCHMARK_SCENARIO_P12_C02 = 2;  // B1: In-kernel probe overhead (L_obs <= 5us)
+  BENCHMARK_SCENARIO_P12_C03 = 3;  // B2: DSSE cryptographic signing SLA
+  BENCHMARK_SCENARIO_P12_C04 = 4;  // B3: DAG Kahn sort and N_eff solver SLA
+  BENCHMARK_SCENARIO_P12_C05 = 5;  // B4: Full closed-loop containment gate (L_E2E <= 10ms)
+  BENCHMARK_SCENARIO_P12_C06 = 6;  // B4: Rate sweep 5,000 events/sec
+  BENCHMARK_SCENARIO_P12_C07 = 7;  // B4: High throughput sweep 10,000 events/sec
+  BENCHMARK_SCENARIO_P12_C08 = 8;  // B4: Queue saturation and backpressure stability (50k/s)
+  BENCHMARK_SCENARIO_P12_C09 = 9;  // B4: Adversarial burst storm (100k/s, RSS <= 32MB)
+  BENCHMARK_SCENARIO_P12_C10 = 10; // B4: Socket connect storm (L_fast <= 5us)
+  BENCHMARK_SCENARIO_P12_C11 = 11; // B3: 2-node WireGuard mesh baseline (<= 1.5ms)
+  BENCHMARK_SCENARIO_P12_C12 = 12; // B3: 4-node mesh scaling (<= 2.0ms)
+  BENCHMARK_SCENARIO_P12_C13 = 13; // B3: 8-node mesh scaling (<= 2.5ms)
+  BENCHMARK_SCENARIO_P12_C14 = 14; // B3: 16-node gossip scalability limit (CPU <= 1.0%)
+  BENCHMARK_SCENARIO_P12_C15 = 15; // B4: Network delay injection (10ms delay, local autonomy)
+  BENCHMARK_SCENARIO_P12_C16 = 16; // B4: Packet loss injection (1% loss, retry robustness)
+  BENCHMARK_SCENARIO_P12_C17 = 17; // B4: Jitter injection (5ms jitter, monotonic coordinate T)
+  BENCHMARK_SCENARIO_P12_C18 = 18; // B4: Reversible cgroup freeze recovery (L_act <= 2ms)
+  BENCHMARK_SCENARIO_P12_C19 = 19; // B4: Declarative drift reconciler overhead (CPU <= 0.1%)
+  BENCHMARK_SCENARIO_P12_C20 = 20; // B4: 24-hour soak endurance (Delta RSS <= 500KB)
+}
+
+// 5-Point Temporal Coordinate Binding (T) per ADR-0017 and Problem 12
+message BenchmarkTemporalCoordinate {
+  uint64 syscall_entry_ns = 1;    // t_e: Syscall interception entry in BPF LSM (bpf_ktime_get_ns)
+  uint64 kernel_obs_ns = 2;       // t_o: Commit to BPF ring buffer (bpf_ringbuf_submit)
+  uint64 broker_receive_ns = 3;   // t_r: Consumed by Zone 1 Rust daemon from mmap page
+  uint64 proc_complete_ns = 4;    // t_p: DSSE signing & normalization complete
+  uint64 validity_expire_ns = 5;  // t_v: Cryptographic validity expiration
+}
+
+// Hardware Performance Monitoring Unit (PMU) Delta via perf_event_open
+message PmuCounterDelta {
+  uint64 cpu_cycles = 1;
+  uint64 instructions_retired = 2;
+  uint64 cache_references = 3;
+  uint64 cache_misses = 4;
+  uint64 branch_misses = 5;
+  uint64 context_switches = 6;
+  uint64 cpu_migrations = 7;
+}
+
+// Stage Timing Trace for an End-to-End Pipeline Event
+message StageTimingTrace {
+  string trace_uuid = 1;
+  string correlation_id = 2;
+  BenchmarkTemporalCoordinate temporal_coord = 3;
+
+  // Stagewise Latencies in Nanoseconds
+  uint64 l_obs_ns = 4;        // Kernel probe to ringbuf commit (<= 5 us)
+  uint64 l_norm_ns = 5;       // Deserialization and 5-tuple parsing (<= 50 us)
+  uint64 l_evid_ns = 6;       // BLAKE3 digest and Ed25519 DSSE signing (<= 200 us)
+  uint64 l_dist_ns = 7;       // Wire transmission over mTLS / WireGuard (<= 2.0 ms)
+  uint64 l_assess_ns = 8;     // Causal DAG Kahn sort and N_eff solver (<= 5.0 ms)
+  uint64 l_auth_ns = 9;       // Policy evaluation and capability minting (<= 500 us)
+  uint64 l_act_ns = 10;       // Target admission check and cgroup.freeze (<= 2.0 ms)
+  uint64 l_e2e_total_ns = 11; // Total closed-loop containment latency (<= 10.0 ms)
+
+  // Coordinated Omission Schedule Delta (Gil Tene model)
+  uint64 scheduled_emit_ns = 12;
+  uint64 actual_emit_ns = 13;
+  uint64 coordinated_omission_penalty_ns = 14;
+
+  PmuCounterDelta pmu_delta = 15;
+  bool is_dropped = 16;
+  string drop_reason = 17;
+}
+
+// System Resource Telemetry Snapshot
+message SystemResourceSnapshot {
+  uint64 snapshot_timestamp_ns = 1;
+  double cpu_utilization_pct = 2;     // Target <= 0.5% at nominal load
+  uint64 memory_rss_bytes = 3;        // Target <= 32 MB resident
+  uint64 minor_page_faults = 4;
+  uint64 major_page_faults = 5;       // Target = 0 in steady state
+  uint64 ringbuf_dropped_events = 6;  // Target = 0 in State B
+  uint64 network_bytes_transmitted = 7;
+  uint64 network_bytes_received = 8;
+  uint32 active_dag_nodes = 9;
+  uint32 active_dag_edges = 10;
+}
+
+// Statistical Latency Distribution Summary (HdrHistogram output)
+message LatencyDistributionSummary {
+  uint64 sample_count = 1;
+  uint64 p50_latency_ns = 2;
+  uint64 p90_latency_ns = 3;
+  uint64 p95_latency_ns = 4;
+  uint64 p99_latency_ns = 5;
+  uint64 p99_9_latency_ns = 6;
+  uint64 p99_99_latency_ns = 7;
+  uint64 max_latency_ns = 8;
+  double mean_latency_ns = 9;
+  double std_dev_latency_ns = 10;
+}
+
+// Immutable Benchmark Campaign Manifest
+message BenchmarkCampaignManifest {
+  string campaign_id = 1;
+  BaselineTier baseline_tier = 2;
+  BenchmarkScenarioId scenario_id = 3;
+  string git_commit_sha = 4;
+  string kernel_version = 5;
+  string cpu_model = 6;
+  uint32 target_rate_events_sec = 7;
+  uint32 duration_seconds = 8;
+  string workload_profile = 9;
+  bytes raw_telemetry_sha256 = 10;
+  LatencyDistributionSummary latency_summary = 11;
+  repeated SystemResourceSnapshot snapshots = 12;
+  bool passes_sla_gate = 13;
+  repeated string violated_invariants = 14;
+}
