@@ -2,6 +2,7 @@
 //! Nanosecond-Precision Stage Timing Adapter for Zone 3 Target Policy Enforcement Point.
 //! Conforms to Problem 12 (P12.19), INV-P12-01, INV-P12-03, and ADR-0020.
 
+#[cfg(not(target_os = "linux"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Nanosecond-precision monotonic clock reading.

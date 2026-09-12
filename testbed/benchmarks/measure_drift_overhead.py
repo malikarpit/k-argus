@@ -55,12 +55,15 @@ class SimulatedReconciler:
             if cg and cg not in active_cgroups:
                 missing_cgroups.append((rule_id, cg))
 
+        unexpected_rules = [r for r in active_bpf if r not in self.desired_policies]
+
         duration_ms = (time.perf_counter() - t0) * 1000.0
 
-        drift_detected = bool(missing_rules or divergent_tiers or missing_cgroups)
+        drift_detected = bool(missing_rules or divergent_tiers or missing_cgroups or unexpected_rules)
         report = {
             "drift_detected": drift_detected,
             "missing_rules_count": len(missing_rules),
+            "unexpected_rules_count": len(unexpected_rules),
             "divergent_tiers_count": len(divergent_tiers),
             "missing_cgroups_count": len(missing_cgroups),
             "scan_duration_ms": duration_ms,

@@ -255,6 +255,9 @@ async fn run_single_benchmark(
         }
     }
 
+    let _ = results_file.flush();
+    drop(results_file);
+
     let latency_summary = hist.summarize();
     let _pmu_delta = pmu.delta_from_baseline();
     let final_snap = cgroup.capture_snapshot(pid, 100, 200, 0);
@@ -284,7 +287,24 @@ async fn run_single_benchmark(
         violated_invariants.push("INV-P12-04: RSS exceeded 32 MB ceiling".to_string());
     }
 
+    // 5. INV-P12-05: Host CPU overhead ceiling <= 0.5% (nominal)
+    let max_cpu = snapshots.iter().map(|s| s.cpu_utilization_pct).fold(0.0, f64::max);
+    if sc.is_priority() && max_cpu > sc.sla_cpu_max_pct {
+        violated_invariants.push(format!("INV-P12-05: CPU exceeded {:.2}% SLA", sc.sla_cpu_max_pct));
+    }
+
+    // 6. INV-P12-07: Zero ring buffer drops in State B under nominal load
+    let max_dropped = snapshots.iter().map(|s| s.ringbuf_dropped_events).max().unwrap_or(0);
+    if sc.baseline_tier <= 5 && rate_events_sec <= 10_000 && max_dropped > 0 {
+        violated_invariants.push("INV-P12-07: Non-zero ring buffer drops detected under nominal load".to_string());
+    }
+
     let passes_sla_gate = violated_invariants.is_empty();
+
+    let raw_telemetry_sha256 = match fs::read(&results_path) {
+        Ok(bytes) => kargus_common::sha256_bytes(&bytes).to_vec(),
+        Err(_) => vec![0u8; 32],
+    };
 
     let manifest = BenchmarkCampaignManifest {
         campaign_id: format!("CAMP-P12-{}-{}", sc.code, trial_id),
@@ -296,7 +316,7 @@ async fn run_single_benchmark(
         target_rate_events_sec: rate_events_sec as u32,
         duration_seconds: duration_secs as u32,
         workload_profile: format!("Profile W2 ({})", sc.code),
-        raw_telemetry_sha256: vec![0u8; 32],
+        raw_telemetry_sha256,
         latency_summary: Some(latency_summary.clone()),
         snapshots,
         passes_sla_gate,
@@ -320,6 +340,7 @@ async fn run_single_benchmark(
         "target_rate_events_sec": manifest.target_rate_events_sec,
         "duration_seconds": manifest.duration_seconds,
         "workload_profile": manifest.workload_profile,
+        "raw_telemetry_sha256": kargus_common::bytes_to_hex(&manifest.raw_telemetry_sha256),
         "passes_sla_gate": manifest.passes_sla_gate,
         "violated_invariants": manifest.violated_invariants,
         "latency_summary": {

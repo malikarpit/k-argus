@@ -35,7 +35,7 @@ class SimulatedAdmissionContext:
 def evaluate_simulated_phi_admit(
     envelope: dict,
     ctx: SimulatedAdmissionContext,
-    current_time_ns: u64,
+    current_time_ns: int,
     seen_nonces: set[str],
 ) -> tuple[str, bool]:
     """

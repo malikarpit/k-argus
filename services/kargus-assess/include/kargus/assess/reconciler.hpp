@@ -35,6 +35,7 @@ struct KernelObservedState {
 struct DriftReport {
     bool drift_detected = false;
     std::vector<std::string> missing_policies;
+    std::vector<std::string> unexpected_policies;
     std::vector<std::string> state_divergences;
     uint64_t scan_duration_ns = 0;
     uint64_t scan_timestamp_ns = 0;

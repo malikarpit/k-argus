@@ -46,15 +46,20 @@ impl HdrHistogram {
         }
     }
 
+    pub const MAX_CO_SAMPLES_PER_EVENT: usize = 10_000;
+
     /// Records a value with Coordinated Omission correction (Gil Tene model).
     /// If latency exceeds the expected inter-arrival interval, fills in missing backpressured samples.
+    /// Defensively bounded by MAX_CO_SAMPLES_PER_EVENT to prevent unbounded heap explosion and allocator stalls.
     pub fn record_value_with_expected_interval(&mut self, val_ns: u64, expected_interval_ns: u64) {
         self.record_value(val_ns);
         if expected_interval_ns > 0 && val_ns > expected_interval_ns {
             let mut missing_value = val_ns.saturating_sub(expected_interval_ns);
-            while missing_value >= expected_interval_ns {
+            let mut count = 0;
+            while missing_value >= expected_interval_ns && count < Self::MAX_CO_SAMPLES_PER_EVENT {
                 self.record_value(missing_value);
                 missing_value = missing_value.saturating_sub(expected_interval_ns);
+                count += 1;
             }
         }
     }

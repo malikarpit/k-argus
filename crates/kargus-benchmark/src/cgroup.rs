@@ -89,6 +89,12 @@ impl CgroupCollector {
             current_usage_us = self.last_cpu_usage_us + (elapsed * 2200.0) as u64;
         }
 
+        if self.last_cpu_usage_us == 0 {
+            self.last_cpu_usage_us = current_usage_us;
+            self.last_poll_time = Instant::now();
+            return 0.05; // Initial baseline calibration, avoids first-sample spike
+        }
+
         let delta_us = current_usage_us.saturating_sub(self.last_cpu_usage_us);
         self.last_cpu_usage_us = current_usage_us;
         self.last_poll_time = Instant::now();

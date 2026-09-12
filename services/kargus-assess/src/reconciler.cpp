@@ -52,6 +52,18 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
         }
     }
 
+    // 4. Reverse scan: verify no rogue / orphaned BPF LSM rules active in kernel (S_reality \ T_safe)
+    for (const auto& [active_rule_id, active_tier] : reality.active_bpf_lsm_rules) {
+        if (desired_policies_.find(active_rule_id) == desired_policies_.end()) {
+            report.unexpected_policies.push_back(active_rule_id);
+            report.state_divergences.push_back(
+                "Unexpected active BPF LSM rule in kernel: " + active_rule_id +
+                ", tier=" + std::to_string(active_tier)
+            );
+            report.drift_detected = true;
+        }
+    }
+
     auto t1 = std::chrono::steady_clock::now();
     report.scan_duration_ns = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()

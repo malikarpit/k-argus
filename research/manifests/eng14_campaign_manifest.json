@@ -1,7 +1,7 @@
 {
   "campaign_id": "P12-PERFORMANCE-SCALABILITY-CAMPAIGN-001",
   "phase": "ENG-14",
-  "timestamp_utc": "2026-10-10T18:38:44Z",
+  "timestamp_utc": "2026-10-10T19:27:21Z",
   "total_scenarios": 8,
   "passed_scenarios": 8,
   "failed_scenarios": 0,
@@ -33,9 +33,9 @@
       "target_rate_events_sec": 1000,
       "duration_sec": 1,
       "passes_sla_gate": true,
-      "latency_p50_ms": 0.025,
+      "latency_p50_ms": 0.012,
       "latency_p99_ms": 0.025,
-      "latency_max_ms": 0.025,
+      "latency_max_ms": 0.03,
       "violated_invariants": [],
       "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C01/manifest.json"
     },
@@ -46,9 +46,9 @@
       "target_rate_events_sec": 1000,
       "duration_sec": 1,
       "passes_sla_gate": true,
-      "latency_p50_ms": 0.045,
+      "latency_p50_ms": 0.021,
       "latency_p99_ms": 0.045,
-      "latency_max_ms": 0.045,
+      "latency_max_ms": 0.05,
       "violated_invariants": [],
       "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C02/manifest.json"
     },

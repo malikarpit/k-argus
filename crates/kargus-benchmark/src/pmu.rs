@@ -76,10 +76,7 @@ impl PmuCollector {
         let mut sample = PmuSample::default();
 
         if let Ok(content) = std::fs::read_to_string(&stat_path) {
-            let fields: Vec<&str> = content.split_whitespace().collect();
-            if fields.len() > 14 {
-                let utime: u64 = fields[13].parse().unwrap_or(0);
-                let stime: u64 = fields[14].parse().unwrap_or(0);
+            if let Some((utime, stime)) = parse_procfs_stat_ticks(&content) {
                 sample.cpu_cycles = (utime + stime) * 10_000_000; // Scaled tick approximation
                 sample.instructions_retired = sample.cpu_cycles * 2; // Nominal IPC ~ 2.0
             }
@@ -137,6 +134,21 @@ impl PmuCollector {
     }
 }
 
+/// Defensively parses /proc/[pid]/stat returning (utime, stime) ticks.
+/// Handles command names with arbitrary spaces and parentheses (CVE-2018-1124 class hardening).
+pub fn parse_procfs_stat_ticks(content: &str) -> Option<(u64, u64)> {
+    let paren_idx = content.rfind(')')?;
+    let rest = &content[paren_idx + 1..];
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    if fields.len() > 12 {
+        let utime: u64 = fields[11].parse().ok()?;
+        let stime: u64 = fields[12].parse().ok()?;
+        Some((utime, stime))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -149,5 +161,23 @@ mod tests {
 
         assert!(delta.cpu_cycles > 0, "CPU cycles must increase monotonically");
         assert!(delta.instructions_retired > 0, "Instructions must increase");
+    }
+
+    #[test]
+    fn test_parse_procfs_stat_cve_2018_1124() {
+        // Standard process stat
+        let normal = "1337 (kargus-node) S 1 1337 1337 0 -1 4194304 100 0 0 0 42 18 0 0 20 0 1 0 1000 0 0";
+        let ticks = parse_procfs_stat_ticks(normal);
+        assert_eq!(ticks, Some((42, 18)));
+
+        // Malicious or spaces/parentheses in comm (CVE-2018-1124 class)
+        let crafted = "1337 (kargus worker (rogue) ) S 1 1337 1337 0 -1 4194304 100 0 0 0 105 55 0 0 20 0 1 0 1000 0 0";
+        let ticks_crafted = parse_procfs_stat_ticks(crafted);
+        assert_eq!(ticks_crafted, Some((105, 55)));
+
+        // Malformed content without closing paren
+        assert_eq!(parse_procfs_stat_ticks("1337 unclosed"), None);
+        // Truncated fields
+        assert_eq!(parse_procfs_stat_ticks("1337 (short) S 1 2"), None);
     }
 }
