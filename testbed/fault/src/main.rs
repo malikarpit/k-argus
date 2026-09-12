@@ -1,0 +1,170 @@
+//! # main.rs
+//! kargus-fault-harness CLI binary entry point for Phase ENG-13 Distributed Fault Campaign.
+//! Conforms to Problem 11 (§4–§7), INV-P11-01..12, and 03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md §5.
+
+use kargus_fault_harness::catalog::{find_scenario, get_canonical_catalog, CampaignScenario};
+use kargus_fault_harness::controller::FaultController;
+use std::env;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    println!("================================================================================");
+    println!("  K-ARGUS FAULT HARNESS — Distributed Failure & Partition Campaign (ENG-13)   ");
+    println!("  Classification: PROPRIETARY & CONFIDENTIAL | Standard: Ultimate Contender   ");
+    println!("================================================================================");
+
+    let args: Vec<String> = env::args().collect();
+    let mut scenario_code: Option<String> = None;
+    let mut output_dir = PathBuf::from("artifacts/eng13_trials");
+    let mut watchdog_timeout = 15.0;
+    let mut mock = false;
+    let mut priority_only = false;
+    let mut trial_id_arg: Option<String> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--scenario" | "-s" => {
+                if i + 1 < args.len() {
+                    scenario_code = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--trial-id" | "-t" => {
+                if i + 1 < args.len() {
+                    trial_id_arg = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--output-dir" | "-o" => {
+                if i + 1 < args.len() {
+                    output_dir = PathBuf::from(&args[i + 1]);
+                    i += 1;
+                }
+            }
+            "--watchdog-timeout" | "-w" => {
+                if i + 1 < args.len() {
+                    if let Ok(v) = args[i + 1].parse::<f64>() {
+                        watchdog_timeout = v;
+                    }
+                    i += 1;
+                }
+            }
+            "--mock" | "-m" => {
+                mock = true;
+            }
+            "--priority-only" | "-p" => {
+                priority_only = true;
+            }
+            "--help" | "-h" => {
+                println!("Usage: kargus-fault-harness [OPTIONS]");
+                println!();
+                println!("Options:");
+                println!("  --scenario, -s <CODE>       Specific scenario code (e.g. P11-C0-HC-01)");
+                println!("  --trial-id, -t <ID>         Explicit trial ID (e.g. trial_001_P11-C0-HC-01)");
+                println!("  --output-dir, -o <DIR>      Output directory for trials and ledgers");
+                println!("  --watchdog-timeout, -w <S>  Safety watchdog timeout in seconds (default 15.0)");
+                println!("  --mock, -m                  Run in mock emulation mode");
+                println!("  --priority-only, -p         Run only the 5 priority scenarios");
+                println!("  --help, -h                  Display this help message");
+                return ExitCode::SUCCESS;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if cfg!(not(target_os = "linux")) {
+        println!("[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation.");
+        mock = true;
+    }
+
+    let scenarios_to_run: Vec<CampaignScenario> = if let Some(ref code) = scenario_code {
+        match find_scenario(code) {
+            Some(s) => vec![s],
+            None => {
+                eprintln!("Error: Unknown scenario code '{}'", code);
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let catalog = get_canonical_catalog();
+        if priority_only {
+            catalog.into_iter().filter(|s| s.is_priority()).collect()
+        } else {
+            catalog
+        }
+    };
+
+    println!(
+        "[*] Executing {} campaign scenarios (Output: {:?}, Watchdog: {:.1}s, Mock: {})",
+        scenarios_to_run.len(),
+        output_dir,
+        watchdog_timeout,
+        mock
+    );
+
+    let mut total_passed = 0;
+    let mut total_failed = 0;
+
+    for (idx, scenario) in scenarios_to_run.iter().enumerate() {
+        let trial_id = trial_id_arg
+            .clone()
+            .unwrap_or_else(|| format!("trial_{:03}_{}", idx + 1, scenario.code));
+        println!(
+            "\n[{}/{}] Running scenario {}: {} (Target: {})",
+            idx + 1,
+            scenarios_to_run.len(),
+            scenario.code,
+            scenario.name,
+            scenario.target
+        );
+
+        let mut controller = FaultController::new(
+            scenario.clone(),
+            &output_dir,
+            watchdog_timeout,
+            mock,
+        );
+
+        match controller.run_trial(&trial_id).await {
+            Ok(summary) => {
+                if summary.invariant_report.all_passed {
+                    println!(
+                        "  [\x1b[32mPASS\x1b[0m] Scenario {} completed in {}ms (Records: {}, Head: {}...)",
+                        scenario.code,
+                        summary.duration_ms,
+                        summary.ledger_records_count,
+                        &summary.ledger_head_hash[..summary.ledger_head_hash.len().min(16)]
+                    );
+                    total_passed += 1;
+                } else {
+                    println!(
+                        "  [\x1b[31mFAIL\x1b[0m] Scenario {} violated invariants: {:?}",
+                        scenario.code, summary.invariant_report.details
+                    );
+                    total_failed += 1;
+                }
+            }
+            Err(e) => {
+                println!(
+                    "  [\x1b[31mFAIL\x1b[0m] Scenario {} execution error: {}",
+                    scenario.code, e
+                );
+                total_failed += 1;
+            }
+        }
+    }
+
+    println!("\n================================================================================");
+    println!("CAMPAIGN SUMMARY: Passed: {}, Failed: {}", total_passed, total_failed);
+    println!("================================================================================");
+
+    if total_failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

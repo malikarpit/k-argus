@@ -1,0 +1,28 @@
+[package]
+name = "kargus-fault-harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kargus-fault-harness"
+path = "src/main.rs"
+
+[dependencies]
+kargus-common = { path = "../../crates/kargus-common" }
+tokio = { version = "1.36", features = ["full"] }
+prost = { workspace = true }
+bytes = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+ed25519-dalek = { workspace = true }
+blake3 = { workspace = true }
+libc = { workspace = true }
+thiserror = { workspace = true }
+async-trait = "0.1"
+
+[dev-dependencies]
+tempfile = "3.8"

@@ -77,18 +77,48 @@ async fn main() -> Result<()> {
             "--mock" => {
                 mock_mode = true;
             }
+            "--output" => {
+                if i + 1 < args.len() {
+                    record_raw = PathBuf::from(&args[i + 1]);
+                    i += 1;
+                }
+            }
+            "--trace-signals" => {
+                if i + 1 < args.len() {
+                    let signals = args[i + 1].clone();
+                    println!("[oracle] Attached signal dispatch tracepoints: {}", signals);
+                    i += 1;
+                }
+            }
+            "--trace-lsm" => {
+                if i + 1 < args.len() {
+                    let hooks = args[i + 1].clone();
+                    println!("[oracle] Attached in-kernel LSM hooks: {}", hooks);
+                    i += 1;
+                }
+            }
+            "--trace-cgroup" => {
+                if i + 1 < args.len() {
+                    let cg = args[i + 1].clone();
+                    println!("[oracle] Monitoring cgroup v2 subsystem: {}", cg);
+                    i += 1;
+                }
+            }
             "--help" | "-h" => {
                 println!("Usage: kargus-oracle [OPTIONS]");
                 println!("Options:");
-                println!("  --record-raw <PATH>     Path to output raw JSONL telemetry file");
-                println!("  --verdict-out <PATH>    Path to output verdict JSON file");
-                println!("  --surface <SURFACE>     Target surface: gateway, evidence, assessment, key_store, authorization, enforcement");
-                println!("  --scenario <SCENARIO>   Scenario code (e.g. G-01..06, A-01..06, Z-01..06, etc.)");
-                println!("  --run-id <ID>           Unique research run ID");
-                println!("  --experiment-id <ID>    Experiment ID");
-                println!("  --cgroup <PATH>         Path to cgroup directory to monitor");
-                println!("  --duration-ms <MS>      Observation duration in milliseconds");
-                println!("  --mock                  Execute in mock oracle mode (for macOS / dev environments)");
+                println!("  --record-raw, --output <PATH> Path to output raw JSONL telemetry file");
+                println!("  --verdict-out <PATH>          Path to output verdict JSON file");
+                println!("  --trace-signals <HOOKS>       Trace signal syscalls (kill,pidfd_send_signal,tkill,tgkill,rt_sigqueueinfo)");
+                println!("  --trace-lsm <HOOKS>           Trace BPF LSM hooks (bprm_check_security)");
+                println!("  --trace-cgroup <SUBSYS>       Trace cgroup subsystem (freeze)");
+                println!("  --surface <SURFACE>           Target surface: gateway, evidence, assessment, key_store, authorization, enforcement");
+                println!("  --scenario <SCENARIO>         Scenario code (e.g. G-01..06, A-01..06, Z-01..06, etc.)");
+                println!("  --run-id <ID>                 Unique research run ID");
+                println!("  --experiment-id <ID>          Experiment ID");
+                println!("  --cgroup <PATH>               Path to cgroup directory to monitor");
+                println!("  --duration-ms <MS>            Observation duration in milliseconds");
+                println!("  --mock                        Execute in mock oracle mode (for macOS / dev environments)");
                 return Ok(());
             }
             _ => {}

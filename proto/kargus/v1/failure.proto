@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package kargus.v1;
 
-option go_package = "github.com/kargus/k-mesh/proto/kargus/v1";
+option go_package = "github.com/k-mesh/kargus/v1/failure";
 
 // Epistemic state markers under distributed failure and partition.
 // Conforms to Problem 11 §4 and Invariant INV-P11-03.
@@ -51,4 +51,114 @@ message PeerHeartbeat {
   bytes state_digest = 5;            // BLAKE3-256 digest of active local security state
   uint64 fencing_token = 6;          // Current monotonic fencing watermark
   bytes signature = 7;               // Ed25519 DSSE signature over heartbeat payload
+}
+
+// FaultClass defines the 8 canonical Problem 11 fault families.
+enum FaultClass {
+  FAULT_CLASS_UNSPECIFIED = 0;
+  FAULT_CLASS_F1_DELAY = 1;
+  FAULT_CLASS_F2_LOSS = 2;
+  FAULT_CLASS_F3_DUPLICATION = 3;
+  FAULT_CLASS_F4_REORDERING = 4;
+  FAULT_CLASS_F5_PARTITION = 5;
+  FAULT_CLASS_F6_CRASH_RESTART = 6;
+  FAULT_CLASS_F7_RESOURCE_EXHAUSTION = 7;
+  FAULT_CLASS_F8_RECONNECTION_FLAP = 8;
+}
+
+// PartitionTopology classifies the network partition pattern.
+enum PartitionTopology {
+  PARTITION_TOPOLOGY_UNSPECIFIED = 0;
+  PARTITION_TOPOLOGY_SYMMETRIC_SPLIT = 1;      // Complete bidirectional cut
+  PARTITION_TOPOLOGY_ASYMMETRIC_INGRESS = 2;   // Node A receives from B, but cannot send to B
+  PARTITION_TOPOLOGY_ASYMMETRIC_EGRESS = 3;    // Node A sends to B, but cannot receive from B
+  PARTITION_TOPOLOGY_ISOLATED_NODE = 4;        // Single node isolated from entire cluster
+  PARTITION_TOPOLOGY_BIPARTITE = 5;            // Cluster severed into two non-communicating cliques
+}
+
+// NodeOperationalMode reflects the degraded authority policy state.
+enum NodeOperationalMode {
+  NODE_MODE_UNSPECIFIED = 0;
+  NODE_MODE_NOMINAL = 1;                       // Full peer coordination; Tiers E0–E5 active
+  NODE_MODE_DEGRADED_AUTONOMY = 2;             // Moderate loss/delay; Tiers E0–E2 local; E3–E5 rate-limited
+  NODE_MODE_PARTITION_FROZEN = 3;              // Complete partition; Tiers E0–E2 local; E3–E5 hard-frozen
+  NODE_MODE_SAFE_HOLD = 4;                     // Byzantine fault / conflict detected; all actuation frozen
+}
+
+// FaultParameters encapsulates parameterized stimuli for injectors.
+message FaultParameters {
+  FaultClass fault_class = 1;
+  uint32 duration_ms = 2;                      // Duration fault remains active
+  
+  // Parameters for F1 Delay
+  uint32 delay_mean_ms = 3;
+  uint32 delay_jitter_ms = 4;
+  string delay_distribution = 5;               // "normal", "uniform", "pareto"
+  
+  // Parameters for F2 Loss
+  double loss_probability = 6;                 // 0.0 to 1.0 (e.g. 0.25 = 25%)
+  double loss_correlation = 7;                 // Gilbert-Elliott burst correlation
+  
+  // Parameters for F3 Duplication
+  double duplicate_probability = 8;
+  
+  // Parameters for F4 Reordering
+  double reorder_probability = 9;
+  uint32 reorder_delay_ms = 10;
+  
+  // Parameters for F5 Partition
+  PartitionTopology partition_topology = 11;
+  repeated string isolated_nodes = 12;
+  
+  // Parameters for F6 Crash/Restart
+  string target_process_name = 13;             // "kargus-broker", "kargus-assess", "kargus-auth", "kargus-pep"
+  uint32 restart_delay_ms = 14;                // Milliseconds between SIGKILL and respawn
+  bool corrupt_state_before_restart = 15;      // Injects torn-page simulation
+  
+  // Parameters for F7 Resource Exhaustion
+  uint64 memory_max_bytes = 16;                // Linux cgroups memory.max (e.g. 33554432 = 32MB)
+  uint32 cpu_quota_pct = 17;                   // e.g. 50 = 0.5% CPU
+  uint32 ring_buffer_fill_pct = 18;
+  
+  // Parameters for F8 Reconnection / Flap
+  uint32 flap_period_ms = 19;                  // Period of up/down oscillations
+  uint32 dwell_duration_ms = 20;               // Post-reconnection dwell window (min 5000ms)
+}
+
+// StimulusCommand is sent by the Fault Controller to harness agents.
+message StimulusCommand {
+  string experiment_id = 1;
+  string trial_id = 2;
+  uint64 sequence_number = 3;
+  uint64 timestamp_ns = 4;
+  FaultParameters parameters = 5;
+  bytes controller_signature = 6;              // Ed25519 signature over fields 1-5
+}
+
+// StateReconciliationExchange is executed following fault clearance.
+message StateReconciliationExchange {
+  string node_id = 1;
+  uint64 current_epoch = 2;
+  uint64 sync_timestamp_ns = 3;
+  repeated bytes signed_evidence_hashes = 4;   // Union of observed evidence IDs
+  repeated string active_hypothesis_ids = 5;
+  double conflict_mass = 6;                    // Computed conflict mass mu_conflict (mu > 0.0 forces SAFE_HOLD, ADR-0019)
+  map<string, uint64> resolved_vector_clock = 7;
+  bytes reconciliation_digest = 8;
+  bytes node_signature = 9;
+}
+
+// HistoryLedgerRecord is the canonical schema for history.jsonl lines.
+message HistoryLedgerRecord {
+  uint64 record_seq = 1;
+  uint64 timestamp_ns = 2;
+  string node_id = 3;
+  uint64 epoch = 4;
+  string event_type = 5;                       // "HEARTBEAT", "PARTITION_DETECTED", "AUTONOMY_FROZEN", "ACTUATION_BLOCKED", "RECONCILED"
+  string action_tier = 6;                      // "E0", "E1", "E2", "E3", "E4", "E5"
+  string target_anchor = 7;                    // 5-tuple process anchor
+  bool admitted = 8;
+  string rejection_reason = 9;                 // "STALE_LEASE", "PARTITION_FROZEN", "EPOCH_STALE", "SIGNATURE_INVALID"
+  string prev_record_hash = 10;                // SHA-256 hash chaining (hex string)
+  string current_record_hash = 11;             // SHA-256 canonical payload digest (hex string)
 }

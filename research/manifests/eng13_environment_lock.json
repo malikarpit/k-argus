@@ -1,0 +1,134 @@
+{
+  "schema_version": "1.0",
+  "freeze_type": "PROBLEM_11_FAILURE_AND_PARTITION_PARAMETER_FREEZE",
+  "created_at_utc": "2026-10-10T22:55:00Z",
+  "roadmap_phase": "ENG-13",
+  "maturity_increment": "Post-MVP: Research & Release",
+  "governing_invariants": [
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-04",
+    "INV-P11-05",
+    "INV-P11-06",
+    "INV-P11-07",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12"
+  ],
+  "metamorphic_relations": [
+    "MR_1",
+    "MR_2",
+    "MR_3",
+    "MR_4",
+    "MR_5",
+    "MR_6",
+    "MR_7"
+  ],
+  "governing_adrs": [
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0006",
+    "ADR-0007",
+    "ADR-0010",
+    "ADR-0011",
+    "ADR-0012",
+    "ADR-0014",
+    "ADR-0016",
+    "ADR-0017",
+    "ADR-0018",
+    "ADR-0019",
+    "ADR-0020",
+    "ADR-0021",
+    "ADR-0024",
+    "ADR-0026"
+  ],
+  "operational_timing_thresholds": {
+    "tau_hb_ms": 100,
+    "tau_hb_jitter_tolerance_ms": 5,
+    "k_fail_missed_heartbeats": 3,
+    "failover_detection_timeout_ms": 300,
+    "tau_lease_max_ms": 500,
+    "tau_dwell_min_seconds": 5.0,
+    "tau_watchdog_timeout_seconds": 15.0,
+    "tau_recon_bound_seconds": 6.0
+  },
+  "resource_starvation_ceilings": {
+    "resident_memory_max_bytes": 33554432,
+    "cpu_quota_nominal_pct": 0.5,
+    "cpu_max_quota": "5000 100000",
+    "ebpf_stack_limit_bytes": 512,
+    "max_tracked_senders": 10000
+  },
+  "persistent_epoch_store": {
+    "path": "/var/run/kargus/epoch.state",
+    "slot_size_bytes": 24,
+    "slot_count": 2,
+    "total_size_bytes": 48,
+    "checksum_algorithm": "CRC32-IEEE",
+    "torn_write_recovery_policy": "DualSlotPingPongFailClosed",
+    "anti_resurrection_rule": "INV-P11-09"
+  },
+  "network_namespace_topology": {
+    "bridge": "br-kargus",
+    "bridge_ip": "10.200.1.254/24",
+    "node1_ns": "ns-node1",
+    "node1_ip": "10.200.1.1/24",
+    "node1_veth": "veth-n1",
+    "node2_ns": "ns-node2",
+    "node2_ip": "10.200.1.2/24",
+    "node2_veth": "veth-n2",
+    "nominal_rtt_max_ms": 2.0
+  },
+  "fault_families": {
+    "F1": {
+      "name": "Delay and Jitter",
+      "mechanism": "tc qdisc netem delay",
+      "hazard": "Lease expiration and stale capability rejection (INV-P11-05)"
+    },
+    "F2": {
+      "name": "Packet Loss",
+      "mechanism": "tc qdisc netem loss",
+      "hazard": "Epistemic unknown vs missing evidence (INV-P11-08)"
+    },
+    "F3": {
+      "name": "Duplication",
+      "mechanism": "tc qdisc netem duplicate",
+      "hazard": "Sliding bitmask deduplication and non-amplification (INV-P11-06)"
+    },
+    "F4": {
+      "name": "Reordering",
+      "mechanism": "tc qdisc netem delay reorder",
+      "hazard": "Causal precedence and DAG vector clock ordering (INV-P11-07)"
+    },
+    "F5": {
+      "name": "Network Partition",
+      "mechanism": "iptables DROP on FORWARD plane",
+      "hazard": "Split-brain prevention and high-impact Tier E3–E5 freeze (INV-P11-02)"
+    },
+    "F6": {
+      "name": "Process Crash and Restart",
+      "mechanism": "SIGKILL and Slot 1 torn-write injection",
+      "hazard": "Monotonic epoch bumping and anti-resurrection (INV-P11-09)"
+    },
+    "F7": {
+      "name": "Resource Exhaustion",
+      "mechanism": "cgroups v2 memory.max and cpu.max throttling",
+      "hazard": "Ring buffer atomic drop counters without silent failure (INV-P11-01)"
+    },
+    "F8": {
+      "name": "Reconnection and Flap",
+      "mechanism": "Oscillating link cut with dwell timer evaluation",
+      "hazard": "Anti-flapping hysteresis tau_dwell >= 5.0s (INV-P11-10)"
+    }
+  },
+  "confidentiality_and_reproducibility": {
+    "zero_telemetry": true,
+    "air_gapped_build": true,
+    "hash_chaining": "SHA-256",
+    "signature_algorithm": "Ed25519 DSSE",
+    "hash_digest_algorithm": "BLAKE3 / SHA-256"
+  }
+}
