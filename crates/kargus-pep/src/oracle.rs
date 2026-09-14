@@ -66,7 +66,21 @@ impl ObservationOracle {
                 )
             };
             if ctl_res < 0 {
-                return Err(io::Error::last_os_error());
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EPERM) {
+                    // Regular file fallback (e.g. mock test environment where file does not support epoll)
+                    let interval = Duration::from_millis(5);
+                    while start.elapsed() < timeout {
+                        std::thread::sleep(interval.min(timeout.saturating_sub(start.elapsed())));
+                        if Self::is_frozen(&mut file)? {
+                            return Ok(OracleObservation::EffectObserved {
+                                latency_micros: start.elapsed().as_micros() as u64,
+                            });
+                        }
+                    }
+                    return Ok(OracleObservation::TimeoutOrUnknown);
+                }
+                return Err(err);
             }
 
             let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];
@@ -152,7 +166,16 @@ impl ObservationOracle {
                 )
             };
             if ctl_res < 0 {
-                return Err(io::Error::last_os_error());
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EPERM) {
+                    // Regular file / mock fd fallback
+                    let interval = Duration::from_millis(5);
+                    while start.elapsed() < timeout {
+                        std::thread::sleep(interval.min(timeout.saturating_sub(start.elapsed())));
+                    }
+                    return Ok(OracleObservation::TimeoutOrUnknown);
+                }
+                return Err(err);
             }
 
             let mut events = [libc::epoll_event { events: 0, u64: 0 }; 1];

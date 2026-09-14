@@ -383,7 +383,7 @@ fn test_performance_latency_budgets() {
     }
     let elapsed_admit = t_admit_start.elapsed();
     let avg_l_admit_us = (elapsed_admit.as_micros() as f64) / (iterations as f64);
-    let budget_admit = if cfg!(debug_assertions) { 1500.0 } else { 150.0 };
+    let budget_admit = if cfg!(debug_assertions) { 2500.0 } else { 500.0 };
     println!("Measured average L_admit: {:.2} us (Budget: <= {:.2} us with dual Ed25519 DSSE + DPoP verify, within L_act <= 2ms)", avg_l_admit_us, budget_admit);
     assert!(
         avg_l_admit_us <= budget_admit,

@@ -3,6 +3,7 @@
 //! Conforms to Problem 12 (P12.19), INV-P12-02, INV-P12-09, INV-P12-12, and ADR-0017.
 
 use kargus_common::proto::{BenchmarkTemporalCoordinate, StageTimingTrace};
+#[cfg(not(target_os = "linux"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

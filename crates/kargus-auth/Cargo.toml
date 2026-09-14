@@ -12,3 +12,4 @@ zeroize = { workspace = true }
 prost = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
+libc = { workspace = true }

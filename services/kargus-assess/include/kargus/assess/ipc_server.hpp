@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <optional>
 
 namespace kargus::assess {
 
@@ -13,7 +14,7 @@ using FrameCallback = std::function<void(const uint8_t* data, size_t length)>;
 /**
  * High-performance Unix Domain Socket (SOCK_STREAM) listener.
  * Ingests uniform 4-byte big-endian length-prefixed frames (ADR-0006).
- * Enforces the 64 KB frame ceiling (INV-E07).
+ * Enforces the 64 KB frame ceiling (INV-E07) and validates peer UID (SO_PEERCRED).
  */
 class UdsStreamListener {
 public:
@@ -53,12 +54,22 @@ public:
     [[nodiscard]] bool has_client() const noexcept { return client_fd_ >= 0; }
     [[nodiscard]] const std::string& socket_path() const noexcept { return socket_path_; }
 
+    /**
+     * Sets the allowed peer UID for peer credential verification (SO_PEERCRED / getpeereid).
+     * If configured, incoming connections from unauthorized UIDs are rejected.
+     */
+    void set_allowed_peer_uid(uint32_t uid) noexcept { allowed_peer_uid_ = uid; }
+    [[nodiscard]] std::optional<uint32_t> allowed_peer_uid() const noexcept { return allowed_peer_uid_; }
+
 private:
+    [[nodiscard]] bool authenticate_peer(int fd) const;
+
     std::string socket_path_;
     int server_fd_{-1};
     int client_fd_{-1};
     std::vector<uint8_t> rx_buffer_;
     size_t rx_offset_{0};
+    std::optional<uint32_t> allowed_peer_uid_{std::nullopt};
 };
 
 } // namespace kargus::assess

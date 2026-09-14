@@ -24,10 +24,12 @@ UdsStreamListener::UdsStreamListener(UdsStreamListener&& other) noexcept
       server_fd_(other.server_fd_),
       client_fd_(other.client_fd_),
       rx_buffer_(std::move(other.rx_buffer_)),
-      rx_offset_(other.rx_offset_) {
+      rx_offset_(other.rx_offset_),
+      allowed_peer_uid_(other.allowed_peer_uid_) {
     other.server_fd_ = -1;
     other.client_fd_ = -1;
     other.rx_offset_ = 0;
+    other.allowed_peer_uid_ = std::nullopt;
 }
 
 UdsStreamListener& UdsStreamListener::operator=(UdsStreamListener&& other) noexcept {
@@ -38,9 +40,11 @@ UdsStreamListener& UdsStreamListener::operator=(UdsStreamListener&& other) noexc
         client_fd_ = other.client_fd_;
         rx_buffer_ = std::move(other.rx_buffer_);
         rx_offset_ = other.rx_offset_;
+        allowed_peer_uid_ = other.allowed_peer_uid_;
         other.server_fd_ = -1;
         other.client_fd_ = -1;
         other.rx_offset_ = 0;
+        other.allowed_peer_uid_ = std::nullopt;
     }
     return *this;
 }
@@ -91,6 +95,29 @@ bool UdsStreamListener::start() {
     return true;
 }
 
+bool UdsStreamListener::authenticate_peer(int fd) const {
+    if (!allowed_peer_uid_.has_value()) {
+        return true;
+    }
+#if defined(__linux__)
+    struct ucred cred{};
+    socklen_t len = sizeof(cred);
+    if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0) {
+        return false;
+    }
+    return (cred.uid == *allowed_peer_uid_ || cred.uid == 0);
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
+    uid_t euid = 0;
+    gid_t egid = 0;
+    if (::getpeereid(fd, &euid, &egid) < 0) {
+        return false;
+    }
+    return (static_cast<uint32_t>(euid) == *allowed_peer_uid_ || euid == 0);
+#else
+    return true;
+#endif
+}
+
 int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& callback) {
     if (server_fd_ < 0) return -1;
 
@@ -117,15 +144,23 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& ca
     if ((pfds[0].revents & POLLIN) != 0) {
         int new_fd = ::accept(server_fd_, nullptr, nullptr);
         if (new_fd >= 0) {
-            if (client_fd_ >= 0) ::close(client_fd_);
-            client_fd_ = new_fd;
-            int client_flags = ::fcntl(client_fd_, F_GETFL, 0);
-            if (client_flags >= 0) {
-                ::fcntl(client_fd_, F_SETFL, client_flags | O_NONBLOCK);
+            if (!authenticate_peer(new_fd)) {
+                // Reject unauthorized peer UID immediately
+                ::close(new_fd);
+            } else if (client_fd_ >= 0) {
+                // DoS hardening: If a verified client is already active, reject new connection
+                // to prevent malicious local processes from terminating the broker stream
+                ::close(new_fd);
+            } else {
+                client_fd_ = new_fd;
+                int client_flags = ::fcntl(client_fd_, F_GETFL, 0);
+                if (client_flags >= 0) {
+                    ::fcntl(client_fd_, F_SETFL, client_flags | O_NONBLOCK);
+                }
+                rx_buffer_.clear();
+                rx_offset_ = 0;
+                newly_accepted = true;
             }
-            rx_buffer_.clear();
-            rx_offset_ = 0;
-            newly_accepted = true;
         }
     }
 

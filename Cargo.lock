@@ -463,6 +463,7 @@ dependencies = [
  "blake3",
  "ed25519-dalek",
  "kargus-common",
+ "libc",
  "prost",
  "serde",
  "thiserror",

@@ -15,7 +15,7 @@ use kargus_obs::normalizer::ReusableNormalizer;
 use kargus_obs::validator::ObservationValidator;
 use prost::Message;
 use std::env;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,6 +34,22 @@ fn setup_signal_handlers() {
     }
 }
 
+fn generate_ephemeral_signer() -> EvidenceSigner {
+    let mut seed = [0u8; 32];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        if f.read_exact(&mut seed).is_ok() {
+            return EvidenceSigner::from_bytes(&seed);
+        }
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(1);
+    let hash = blake3::hash(&now.to_le_bytes());
+    seed.copy_from_slice(hash.as_bytes());
+    EvidenceSigner::from_bytes(&seed)
+}
+
 struct DaemonConfig {
     bpf_obj_path: String,
     timeout_ms: i32,
@@ -42,6 +58,7 @@ struct DaemonConfig {
     dsse_mode: bool,
     socket_path: Option<String>,
     mock_mode: bool,
+    key_file: Option<String>,
 }
 
 impl DaemonConfig {
@@ -54,6 +71,7 @@ impl DaemonConfig {
         let mut dsse_mode = false;
         let mut socket_path = None;
         let mut mock_mode = false;
+        let mut key_file = None;
 
         let mut i = 1;
         while i < args.len() {
@@ -91,6 +109,12 @@ impl DaemonConfig {
                 "--mock" => {
                     mock_mode = true;
                 }
+                "--key-file" => {
+                    if i + 1 < args.len() {
+                        key_file = Some(args[i + 1].clone());
+                        i += 1;
+                    }
+                }
                 "--help" | "-h" => {
                     println!("K-ARGUS Zone 1 Ingress Observation Broker Daemon");
                     println!("Usage: kargus-obs [OPTIONS]");
@@ -101,6 +125,7 @@ impl DaemonConfig {
                     println!("  --json                Emit structured JSON to stdout");
                     println!("  --dsse                Emit in-toto DSSE signed evidence envelopes in JSON mode");
                     println!("  --socket-out <PATH>   Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
+                    println!("  --key-file <PATH>     Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
                     println!("  --mock                Run in mock mode without attaching kernel probe");
                     println!("  --help, -h            Print this help message");
                     std::process::exit(0);
@@ -118,6 +143,7 @@ impl DaemonConfig {
             dsse_mode,
             socket_path,
             mock_mode,
+            key_file,
         }
     }
 }
@@ -126,8 +152,41 @@ fn main() {
     setup_signal_handlers();
     let config = DaemonConfig::from_args();
 
-    // Initialize cryptographic signer with deterministic node key (ADR-0005)
-    let signer = EvidenceSigner::from_bytes(&[0x42u8; 32]);
+    // Initialize cryptographic signer with secure key hierarchy (ADR-0005, ADR-0016)
+    let signer = if let Some(ref path) = config.key_file {
+        match std::fs::read(path) {
+            Ok(bytes) if bytes.len() >= 32 => {
+                let mut seed = [0u8; 32];
+                seed.copy_from_slice(&bytes[..32]);
+                EvidenceSigner::from_bytes(&seed)
+            }
+            Ok(_) => {
+                eprintln!("[FATAL] Key file '{}' is too short (requires >= 32 bytes). Failing closed.", path);
+                std::process::exit(1);
+            }
+            Err(e) => {
+                eprintln!("[FATAL] Failed to read key file '{}': {}. Failing closed.", path, e);
+                std::process::exit(1);
+            }
+        }
+    } else if config.mock_mode {
+        // Deterministic synthetic key seed for unprivileged and mock test verification
+        EvidenceSigner::from_bytes(&[0x42u8; 32])
+    } else {
+        let default_path = "/etc/kargus/keys/node_private.key";
+        if let Ok(bytes) = std::fs::read(default_path) {
+            if bytes.len() >= 32 {
+                let mut seed = [0u8; 32];
+                seed.copy_from_slice(&bytes[..32]);
+                EvidenceSigner::from_bytes(&seed)
+            } else {
+                generate_ephemeral_signer()
+            }
+        } else {
+            generate_ephemeral_signer()
+        }
+    };
+
     let session_epoch = current_session_epoch();
     let replay_cache = ShardedReplayCache::new();
 
@@ -178,9 +237,9 @@ fn main() {
                 obs
             }
             Err(e) => {
-                eprintln!("[ERROR] Failed to load/attach BPF probe: {}", e);
-                eprintln!("Falling back to mock mode for unprivileged verification...");
-                BpfObserver::new_mock()
+                eprintln!("[FATAL] Failed to load/attach BPF probe: {}", e);
+                eprintln!("Failing closed under uncertainty (ADR-0016). Pass --mock explicitly for synthetic testing.");
+                std::process::exit(1);
             }
         }
     };
