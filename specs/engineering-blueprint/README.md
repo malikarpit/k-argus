@@ -59,7 +59,9 @@ Project K-ARGUS is architected to be the definitive, industry-grade final conten
 11. [11 — Canonical Technology Stack & Architecture Map](11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md): Definitive breakdown of all languages, frameworks, kernel APIs, and crates mapped to project directories.
 12. [12 — Engineering Team Work Allocation](12_ENGINEERING_TEAM_WORK_ALLOCATION.md): Pod-based specialization and task allocation matrix across engineers.
 13. [13 — Two-Week MVP Execution & C++ Mastery Plan](13_TWO_WEEK_MVP_EXECUTION_AND_CPP_MASTERY_PLAN.md): Completed Days 1–14 execution plan through ENG-14.
-14. [14 — Weeks 3 & 4 Execution Roadmap](14_WEEKS_3_AND_4_EXECUTION_ROADMAP.md): Operational Day-by-Day schedule (Days 15–28) for Phase ENG-15 (Problem 13 Capstone) and Phase ENG-16 (Production Hardening, Kernel XDP, and Debian/RPM Release).
+14. [14 — Weeks 3 & 4 Execution Roadmap](14_WEEKS_3_AND_4_EXECUTION_ROADMAP.md): Operational Day-by-Day schedule (Days 14–28) for Phase ENG-15 (Problem 13 Capstone) and Phase ENG-16 (Production Hardening, Kernel XDP, and Debian/RPM Release).
+15. [Days 01–14 Sprint Archive](days-01-to-14/README.md): Completed Days 1–14 deep research reports, technical work reports, and implementation plans.
+16. [Days 14–28 Operational Directory](days-14-to-28/README.md): Active Days 14–28 condition-gated execution directories and daily deliverables.
 
 ---
 
