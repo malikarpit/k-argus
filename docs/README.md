@@ -10,5 +10,7 @@ K-ARGUS is a Linux-first, state-aware runtime security and self-adaptive contain
 - [Getting Started](getting-started/quickstart.md) — Prerequisites, Building, and Running Local Testbeds
 - [Production Deployment](deployment/systemd.md) — Hardened Systemd Sandboxing, Seccomp, and Kubernetes DaemonSets
 - [Protocol & Schema Reference](reference/protocols.md) — DSSE Envelopes, Process Anchoring, and Capability Tokens
+- [Security Audits & Reports](reports/WEEK2_STATUS_AND_SECURITY_AUDIT.md) — Week 2 Codebase Audit, VM Testing Guide & Security Reports
+- [Engineering Solutions & Hardening](solutions/01_UDS_PEER_AUTHENTICATION_AND_DOS_HARDENING.md) — Deep Research Specifications & System Hardening Fixes (SOL-01 to SOL-05)
 
 For formal mathematical specifications, theorem proofs, and engineering blueprints, refer to internal working specifications under `specs/`.
