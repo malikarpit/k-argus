@@ -1,0 +1,17 @@
+{
+  "baseline_id": "B2",
+  "name": "Cryptographic Evidence Pipeline",
+  "description": "Zone 0 eBPF probes stream to Zone 1 broker; events bound to 5-point temporal coordinates and signed with Ed25519 DSSE.",
+  "zones_enabled": ["ZONE_0", "ZONE_1"],
+  "ebpf_probes_attached": true,
+  "bpf_program": "kargus_lsm_exec.bpf.o",
+  "ring_buffer_size_kb": 512,
+  "cryptographic_signing": true,
+  "signing_algorithm": "Ed25519_BLAKE3_DSSE",
+  "key_file": "/etc/kargus/keys/node_private.key",
+  "key_file_mode": "0600",
+  "dag_analytical_engine": false,
+  "pep_enforcement": false,
+  "target_cgroup": "/sys/fs/cgroup/kargus/b2_test",
+  "workload_profile": "open_loop_poisson_10k"
+}

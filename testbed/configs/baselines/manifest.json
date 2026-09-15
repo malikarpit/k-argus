@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0-BASELINE-MANIFEST",
+  "description": "Cryptographic SHA-256 digest registry for K-ARGUS internal baseline ladder (B0-B4)",
+  "baselines": {
+    "B0": {
+      "file": "b0_unprotected.json",
+      "sha256": "6d20f728fb46d3edba6434ca236c705c17f0a679c6d741239bcee0a59b37f0e3",
+      "name": "Unprotected Baseline",
+      "zones_enabled": [],
+      "pep_enforcement": false
+    },
+    "B1": {
+      "file": "b1_detection_only.json",
+      "sha256": "7fc8d78db3beecb4e483d7a24816c221b0b63f099b4e32847b3b296aac5ee94e",
+      "name": "Detection-Only Baseline",
+      "zones_enabled": [
+        "ZONE_0"
+      ],
+      "pep_enforcement": false
+    },
+    "B2": {
+      "file": "b2_evidence_pipeline.json",
+      "sha256": "1384ecb33c17db0f59ed1a548d34b0d460b7e87461bb33acc2e50d54426c8dff",
+      "name": "Cryptographic Evidence Pipeline",
+      "zones_enabled": [
+        "ZONE_0",
+        "ZONE_1"
+      ],
+      "pep_enforcement": false
+    },
+    "B3": {
+      "file": "b3_causal_dag.json",
+      "sha256": "13801d03afc8499a098f374f5a53a1a7c19f3cbe7c1b2f57959cfa9eb9cd6ed6",
+      "name": "Analytical Causal DAG Engine",
+      "zones_enabled": [
+        "ZONE_0",
+        "ZONE_1",
+        "ZONE_2"
+      ],
+      "pep_enforcement": false
+    },
+    "B4": {
+      "file": "b4_pep_containment.json",
+      "sha256": "fa0489b22f18c47ccd04730f3161abdee2695d2b49d2af380a23aa1e22aa240a",
+      "name": "Full K-ARGUS Closed-Loop Containment",
+      "zones_enabled": [
+        "ZONE_0",
+        "ZONE_1",
+        "ZONE_2",
+        "ZONE_3A",
+        "ZONE_3E"
+      ],
+      "pep_enforcement": true
+    }
+  }
+}

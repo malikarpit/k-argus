@@ -1,0 +1,16 @@
+{
+  "baseline_id": "B4",
+  "name": "Full K-ARGUS Closed-Loop Containment",
+  "description": "Complete four-zone platform: Zone 0 eBPF, Zone 1 Broker, Zone 2 C++20 DAG, Zone 3A Auth, and Zone 3E Target PEP cgroup.freeze.",
+  "zones_enabled": ["ZONE_0", "ZONE_1", "ZONE_2", "ZONE_3A", "ZONE_3E"],
+  "ebpf_probes_attached": true,
+  "cryptographic_signing": true,
+  "dag_analytical_engine": true,
+  "queue_type": "LockFreeSpscQueue_4096",
+  "anti_collusion_rho_max": 0.40,
+  "pep_enforcement": true,
+  "capability_lease_ttl_ms": 2000,
+  "containment_tier": "E1_REVERSIBLE_FREEZE",
+  "target_cgroup": "/sys/fs/cgroup/kargus/b4_test",
+  "workload_profile": "open_loop_poisson_10k"
+}

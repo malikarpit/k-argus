@@ -1,0 +1,14 @@
+{
+  "baseline_id": "B3",
+  "name": "Analytical Causal DAG Engine",
+  "description": "Full Zone 1 pipeline streaming over UDS to Zone 2 C++20 Causal Graph engine; N_eff independence fusion active.",
+  "zones_enabled": ["ZONE_0", "ZONE_1", "ZONE_2"],
+  "ebpf_probes_attached": true,
+  "cryptographic_signing": true,
+  "dag_analytical_engine": true,
+  "queue_type": "LockFreeSpscQueue_4096",
+  "anti_collusion_rho_max": 0.40,
+  "pep_enforcement": false,
+  "target_cgroup": "/sys/fs/cgroup/kargus/b3_test",
+  "workload_profile": "open_loop_poisson_10k"
+}

@@ -1,0 +1,14 @@
+{
+  "baseline_id": "B1",
+  "name": "Detection-Only Baseline",
+  "description": "Kernel eBPF probes stream raw unparsed events to ring buffer; logged without cryptographic signing or containment.",
+  "zones_enabled": ["ZONE_0"],
+  "ebpf_probes_attached": true,
+  "bpf_program": "kargus_lsm_exec.bpf.o",
+  "ring_buffer_size_kb": 256,
+  "cryptographic_signing": false,
+  "dag_analytical_engine": false,
+  "pep_enforcement": false,
+  "target_cgroup": "/sys/fs/cgroup/kargus/b1_test",
+  "workload_profile": "open_loop_poisson_10k"
+}

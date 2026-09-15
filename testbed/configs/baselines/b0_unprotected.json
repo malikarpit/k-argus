@@ -1,0 +1,12 @@
+{
+  "baseline_id": "B0",
+  "name": "Unprotected Baseline",
+  "description": "Raw Linux OS execution without BPF instrumentation, cryptography, or security agents.",
+  "zones_enabled": [],
+  "ebpf_probes_attached": false,
+  "cryptographic_signing": false,
+  "dag_analytical_engine": false,
+  "pep_enforcement": false,
+  "target_cgroup": "/sys/fs/cgroup/kargus/b0_test",
+  "workload_profile": "open_loop_poisson_10k"
+}
