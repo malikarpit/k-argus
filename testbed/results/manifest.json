@@ -13,7 +13,7 @@
     },
     "testbed/results/gate1_tampering_data.json": {
       "sha256": "cb7f4a5cd43cf9ff5a78533aa9e0d2a62d1079c02b99e0b2fe2afe8c753e264f",
-      "size_bytes": 3297,
+      "size_bytes": 3296,
       "role": "Gate 1: 500 component compromise and syntax tampering trials (0 unauthorized actuations)"
     },
     "testbed/results/gate2_collusion_sweep.json": {
