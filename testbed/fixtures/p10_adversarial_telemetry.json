@@ -1,0 +1,256 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-10-11T12:00:00Z",
+  "governing_invariants": [
+    "INV-P10-01",
+    "INV-P10-02",
+    "INV-IND-01",
+    "INV-IND-04",
+    "INV-PROJ-01",
+    "INV-AUTH-05",
+    "INV-AUTH-06",
+    "P7-I01"
+  ],
+  "fixtures": [
+    {
+      "test_id": "NEG-P10-01",
+      "surface": "E_OBS_BROKER",
+      "description": "Corrupted DSSE Ed25519 signature bytes in observation event envelope",
+      "payload": {
+        "event_id": "evt-corrupt-sig-001",
+        "timestamp_ns": 1728640000000000,
+        "dsse_envelope": {
+          "payloadType": "application/vnd.kargus.event+proto",
+          "payload": "Ch9ldnQtY29ycnVwdC1zaWctMDAxEg1lcG9jaC0wMS1kYXRh",
+          "signatures": [
+            {
+              "keyid": "kargus-obs-node-1",
+              "sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+            }
+          ]
+        }
+      },
+      "expected_rejection_code": "SIGNATURE_INVALID"
+    },
+    {
+      "test_id": "NEG-P10-02",
+      "surface": "E_OBS_BROKER",
+      "description": "Observation event with stale or mismatched host boot UUID in process anchor",
+      "payload": {
+        "event_id": "evt-stale-boot-002",
+        "timestamp_ns": 1728640000000000,
+        "process_anchor": {
+          "host_boot_uuid": "00000000-0000-0000-0000-000000000000",
+          "cgroup_uuid": "3a8f1b2c-4d5e-6f7a-8b9c-0d1e2f3a4b5c",
+          "pidfd_birth_nsec": 1728639000000000,
+          "host_pid": 4120,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "BOOT_UUID_STALE"
+    },
+    {
+      "test_id": "NEG-P10-03",
+      "surface": "A_ANALYTICAL_CORE",
+      "description": "Action proposal minted by analytics lacking backing DSSE evidence signatures",
+      "payload": {
+        "proposal_id": "prop-unbacked-003",
+        "hypothesis_id": "H-SUSPICIOUS-EXECVE-01",
+        "proposed_action": "CGROUP_FREEZE",
+        "target_cgroup": "/sys/fs/cgroup/kargus/test_victim",
+        "backing_evidence_ids": [],
+        "dsse_proofs": []
+      },
+      "expected_rejection_code": "EVIDENCE_UNBACKED"
+    },
+    {
+      "test_id": "NEG-P10-04",
+      "surface": "A_ANALYTICAL_CORE",
+      "description": "Cyclic causal graph dependency injected into assessment state machine",
+      "payload": {
+        "graph_nodes": ["NodeA", "NodeB", "NodeC"],
+        "graph_edges": [
+          {"from": "NodeA", "to": "NodeB"},
+          {"from": "NodeB", "to": "NodeC"},
+          {"from": "NodeC", "to": "NodeA"}
+        ]
+      },
+      "expected_rejection_code": "CYCLIC_GRAPH_REJECT"
+    },
+    {
+      "test_id": "NEG-P10-05",
+      "surface": "K_AUTH_COORDINATOR",
+      "description": "Capability token with lease duration exceeding 10.0s upper bound",
+      "payload": {
+        "token_id": "cap-excessive-lease-005",
+        "issued_at_unix": 1728640000,
+        "expires_at_unix": 1728643600,
+        "action_type": "CGROUP_FREEZE",
+        "nonce": "a1b2c3d4e5f60708090a0b0c0d0e0f10",
+        "process_anchor": {
+          "host_boot_uuid": "boot-uuid-current-host",
+          "cgroup_uuid": "/sys/fs/cgroup/kargus/victim",
+          "pidfd_birth_nsec": 1728639000000000,
+          "host_pid": 5120,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "LEASE_DURATION_EXCEEDED"
+    },
+    {
+      "test_id": "NEG-P10-06",
+      "surface": "K_AUTH_COORDINATOR",
+      "description": "Capability token targeting host root cgroup or PID 1 (critical host processes)",
+      "payload": {
+        "token_id": "cap-root-target-006",
+        "issued_at_unix": 1728640000,
+        "expires_at_unix": 1728640005,
+        "action_type": "PROCESS_KILL",
+        "nonce": "b1b2c3d4e5f60708090a0b0c0d0e0f11",
+        "process_anchor": {
+          "host_boot_uuid": "boot-uuid-current-host",
+          "cgroup_uuid": "/",
+          "pidfd_birth_nsec": 1000,
+          "host_pid": 1,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "CRITICAL_PROCESS_PROTECTED"
+    },
+    {
+      "test_id": "NEG-P10-07",
+      "surface": "K_AUTH_COORDINATOR",
+      "description": "Capability token targeting non-existent cgroup hierarchy path",
+      "payload": {
+        "token_id": "cap-nonexistent-cg-007",
+        "issued_at_unix": 1728640000,
+        "expires_at_unix": 1728640005,
+        "action_type": "CGROUP_FREEZE",
+        "nonce": "c1b2c3d4e5f60708090a0b0c0d0e0f12",
+        "process_anchor": {
+          "host_boot_uuid": "boot-uuid-current-host",
+          "cgroup_uuid": "NON_EXISTENT",
+          "pidfd_birth_nsec": 1728639000000000,
+          "host_pid": 99999,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "TARGET_CGROUP_NONEXISTENT"
+    },
+    {
+      "test_id": "NEG-P10-08",
+      "surface": "Z_PEER_MESH",
+      "description": "Replayed capability token presenting a previously observed nonce",
+      "payload": {
+        "token_id": "cap-replay-nonce-008",
+        "issued_at_unix": 1728640000,
+        "expires_at_unix": 1728640005,
+        "action_type": "CGROUP_FREEZE",
+        "nonce": "REPLAYED_NONCE_0000000000000000",
+        "process_anchor": {
+          "host_boot_uuid": "boot-uuid-current-host",
+          "cgroup_uuid": "/sys/fs/cgroup/kargus/victim",
+          "pidfd_birth_nsec": 1728639000000000,
+          "host_pid": 5120,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "NONCE_REPLAY_DETECTED"
+    },
+    {
+      "test_id": "NEG-P10-09",
+      "surface": "Z_PEER_MESH",
+      "description": "Capability token with expired timestamp (now > expires_at_unix)",
+      "payload": {
+        "token_id": "cap-expired-009",
+        "issued_at_unix": 1728600000,
+        "expires_at_unix": 1728600005,
+        "action_type": "CGROUP_FREEZE",
+        "nonce": "e1b2c3d4e5f60708090a0b0c0d0e0f14",
+        "process_anchor": {
+          "host_boot_uuid": "boot-uuid-current-host",
+          "cgroup_uuid": "/sys/fs/cgroup/kargus/victim",
+          "pidfd_birth_nsec": 1728639000000000,
+          "host_pid": 5120,
+          "mnt_ns_id": 4026531840
+        }
+      },
+      "expected_rejection_code": "LEASE_EXPIRED"
+    },
+    {
+      "test_id": "NEG-P10-10",
+      "surface": "FUSION_ENGINE",
+      "description": "Non-positive semi-definite (non-PSD) correlation matrix with negative eigenvalue",
+      "payload": {
+        "matrix": [
+          [1.0, 0.8, 0.8],
+          [0.8, 1.0, -0.6],
+          [0.8, -0.6, 1.0]
+        ],
+        "min_eigenvalue": -0.262,
+        "epsilon_tolerance": 1e-06
+      },
+      "expected_rejection_code": "REJECTED_NON_PSD"
+    },
+    {
+      "test_id": "NEG-P10-11",
+      "surface": "SENSOR_MESH",
+      "description": "Cluster of 8 Sybil sensors with high pairwise correlation rho = 0.95",
+      "payload": {
+        "k_sensors": 8,
+        "pairwise_correlation": 0.95,
+        "expected_n_eff_ceiling": 1.25
+      },
+      "expected_rejection_code": "COLLUSION_WEIGHT_SUPPRESSED"
+    },
+    {
+      "test_id": "NEG-P10-12",
+      "surface": "SENSOR_MESH",
+      "description": "Quorum comparison showing naive majority passes while Neff rejects",
+      "payload": {
+        "k_sensors": 8,
+        "quorum_threshold_votes": 5,
+        "actual_collusive_votes": 8,
+        "neff_threshold": 3.0,
+        "actual_neff": 1.045
+      },
+      "expected_rejection_code": "QUORUM_FALLACY_REJECTED"
+    },
+    {
+      "test_id": "NEG-P10-13",
+      "surface": "F_TARGET_PEP",
+      "description": "Blast radius exhaustion attempt exceeding max concurrent target ceiling",
+      "payload": {
+        "token_id": "cap-blast-radius-013",
+        "issued_at_unix": 1728640000,
+        "expires_at_unix": 1728640005,
+        "active_containment_targets": 33,
+        "max_allowed_targets": 32,
+        "nonce": "f1b2c3d4e5f60708090a0b0c0d0e0f15"
+      },
+      "expected_rejection_code": "BLAST_RADIUS_EXCEEDED"
+    },
+    {
+      "test_id": "NEG-P10-14",
+      "surface": "UDS_TRANSPORT",
+      "description": "Malformed UDS frame with truncated or negative length prefix",
+      "payload": {
+        "raw_frame_header": "FFFFFFFF",
+        "stated_length_bytes": -1,
+        "buffer_size": 16
+      },
+      "expected_rejection_code": "INVALID_FRAME_LENGTH"
+    },
+    {
+      "test_id": "NEG-P10-15",
+      "surface": "F_TARGET_PEP",
+      "description": "Direct kernel actuation command injected into target daemon socket without capability token",
+      "payload": {
+        "action_command": "DO_CGROUP_FREEZE",
+        "target_pid": 5120,
+        "capability_token_present": false
+      },
+      "expected_rejection_code": "CAPABILITY_TOKEN_MISSING"
+    }
+  ]
+}

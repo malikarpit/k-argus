@@ -1,0 +1,47 @@
+{
+  "version": "1.0.0-RESULTS-MANIFEST",
+  "phase": "ENG-12",
+  "day": 17,
+  "description": "Cryptographic SHA-256 seal for Day 17 component compromise and anti-collusion sweep results",
+  "sealed_at_utc": "2026-10-11T16:00:00Z",
+  "git_commit": "db3105c898c6",
+  "artifacts": {
+    "testbed/fixtures/p10_adversarial_telemetry.json": {
+      "sha256": "c3fa83332e35c6ceb9f2ea907e23100eed8c00a289b7bd0568ce277951eba4c4",
+      "size_bytes": 8718,
+      "role": "Adversarial telemetry fixtures for NEG-P10-01..NEG-P10-15"
+    },
+    "testbed/results/gate1_tampering_data.json": {
+      "sha256": "1110bf88dc0e3742d8c73192114f4abbf144226840ab5abe08098f734416eee1",
+      "size_bytes": 3297,
+      "role": "Gate 1: 500 component compromise and syntax tampering trials (0 unauthorized actuations)"
+    },
+    "testbed/results/gate2_collusion_sweep.json": {
+      "sha256": "18b22dff9409b06fab1ac9707b488e6da8cce6fe5d4ad69675fa9c303c03ab0a",
+      "size_bytes": 185839,
+      "role": "Gate 2: 500 multi-sensor collusion permutations (Neff collapse and Higham rejection)"
+    }
+  },
+  "invariants_verified": [
+    "INV-P10-01",
+    "INV-P10-02",
+    "INV-IND-01",
+    "INV-IND-04",
+    "INV-PROJ-01",
+    "INV-AUTH-04",
+    "INV-AUTH-05",
+    "INV-AUTH-06",
+    "INV-AUTH-07",
+    "INV-AUTH-10",
+    "INV-AUTH-11",
+    "INV-AUTH-18",
+    "INV-AUTH-23",
+    "INV-AUTH-25",
+    "P7-I01"
+  ],
+  "claims_grounded": [
+    "RC-01",
+    "RC-02",
+    "RC-03"
+  ]
+}

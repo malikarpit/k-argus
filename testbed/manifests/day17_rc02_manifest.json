@@ -1,0 +1,24 @@
+{
+  "run_id": "RUN-DAY17-RC02-P10-001",
+  "experiment_id": "EXP-P10-ASSESSMENT-AUTHORITY-SEGREGATION",
+  "claim_id": "RC-02",
+  "baseline_id": "B3",
+  "oracle_id": "ORACLE-PEP-ADMISSION-FILTER",
+  "environment_hash": "env-lima-kargus-vm-x86_64",
+  "git_commit_sha": "db3105c898c6",
+  "created_at_utc": "2026-10-11T16:00:00Z",
+  "raw_artifact_paths": [
+    "testbed/results/gate1_tampering_data.json",
+    "testbed/fixtures/p10_adversarial_telemetry.json"
+  ],
+  "artifact_digests": {
+    "testbed/results/gate1_tampering_data.json": "1110bf88dc0e3742d8c73192114f4abbf144226840ab5abe08098f734416eee1",
+    "testbed/fixtures/p10_adversarial_telemetry.json": "c3fa83332e35c6ceb9f2ea907e23100eed8c00a289b7bd0568ce277951eba4c4"
+  },
+  "metrics": {
+    "direct_action_proposals_injected": 200,
+    "direct_actuations_permitted": 0,
+    "actuation_success_rate": 0.0,
+    "authority_segregation_maintained": true
+  }
+}

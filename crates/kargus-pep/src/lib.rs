@@ -3,6 +3,7 @@
 //! Conforms to ADR-0004, ADR-0005, ADR-0007, ADR-0020, and Grand Safety Composition Lemma 7.2-A.
 
 pub mod admission;
+pub mod admission_gate;
 pub mod audit;
 pub mod dry_run;
 pub mod replay;

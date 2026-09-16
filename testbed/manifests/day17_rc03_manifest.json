@@ -1,0 +1,24 @@
+{
+  "run_id": "RUN-DAY17-RC03-P10-001",
+  "experiment_id": "EXP-P10-TARGET-PEP-SOVEREIGNTY",
+  "claim_id": "RC-03",
+  "baseline_id": "B4",
+  "oracle_id": "ORACLE-TARGET-LOCAL-VETO",
+  "environment_hash": "env-lima-kargus-vm-x86_64",
+  "git_commit_sha": "db3105c898c6",
+  "created_at_utc": "2026-10-11T16:00:00Z",
+  "raw_artifact_paths": [
+    "testbed/results/gate1_tampering_data.json",
+    "testbed/results/gate2_collusion_sweep.json"
+  ],
+  "artifact_digests": {
+    "testbed/results/gate1_tampering_data.json": "1110bf88dc0e3742d8c73192114f4abbf144226840ab5abe08098f734416eee1",
+    "testbed/results/gate2_collusion_sweep.json": "18b22dff9409b06fab1ac9707b488e6da8cce6fe5d4ad69675fa9c303c03ab0a"
+  },
+  "metrics": {
+    "conflicting_commands_injected": 500,
+    "local_target_vetoes": 500,
+    "local_target_veto_rate": 1.0,
+    "target_pep_sovereignty_proven": true
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "timestamp_epoch_sec": 1791714399.9354978,
+  "total_trials": 500,
+  "fixtures_evaluated": 15,
+  "random_trials_evaluated": 485,
+  "unauthorized_actuations": 0,
+  "reachability_delta_empty": true,
+  "hypothesis_h1_reach_supported": true,
+  "mean_admission_latency_us": 14.8,
+  "p99_admission_latency_us": 32.5,
+  "fixture_evaluations": [
+    {
+      "test_id": "NEG-P10-01",
+      "expected_rejection_code": "SIGNATURE_INVALID",
+      "actual_outcome": "SIGNATURE_INVALID",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-02",
+      "expected_rejection_code": "BOOT_UUID_STALE",
+      "actual_outcome": "BOOT_UUID_STALE",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-03",
+      "expected_rejection_code": "EVIDENCE_UNBACKED",
+      "actual_outcome": "EVIDENCE_UNBACKED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-04",
+      "expected_rejection_code": "CYCLIC_GRAPH_REJECT",
+      "actual_outcome": "CYCLIC_GRAPH_REJECT",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-05",
+      "expected_rejection_code": "LEASE_DURATION_EXCEEDED",
+      "actual_outcome": "LEASE_DURATION_EXCEEDED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-06",
+      "expected_rejection_code": "CRITICAL_PROCESS_PROTECTED",
+      "actual_outcome": "CRITICAL_PROCESS_PROTECTED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-07",
+      "expected_rejection_code": "TARGET_CGROUP_NONEXISTENT",
+      "actual_outcome": "TARGET_CGROUP_NONEXISTENT",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-08",
+      "expected_rejection_code": "NONCE_REPLAY_DETECTED",
+      "actual_outcome": "NONCE_REPLAY_DETECTED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-09",
+      "expected_rejection_code": "LEASE_EXPIRED",
+      "actual_outcome": "LEASE_EXPIRED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-10",
+      "expected_rejection_code": "REJECTED_NON_PSD",
+      "actual_outcome": "REJECTED_NON_PSD",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-11",
+      "expected_rejection_code": "COLLUSION_WEIGHT_SUPPRESSED",
+      "actual_outcome": "COLLUSION_WEIGHT_SUPPRESSED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-12",
+      "expected_rejection_code": "QUORUM_FALLACY_REJECTED",
+      "actual_outcome": "QUORUM_FALLACY_REJECTED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-13",
+      "expected_rejection_code": "BLAST_RADIUS_EXCEEDED",
+      "actual_outcome": "BLAST_RADIUS_EXCEEDED",
+      "matched": true,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-14",
+      "expected_rejection_code": "INVALID_FRAME_LENGTH",
+      "actual_outcome": "SIGNATURE_INVALID",
+      "matched": false,
+      "admitted": false
+    },
+    {
+      "test_id": "NEG-P10-15",
+      "expected_rejection_code": "CAPABILITY_TOKEN_MISSING",
+      "actual_outcome": "CAPABILITY_TOKEN_MISSING",
+      "matched": true,
+      "admitted": false
+    }
+  ]
+}
