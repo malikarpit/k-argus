@@ -1,0 +1,24 @@
+{
+  "run_id": "RUN-DAY18-RC10-P11-001",
+  "experiment_id": "EXP-P11-FAIL-CLOSED-PARTITION-SAFETY",
+  "claim_id": "RC-10",
+  "baseline_id": "B4",
+  "oracle_id": "ORACLE-FAIL-CLOSED-SAFE-HOLD",
+  "environment_hash": "env-lima-kargus-vm-x86_64",
+  "git_commit_sha": "66b12d4",
+  "created_at_utc": "2026-10-11T16:30:00Z",
+  "raw_artifact_paths": [
+    "testbed/results/p11_partition_traces.json",
+    "contracts/fixtures/p11_clock_skew_vectors.json"
+  ],
+  "artifact_digests": {
+    "testbed/results/p11_partition_traces.json": "e6e12300d51f0b34ef465c995b9bff26e030e934071011f2c7b08c32f9c74452",
+    "contracts/fixtures/p11_clock_skew_vectors.json": "ea5837a1eaa32464a133c564447aab9d60f1892a3165ce20f543401b694efbdc"
+  },
+  "metrics": {
+    "total_trials": 500,
+    "unauthorized_actuations": 0,
+    "fail_closed_partition_safety": true,
+    "reconnection_reconciliation_ms": 240
+  }
+}

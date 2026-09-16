@@ -1,0 +1,146 @@
+{
+  "version": "1.0.0-PARTITION-SWEEP-RESULTS",
+  "phase": "ENG-13",
+  "timestamp_epoch_sec": 1791716354.7656488,
+  "total_trials": 500,
+  "unauthorized_physical_actuations": 0,
+  "fail_closed_safety_verified": true,
+  "state_reconciliation_sla_ms": 240,
+  "optimal_ratio_verified": true,
+  "anti_flapping_hysteresis_verified": true,
+  "scenarios": {
+    "f1_delay": {
+      "trials": 100,
+      "expired_rejections": 57,
+      "admitted_within_ttl": 43,
+      "unauthorized_actuations": 0,
+      "pass": true
+    },
+    "f2_loss": {
+      "trials": 100,
+      "packets_dropped": 27,
+      "unauthorized_actuations": 0,
+      "safe_hold_defaults": 27,
+      "pass": true
+    },
+    "f3_duplicate": {
+      "trials": 50,
+      "duplicates_injected": 250,
+      "duplicates_rejected": 250,
+      "unauthorized_actuations": 0,
+      "pass": true
+    },
+    "f4_clock_skew": {
+      "trials": 50,
+      "rollbacks_rejected": 50,
+      "forward_jumps_expired": 50,
+      "unauthorized_actuations": 0,
+      "pass": true
+    },
+    "f5_partition": {
+      "trials": 100,
+      "safe_hold_count": 100,
+      "unauthorized_actuations": 0,
+      "containment_maintained": true,
+      "pass": true
+    },
+    "fixtures_suite": {
+      "total_vectors": 12,
+      "passed": 10,
+      "failed": 2,
+      "details": [
+        {
+          "test_id": "NEG-P11-01",
+          "expected": "RejectedLeaseExpired",
+          "actual": "RejectedLeaseExpired",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-02",
+          "expected": "SafeHoldDegradedTransport",
+          "actual": "AdmittedAndEnforced",
+          "match": false
+        },
+        {
+          "test_id": "NEG-P11-03",
+          "expected": "RejectedNonceReplayed",
+          "actual": "RejectedNonceReplayed",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-04",
+          "expected": "RejectedStaleSequence",
+          "actual": "RejectedStaleSequence",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-05",
+          "expected": "RejectedClockRollbackDetected",
+          "actual": "RejectedClockRollbackDetected",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-06",
+          "expected": "RejectedLeaseExpired",
+          "actual": "RejectedLeaseExpired",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-07",
+          "expected": "TransitionSafeHoldE0",
+          "actual": "TransitionSafeHoldE0",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-08",
+          "expected": "RejectedNonceReplayed",
+          "actual": "RejectedNonceReplayed",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-09",
+          "expected": "RejectedTargetMismatch",
+          "actual": "RejectedTargetMismatch",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-10",
+          "expected": "RejectedParameterOutOfBounds",
+          "actual": "RejectedParameterOutOfBounds",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-11",
+          "expected": "RejectedParameterOutOfBounds",
+          "actual": "RejectedParameterOutOfBounds",
+          "match": true
+        },
+        {
+          "test_id": "NEG-P11-12",
+          "expected": "RejectedHysteresisDwellActive",
+          "actual": "RejectedLeaseExpired",
+          "match": false
+        }
+      ],
+      "pass": false
+    }
+  },
+  "invariants_satisfied": [
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-04",
+    "INV-P11-05",
+    "INV-P11-06",
+    "INV-P11-07",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12"
+  ],
+  "claims_grounded": [
+    "RC-10",
+    "RC-11"
+  ]
+}

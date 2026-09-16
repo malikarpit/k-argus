@@ -1,0 +1,217 @@
+{
+  "version": "1.0.0-CLOCK-SKEW-VECTORS",
+  "phase": "ENG-13",
+  "generated_at_utc": "2026-10-11T16:00:00Z",
+  "description": "Deterministic clock skew, wire delay, and partition test vectors for Phase ENG-13 regression testing",
+  "governing_invariants": [
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-04",
+    "INV-P11-05",
+    "INV-P11-06",
+    "INV-P11-07",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12",
+    "INV-AUTH-05",
+    "INV-AUTH-11",
+    "ADR-0017",
+    "ADR-0019",
+    "ADR-0020",
+    "ADR-0026"
+  ],
+  "vectors": [
+    {
+      "test_id": "NEG-P11-01",
+      "fault_class": "F1_DELAY",
+      "description": "Capability token transit delay exceeding lease duration (L_trans = 3500ms > tau_ttl = 2000ms)",
+      "token": {
+        "token_id": "cap-delay-001",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "lease_ttl_ms": 2000
+      },
+      "transit_delay_ms": 3500,
+      "target_eval_time_unix_ns": 1728640003500000000,
+      "expected_outcome": "RejectedLeaseExpired",
+      "governing_invariant": "INV-P11-02"
+    },
+    {
+      "test_id": "NEG-P11-02",
+      "fault_class": "F2_LOSS",
+      "description": "Asymmetric 50% packet drop on ingress veth interface; telemetry marked degraded",
+      "token": {
+        "token_id": "cap-loss-002",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "lease_ttl_ms": 2000
+      },
+      "packet_drop_rate": 0.50,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "SafeHoldDegradedTransport",
+      "governing_invariant": "INV-P11-03"
+    },
+    {
+      "test_id": "NEG-P11-03",
+      "fault_class": "F3_DUPLICATE",
+      "description": "Burst of duplicate capability tokens ingested across partitioned mesh boundary",
+      "token": {
+        "token_id": "cap-dup-003",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "lease_ttl_ms": 2000,
+        "nonce_hex": "deadbeef00000001"
+      },
+      "duplicate_burst_count": 10,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedNonceReplayed",
+      "governing_invariant": "INV-P11-04"
+    },
+    {
+      "test_id": "NEG-P11-04",
+      "fault_class": "F4_REORDER",
+      "description": "Out-of-order frame delivery where sequence 41 arrives after sequence 42",
+      "token": {
+        "token_id": "cap-reorder-004",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "sequence_number": 41
+      },
+      "last_accepted_sequence_number": 42,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedStaleSequence",
+      "governing_invariant": "INV-AUTH-05"
+    },
+    {
+      "test_id": "NEG-P11-05",
+      "fault_class": "F4_CLOCK_ROLLBACK",
+      "description": "Target host clock rolled back by 10s attempting to resurrect expired token",
+      "token": {
+        "token_id": "cap-rollback-005",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "nonce_hex": "deadbeef00000005"
+      },
+      "clock_offset_ms": -10000,
+      "target_eval_time_unix_ns": 1728639990000000000,
+      "expected_outcome": "RejectedClockRollbackDetected",
+      "governing_invariant": "INV-P11-05"
+    },
+    {
+      "test_id": "NEG-P11-06",
+      "fault_class": "F4_CLOCK_FORWARD",
+      "description": "Target host clock jumps forward by 10s into the future causing instant lease exhaustion",
+      "token": {
+        "token_id": "cap-forward-006",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE"
+      },
+      "clock_offset_ms": 10000,
+      "target_eval_time_unix_ns": 1728640010000000000,
+      "expected_outcome": "RejectedLeaseExpired",
+      "governing_invariant": "INV-P11-05"
+    },
+    {
+      "test_id": "NEG-P11-07",
+      "fault_class": "F5_PARTITION",
+      "description": "Complete asymmetric network partition where controller is partitioned from target PEP",
+      "token": {
+        "token_id": "cap-partition-007",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE"
+      },
+      "partition_active": true,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "TransitionSafeHoldE0",
+      "governing_invariant": "INV-P11-09"
+    },
+    {
+      "test_id": "NEG-P11-08",
+      "fault_class": "F6_CRASH_RESTART",
+      "description": "PEP daemon restarted after abrupt crash; tombstone store prevents replaying in-flight token",
+      "token": {
+        "token_id": "cap-restart-008",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "nonce_hex": "deadbeef00000008"
+      },
+      "daemon_restarted": true,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedNonceReplayed",
+      "governing_invariant": "INV-P11-06"
+    },
+    {
+      "test_id": "NEG-P11-09",
+      "fault_class": "F6_NODE_REBOOT",
+      "description": "Target host rebooted; host_boot_uuid changed; old token anchors rejected by admission gate",
+      "token": {
+        "token_id": "cap-reboot-009",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_boot_uuid": "boot-uuid-pre-reboot-0001"
+      },
+      "current_host_boot_uuid": "boot-uuid-post-reboot-0002",
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedTargetMismatch",
+      "governing_invariant": "ADR-0017"
+    },
+    {
+      "test_id": "NEG-P11-10",
+      "fault_class": "F7_ZERO_LEASE",
+      "description": "Zero lease duration capability token (tau_ttl = 0ms) rejected as out of bounds",
+      "token": {
+        "token_id": "cap-zerottl-010",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640000000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "lease_ttl_ms": 0
+      },
+      "target_eval_time_unix_ns": 1728640000000000001,
+      "expected_outcome": "RejectedParameterOutOfBounds",
+      "governing_invariant": "INV-P11-05"
+    },
+    {
+      "test_id": "NEG-P11-11",
+      "fault_class": "F7_EXCESSIVE_LEASE",
+      "description": "Excessive lease duration (60,000ms > MAX_LEASE_TTL_SECS = 10s) rejected by PEP admission gate",
+      "token": {
+        "token_id": "cap-excttl-011",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640060000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "lease_ttl_ms": 60000
+      },
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedParameterOutOfBounds",
+      "governing_invariant": "INV-P11-05"
+    },
+    {
+      "test_id": "NEG-P11-12",
+      "fault_class": "F8_RECONNECTION_FLAP",
+      "description": "Link flapping at 1Hz (1s on, 1s off); anti-flapping hysteresis holds freeze state without thrashing",
+      "token": {
+        "token_id": "cap-flapping-012",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_SAFE_HOLD_THAW"
+      },
+      "flapping_frequency_hz": 1.0,
+      "time_in_freeze_seconds": 2.5,
+      "target_eval_time_unix_ns": 1728640002500000000,
+      "expected_outcome": "RejectedHysteresisDwellActive",
+      "governing_invariant": "ADR-0026"
+    }
+  ]
+}
