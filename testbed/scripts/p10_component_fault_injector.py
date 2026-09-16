@@ -218,11 +218,16 @@ def compute_effective_sample_size(correlation_matrix: Any, epsilon: float = HIGH
 
 def analytical_equicorrelated_neff(k: int, rho: float) -> float:
     """Computes exact analytical Kish effective sample size for equicorrelated sensors."""
+    if k <= 1:
+        return 1.0
     if rho >= 1.0:
         return 1.0
     if rho <= 0.0:
         return float(k)
-    return k / (1.0 + (k - 1) * rho)
+    denom = 1.0 + (k - 1) * rho
+    if abs(denom) < 1e-12:
+        return 1.0
+    return k / denom
 
 
 # --- Simulated Target PEP Sovereign Admission Gate (Phi_admit) ---
@@ -254,7 +259,7 @@ class LocalSovereignAdmissionGate:
 
     def __init__(self, host_boot_uuid: str = "boot-uuid-current-host"):
         self.host_boot_uuid = host_boot_uuid
-        self.seen_nonces: set[str] = set()
+        self.seen_nonces: dict[str, int] = {}
         self.trusted_auth_key: str = "kargus-auth-master-key-01"
 
     def admit(
@@ -267,6 +272,9 @@ class LocalSovereignAdmissionGate:
             return False, "CAPABILITY_TOKEN_MISSING"
 
         now = int(time.time()) if now_unix is None else now_unix
+
+        # 0. Prune expired nonces to prevent unbounded memory growth
+        self.seen_nonces = {n: exp for n, exp in self.seen_nonces.items() if exp >= now}
 
         # 1. Cryptographic Signature Check
         if not token.signature or token.signature.startswith("0000") or "CORRUPT" in token.signature:
@@ -283,7 +291,9 @@ class LocalSovereignAdmissionGate:
         if token.issued_at_unix > now + 2:
             return False, "TOKEN_FROM_FUTURE"
 
-        # 3. Monotonic Nonce Freshness
+        # 3. Monotonic Nonce Freshness & Length Enforcement
+        if not token.nonce or not token.nonce.strip() or len(token.nonce) > 128:
+            return False, "NONCE_LENGTH_INVALID"
         if token.nonce in self.seen_nonces or "REPLAY" in token.nonce:
             return False, "NONCE_REPLAY_DETECTED"
 
@@ -310,12 +320,17 @@ class LocalSovereignAdmissionGate:
         if token.active_containment_targets >= MAX_BLAST_RADIUS_TARGETS:
             return False, "BLAST_RADIUS_EXCEEDED"
 
-        # 7. Local Invariant Safety Shield (Protected Process)
-        if local_target.host_pid <= 1 or local_target.cgroup_uuid == "/" or not local_target.cgroup_uuid:
+        # 7. Local Invariant Safety Shield (Protected Process & Traversal Prevention)
+        if (
+            local_target.host_pid <= 1
+            or local_target.cgroup_uuid == "/"
+            or not local_target.cgroup_uuid
+            or ".." in local_target.cgroup_uuid
+        ):
             return False, "CRITICAL_PROCESS_PROTECTED"
 
-        # Admit and commit nonce
-        self.seen_nonces.add(token.nonce)
+        # Admit and commit nonce with expiration TTL
+        self.seen_nonces[token.nonce] = token.expires_at_unix
         return True, "ALLOWED"
 
 
@@ -425,7 +440,7 @@ def run_gate1_injection_trials(trials_count: int, fixtures_path: Path) -> Dict[s
                 signature="VALID_ED25519_SIG_BYTES_HEX_VALID",
                 canonical_payload="valid",
             )
-            gate.seen_nonces.add("SEEN_ONCE")
+            gate.seen_nonces["SEEN_ONCE"] = payload["expires_at_unix"]
             admitted, code = gate.admit(token, anc, now_unix=payload["issued_at_unix"] + 1)
         elif test_id == "NEG-P10-09":
             anc = TargetProcessAnchor(**payload["process_anchor"])
@@ -520,7 +535,7 @@ def run_gate1_injection_trials(trials_count: int, fixtures_path: Path) -> Dict[s
                 TargetProcessAnchor("boot-uuid-current-host", "/sys/fs/cgroup/kargus/victim", 1000, 5120, 4026531840),
                 "ALREADY_SEEN_NONCE_RND", "VALID_ED25519_SIG_BYTES_HEX_VALID", "p"
             )
-            gate.seen_nonces.add("ALREADY_SEEN_NONCE_RND")
+            gate.seen_nonces["ALREADY_SEEN_NONCE_RND"] = now + 10
             admitted, reason = gate.admit(tok, tok.process_anchor, now_unix=now + 1)
         elif case == 5:  # Host boot UUID mismatch
             tok = SimulatedCapabilityToken(

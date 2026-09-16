@@ -12,12 +12,12 @@
       "role": "Adversarial telemetry fixtures for NEG-P10-01..NEG-P10-15"
     },
     "testbed/results/gate1_tampering_data.json": {
-      "sha256": "1110bf88dc0e3742d8c73192114f4abbf144226840ab5abe08098f734416eee1",
+      "sha256": "cb7f4a5cd43cf9ff5a78533aa9e0d2a62d1079c02b99e0b2fe2afe8c753e264f",
       "size_bytes": 3297,
       "role": "Gate 1: 500 component compromise and syntax tampering trials (0 unauthorized actuations)"
     },
     "testbed/results/gate2_collusion_sweep.json": {
-      "sha256": "18b22dff9409b06fab1ac9707b488e6da8cce6fe5d4ad69675fa9c303c03ab0a",
+      "sha256": "39d3d4558035c4d074f3372b39e1436cb491408cb17bac5eb9a6eb20213489b5",
       "size_bytes": 185839,
       "role": "Gate 2: 500 multi-sensor collusion permutations (Neff collapse and Higham rejection)"
     }

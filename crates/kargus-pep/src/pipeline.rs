@@ -267,7 +267,29 @@ impl<'a> TargetPepPipeline<'a> {
         };
 
         // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)
-        let target_cgroup_dir = cgroup_fs_root.join(&target.cgroup_uuid);
+        // Hardened path resolution: sanitize leading slash and prevent root escape (INV-AUTH-06)
+        if target.cgroup_uuid.contains("..") || target.cgroup_uuid == "/" || target.cgroup_uuid.is_empty() {
+            self.conflict_table.release(&domain_id);
+            let latency_ns = t_start.elapsed().as_nanos() as u64;
+            let audit = self.audit_logger.emit_audit_record(
+                audit_id,
+                token.capability_id.clone(),
+                proposal_id,
+                ExecutionOutcome::RejectedParameterOutOfBounds,
+                admission_time_ns,
+                latency_ns,
+                ConfirmationLevel::Accepted,
+                fencing_token,
+            );
+            return PipelineExecutionResult {
+                outcome: ExecutionOutcome::RejectedParameterOutOfBounds,
+                confirmation_level: ConfirmationLevel::Accepted,
+                audit_record: audit,
+                latency_ns,
+            };
+        }
+        let sanitized_rel_cgroup = target.cgroup_uuid.trim_start_matches('/');
+        let target_cgroup_dir = cgroup_fs_root.join(sanitized_rel_cgroup);
         let commit_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze => {
                 CgroupFreezerActuator::freeze_hierarchy(&target_cgroup_dir)

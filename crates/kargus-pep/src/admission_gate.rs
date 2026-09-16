@@ -2,12 +2,13 @@
 //! Target PEP Sovereign Admission Gate (Phi_admit) implementation.
 //! Governed by ADR-0005, ADR-0007, ADR-0018, ADR-0020 (Lemma 7.2-A), and INV-P10-01..INV-P10-02.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
 pub const MAX_LEASE_TTL_SECS: u64 = 10;
 pub const MAX_BLAST_RADIUS_TARGETS: usize = 32;
+pub const MAX_SEEN_NONCES_CAPACITY: usize = 65_536;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmissionResult {
@@ -36,9 +37,42 @@ pub struct CapabilityTokenPayload {
     pub signature: Vec<u8>,
 }
 
+/// Deterministically computes canonical byte representation binding all capability fields (ADR-0004, ADR-0005, INV-E03)
+pub fn compute_canonical_payload(
+    token_id: &str,
+    issued_at_unix: u64,
+    expires_at_unix: u64,
+    action_type: &str,
+    process_anchor: &ProcessAnchor,
+    nonce: &[u8],
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(256);
+    buf.extend_from_slice(b"KARGUS_CAP_V1:");
+    buf.extend_from_slice(token_id.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&issued_at_unix.to_be_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&expires_at_unix.to_be_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(action_type.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(process_anchor.host_boot_uuid.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(process_anchor.cgroup_uuid.as_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&process_anchor.pidfd_birth_nsec.to_be_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&process_anchor.host_pid.to_be_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(&process_anchor.mnt_ns_id.to_be_bytes());
+    buf.push(b':');
+    buf.extend_from_slice(nonce);
+    buf
+}
+
 pub struct SovereignAdmissionGate {
     auth_public_key: VerifyingKey,
-    seen_nonces: HashSet<Vec<u8>>,
+    seen_nonces: HashMap<Vec<u8>, u64>,
     host_boot_uuid: String,
 }
 
@@ -46,7 +80,7 @@ impl SovereignAdmissionGate {
     pub fn new(auth_public_key: VerifyingKey, host_boot_uuid: String) -> Self {
         Self {
             auth_public_key,
-            seen_nonces: HashSet::new(),
+            seen_nonces: HashMap::new(),
             host_boot_uuid,
         }
     }
@@ -63,6 +97,12 @@ impl SovereignAdmissionGate {
             .unwrap_or_default()
             .as_secs();
 
+        // 0. Nonce TTL Pruning & Anti-DoS Capacity Control (INV-AUTH-05)
+        self.seen_nonces.retain(|_, &mut exp| exp >= now_sec);
+        if self.seen_nonces.len() >= MAX_SEEN_NONCES_CAPACITY {
+            return AdmissionResult::Vetoed("NONCE_CAPACITY_EXCEEDED");
+        }
+
         // 1. Cryptographic Signature Verification (Ed25519)
         if token.signature.len() != 64 {
             return AdmissionResult::Vetoed("SIGNATURE_MALFORMED");
@@ -74,6 +114,19 @@ impl SovereignAdmissionGate {
         let sig = Signature::from_bytes(&signature_bytes);
         if self.auth_public_key.verify(&token.canonical_payload, &sig).is_err() {
             return AdmissionResult::Vetoed("SIGNATURE_INVALID");
+        }
+
+        // 1b. Cryptographic Payload Binding (Defeating Confused Deputy & Subversion)
+        let expected_payload = compute_canonical_payload(
+            &token.token_id,
+            token.issued_at_unix,
+            token.expires_at_unix,
+            &token.action_type,
+            &token.process_anchor,
+            &token.nonce,
+        );
+        if token.canonical_payload != expected_payload {
+            return AdmissionResult::Vetoed("CANONICAL_PAYLOAD_MISMATCH");
         }
 
         // 2. Temporal Lease Freshness & Underflow Protection (INV-AUTH-05)
@@ -91,8 +144,11 @@ impl SovereignAdmissionGate {
             return AdmissionResult::Vetoed("TOKEN_FROM_FUTURE");
         }
 
-        // 3. Monotonic Nonce Freshness (Replay Prevention)
-        if self.seen_nonces.contains(&token.nonce) {
+        // 3. Monotonic Nonce Freshness & Length Enforcement (INV-E04)
+        if token.nonce.is_empty() || token.nonce.len() > 128 {
+            return AdmissionResult::Vetoed("NONCE_LENGTH_INVALID");
+        }
+        if self.seen_nonces.contains_key(&token.nonce) {
             return AdmissionResult::Vetoed("NONCE_REPLAY_DETECTED");
         }
 
@@ -134,12 +190,13 @@ impl SovereignAdmissionGate {
         if target_process.host_pid <= 1
             || target_process.cgroup_uuid == "/"
             || target_process.cgroup_uuid.is_empty()
+            || target_process.cgroup_uuid.contains("..")
         {
             return AdmissionResult::Vetoed("CRITICAL_PROCESS_PROTECTED");
         }
 
-        // Successfully admitted: register nonce to prevent replay
-        self.seen_nonces.insert(token.nonce.clone());
+        // Successfully admitted: register nonce with expiration timestamp for TTL pruning
+        self.seen_nonces.insert(token.nonce.clone(), token.expires_at_unix);
         AdmissionResult::Allowed
     }
 }
@@ -167,7 +224,15 @@ mod tests {
     fn test_admit_valid_token() {
         let (signing_key, mut gate, anchor) = setup_test_fixture();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let payload_bytes = b"valid_canonical_payload_bytes".to_vec();
+        let nonce = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let payload_bytes = compute_canonical_payload(
+            "token-001",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
         let signature = signing_key.sign(&payload_bytes).to_bytes().to_vec();
 
         let token = CapabilityTokenPayload {
@@ -176,7 +241,7 @@ mod tests {
             expires_at_unix: now + 5,
             action_type: "CGROUP_FREEZE".to_string(),
             process_anchor: anchor.clone(),
-            nonce: vec![1, 2, 3, 4],
+            nonce,
             canonical_payload: payload_bytes,
             signature,
         };
@@ -186,10 +251,50 @@ mod tests {
     }
 
     #[test]
+    fn test_veto_disconnected_canonical_payload_mismatch() {
+        let (signing_key, mut gate, anchor) = setup_test_fixture();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let nonce = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        // Sign harmless CGROUP_THAW action payload
+        let signed_harmless_payload = compute_canonical_payload(
+            "token-001",
+            now,
+            now + 5,
+            "CGROUP_THAW",
+            &anchor,
+            &nonce,
+        );
+        let signature = signing_key.sign(&signed_harmless_payload).to_bytes().to_vec();
+
+        // Attacker attempts confused deputy: presents token with destructive action PROCESS_KILL
+        let subverted_token = CapabilityTokenPayload {
+            token_id: "token-001".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "PROCESS_KILL".to_string(), // Mismatch!
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: signed_harmless_payload,
+            signature,
+        };
+
+        let result = gate.admit(&subverted_token, &anchor, 0);
+        assert_eq!(result, AdmissionResult::Vetoed("CANONICAL_PAYLOAD_MISMATCH"));
+    }
+
+    #[test]
     fn test_veto_underflow_lease_interval() {
         let (signing_key, mut gate, anchor) = setup_test_fixture();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let payload_bytes = b"test".to_vec();
+        let nonce = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let payload_bytes = compute_canonical_payload(
+            "token-underflow",
+            now + 10,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
         let signature = signing_key.sign(&payload_bytes).to_bytes().to_vec();
 
         let token = CapabilityTokenPayload {
@@ -198,7 +303,7 @@ mod tests {
             expires_at_unix: now + 5, // expires < issued!
             action_type: "CGROUP_FREEZE".to_string(),
             process_anchor: anchor.clone(),
-            nonce: vec![1, 2, 3],
+            nonce,
             canonical_payload: payload_bytes,
             signature,
         };
@@ -218,7 +323,15 @@ mod tests {
             host_pid: 1,
             mnt_ns_id: 4026531840,
         };
-        let payload_bytes = b"test_pid_1".to_vec();
+        let nonce = vec![5, 6, 7, 8];
+        let payload_bytes = compute_canonical_payload(
+            "token-pid1",
+            now,
+            now + 5,
+            "PROCESS_KILL",
+            &root_anchor,
+            &nonce,
+        );
         let signature = signing_key.sign(&payload_bytes).to_bytes().to_vec();
 
         let token = CapabilityTokenPayload {
@@ -227,7 +340,7 @@ mod tests {
             expires_at_unix: now + 5,
             action_type: "PROCESS_KILL".to_string(),
             process_anchor: root_anchor.clone(),
-            nonce: vec![5, 6, 7],
+            nonce,
             canonical_payload: payload_bytes,
             signature,
         };
@@ -240,7 +353,15 @@ mod tests {
     fn test_veto_nonce_replay() {
         let (signing_key, mut gate, anchor) = setup_test_fixture();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let payload_bytes = b"valid".to_vec();
+        let nonce = vec![9, 9, 9, 9];
+        let payload_bytes = compute_canonical_payload(
+            "token-replay",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
         let signature = signing_key.sign(&payload_bytes).to_bytes().to_vec();
 
         let token = CapabilityTokenPayload {
@@ -249,12 +370,71 @@ mod tests {
             expires_at_unix: now + 5,
             action_type: "CGROUP_FREEZE".to_string(),
             process_anchor: anchor.clone(),
-            nonce: vec![9, 9, 9],
+            nonce,
             canonical_payload: payload_bytes,
             signature,
         };
 
         assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Allowed);
         assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Vetoed("NONCE_REPLAY_DETECTED"));
+    }
+
+    #[test]
+    fn test_veto_nonce_empty_and_traversal() {
+        let (signing_key, mut gate, anchor) = setup_test_fixture();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+
+        // 1. Empty nonce
+        let empty_nonce = vec![];
+        let payload_empty = compute_canonical_payload(
+            "token-empty-nonce",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &empty_nonce,
+        );
+        let sig_empty = signing_key.sign(&payload_empty).to_bytes().to_vec();
+        let token_empty = CapabilityTokenPayload {
+            token_id: "token-empty-nonce".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce: empty_nonce,
+            canonical_payload: payload_empty,
+            signature: sig_empty,
+        };
+        assert_eq!(gate.admit(&token_empty, &anchor, 0), AdmissionResult::Vetoed("NONCE_LENGTH_INVALID"));
+
+        // 2. Directory traversal in cgroup
+        let traversal_anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/../victim".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let valid_nonce = vec![1, 2, 3, 4];
+        let payload_trav = compute_canonical_payload(
+            "token-trav",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &traversal_anchor,
+            &valid_nonce,
+        );
+        let sig_trav = signing_key.sign(&payload_trav).to_bytes().to_vec();
+        let token_trav = CapabilityTokenPayload {
+            token_id: "token-trav".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: traversal_anchor.clone(),
+            nonce: valid_nonce,
+            canonical_payload: payload_trav,
+            signature: sig_trav,
+        };
+        assert_eq!(gate.admit(&token_trav, &traversal_anchor, 0), AdmissionResult::Vetoed("TARGET_CGROUP_NONEXISTENT"));
     }
 }
