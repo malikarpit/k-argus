@@ -7,6 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
 # Strict compilation flags for safety and zero-warning policy
 add_compile_options(
     -Wall
@@ -111,6 +115,21 @@ target_link_libraries(kargus_independence_tests PRIVATE
     kargus_assess_core
 )
 
+# Day 16 / Phase ENG-15: Lock-Free Concurrency & Causal Graph Cycle Elimination
+add_executable(test_lockfree_queue
+    tests/test_lockfree_queue.cpp
+)
+target_link_libraries(test_lockfree_queue PRIVATE
+    kargus_assess_core
+)
+
+add_executable(test_causal_cycle_detector
+    tests/test_causal_cycle_detector.cpp
+)
+target_link_libraries(test_causal_cycle_detector PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
@@ -119,3 +138,5 @@ add_test(NAME kargus_baselines_tests COMMAND kargus_baselines_tests)
 add_test(NAME kargus_dag_execution_tests COMMAND kargus_dag_execution_tests)
 add_test(NAME kargus_day07_integration_tests COMMAND kargus_day07_integration_tests)
 add_test(NAME kargus_independence_tests COMMAND kargus_independence_tests)
+add_test(NAME test_lockfree_queue COMMAND test_lockfree_queue)
+add_test(NAME test_causal_cycle_detector COMMAND test_causal_cycle_detector)
