@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use kargus_auth::rotation::{KeyState, RotatablePublicKeyRing};
 
 pub const MAX_LEASE_TTL_SECS: u64 = 10;
 pub const MAX_BLAST_RADIUS_TARGETS: usize = 32;
@@ -35,6 +36,8 @@ pub struct CapabilityTokenPayload {
     pub nonce: Vec<u8>,
     pub canonical_payload: Vec<u8>,
     pub signature: Vec<u8>,
+    pub key_id: Option<String>,
+    pub policy_epoch: Option<u32>,
 }
 
 /// Deterministically computes canonical byte representation binding all capability fields (ADR-0004, ADR-0005, INV-E03)
@@ -72,6 +75,8 @@ pub fn compute_canonical_payload(
 
 pub struct SovereignAdmissionGate {
     auth_public_key: VerifyingKey,
+    key_ring: Option<RotatablePublicKeyRing>,
+    current_policy_epoch: u32,
     seen_nonces: HashMap<Vec<u8>, u64>,
     host_boot_uuid: String,
 }
@@ -80,9 +85,40 @@ impl SovereignAdmissionGate {
     pub fn new(auth_public_key: VerifyingKey, host_boot_uuid: String) -> Self {
         Self {
             auth_public_key,
+            key_ring: None,
+            current_policy_epoch: 1,
             seen_nonces: HashMap::new(),
             host_boot_uuid,
         }
+    }
+
+    pub fn new_with_ring(key_ring: RotatablePublicKeyRing, host_boot_uuid: String) -> Self {
+        // Fallback default verifying key
+        let fallback_vk = key_ring
+            .keys
+            .values()
+            .find(|e| e.state == KeyState::Active)
+            .and_then(|e| VerifyingKey::from_bytes(&e.verifying_key_bytes).ok())
+            .unwrap_or_else(|| {
+                ed25519_dalek::SigningKey::from_bytes(&[1u8; 32]).verifying_key()
+            });
+        let epoch = key_ring.current_epoch;
+        Self {
+            auth_public_key: fallback_vk,
+            key_ring: Some(key_ring),
+            current_policy_epoch: epoch,
+            seen_nonces: HashMap::new(),
+            host_boot_uuid,
+        }
+    }
+
+    pub fn set_key_ring(&mut self, key_ring: RotatablePublicKeyRing) {
+        self.current_policy_epoch = key_ring.current_epoch;
+        self.key_ring = Some(key_ring);
+    }
+
+    pub fn set_policy_epoch(&mut self, epoch: u32) {
+        self.current_policy_epoch = epoch;
     }
 
     /// Evaluates the sovereign 10-point admission function Phi_admit (ADR-0020, INV-P10-02)
@@ -103,7 +139,7 @@ impl SovereignAdmissionGate {
             return AdmissionResult::Vetoed("NONCE_CAPACITY_EXCEEDED");
         }
 
-        // 1. Cryptographic Signature Verification (Ed25519)
+        // 1. Cryptographic Signature Verification (Ed25519 / Rotatable Key Ring)
         if token.signature.len() != 64 {
             return AdmissionResult::Vetoed("SIGNATURE_MALFORMED");
         }
@@ -111,9 +147,25 @@ impl SovereignAdmissionGate {
             Ok(arr) => arr,
             Err(_) => return AdmissionResult::Vetoed("SIGNATURE_MALFORMED"),
         };
-        let sig = Signature::from_bytes(&signature_bytes);
-        if self.auth_public_key.verify(&token.canonical_payload, &sig).is_err() {
-            return AdmissionResult::Vetoed("SIGNATURE_INVALID");
+
+        if let Some(ref ring) = self.key_ring {
+            let kid = match token.key_id.as_deref() {
+                Some(k) => k,
+                None => return AdmissionResult::Vetoed("KEY_ID_MISSING"),
+            };
+            if let Err(err_reason) = ring.verify_signature(
+                kid,
+                &token.canonical_payload,
+                &signature_bytes,
+                now_sec,
+            ) {
+                return AdmissionResult::Vetoed(err_reason);
+            }
+        } else {
+            let sig = Signature::from_bytes(&signature_bytes);
+            if self.auth_public_key.verify(&token.canonical_payload, &sig).is_err() {
+                return AdmissionResult::Vetoed("SIGNATURE_INVALID");
+            }
         }
 
         // 1b. Cryptographic Payload Binding (Defeating Confused Deputy & Subversion)
@@ -127,6 +179,16 @@ impl SovereignAdmissionGate {
         );
         if token.canonical_payload != expected_payload {
             return AdmissionResult::Vetoed("CANONICAL_PAYLOAD_MISMATCH");
+        }
+
+        // 1c. Policy Epoch Monotonic Fencing (INV-KEY-04)
+        if let Some(token_epoch) = token.policy_epoch {
+            if token_epoch < self.current_policy_epoch {
+                return AdmissionResult::Vetoed("STALE_POLICY_EPOCH");
+            }
+            if token_epoch > self.current_policy_epoch.saturating_add(10) {
+                return AdmissionResult::Vetoed("FUTURE_POLICY_EPOCH");
+            }
         }
 
         // 2. Temporal Lease Freshness & Underflow Protection (INV-AUTH-05)
@@ -244,6 +306,8 @@ mod tests {
             nonce,
             canonical_payload: payload_bytes,
             signature,
+            key_id: None,
+            policy_epoch: None,
         };
 
         let result = gate.admit(&token, &anchor, 0);
@@ -276,6 +340,8 @@ mod tests {
             nonce,
             canonical_payload: signed_harmless_payload,
             signature,
+            key_id: None,
+            policy_epoch: None,
         };
 
         let result = gate.admit(&subverted_token, &anchor, 0);
@@ -306,6 +372,8 @@ mod tests {
             nonce,
             canonical_payload: payload_bytes,
             signature,
+            key_id: None,
+            policy_epoch: None,
         };
 
         let result = gate.admit(&token, &anchor, 0);
@@ -343,6 +411,8 @@ mod tests {
             nonce,
             canonical_payload: payload_bytes,
             signature,
+            key_id: None,
+            policy_epoch: None,
         };
 
         let result = gate.admit(&token, &root_anchor, 0);
@@ -373,6 +443,8 @@ mod tests {
             nonce,
             canonical_payload: payload_bytes,
             signature,
+            key_id: None,
+            policy_epoch: None,
         };
 
         assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Allowed);
@@ -404,6 +476,8 @@ mod tests {
             nonce: empty_nonce,
             canonical_payload: payload_empty,
             signature: sig_empty,
+            key_id: None,
+            policy_epoch: None,
         };
         assert_eq!(gate.admit(&token_empty, &anchor, 0), AdmissionResult::Vetoed("NONCE_LENGTH_INVALID"));
 
@@ -434,7 +508,166 @@ mod tests {
             nonce: valid_nonce,
             canonical_payload: payload_trav,
             signature: sig_trav,
+            key_id: None,
+            policy_epoch: None,
         };
         assert_eq!(gate.admit(&token_trav, &traversal_anchor, 0), AdmissionResult::Vetoed("TARGET_CGROUP_NONEXISTENT"));
+    }
+
+    #[test]
+    fn test_admit_with_rotatable_key_ring_active_and_retiring() {
+        use kargus_auth::rotation::KeyRotationManager;
+        let mut key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/victim_01".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let nonce = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let payload = compute_canonical_payload(
+            "token-rot-1",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let (key1_id, sig1) = key_mgr.sign_payload(&payload);
+
+        // Rotate key
+        key_mgr.stage_new_key();
+        let (_, key2_id) = key_mgr.rotate_active_key().unwrap();
+        let nonce2 = vec![8, 7, 6, 5, 4, 3, 2, 1];
+        let payload2 = compute_canonical_payload(
+            "token-rot-2",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce2,
+        );
+        let (_, sig2) = key_mgr.sign_payload(&payload2);
+
+        let ring = key_mgr.export_public_key_ring();
+        let mut gate = SovereignAdmissionGate::new_with_ring(ring, "boot-uuid-001".to_string());
+
+        // Token 1 signed by retiring key succeeds during grace period
+        let token1 = CapabilityTokenPayload {
+            token_id: "token-rot-1".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce: nonce.clone(),
+            canonical_payload: payload.clone(),
+            signature: sig1.to_vec(),
+            key_id: Some(key1_id),
+            policy_epoch: Some(1), // Retiring epoch allowed
+        };
+        gate.set_policy_epoch(1); // Allow epoch 1
+        assert_eq!(gate.admit(&token1, &anchor, 0), AdmissionResult::Allowed);
+
+        // Token 2 signed by active key succeeds
+        let token2 = CapabilityTokenPayload {
+            token_id: "token-rot-2".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce: nonce2,
+            canonical_payload: payload2,
+            signature: sig2.to_vec(),
+            key_id: Some(key2_id),
+            policy_epoch: Some(2),
+        };
+        gate.set_policy_epoch(2);
+        assert_eq!(gate.admit(&token2, &anchor, 0), AdmissionResult::Allowed);
+    }
+
+    #[test]
+    fn test_veto_stale_policy_epoch() {
+        use kargus_auth::rotation::KeyRotationManager;
+        let key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/victim_01".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let nonce = vec![1, 2, 3, 4];
+        let payload = compute_canonical_payload(
+            "token-epoch-stale",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let (key_id, sig) = key_mgr.sign_payload(&payload);
+        let ring = key_mgr.export_public_key_ring();
+        let mut gate = SovereignAdmissionGate::new_with_ring(ring, "boot-uuid-001".to_string());
+        gate.set_policy_epoch(5); // PEP is on epoch 5
+
+        let stale_token = CapabilityTokenPayload {
+            token_id: "token-epoch-stale".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig.to_vec(),
+            key_id: Some(key_id),
+            policy_epoch: Some(4), // Epoch 4 < Epoch 5 -> Stale!
+        };
+        assert_eq!(gate.admit(&stale_token, &anchor, 0), AdmissionResult::Vetoed("STALE_POLICY_EPOCH"));
+    }
+
+    #[test]
+    fn test_veto_revoked_key_in_ring() {
+        use kargus_auth::rotation::KeyRotationManager;
+        let mut key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/victim_01".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let nonce = vec![1, 2, 3, 4];
+        let payload = compute_canonical_payload(
+            "token-revoked",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let (key_id, sig) = key_mgr.sign_payload(&payload);
+
+        // Revoke the key
+        key_mgr.revoke_key(&key_id, now);
+        let ring = key_mgr.export_public_key_ring();
+        let mut gate = SovereignAdmissionGate::new_with_ring(ring, "boot-uuid-001".to_string());
+
+        let token = CapabilityTokenPayload {
+            token_id: "token-revoked".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig.to_vec(),
+            key_id: Some(key_id),
+            policy_epoch: Some(1),
+        };
+        assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Vetoed("KEY_REVOKED"));
     }
 }

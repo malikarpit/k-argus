@@ -7,6 +7,7 @@ pub mod minter;
 pub mod policy;
 pub mod partition_policy;
 pub mod liveness;
+pub mod rotation;
 
 pub use canonical::{
     action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding,
@@ -21,4 +22,7 @@ pub use partition_policy::{
 pub use liveness::{
     LivenessTransition, PeerLivenessMonitor, PeerState, FAILURE_THRESHOLD_MISSES,
     HEARTBEAT_CADENCE_NS, MAX_TRACKED_PEERS, RECOVERY_DWELL_NS,
+};
+pub use rotation::{
+    KeyRotationManager, KeyState, ManagedKey, PublicKeyEntry, RotatablePublicKeyRing,
 };

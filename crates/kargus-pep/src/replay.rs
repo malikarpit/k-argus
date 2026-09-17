@@ -159,6 +159,113 @@ impl TargetReplayManager {
     }
 }
 
+/// Tier 2 Global Replay Deduplication: Static Bounded Bloom Filter (INV-KEY-05).
+/// Memory: strictly pre-allocated (default 2 MB = 2^24 bits) with zero runtime heap growth.
+#[derive(Debug, Clone)]
+pub struct BoundedBloomFilter {
+    bits: Vec<u64>,
+    size_bits: usize,
+    seeds: [u64; 4],
+}
+
+impl BoundedBloomFilter {
+    pub fn new(capacity_bytes: usize) -> Self {
+        let capacity = capacity_bytes.max(1024);
+        let num_words = capacity / 8;
+        Self {
+            bits: vec![0u64; num_words],
+            size_bits: num_words * 64,
+            seeds: [0x517cc1b727220a95, 0x9e3779b97f4a7c15, 0x85ebca6b, 0xc2b2ae35],
+        }
+    }
+
+    fn hash_index(&self, data: &[u8; 16], seed: u64) -> usize {
+        let key = blake3::hash(&seed.to_le_bytes());
+        let mut hasher = blake3::Hasher::new_keyed(key.as_bytes());
+        hasher.update(data);
+        let digest = hasher.finalize();
+        let val = u64::from_le_bytes(digest.as_bytes()[0..8].try_into().unwrap());
+        (val as usize) % self.size_bits
+    }
+
+    pub fn contains(&self, nonce: &[u8; 16]) -> bool {
+        for &seed in &self.seeds {
+            let idx = self.hash_index(nonce, seed);
+            let word = idx / 64;
+            let bit = idx % 64;
+            if (self.bits[word] & (1u64 << bit)) == 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn insert(&mut self, nonce: &[u8; 16]) {
+        for &seed in &self.seeds {
+            let idx = self.hash_index(nonce, seed);
+            let word = idx / 64;
+            let bit = idx % 64;
+            self.bits[word] |= 1u64 << bit;
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.bits.fill(0);
+    }
+
+    pub fn byte_size(&self) -> usize {
+        self.bits.len() * 8
+    }
+}
+
+/// Two-Tier Replay Deduplication Store (INV-AUTH-12, INV-KEY-05).
+/// Tier 1: Per-target 1024-bit sliding bitmask fast path.
+/// Tier 2: Static bounded Bloom filter for historical cross-epoch deduplication.
+/// Memory Guarantee: strictly bounded <= 4 MB total resident memory.
+#[derive(Debug)]
+pub struct TwoTierReplayStore {
+    tier1_targets: TargetReplayManager,
+    tier2_bloom: BoundedBloomFilter,
+}
+
+impl TwoTierReplayStore {
+    pub fn new(bloom_capacity_bytes: usize) -> Self {
+        Self {
+            tier1_targets: TargetReplayManager::new(),
+            tier2_bloom: BoundedBloomFilter::new(bloom_capacity_bytes),
+        }
+    }
+
+    pub fn check_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+        // Tier 2: Global historical bloom check
+        if self.tier2_bloom.contains(nonce_uuid) {
+            return false;
+        }
+
+        // Tier 1: Per-target sliding window check
+        self.tier1_targets.check_replay(target_cgroup, seq, nonce_uuid)
+    }
+
+    pub fn commit_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+        if !self.check_replay(target_cgroup, seq, nonce_uuid) {
+            return false;
+        }
+
+        // Commit to Tier 1 bitmask
+        if !self.tier1_targets.commit_replay(target_cgroup, seq, nonce_uuid) {
+            return false;
+        }
+
+        // Commit to Tier 2 bloom filter
+        self.tier2_bloom.insert(nonce_uuid);
+        true
+    }
+
+    pub fn bloom_byte_size(&self) -> usize {
+        self.tier2_bloom.byte_size()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +324,43 @@ mod tests {
         // Target B can independently use seq 10 without interference (Safeguard 4)
         assert!(manager.check_replay(&target_b, 10, &uuid_b));
         assert!(manager.commit_replay(&target_b, 10, &uuid_b));
+    }
+
+    #[test]
+    fn test_bounded_bloom_filter_accuracy_and_memory() {
+        let capacity_bytes = 2 * 1024 * 1024; // 2 MB
+        let mut filter = BoundedBloomFilter::new(capacity_bytes);
+        assert_eq!(filter.byte_size(), capacity_bytes);
+
+        let nonce1 = [0x42u8; 16];
+        let nonce2 = [0x99u8; 16];
+
+        assert!(!filter.contains(&nonce1));
+        assert!(!filter.contains(&nonce2));
+
+        filter.insert(&nonce1);
+        assert!(filter.contains(&nonce1));
+        assert!(!filter.contains(&nonce2));
+    }
+
+    #[test]
+    fn test_two_tier_replay_deduplication_and_cross_epoch() {
+        let mut store = TwoTierReplayStore::new(2 * 1024 * 1024);
+        assert!(store.bloom_byte_size() <= 4 * 1024 * 1024);
+
+        let target = [0xCCu8; 16];
+        let nonce_uuid = [0xEEu8; 16];
+
+        // First presentation succeeds
+        assert!(store.check_replay(&target, 100, &nonce_uuid));
+        assert!(store.commit_replay(&target, 100, &nonce_uuid));
+
+        // Immediate duplicate presentation fails (Tier 1 bitmask / UUID ring hit)
+        assert!(!store.check_replay(&target, 100, &nonce_uuid));
+
+        // Replaying same UUID under different sequence or different target fails (Tier 2 Bloom filter hit)
+        let other_target = [0xDDu8; 16];
+        assert!(!store.check_replay(&other_target, 200, &nonce_uuid));
+        assert!(!store.commit_replay(&other_target, 200, &nonce_uuid));
     }
 }

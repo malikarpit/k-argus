@@ -24,7 +24,10 @@ pub use admission::{
 };
 pub use audit::AuditLogger;
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
-pub use replay::{SlidingBitmaskReplayTracker, TargetReplayManager, MAX_FORWARD_WINDOW};
+pub use replay::{
+    BoundedBloomFilter, SlidingBitmaskReplayTracker, TargetReplayManager, TwoTierReplayStore,
+    MAX_FORWARD_WINDOW,
+};
 
 pub use actuator::{
     ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator,
