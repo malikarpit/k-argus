@@ -1,25 +1,37 @@
 [Unit]
-Description=K-ARGUS Target Policy Enforcement Point (Zone 3 - PEP)
-Documentation=https://github.com/k-mesh/k-argus
-After=network.target
+Description=K-ARGUS Zone 3E Target Policy Enforcement Point & Actuator
+Documentation=https://github.com/malikarpit/kargus
+After=kargus-auth.service
+StartLimitBurst=5
+StartLimitIntervalSec=30s
 
 [Service]
-Type=notify
-ExecStart=/usr/local/bin/kargus-pep --config /etc/kargus/node-config.toml
+Type=simple
 User=kargus-pep
 Group=kargus
+ExecStart=/usr/local/bin/kargus-pep --listen-socket /run/kargus/pep.sock
+Restart=on-failure
+RestartSec=2s
 
-# Capabilities for cgroup v2 write and BPF map update
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_BPF
+# Minimal Actuator Capabilities: CAP_SYS_ADMIN for cgroup.freeze, CAP_BPF for XDP (ADR-0015, ADR-0024)
 AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_BPF
 NoNewPrivileges=true
-
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-MemoryDenyWriteExecute=true
+ProtectKernelTunables=false
+ProtectControlGroups=false
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictRealtime=true
+LockPersonality=true
 
-MemoryHigh=3M
-MemoryMax=5M
-Restart=always
-RestartSec=500ms
+# Resource Ceilings
+MemoryMax=16M
+CPUQuota=20%
+LimitNOFILE=65536
+RuntimeDirectory=kargus
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

@@ -11,7 +11,7 @@ pub mod pidfd;
 pub mod xdp;
 
 pub use bpf::BpfLsmActuator;
-pub use cgroup::CgroupFreezerActuator;
+pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator, FreezeResult};
 pub use pidfd::PidfdActuator;
 pub use xdp::{IpPrefix, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError};
 

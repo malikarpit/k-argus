@@ -1,45 +1,46 @@
 [Unit]
-Description=K-ARGUS Analytical Assessment Engine (Zone 2 - Unprivileged)
-Documentation=https://github.com/k-mesh/k-argus
-After=network.target
+Description=K-ARGUS Zone 2 Analytical & State Reconstruction Engine
+Documentation=https://github.com/malikarpit/kargus
+After=kargus-obs.service
+Requires=kargus-obs.service
+StartLimitBurst=5
+StartLimitIntervalSec=30s
 
 [Service]
-Type=notify
-ExecStart=/usr/local/bin/kargus-assess --config /etc/kargus/node-config.toml
-User=nobody
-Group=nogroup
+Type=simple
+DynamicUser=yes
+ExecStart=/usr/local/bin/kargus-assess --ipc-socket /run/kargus/obs.sock --proposal-socket /run/kargus/assess.sock
+Restart=on-failure
+RestartSec=2s
 
-# Capability Isolation: Drop ALL Linux Capabilities
+# Extreme Isolation: ZERO Linux Capabilities & ZERO Network Egress (ADR-0007, ADR-0016)
 CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=true
-
-# Filesystem Sandboxing
+PrivateNetwork=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectKernelLogs=true
 ProtectControlGroups=true
-ReadOnlyPaths=/
-InaccessiblePaths=/root /home /etc/kargus/secrets
-
-# Memory & Process Sandboxing
-MemoryDenyWriteExecute=true
-LockPersonality=true
-RestrictRealtime=true
-RestrictSUIDSGID=true
-RestrictNamespaces=true
-
-# Network Sandboxing: Completely isolated from IP networking
-PrivateNetwork=true
+ProtectKernelModules=true
 RestrictAddressFamilies=AF_UNIX
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
 
-# Resource Quotas
-MemoryHigh=24M
-MemoryMax=32M
+# Syscall Sandboxing via Seccomp
+SystemCallArchitectures=native
+SystemCallFilter=~@mount @reboot @swap @raw-io @privileged @network-io @debug
+
+# Resource Ceilings (ADR-0010)
+MemoryMax=64M
 CPUQuota=50%
+LimitNOFILE=65536
+RuntimeDirectory=kargus
+RuntimeDirectoryMode=0750
 
-Restart=on-failure
-RestartSec=500ms
+[Install]
+WantedBy=multi-user.target

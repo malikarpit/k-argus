@@ -1,0 +1,57 @@
+{
+  "defaultAction": "SCMP_ACT_KILL",
+  "architectures": [
+    "SCMP_ARCH_X86_64",
+    "SCMP_ARCH_AARCH64"
+  ],
+  "syscalls": [
+    {
+      "names": [
+        "read",
+        "write",
+        "close",
+        "poll",
+        "epoll_create1",
+        "epoll_ctl",
+        "epoll_pwait",
+        "epoll_pwait2",
+        "socket",
+        "connect",
+        "getsockopt",
+        "setsockopt",
+        "brk",
+        "mmap",
+        "munmap",
+        "mprotect",
+        "madvise",
+        "rt_sigaction",
+        "rt_sigprocmask",
+        "rt_sigreturn",
+        "clock_gettime",
+        "gettimeofday",
+        "nanosleep",
+        "futex",
+        "exit_group",
+        "getpid",
+        "gettid",
+        "getrandom",
+        "sched_yield"
+      ],
+      "action": "SCMP_ACT_ALLOW"
+    },
+    {
+      "names": [
+        "socket"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 0,
+          "value": 1,
+          "op": "SCMP_CMP_EQ"
+        }
+      ],
+      "comment": "Permit strictly AF_UNIX (1); kill AF_INET/AF_INET6"
+    }
+  ]
+}

@@ -1,25 +1,41 @@
 [Unit]
-Description=K-ARGUS Observation Broker (Zone 1 - Ingestion)
-Documentation=https://github.com/k-mesh/k-argus
-After=network.target
+Description=K-ARGUS Zone 1 Kernel Ingestion Broker & DSSE Normalizer
+Documentation=https://github.com/malikarpit/kargus
+After=network.target local-fs.target
+Wants=network.target
+StartLimitBurst=5
+StartLimitIntervalSec=30s
 
 [Service]
-Type=notify
-ExecStart=/usr/local/bin/kargus-obs --config /etc/kargus/node-config.toml
+Type=simple
 User=kargus-obs
 Group=kargus
+ExecStart=/usr/local/bin/kargus-obs --ringbuf-size 4194304 --socket-path /run/kargus/obs.sock
+Restart=on-failure
+RestartSec=2s
 
-# Narrow capabilities required for BPF ringbuf ingestion
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF
-AmbientCapabilities=CAP_NET_ADMIN CAP_BPF
+# Security Sandboxing & Least-Privilege Capabilities (ADR-0007, ADR-0015)
+AmbientCapabilities=CAP_BPF CAP_NET_ADMIN CAP_PERFMON
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON
 NoNewPrivileges=true
-
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
+PrivateDevices=false
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
 MemoryDenyWriteExecute=true
 
-MemoryHigh=8M
-MemoryMax=12M
-Restart=always
-RestartSec=1s
+# Resource Ceilings (ADR-0010)
+MemoryMax=32M
+CPUQuota=25%
+LimitNOFILE=65536
+RuntimeDirectory=kargus
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target

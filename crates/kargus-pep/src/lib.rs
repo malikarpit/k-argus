@@ -27,8 +27,9 @@ pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{SlidingBitmaskReplayTracker, TargetReplayManager, MAX_FORWARD_WINDOW};
 
 pub use actuator::{
-    ActuatorError, BpfLsmActuator, CgroupFreezerActuator, IpPrefix, PidfdActuator, ThreatReason,
-    XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
+    ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator,
+    FreezeResult, IpPrefix, PidfdActuator, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode,
+    XdpError,
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
