@@ -1,0 +1,44 @@
+{
+  "comparator_id": "COMP-FALCO-01",
+  "name": "Falco",
+  "version": "v0.37.1",
+  "distribution": "binary-pinned",
+  "driver_type": "modern_bpf",
+  "kernel_requirements": {
+    "min_version": "5.15.0",
+    "ring_buffer_enabled": true
+  },
+  "cgroup_limits": {
+    "memory_max_bytes": 268435456,
+    "cpu_quota_us": 100000,
+    "cpu_period_us": 100000
+  },
+  "rule_definitions": [
+    {
+      "name": "Terminal shell in container",
+      "hook": "sys_enter_execve",
+      "action": "Alert",
+      "semantics": "ASYNC_ALERT"
+    },
+    {
+      "name": "Read sensitive file untrusted",
+      "hook": "sys_enter_openat",
+      "action": "Alert",
+      "semantics": "ASYNC_ALERT"
+    },
+    {
+      "name": "Outbound connection to external",
+      "hook": "sys_enter_connect",
+      "action": "Alert",
+      "semantics": "ASYNC_ALERT"
+    }
+  ],
+  "actuation_mechanism": "webhook_sidecar_asynchronous",
+  "runtime_characteristics": {
+    "expected_cpu_nominal_pct": 6.80,
+    "expected_rss_mb": 112.5,
+    "containment_mode": "POST_HOC_WEBHOOK",
+    "race_window_present": true,
+    "cryptographic_provenance": false
+  }
+}

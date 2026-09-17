@@ -1,0 +1,45 @@
+{
+  "comparator_id": "COMP-TETRAGON-01",
+  "name": "Cilium Tetragon",
+  "version": "v1.1.2",
+  "distribution": "container-pinned",
+  "image": "quay.io/cilium/tetragon:v1.1.2",
+  "driver_type": "bpf_lsm",
+  "kernel_requirements": {
+    "min_version": "5.15.0",
+    "bpf_lsm_enabled": true,
+    "bpf_kprobe_override": true
+  },
+  "cgroup_limits": {
+    "memory_max_bytes": 268435456,
+    "cpu_quota_us": 100000,
+    "cpu_period_us": 100000
+  },
+  "rule_definitions": [
+    {
+      "name": "block_unauthorized_exec",
+      "hook": "bpf_lsm_bprm_check_security",
+      "action": "Sigkill",
+      "semantics": "ASYNC_SIGKILL"
+    },
+    {
+      "name": "monitor_sensitive_file_open",
+      "hook": "bpf_lsm_file_open",
+      "action": "Post",
+      "semantics": "ASYNC_TELEMETRY"
+    },
+    {
+      "name": "filter_outbound_socket",
+      "hook": "bpf_lsm_socket_connect",
+      "action": "Sigkill",
+      "semantics": "ASYNC_SIGKILL"
+    }
+  ],
+  "runtime_characteristics": {
+    "expected_cpu_nominal_pct": 1.45,
+    "expected_rss_mb": 78.2,
+    "containment_mode": "ASYNC_SIGKILL",
+    "race_window_present": true,
+    "cryptographic_provenance": false
+  }
+}

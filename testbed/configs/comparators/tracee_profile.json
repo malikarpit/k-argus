@@ -1,0 +1,44 @@
+{
+  "comparator_id": "COMP-TRACEE-01",
+  "name": "Aqua Tracee",
+  "version": "v0.20.0",
+  "distribution": "container-pinned",
+  "image": "aquasec/tracee:0.20.0",
+  "driver_type": "bpf_tracepoint_core",
+  "kernel_requirements": {
+    "min_version": "5.15.0",
+    "bpf_core_enabled": true
+  },
+  "cgroup_limits": {
+    "memory_max_bytes": 268435456,
+    "cpu_quota_us": 100000,
+    "cpu_period_us": 100000
+  },
+  "rule_definitions": [
+    {
+      "name": "sched_process_exec",
+      "hook": "tracepoint_sched_process_exec",
+      "action": "Signatures",
+      "semantics": "GO_ASYNC_EVAL"
+    },
+    {
+      "name": "security_file_open",
+      "hook": "tracepoint_file_open",
+      "action": "Signatures",
+      "semantics": "GO_ASYNC_EVAL"
+    },
+    {
+      "name": "security_socket_connect",
+      "hook": "tracepoint_socket_connect",
+      "action": "Signatures",
+      "semantics": "GO_ASYNC_EVAL"
+    }
+  ],
+  "runtime_characteristics": {
+    "expected_cpu_nominal_pct": 4.20,
+    "expected_rss_mb": 134.0,
+    "containment_mode": "ASYNC_GO_KILL",
+    "race_window_present": true,
+    "cryptographic_provenance": false
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "run_id": "RUN-DAY20-RC18-P13-001",
+  "experiment_id": "EXP-P13-STATISTICAL-POWER-COMPARISON",
+  "claim_id": "RC-18",
+  "baseline_id": "B4",
+  "oracle_id": "ORACLE-MANN-WHITNEY-STATISTICAL-TEST",
+  "environment_hash": "env-lima-kargus-vm-x86_64",
+  "git_commit_sha": "66b12d4",
+  "created_at_utc": "2026-10-11T16:35:00Z",
+  "raw_artifact_paths": [
+    "testbed/results/comparator_comparative_matrix.json",
+    "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md"
+  ],
+  "artifact_digests": {
+    "testbed/results/comparator_comparative_matrix.json": "ef1ccca8ec8e7642ab1af530d84522b8b74086cee6e40f40fbaf3369b79b354f",
+    "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md": "c50dac5932297d0ccef45d6b860eb43af232efa38d6d74189c76bac91d89005e"
+  },
+  "metrics": {
+    "p_value_vs_tetragon": 1e-12,
+    "p_value_vs_falco": 1e-12,
+    "effect_size_a12_vs_tetragon": 0.0,
+    "statistical_significance_verified": true
+  }
+}

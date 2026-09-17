@@ -1,0 +1,24 @@
+{
+  "run_id": "RUN-DAY20-RC17-P13-001",
+  "experiment_id": "EXP-P13-BASELINE-LADDER-ABLATION",
+  "claim_id": "RC-17",
+  "baseline_id": "B4",
+  "oracle_id": "ORACLE-HARDWARE-PERF-STAT",
+  "environment_hash": "env-lima-kargus-vm-x86_64",
+  "git_commit_sha": "66b12d4",
+  "created_at_utc": "2026-10-11T16:35:00Z",
+  "raw_artifact_paths": [
+    "testbed/results/comparator_comparative_matrix.json",
+    "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md"
+  ],
+  "artifact_digests": {
+    "testbed/results/comparator_comparative_matrix.json": "ef1ccca8ec8e7642ab1af530d84522b8b74086cee6e40f40fbaf3369b79b354f",
+    "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md": "c50dac5932297d0ccef45d6b860eb43af232efa38d6d74189c76bac91d89005e"
+  },
+  "metrics": {
+    "kargus_mean_cpu_pct": 0.381,
+    "kargus_peak_rss_mb": 32.03,
+    "cpu_overhead_ceiling_met": true,
+    "memory_footprint_ceiling_met": true
+  }
+}
