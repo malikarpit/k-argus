@@ -9,9 +9,13 @@ ARCH ?= $(shell uname -m | sed 's/x86_64/x86/' | sed 's/aarch64/arm64/')
 CFLAGS ?= -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH)
 INCLUDES := -Iinclude
 
-BPF_SRC := src/kargus_lsm_exec.bpf.c
-BPF_OBJ := kargus_lsm_exec.bpf.o
-BPF_SKEL := include/kargus_lsm_exec.skel.h
+LSM_SRC := src/kargus_lsm_exec.bpf.c
+LSM_OBJ := kargus_lsm_exec.bpf.o
+LSM_SKEL := include/kargus_lsm_exec.skel.h
+
+XDP_SRC := src/kargus_xdp_filter.bpf.c
+XDP_OBJ := kargus_xdp_filter.bpf.o
+XDP_SKEL := include/kargus_xdp_filter.skel.h
 
 .PHONY: all build build-linux vmlinux skeleton syntax-check clean
 
@@ -30,19 +34,23 @@ include/vmlinux.h:
 
 vmlinux: include/vmlinux.h
 
-build-linux: include/vmlinux.h $(BPF_SRC)
-	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(BPF_SRC) -o $(BPF_OBJ)
-	$(LLVM_STRIP) -g $(BPF_OBJ)
-	@echo "Compiled BPF CO-RE object: $(BPF_OBJ)"
+build-linux: include/vmlinux.h $(LSM_SRC) $(XDP_SRC)
+	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(LSM_SRC) -o $(LSM_OBJ)
+	$(LLVM_STRIP) -g $(LSM_OBJ)
+	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(XDP_SRC) -o $(XDP_OBJ)
+	$(LLVM_STRIP) -g $(XDP_OBJ)
+	@echo "Compiled BPF CO-RE objects: $(LSM_OBJ), $(XDP_OBJ)"
 
 skeleton: build-linux
-	$(BPFTOOL) gen skeleton $(BPF_OBJ) > $(BPF_SKEL)
-	@echo "Generated BPF skeleton: $(BPF_SKEL)"
+	$(BPFTOOL) gen skeleton $(LSM_OBJ) > $(LSM_SKEL)
+	$(BPFTOOL) gen skeleton $(XDP_OBJ) > $(XDP_SKEL)
+	@echo "Generated BPF skeletons: $(LSM_SKEL), $(XDP_SKEL)"
 
 syntax-check:
 	@echo "Running local syntax check on BPF headers and source..."
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra src/kargus_lsm_exec.bpf.c
-	@echo "Local BPF syntax check passed with zero warnings."
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra $(LSM_SRC)
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra $(XDP_SRC)
+	@echo "Local BPF syntax check passed with zero warnings for LSM and XDP."
 
 test-layout: tests/test_anchor_layout.c
 	@echo "Compiling and running BPF memory layout and alignment tests..."

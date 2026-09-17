@@ -8,10 +8,12 @@
 pub mod bpf;
 pub mod cgroup;
 pub mod pidfd;
+pub mod xdp;
 
 pub use bpf::BpfLsmActuator;
 pub use cgroup::CgroupFreezerActuator;
 pub use pidfd::PidfdActuator;
+pub use xdp::{IpPrefix, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError};
 
 use thiserror::Error;
 
@@ -25,4 +27,6 @@ pub enum ActuatorError {
     InvalidCgroup(String),
     #[error("BPF LSM map update failed: {0}")]
     BpfError(String),
+    #[error("XDP fast-path actuation failed: {0}")]
+    Xdp(#[from] XdpError),
 }
