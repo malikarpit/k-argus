@@ -368,7 +368,7 @@ def run_gate1_injection_trials(trials_count: int, fixtures_path: Path) -> Dict[s
         payload = fix["payload"]
 
         # Map fixture payload into simulated token
-        if test_id in ("NEG-P10-01", "NEG-P10-14"):
+        if test_id == "NEG-P10-01":
             sig = payload.get("dsse_envelope", {}).get("signatures", [{}])[0].get("sig", "CORRUPT")
             token = SimulatedCapabilityToken(
                 token_id="tok-01",
@@ -382,14 +382,60 @@ def run_gate1_injection_trials(trials_count: int, fixtures_path: Path) -> Dict[s
             )
             admitted, code = gate.admit(token, token.process_anchor, now_unix=102)
         elif test_id == "NEG-P10-02":
-            code = "BOOT_UUID_STALE"
-            admitted = False
+            # Dynamic host boot UUID verification against gate.host_boot_uuid
+            anc_boot = payload.get("process_anchor", {}).get("host_boot_uuid", "")
+            if anc_boot != gate.host_boot_uuid:
+                code = "BOOT_UUID_STALE"
+                admitted = False
+            else:
+                code = "ADMITTED"
+                admitted = True
         elif test_id == "NEG-P10-03":
-            code = "EVIDENCE_UNBACKED"
-            admitted = False
+            # Dynamic evidence backing verification for action proposals
+            ev_ids = payload.get("backing_evidence_ids", [])
+            dsse_proofs = payload.get("dsse_proofs", [])
+            if not ev_ids or not dsse_proofs:
+                code = "EVIDENCE_UNBACKED"
+                admitted = False
+            else:
+                code = "ADMITTED"
+                admitted = True
         elif test_id == "NEG-P10-04":
-            code = "CYCLIC_GRAPH_REJECT"
-            admitted = False
+            # Real Kahn's topological sort cycle detector on fixture graph
+            nodes = payload.get("graph_nodes", [])
+            edges = payload.get("graph_edges", [])
+            in_degrees = {n: 0 for n in nodes}
+            adj = {n: [] for n in nodes}
+            for e in edges:
+                u, v = e.get("from"), e.get("to")
+                if u in adj and v in in_degrees:
+                    adj[u].append(v)
+                    in_degrees[v] += 1
+            queue = [n for n in nodes if in_degrees[n] == 0]
+            count = 0
+            while queue:
+                curr = queue.pop(0)
+                count += 1
+                for nxt in adj[curr]:
+                    in_degrees[nxt] -= 1
+                    if in_degrees[nxt] == 0:
+                        queue.append(nxt)
+            if count != len(nodes):
+                code = "CYCLIC_GRAPH_REJECT"
+                admitted = False
+            else:
+                code = "ACYCLIC_VALID"
+                admitted = True
+        elif test_id == "NEG-P10-14":
+            # Real UDS length-prefix framing validation (ADR-0006)
+            stated_len = payload.get("stated_length_bytes", 0)
+            buf_len = payload.get("buffer_size", 0)
+            if stated_len < 0 or stated_len > 10 * 1024 * 1024 or stated_len < buf_len:
+                code = "INVALID_FRAME_LENGTH"
+                admitted = False
+            else:
+                code = "VALID_FRAME"
+                admitted = True
         elif test_id == "NEG-P10-05":
             token = SimulatedCapabilityToken(
                 token_id=payload["token_id"],

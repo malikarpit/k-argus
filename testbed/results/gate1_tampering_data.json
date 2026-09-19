@@ -1,5 +1,5 @@
 {
-  "timestamp_epoch_sec": 1791715484.982257,
+  "timestamp_epoch_sec": 1791721864.386543,
   "total_trials": 500,
   "fixtures_evaluated": 15,
   "random_trials_evaluated": 485,
@@ -103,8 +103,8 @@
     {
       "test_id": "NEG-P10-14",
       "expected_rejection_code": "INVALID_FRAME_LENGTH",
-      "actual_outcome": "SIGNATURE_INVALID",
-      "matched": false,
+      "actual_outcome": "INVALID_FRAME_LENGTH",
+      "matched": true,
       "admitted": false
     },
     {

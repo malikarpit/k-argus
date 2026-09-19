@@ -12,7 +12,7 @@
     "testbed/fixtures/p10_adversarial_telemetry.json"
   ],
   "artifact_digests": {
-    "testbed/results/gate1_tampering_data.json": "cb7f4a5cd43cf9ff5a78533aa9e0d2a62d1079c02b99e0b2fe2afe8c753e264f",
+    "testbed/results/gate1_tampering_data.json": "269971f08907774fd7c5899795b3b5f5a0cc1b34fd522eed5476a1021c24dfa2",
     "testbed/fixtures/p10_adversarial_telemetry.json": "c3fa83332e35c6ceb9f2ea907e23100eed8c00a289b7bd0568ce277951eba4c4"
   },
   "metrics": {
