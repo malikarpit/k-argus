@@ -39,6 +39,11 @@ bool test_basic_fifo() {
     TEST_ASSERT(queue.empty(), "Initial queue is empty");
     TEST_ASSERT(queue.size() == 0, "Initial size is 0");
 
+    // Negative check: pop on empty queue must return false (NEG-P13-20)
+    int dummy = -999;
+    TEST_ASSERT(!queue.pop(dummy), "Pop on empty queue returns false (NEG-P13-20)");
+    TEST_ASSERT(dummy == -999, "Pop on empty queue does not mutate out parameter");
+
     for (int i = 0; i < 10; ++i) {
         TEST_ASSERT(queue.push(i), "Push element into queue");
     }
@@ -54,6 +59,9 @@ bool test_basic_fifo() {
 
     TEST_ASSERT(queue.empty(), "Queue is empty after draining");
     TEST_ASSERT(queue.size() == 0, "Drained size is 0");
+
+    // Negative check: pop on drained empty queue must return false (NEG-P13-20)
+    TEST_ASSERT(!queue.pop(dummy), "Pop on drained queue returns false (NEG-P13-20)");
     return true;
 }
 
@@ -118,6 +126,12 @@ bool test_burst_enqueue_dequeue() {
     constexpr size_t CAP = 64;
     LockFreeSpscQueue<uint32_t, CAP> queue;
 
+    // Pop burst on empty queue returns 0 (NEG-P13-20)
+    std::vector<uint32_t> empty_out(16);
+    TEST_ASSERT(queue.pop_burst(empty_out.data(), 16) == 0, "pop_burst on empty queue returns 0 (NEG-P13-20)");
+    TEST_ASSERT(queue.pop_burst(empty_out.data(), 0) == 0, "pop_burst with count=0 returns 0");
+    TEST_ASSERT(queue.push_burst(empty_out.data(), 0) == 0, "push_burst with count=0 returns 0");
+
     std::vector<uint32_t> batch_in(32);
     for (uint32_t i = 0; i < 32; ++i) {
         batch_in[i] = i * 10;
@@ -145,6 +159,7 @@ bool test_burst_enqueue_dequeue() {
     }
 
     TEST_ASSERT(queue.empty(), "Queue empty after burst drain");
+    TEST_ASSERT(queue.pop_burst(empty_out.data(), 16) == 0, "pop_burst on drained queue returns 0 (NEG-P13-20)");
     return true;
 }
 

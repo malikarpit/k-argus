@@ -24,9 +24,12 @@
 namespace kargus::assess {
 
 #ifdef __cpp_lib_hardware_interference_size
-    using std::hardware_destructive_interference_size;
+    #pragma GCC diagnostic push
+    #pragma GCC diagnostic ignored "-Winterference-size"
+    constexpr size_t HARDWARE_CACHE_LINE_SIZE = std::hardware_destructive_interference_size >= 64 ? std::hardware_destructive_interference_size : 64;
+    #pragma GCC diagnostic pop
 #else
-    constexpr size_t hardware_destructive_interference_size = 64;
+    constexpr size_t HARDWARE_CACHE_LINE_SIZE = 64;
 #endif
 
 /**
@@ -175,7 +178,8 @@ public:
     [[nodiscard]] size_t size() const noexcept {
         const size_t h = producer_.head.load(std::memory_order_relaxed);
         const size_t t = consumer_.tail.load(std::memory_order_relaxed);
-        return (h >= t) ? (h - t) : 0;
+        const size_t diff = h - t;
+        return (diff <= Capacity) ? diff : 0;
     }
 
     [[nodiscard]] constexpr size_t capacity() const noexcept {
@@ -204,19 +208,19 @@ private:
     };
 
     // Producer state (Cache line 0, isolated from consumer)
-    struct alignas(hardware_destructive_interference_size) ProducerSide {
+    struct alignas(HARDWARE_CACHE_LINE_SIZE) ProducerSide {
         std::atomic<size_t> head{0};
         size_t cached_tail{0};
     } producer_;
 
     // Consumer state (Cache line 1, isolated from producer)
-    struct alignas(hardware_destructive_interference_size) ConsumerSide {
+    struct alignas(HARDWARE_CACHE_LINE_SIZE) ConsumerSide {
         std::atomic<size_t> tail{0};
         size_t cached_head{0};
     } consumer_;
 
     // Storage arena (Cache line 2..N)
-    alignas(hardware_destructive_interference_size) std::array<Slot, Capacity> slots_;
+    alignas(HARDWARE_CACHE_LINE_SIZE) std::array<Slot, Capacity> slots_;
 };
 
 } // namespace kargus::assess

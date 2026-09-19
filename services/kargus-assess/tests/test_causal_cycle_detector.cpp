@@ -154,6 +154,64 @@ bool test_cycle_detection_timing_bound() {
     return true;
 }
 
+bool test_sparse_id_dag_and_cycle() {
+    std::unordered_map<uint64_t, CausalNode> graph;
+    // Sparse IDs: 100 -> 5,000,000 -> 9,000,000,000 (forces span >> 4*size + 1024 to exercise sparse path)
+    constexpr uint64_t ID_A = 100;
+    constexpr uint64_t ID_B = 5'000'000;
+    constexpr uint64_t ID_C = 9'000'000'000ULL;
+
+    graph[ID_A] = CausalNode{ID_A, "anchor-sparse-a", 1000, 0, {ID_B}, false};
+    graph[ID_B] = CausalNode{ID_B, "anchor-sparse-b", 2000, 1, {ID_C}, false};
+    graph[ID_C] = CausalNode{ID_C, "anchor-sparse-c", 3000, 1, {}, false};
+
+    std::vector<uint64_t> order;
+    auto res = CausalGraphValidator::validate_and_sort(graph, order);
+
+    TEST_ASSERT(res == GraphValidationResult::ACYCLIC_VALID, "Sparse ID DAG is acyclic (Sparse path exercised)");
+    TEST_ASSERT(order.size() == 3, "All 3 sparse nodes sorted");
+    TEST_ASSERT(order[0] == ID_A && order[1] == ID_B && order[2] == ID_C, "Topological order matches sparse chain");
+
+    // Now introduce sparse cycle: C -> A
+    graph[ID_C].successor_node_ids.push_back(ID_A);
+    graph[ID_A].in_degree = 1;
+
+    res = CausalGraphValidator::validate_and_sort(graph, order);
+    TEST_ASSERT(res == GraphValidationResult::CYCLIC_GRAPH_REJECT, "Sparse cycle successfully rejected (Sparse path)");
+    TEST_ASSERT(order.empty(), "Topological order cleared on sparse cycle");
+    return true;
+}
+
+bool test_self_loop_cycle() {
+    std::unordered_map<uint64_t, CausalNode> graph;
+    // Self loop: 42 -> 42
+    graph[42] = CausalNode{42, "anchor-self", 1000, 1, {42}, false};
+
+    std::vector<uint64_t> order;
+    auto res = CausalGraphValidator::validate_and_sort(graph, order);
+
+    TEST_ASSERT(res == GraphValidationResult::CYCLIC_GRAPH_REJECT, "Self-loop (42 -> 42) rejected (INV-P4-S01)");
+    TEST_ASSERT(order.empty(), "Order cleared on self-loop");
+    return true;
+}
+
+bool test_disconnected_components() {
+    std::unordered_map<uint64_t, CausalNode> graph;
+    // Comp 1: 1 -> 2
+    // Comp 2: 3 -> 4
+    graph[1] = CausalNode{1, "anchor-1", 1000, 0, {2}, false};
+    graph[2] = CausalNode{2, "anchor-2", 2000, 1, {}, false};
+    graph[3] = CausalNode{3, "anchor-3", 1500, 0, {4}, false};
+    graph[4] = CausalNode{4, "anchor-4", 2500, 1, {}, false};
+
+    std::vector<uint64_t> order;
+    auto res = CausalGraphValidator::validate_and_sort(graph, order);
+
+    TEST_ASSERT(res == GraphValidationResult::ACYCLIC_VALID, "Disconnected DAG components valid");
+    TEST_ASSERT(order.size() == 4, "All 4 disconnected nodes included in sort");
+    return true;
+}
+
 int main() {
     std::cout << "=================================================================\n";
     std::cout << "▶ K-ARGUS C++20 CausalGraphValidator Test Suite (Phase ENG-15 / Day 16)\n";
@@ -167,6 +225,9 @@ int main() {
     pass &= test_indirect_3_node_cycle();
     pass &= test_temporal_monotonicity_violation();
     pass &= test_cycle_detection_timing_bound();
+    pass &= test_sparse_id_dag_and_cycle();
+    pass &= test_self_loop_cycle();
+    pass &= test_disconnected_components();
 
     std::cout << "-----------------------------------------------------------------\n";
     std::cout << "Summary: " << g_tests_passed << "/" << g_tests_total << " tests passed\n";

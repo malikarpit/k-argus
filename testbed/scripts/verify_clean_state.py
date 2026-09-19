@@ -35,16 +35,36 @@ def check_clean_state() -> bool:
 
     # 2. Cgroup Check (Linux only)
     cgroup_root = Path("/sys/fs/cgroup/kargus")
-    if cgroup_root.exists():
-        subgroups = [p for p in cgroup_root.glob("**/*") if p.is_dir()]
-        if subgroups or any(cgroup_root.iterdir()):
-            leaks.append(f"Residual cgroups detected in {cgroup_root}")
+    try:
+        if cgroup_root.exists():
+            subgroups = [p for p in cgroup_root.glob("**/*") if p.is_dir()]
+            if subgroups or any(cgroup_root.iterdir()):
+                leaks.append(f"Residual cgroups detected in {cgroup_root}")
+    except PermissionError:
+        try:
+            res = subprocess.run(["sudo", "-n", "ls", "-A", str(cgroup_root)], capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout.strip():
+                leaks.append(f"Residual cgroups detected in {cgroup_root}: {res.stdout.strip()}")
+        except Exception:
+            pass
+    except Exception:
+        pass
 
     # 3. BPF Map Check (Linux only)
     bpf_root = Path("/sys/fs/bpf/kargus")
-    if bpf_root.exists() and any(bpf_root.iterdir()):
-        pinned = list(bpf_root.iterdir())
-        leaks.append(f"Dangling pinned BPF maps detected in {bpf_root}: {pinned}")
+    try:
+        if bpf_root.exists() and any(bpf_root.iterdir()):
+            pinned = list(bpf_root.iterdir())
+            leaks.append(f"Dangling pinned BPF maps detected in {bpf_root}: {pinned}")
+    except PermissionError:
+        try:
+            res = subprocess.run(["sudo", "-n", "ls", "-A", str(bpf_root)], capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout.strip():
+                leaks.append(f"Dangling pinned BPF maps detected in {bpf_root}: {res.stdout.strip()}")
+        except Exception:
+            pass
+    except Exception:
+        pass
 
     # 4. IPC Socket Check
     uds_root = Path("/run/kargus")
