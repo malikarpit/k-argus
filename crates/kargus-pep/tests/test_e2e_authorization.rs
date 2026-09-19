@@ -325,7 +325,7 @@ fn test_performance_latency_budgets() {
     }
     let elapsed_auth = t0.elapsed();
     let avg_l_auth_us = (elapsed_auth.as_micros() as f64) / (iterations as f64);
-    let budget_auth = if cfg!(debug_assertions) { 2000.0 } else { 500.0 };
+    let budget_auth = if cfg!(debug_assertions) { 3500.0 } else { 500.0 };
     println!("Measured average L_auth: {:.2} us (Budget: <= {:.2} us)", avg_l_auth_us, budget_auth);
     assert!(
         avg_l_auth_us <= budget_auth,

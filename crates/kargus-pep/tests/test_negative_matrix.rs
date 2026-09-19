@@ -1081,3 +1081,68 @@ frozen 1
 
     let _ = fs::remove_dir_all(&temp_cgroup_root);
 }
+
+// -----------------------------------------------------------------------------
+// TEST-NEG-12: Target PEP Pipeline Path Traversal Sanitization (Stage 5 Escape Defense)
+// -----------------------------------------------------------------------------
+#[test]
+fn test_pipeline_cgroup_traversal_sanitization() {
+    use kargus_pep::AuditLogger;
+
+    let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
+    let mut proposal = valid_proposal();
+    if let Some(ref mut target) = proposal.target_process {
+        target.cgroup_uuid = "../escape_attempt".to_string();
+    }
+
+    let (token, envelope) = minter
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000088",
+            1_000_000_500,
+            5000,
+        )
+        .unwrap();
+
+    let ctx = standard_context(&auth_pubkey);
+    let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
+
+    let conflict_table = ConflictDomainLockTable::new();
+    let dedup_store = DeduplicationStore::new(1024);
+    let mut audit_logger = AuditLogger::new("pep-test-node".to_string());
+    let bpf_actuator = BpfLsmActuator::new();
+
+    let mut pipeline = TargetPepPipeline::new(
+        &conflict_table,
+        &dedup_store,
+        &mut audit_logger,
+        &bpf_actuator,
+    );
+
+    let temp_cgroup_root = std::env::temp_dir().join(format!("kargus_pipeline_trav_{}", std::process::id()));
+    let _ = fs::create_dir_all(&temp_cgroup_root);
+
+    let result = pipeline.execute_containment(
+        "audit-pip-trav-01".to_string(),
+        proposal.proposal_id,
+        &envelope,
+        &token,
+        Some(&dpop_sig),
+        Some(&pres_pubkey),
+        &mut tracker,
+        &ctx,
+        &temp_cgroup_root,
+    );
+
+    // Traversal must be rejected before actuation occurs (INV-AUTH-06)
+    assert!(
+        result.outcome == ExecutionOutcome::RejectedTargetMismatch
+            || result.outcome == ExecutionOutcome::RejectedParameterOutOfBounds
+    );
+
+    let _ = fs::remove_dir_all(&temp_cgroup_root);
+}
+

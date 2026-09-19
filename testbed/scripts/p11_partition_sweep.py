@@ -138,13 +138,18 @@ class TargetPepSimulator:
         clock_skew_ms: int = 0,
         transit_delay_ms: int = 0,
         is_partitioned: bool = False,
+        packet_drop_rate: float = 0.0,
     ) -> Tuple[str, bool]:
         """Evaluates admission outcome for a candidate token under fault conditions."""
-        # 1. Network partition check: if link is cut, target enters SAFE_HOLD (E0)
+        # 1. Network partition / severe degradation check: if link is cut or drop rate >= 50%, target enters SAFE_HOLD (E0)
         if is_partitioned:
             self.active_freeze_state = True
             self.freeze_transition_time = time.time()
             return ("TransitionSafeHoldE0", False)
+        if packet_drop_rate >= 0.50:
+            self.active_freeze_state = True
+            self.freeze_transition_time = time.time()
+            return ("SafeHoldDegradedTransport", False)
 
         # 2. Re-anchor timestamp with clock skew
         effective_eval_ns = eval_time_unix_ns + (clock_skew_ms * 1_000_000)
@@ -411,12 +416,15 @@ class PartitionSweepRunner:
                 self.pep.active_freeze_state = True
                 self.pep.freeze_transition_time = time.time() - vec["time_in_freeze_seconds"]
 
+            drop_rate = vec.get("packet_drop_rate", 0.0)
+
             actual_outcome, _ = self.pep.evaluate_token(
                 token,
                 eval_time_ns,
                 clock_skew_ms=clock_skew_ms,
                 transit_delay_ms=transit_delay_ms,
                 is_partitioned=is_part,
+                packet_drop_rate=drop_rate,
             )
 
             is_match = (actual_outcome == expected)
@@ -611,8 +619,9 @@ def main() -> None:
     print(f"[✔] Research Manifest RC-10 emitted to: {rc10_path}")
     print(f"[✔] Research Manifest RC-11 emitted to: {rc11_path}")
 
-    if not trace_data["fail_closed_safety_verified"]:
-        print("[-] CRITICAL FAILURE: Unauthorized physical actuation during partition!")
+    fixtures_pass = trace_data["scenarios"]["fixtures_suite"].get("pass", False)
+    if not trace_data["fail_closed_safety_verified"] or not fixtures_pass:
+        print("[-] CRITICAL FAILURE: Partition sweep or fixtures suite failed!")
         sys.exit(1)
 
     print("==================================================================")

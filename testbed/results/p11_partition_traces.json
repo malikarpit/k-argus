@@ -1,7 +1,7 @@
 {
   "version": "1.0.0-PARTITION-SWEEP-RESULTS",
   "phase": "ENG-13",
-  "timestamp_epoch_sec": 1791716354.7656488,
+  "timestamp_epoch_sec": 1791722152.529658,
   "total_trials": 500,
   "unauthorized_physical_actuations": 0,
   "fail_closed_safety_verified": true,
@@ -18,9 +18,9 @@
     },
     "f2_loss": {
       "trials": 100,
-      "packets_dropped": 27,
+      "packets_dropped": 26,
       "unauthorized_actuations": 0,
-      "safe_hold_defaults": 27,
+      "safe_hold_defaults": 26,
       "pass": true
     },
     "f3_duplicate": {
@@ -46,8 +46,8 @@
     },
     "fixtures_suite": {
       "total_vectors": 12,
-      "passed": 10,
-      "failed": 2,
+      "passed": 12,
+      "failed": 0,
       "details": [
         {
           "test_id": "NEG-P11-01",
@@ -58,8 +58,8 @@
         {
           "test_id": "NEG-P11-02",
           "expected": "SafeHoldDegradedTransport",
-          "actual": "AdmittedAndEnforced",
-          "match": false
+          "actual": "SafeHoldDegradedTransport",
+          "match": true
         },
         {
           "test_id": "NEG-P11-03",
@@ -118,11 +118,11 @@
         {
           "test_id": "NEG-P11-12",
           "expected": "RejectedHysteresisDwellActive",
-          "actual": "RejectedLeaseExpired",
-          "match": false
+          "actual": "RejectedHysteresisDwellActive",
+          "match": true
         }
       ],
-      "pass": false
+      "pass": true
     }
   },
   "invariants_satisfied": [

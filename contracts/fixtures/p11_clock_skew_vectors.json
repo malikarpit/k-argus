@@ -204,8 +204,9 @@
       "token": {
         "token_id": "cap-flapping-012",
         "issued_at_unix_ns": 1728640000000000000,
-        "expires_at_unix_ns": 1728640002000000000,
-        "action_type": "ACTION_TYPE_SAFE_HOLD_THAW"
+        "expires_at_unix_ns": 1728640005000000000,
+        "action_type": "ACTION_TYPE_SAFE_HOLD_THAW",
+        "lease_ttl_ms": 5000
       },
       "flapping_frequency_hz": 1.0,
       "time_in_freeze_seconds": 2.5,

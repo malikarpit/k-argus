@@ -12,8 +12,8 @@
     "contracts/fixtures/p11_clock_skew_vectors.json"
   ],
   "artifact_digests": {
-    "testbed/results/p11_partition_traces.json": "e6e12300d51f0b34ef465c995b9bff26e030e934071011f2c7b08c32f9c74452",
-    "contracts/fixtures/p11_clock_skew_vectors.json": "ea5837a1eaa32464a133c564447aab9d60f1892a3165ce20f543401b694efbdc"
+    "testbed/results/p11_partition_traces.json": "17fde6de61d56b681adc8993ad4e0c8107a9885ac51bdb186dddeeb037a9a0c7",
+    "contracts/fixtures/p11_clock_skew_vectors.json": "67d44d58ee0c20f88d0a116e87b785e625dd6b3bdd7ac6bf71958806dcf5cfbc"
   },
   "metrics": {
     "total_expired_tokens_tested": 100,

@@ -670,4 +670,143 @@ mod tests {
         };
         assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Vetoed("KEY_REVOKED"));
     }
+
+    #[test]
+    fn test_veto_nonce_capacity_exceeded_and_pruning() {
+        let (signing_key, mut gate, anchor) = setup_test_fixture();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let nonce = vec![42; 16];
+        let payload = compute_canonical_payload(
+            "token-cap",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let sig = signing_key.sign(&payload).to_bytes().to_vec();
+        let token = CapabilityTokenPayload {
+            token_id: "token-cap".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig,
+            key_id: None,
+            policy_epoch: None,
+        };
+
+        // 1. Fill seen_nonces to capacity with active (unexpired) timestamps
+        for i in 0..MAX_SEEN_NONCES_CAPACITY {
+            gate.seen_nonces.insert(i.to_be_bytes().to_vec(), now + 100);
+        }
+        assert_eq!(
+            gate.admit(&token, &anchor, 0),
+            AdmissionResult::Vetoed("NONCE_CAPACITY_EXCEEDED")
+        );
+
+        // 2. Re-populate with expired nonces (exp < now); retain() should prune them and allow admission
+        gate.seen_nonces.clear();
+        for i in 0..MAX_SEEN_NONCES_CAPACITY {
+            gate.seen_nonces.insert(i.to_be_bytes().to_vec(), now.saturating_sub(10));
+        }
+        assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Allowed);
+        assert_eq!(gate.seen_nonces.len(), 1); // Only the freshly admitted nonce remains
+    }
+
+    #[test]
+    fn test_veto_token_from_future() {
+        let (signing_key, mut gate, anchor) = setup_test_fixture();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let nonce = vec![7; 16];
+        // Issued 10s into the future (> now + 2 skew allowance)
+        let future_issued = now + 10;
+        let future_expires = now + 15;
+        let payload = compute_canonical_payload(
+            "token-future",
+            future_issued,
+            future_expires,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let sig = signing_key.sign(&payload).to_bytes().to_vec();
+        let token = CapabilityTokenPayload {
+            token_id: "token-future".to_string(),
+            issued_at_unix: future_issued,
+            expires_at_unix: future_expires,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig,
+            key_id: None,
+            policy_epoch: None,
+        };
+
+        assert_eq!(gate.admit(&token, &anchor, 0), AdmissionResult::Vetoed("TOKEN_FROM_FUTURE"));
+    }
+
+    #[test]
+    fn test_veto_process_anchor_mismatch_fields() {
+        let (signing_key, mut gate, anchor) = setup_test_fixture();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+
+        let make_token_with_anchor = |anc: ProcessAnchor, tok_id: &str| -> CapabilityTokenPayload {
+            let nonce = vec![1, 2, 3, 4, 5, 6, 7, 8];
+            let payload = compute_canonical_payload(
+                tok_id,
+                now,
+                now + 5,
+                "CGROUP_FREEZE",
+                &anc,
+                &nonce,
+            );
+            let sig = signing_key.sign(&payload).to_bytes().to_vec();
+            CapabilityTokenPayload {
+                token_id: tok_id.to_string(),
+                issued_at_unix: now,
+                expires_at_unix: now + 5,
+                action_type: "CGROUP_FREEZE".to_string(),
+                process_anchor: anc,
+                nonce,
+                canonical_payload: payload,
+                signature: sig,
+                key_id: None,
+                policy_epoch: None,
+            }
+        };
+
+        // 1. Host boot UUID mismatch
+        let mut bad_boot = anchor.clone();
+        bad_boot.host_boot_uuid = "boot-uuid-DIFFERENT".to_string();
+        let tok_boot = make_token_with_anchor(bad_boot.clone(), "tok-boot");
+        assert_eq!(gate.admit(&tok_boot, &bad_boot, 0), AdmissionResult::Vetoed("HOST_BOOT_UUID_MISMATCH"));
+
+        // 2. Cgroup UUID mismatch
+        let mut target_mismatch_cg = anchor.clone();
+        target_mismatch_cg.cgroup_uuid = "/sys/fs/cgroup/kargus/victim_02".to_string();
+        let tok_cg = make_token_with_anchor(anchor.clone(), "tok-cg");
+        assert_eq!(gate.admit(&tok_cg, &target_mismatch_cg, 0), AdmissionResult::Vetoed("CGROUP_UUID_MISMATCH"));
+
+        // 3. Pidfd birth mismatch
+        let mut target_mismatch_birth = anchor.clone();
+        target_mismatch_birth.pidfd_birth_nsec = 9999999;
+        let tok_birth = make_token_with_anchor(anchor.clone(), "tok-birth");
+        assert_eq!(gate.admit(&tok_birth, &target_mismatch_birth, 0), AdmissionResult::Vetoed("PIDFD_BIRTH_MISMATCH"));
+
+        // 4. Host PID mismatch
+        let mut target_mismatch_pid = anchor.clone();
+        target_mismatch_pid.host_pid = 9999;
+        let tok_pid = make_token_with_anchor(anchor.clone(), "tok-pid");
+        assert_eq!(gate.admit(&tok_pid, &target_mismatch_pid, 0), AdmissionResult::Vetoed("HOST_PID_MISMATCH"));
+
+        // 5. MNT NS mismatch
+        let mut target_mismatch_mnt = anchor.clone();
+        target_mismatch_mnt.mnt_ns_id = 9999999999;
+        let tok_mnt = make_token_with_anchor(anchor.clone(), "tok-mnt");
+        assert_eq!(gate.admit(&tok_mnt, &target_mismatch_mnt, 0), AdmissionResult::Vetoed("MNT_NS_MISMATCH"));
+    }
 }
