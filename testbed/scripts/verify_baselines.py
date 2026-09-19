@@ -64,40 +64,54 @@ def validate_baseline_disjointness(configs: Dict[str, Dict[str, Any]]) -> List[s
     """
     warnings: List[str] = []
 
-    # Check B0
+    # Check B0: must have all features disabled
     b0 = configs.get("B0", {})
-    if b0.get("ebpf_probes_attached") or b0.get("pep_enforcement") or b0.get("cryptographic_signing"):
-        raise BaselineConflationError("Baseline B0 must not enable eBPF, signing, or PEP enforcement.")
+    if b0.get("ebpf_probes_attached") or b0.get("pep_enforcement") or b0.get("cryptographic_signing") or b0.get("dag_analytical_engine"):
+        raise BaselineConflationError("Baseline B0 must not enable eBPF, signing, DAG engine, or PEP enforcement.")
 
-    # Check B1 (NEG-P13-06: B1 includes PEP containment hook)
+    # Check B1 (NEG-P13-06: B1 includes PEP containment hook or other downstream features)
     b1 = configs.get("B1", {})
+    if not b1.get("ebpf_probes_attached"):
+        raise BaselineConflationError("Baseline B1 must attach eBPF probes.")
+    if b1.get("cryptographic_signing"):
+        raise BaselineConflationError("Baseline B1 must not enable cryptographic signing.")
+    if b1.get("dag_analytical_engine"):
+        raise BaselineConflationError("Baseline B1 must not enable Zone 2 DAG analytical engine.")
     if b1.get("pep_enforcement"):
         raise BaselineConflationError(
             "Baseline B1 (Detection Only) conflates PEP containment hook. Ablation violated."
         )
-    if b1.get("cryptographic_signing"):
-        raise BaselineConflationError("Baseline B1 must not enable cryptographic signing.")
-    if not b1.get("ebpf_probes_attached"):
-        raise BaselineConflationError("Baseline B1 must attach eBPF probes.")
 
-    # Check B2
+    # Check B2: Zone 0 + Zone 1 (eBPF + signing, no DAG, no PEP)
     b2 = configs.get("B2", {})
-    if b2.get("pep_enforcement"):
-        raise BaselineConflationError("Baseline B2 must not enable PEP enforcement.")
-    if b2.get("dag_analytical_engine"):
-        raise BaselineConflationError("Baseline B2 must not enable Zone 2 DAG engine.")
+    if not b2.get("ebpf_probes_attached"):
+        raise BaselineConflationError("Baseline B2 must attach eBPF probes.")
     if not b2.get("cryptographic_signing"):
         raise BaselineConflationError("Baseline B2 must enable cryptographic signing.")
+    if b2.get("dag_analytical_engine"):
+        raise BaselineConflationError("Baseline B2 must not enable Zone 2 DAG analytical engine.")
+    if b2.get("pep_enforcement"):
+        raise BaselineConflationError("Baseline B2 must not enable PEP enforcement.")
 
-    # Check B3
+    # Check B3: Zone 0 + Zone 1 + Zone 2 (eBPF + signing + DAG, no PEP)
     b3 = configs.get("B3", {})
-    if b3.get("pep_enforcement"):
-        raise BaselineConflationError("Baseline B3 must not enable PEP enforcement.")
+    if not b3.get("ebpf_probes_attached"):
+        raise BaselineConflationError("Baseline B3 must attach eBPF probes.")
+    if not b3.get("cryptographic_signing"):
+        raise BaselineConflationError("Baseline B3 must enable cryptographic signing.")
     if not b3.get("dag_analytical_engine"):
         raise BaselineConflationError("Baseline B3 must enable Zone 2 DAG analytical engine.")
+    if b3.get("pep_enforcement"):
+        raise BaselineConflationError("Baseline B3 must not enable PEP enforcement.")
 
-    # Check B4
+    # Check B4: All zones active (eBPF + signing + DAG + PEP)
     b4 = configs.get("B4", {})
+    if not b4.get("ebpf_probes_attached"):
+        raise BaselineConflationError("Baseline B4 must attach eBPF probes.")
+    if not b4.get("cryptographic_signing"):
+        raise BaselineConflationError("Baseline B4 must enable cryptographic signing.")
+    if not b4.get("dag_analytical_engine"):
+        raise BaselineConflationError("Baseline B4 must enable Zone 2 DAG analytical engine.")
     if not b4.get("pep_enforcement"):
         raise BaselineConflationError("Baseline B4 must enable PEP enforcement.")
 

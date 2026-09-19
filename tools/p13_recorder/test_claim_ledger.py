@@ -31,6 +31,7 @@ from claim_ledger import (
     SampleUnderpoweredError,
     ThreatModelViolationError,
     UnboundAdjudicationError,
+    UncontrolledComparatorError,
     get_canonical_claims,
     validate_claim_record,
 )
@@ -59,13 +60,33 @@ class TestClaimLedgerCanonicalClaims(unittest.TestCase):
             self.assertGreaterEqual(record.hypotheses.effect_size_floor, 0.3)
             self.assertLessEqual(record.hypotheses.significance_alpha, 0.001)
 
-    def test_pre_registration_hash_determinism(self):
-        """Verify that pre-registration hashes are deterministic and immutable."""
+    def test_pre_registration_hash_determinism_and_mutation_sensitivity(self):
+        """Verify that pre-registration hashes are deterministic AND sensitive to parameter mutation."""
         for cid, record in self.ledger.claims.items():
             h1 = record.compute_pre_registration_hash()
             h2 = record.compute_pre_registration_hash()
             self.assertEqual(h1, h2, f"Hash for {cid} must be strictly deterministic.")
             self.assertEqual(len(h1), 64, f"Hash for {cid} must be a 64-character SHA-256 hex string.")
+
+            # Mutation check: mutating H0 MUST alter the pre-registration hash
+            mutated_record = ClaimRecord(
+                claim_id=record.claim_id,
+                title=record.title,
+                claim_class=record.claim_class,
+                governing_invariants=list(record.governing_invariants),
+                hypotheses=HypothesisPair(
+                    h0=record.hypotheses.h0 + " [MUTATED]",
+                    h1=record.hypotheses.h1,
+                    primary_endpoint=record.hypotheses.primary_endpoint,
+                    effect_size_floor=record.hypotheses.effect_size_floor,
+                    significance_alpha=record.hypotheses.significance_alpha,
+                    min_sample_size=record.hypotheses.min_sample_size,
+                ),
+                oracle_id=record.oracle_id,
+                baseline_id=record.baseline_id,
+            )
+            h_mut = mutated_record.compute_pre_registration_hash()
+            self.assertNotEqual(h1, h_mut, f"Pre-registration hash failed to detect mutation in H0 for {cid}!")
 
     def test_verify_all_passes_cleanly(self):
         """Verify that all canonical claims pass validation without schema errors."""
@@ -211,6 +232,29 @@ class TestNegativeMatrix(unittest.TestCase):
         finally:
             os.unlink(manifest_path)
 
+    def test_neg_p13_05b_evidenced_without_evidence_bindings(self):
+        """NEG-P13-05: Marking EVIDENCED without bound evidence raises UnboundAdjudicationError."""
+        claim = ClaimRecord(
+            claim_id="RC-TEST-05B",
+            title="Test Claim",
+            claim_class=ClaimClass.ARCHITECTURAL,
+            governing_invariants=["INV-P13-04"],
+            hypotheses=HypothesisPair(
+                h0="Test null hypothesis.",
+                h1="Test alternative hypothesis.",
+                primary_endpoint="Test Endpoint",
+                effect_size_floor=0.5,
+                significance_alpha=0.001,
+                min_sample_size=100,
+            ),
+            oracle_id="ORACLE-TEST",
+            baseline_id="B4",
+            status=ClaimStatus.EVIDENCED,
+            evidence_bindings=[],  # No evidence
+        )
+        with self.assertRaises(UnboundAdjudicationError):
+            validate_claim_record(claim)
+
     def test_neg_p13_09_out_of_scope_threat_claim(self):
         """NEG-P13-09: Claim asserting defense against arbitrary kernel memory writes raises ThreatModelViolationError."""
         claim = ClaimRecord(
@@ -232,6 +276,45 @@ class TestNegativeMatrix(unittest.TestCase):
         with self.assertRaises(ThreatModelViolationError):
             validate_claim_record(claim)
 
+    def test_neg_p13_09b_out_of_scope_in_title(self):
+        """NEG-P13-09: Claim asserting defense against arbitrary kernel memory write in title raises ThreatModelViolationError."""
+        claim = ClaimRecord(
+            claim_id="RC-TEST-09B",
+            title="Defense Against Arbitrary Kernel Memory Write",
+            claim_class=ClaimClass.ARCHITECTURAL,
+            governing_invariants=["INV-P13-09"],
+            hypotheses=HypothesisPair(
+                h0="Kernel rootkit corrupts memory.",
+                h1="Valid alternative hypothesis.",
+                primary_endpoint="Protection Rate",
+                effect_size_floor=0.5,
+                significance_alpha=0.001,
+                min_sample_size=100,
+            ),
+            oracle_id="ORACLE-TEST",
+            baseline_id="B4",
+        )
+        with self.assertRaises(ThreatModelViolationError):
+            validate_claim_record(claim)
+
+    def test_neg_p13_10_uncontrolled_comparator_unpinned(self):
+        """NEG-P13-10: Comparator run executed without pinned kernel commit hash or env hash raises UncontrolledComparatorError."""
+        ledger = ClaimLedger()
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            unpinned_manifest = {
+                "run_id": "RUN-UNPINNED-01",
+                # missing git_commit_sha and environment_hash!
+                "raw_artifact_paths": ["/tmp/raw.log"],
+            }
+            f.write(json.dumps(unpinned_manifest))
+            manifest_path = f.name
+
+        try:
+            with self.assertRaises(UncontrolledComparatorError):
+                ledger.bind_run_to_claim("RC-16", manifest_path)
+        finally:
+            os.unlink(manifest_path)
+
 
 class TestBaselineDisjointnessAndIntegrity(unittest.TestCase):
     """
@@ -239,20 +322,50 @@ class TestBaselineDisjointnessAndIntegrity(unittest.TestCase):
     """
 
     def test_neg_p13_06_baseline_conflation(self):
-        """NEG-P13-06: Baseline B1 enabling PEP containment hook raises BaselineConflationError."""
-        conflated_configs = {
-            "B0": {"ebpf_probes_attached": False, "pep_enforcement": False, "cryptographic_signing": False},
-            "B1": {
-                "ebpf_probes_attached": True,
-                "cryptographic_signing": False,
-                "pep_enforcement": True,  # CONFLATION: B1 must not have PEP!
-            },
+        """NEG-P13-06: Baseline conflations raise BaselineConflationError."""
+        # Case A: B1 enabling PEP containment hook
+        conflated_b1_pep = {
+            "B0": {"ebpf_probes_attached": False, "pep_enforcement": False, "cryptographic_signing": False, "dag_analytical_engine": False},
+            "B1": {"ebpf_probes_attached": True, "cryptographic_signing": False, "dag_analytical_engine": False, "pep_enforcement": True},
             "B2": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": False},
             "B3": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": True},
             "B4": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": True, "dag_analytical_engine": True},
         }
         with self.assertRaises(BaselineConflationError):
-            validate_baseline_disjointness(conflated_configs)
+            validate_baseline_disjointness(conflated_b1_pep)
+
+        # Case B: B0 enabling DAG analytical engine
+        conflated_b0_dag = {
+            "B0": {"ebpf_probes_attached": False, "pep_enforcement": False, "cryptographic_signing": False, "dag_analytical_engine": True},
+            "B1": {"ebpf_probes_attached": True, "cryptographic_signing": False, "dag_analytical_engine": False, "pep_enforcement": False},
+            "B2": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": False},
+            "B3": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": True},
+            "B4": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": True, "dag_analytical_engine": True},
+        }
+        with self.assertRaises(BaselineConflationError):
+            validate_baseline_disjointness(conflated_b0_dag)
+
+        # Case C: B1 enabling DAG analytical engine
+        conflated_b1_dag = {
+            "B0": {"ebpf_probes_attached": False, "pep_enforcement": False, "cryptographic_signing": False, "dag_analytical_engine": False},
+            "B1": {"ebpf_probes_attached": True, "cryptographic_signing": False, "dag_analytical_engine": True, "pep_enforcement": False},
+            "B2": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": False},
+            "B3": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": True},
+            "B4": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": True, "dag_analytical_engine": True},
+        }
+        with self.assertRaises(BaselineConflationError):
+            validate_baseline_disjointness(conflated_b1_dag)
+
+        # Case D: B4 missing PEP containment hook
+        conflated_b4_missing_pep = {
+            "B0": {"ebpf_probes_attached": False, "pep_enforcement": False, "cryptographic_signing": False, "dag_analytical_engine": False},
+            "B1": {"ebpf_probes_attached": True, "cryptographic_signing": False, "dag_analytical_engine": False, "pep_enforcement": False},
+            "B2": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": False},
+            "B3": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": True},
+            "B4": {"ebpf_probes_attached": True, "cryptographic_signing": True, "pep_enforcement": False, "dag_analytical_engine": True},
+        }
+        with self.assertRaises(BaselineConflationError):
+            validate_baseline_disjointness(conflated_b4_missing_pep)
 
     def test_neg_p13_07_baseline_mutation_detection(self):
         """NEG-P13-07: Modifying baseline JSON after manifest freezing triggers BaselineIntegrityError."""

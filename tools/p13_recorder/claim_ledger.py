@@ -210,15 +210,16 @@ def validate_claim_record(claim: ClaimRecord, allow_special_min_sample: bool = T
 
     # 5. Out-of-scope threat check (INV-P13-09, NEG-P13-09)
     # Claims cannot assert that K-ARGUS prevents physical ring-0 kernel memory corruption
-    if OUT_OF_SCOPE_THREAT_REGEX.search(claim.hypotheses.h1):
+    all_threat_text = f"{claim.title} {claim.hypotheses.h0} {claim.hypotheses.h1} {claim.hypotheses.primary_endpoint}"
+    if OUT_OF_SCOPE_THREAT_REGEX.search(all_threat_text):
         raise ThreatModelViolationError(
             f"Claim {claim.claim_id} claims defense against out-of-scope threat (arbitrary kernel memory write)."
         )
 
     # 6. Premature adjudication check (INV-P13-04, NEG-P13-05)
-    if claim.status == ClaimStatus.ADJUDICATED and not claim.evidence_bindings:
+    if claim.status in (ClaimStatus.ADJUDICATED, ClaimStatus.EVIDENCED) and not claim.evidence_bindings:
         raise UnboundAdjudicationError(
-            f"Claim {claim.claim_id} is marked ADJUDICATED but has zero evidence bindings."
+            f"Claim {claim.claim_id} is marked {claim.status.value} but has zero evidence bindings."
         )
 
     # 7. Effect size floor
@@ -631,8 +632,15 @@ class ClaimLedger:
 
         run_id = manifest_data.get("run_id", path.stem)
         env_hash = manifest_data.get("environment_hash", "env_unknown")
-        commit_sha = manifest_data.get("git_commit_sha", "commit_unknown")
+        commit_sha = manifest_data.get("git_commit_sha")
         raw_artifacts = manifest_data.get("raw_artifact_paths", [])
+
+        # Pinned benchmark / comparator validation (INV-P13-08, NEG-P13-10)
+        # Any run manifest must have a valid pinned git_commit_sha and environment_hash
+        if not commit_sha or commit_sha in ("commit_unknown", "") or not env_hash or env_hash in ("env_unknown", ""):
+            raise UncontrolledComparatorError(
+                f"Run manifest {run_id} is unpinned: missing valid git_commit_sha or environment_hash (INV-P13-08, NEG-P13-10)."
+            )
 
         # Circular Run Binding Check (INV-P13-06, NEG-P13-08)
         # Check if another mutually exclusive claim is already bound to this exact run manifest
@@ -641,12 +649,11 @@ class ClaimLedger:
                 continue
             for b in other_claim.evidence_bindings:
                 if b.manifest_sha256 == manifest_sha256:
-                    # Check if hypotheses contradict
-                    if (claim.baseline_id != other_claim.baseline_id and
-                        claim.claim_class == other_claim.claim_class):
+                    # Check if hypotheses contradict via baseline mismatch
+                    if claim.baseline_id != other_claim.baseline_id:
                         raise HypothesisContradictionError(
-                            f"Run manifest {run_id} is already bound to opposing claim {other_id}. "
-                            f"Binding to {claim_id} causes mutually exclusive hypothesis contradiction."
+                            f"Run manifest {run_id} is already bound to opposing claim {other_id} with baseline {other_claim.baseline_id}. "
+                            f"Binding to {claim_id} (baseline {claim.baseline_id}) causes mutually exclusive baseline contradiction."
                         )
 
         binding = EvidenceBinding(
