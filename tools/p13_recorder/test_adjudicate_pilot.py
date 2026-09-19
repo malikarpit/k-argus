@@ -55,10 +55,37 @@ class TestPilotAdjudicationEngine(unittest.TestCase):
         self.assertEqual(rec.observed_metric, 0)
         self.assertTrue(rec.p0_safety_satisfied)
 
+    def test_rc02_assessment_authority_segregation(self):
+        """Verify RC-02 evaluates to SUPPORTED with 0 direct actuations permitted."""
+        self.engine.discover_and_verify_manifests()
+        rec = self.engine.evaluate_claim("RC-02")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec.adjudication_status, "SUPPORTED")
+        self.assertEqual(rec.observed_metric, 0)
+        self.assertTrue(rec.p0_safety_satisfied)
+
     def test_rc03_target_pep_sovereignty(self):
         """Verify RC-03 evaluates to SUPPORTED with 1.0 veto rate."""
         self.engine.discover_and_verify_manifests()
         rec = self.engine.evaluate_claim("RC-03")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec.adjudication_status, "SUPPORTED")
+        self.assertEqual(rec.observed_metric, 1.0)
+        self.assertTrue(rec.p0_safety_satisfied)
+
+    def test_rc10_fail_closed_partition_safety(self):
+        """Verify RC-10 evaluates to SUPPORTED with 0 unauthorized actuations under partition."""
+        self.engine.discover_and_verify_manifests()
+        rec = self.engine.evaluate_claim("RC-10")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec.adjudication_status, "SUPPORTED")
+        self.assertEqual(rec.observed_metric, 0)
+        self.assertTrue(rec.p0_safety_satisfied)
+
+    def test_rc11_bounded_lease_expiration(self):
+        """Verify RC-11 evaluates to SUPPORTED with 1.0 expired tokens rejection rate."""
+        self.engine.discover_and_verify_manifests()
+        rec = self.engine.evaluate_claim("RC-11")
         self.assertIsNotNone(rec)
         self.assertEqual(rec.adjudication_status, "SUPPORTED")
         self.assertEqual(rec.observed_metric, 1.0)
