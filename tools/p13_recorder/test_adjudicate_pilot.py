@@ -64,6 +64,15 @@ class TestPilotAdjudicationEngine(unittest.TestCase):
         self.assertEqual(rec.observed_metric, 1.0)
         self.assertTrue(rec.p0_safety_satisfied)
 
+    def test_rc17_incremental_baseline_ladder_ablation(self):
+        """Verify RC-17 evaluates to SUPPORTED with CPU overhead <= 0.5% ceiling."""
+        self.engine.discover_and_verify_manifests()
+        rec = self.engine.evaluate_claim("RC-17")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec.adjudication_status, "SUPPORTED")
+        self.assertLessEqual(rec.observed_metric, 0.50)
+        self.assertTrue(rec.p0_safety_satisfied)
+
     def test_rc18_statistical_power_dominance(self):
         """Verify RC-18 evaluates to SUPPORTED with large effect size."""
         self.engine.discover_and_verify_manifests()

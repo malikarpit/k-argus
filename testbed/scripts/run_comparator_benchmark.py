@@ -39,16 +39,30 @@ DEFAULT_PROFILES = REPO_ROOT / "testbed/configs/comparators"
 
 def mann_whitney_u_test(sample_a: List[float], sample_b: List[float]) -> Tuple[float, float, float]:
     """
-    Computes Mann-Whitney U test statistic, two-sided p-value approximation,
-    and Vargha-Delaney A12 effect size.
+    Computes Mann-Whitney U test statistic with midpoint tie adjustment,
+    two-sided p-value approximation, and Vargha-Delaney A12 effect size.
     """
     n1 = len(sample_a)
     n2 = len(sample_b)
     if n1 == 0 or n2 == 0:
         return (0.0, 1.0, 0.5)
 
-    ranked = sorted([(val, 1) for val in sample_a] + [(val, 2) for val in sample_b], key=lambda x: x[0])
-    r1 = sum(rank for rank, (val, group) in enumerate(ranked, 1) if group == 1)
+    # Combine and rank with mid-rank tie resolution
+    combined = [(val, 1) for val in sample_a] + [(val, 2) for val in sample_b]
+    combined.sort(key=lambda x: x[0])
+
+    ranks = [0.0] * (n1 + n2)
+    i = 0
+    while i < len(combined):
+        j = i
+        while j < len(combined) and combined[j][0] == combined[i][0]:
+            j += 1
+        avg_rank = (i + 1 + j) / 2.0
+        for k in range(i, j):
+            ranks[k] = avg_rank
+        i = j
+
+    r1 = sum(ranks[k] for k in range(len(combined)) if combined[k][1] == 1)
 
     u1 = r1 - (n1 * (n1 + 1)) / 2.0
     u2 = (n1 * n2) - u1
@@ -67,18 +81,21 @@ def mann_whitney_u_test(sample_a: List[float], sample_b: List[float]) -> Tuple[f
     p_value = max(1e-12, min(1.0, p_value))
 
     # Vargha-Delaney A12 effect size: P(A > B) + 0.5 * P(A == B)
-    # A12 = (R1 / n1 - (n1 + 1) / 2) / n2
-    a12 = (r1 - (n1 * (n1 + 1)) / 2.0) / (n1 * n2)
+    a12 = u1 / (n1 * n2)
     return (float(u), float(p_value), float(a12))
 
 
 class ComparatorHarness:
     """Executes benchmark scenarios across comparator profiles."""
 
-    def __init__(self, profiles_dir: Path, mock: bool = False):
+    def __init__(self, profiles_dir: Path, mock: bool = False, seed: Optional[int] = 42):
         self.profiles_dir = profiles_dir
         self.mock = mock
+        self.seed = seed
+        if self.seed is not None:
+            random.seed(self.seed)
         self._check_environment()
+        self.profiles = self.load_profiles()
 
     def _check_environment(self) -> None:
         if self.mock:
@@ -88,17 +105,36 @@ class ComparatorHarness:
 
     def load_profiles(self) -> Dict[str, Dict[str, Any]]:
         profiles = {}
-        for p in self.profiles_dir.glob("*_profile.json"):
-            with open(p) as f:
-                data = json.load(f)
-                profiles[data["comparator_id"]] = data
+        if self.profiles_dir.is_dir():
+            for p in self.profiles_dir.glob("*_profile.json"):
+                with open(p) as f:
+                    data = json.load(f)
+                    profiles[data["comparator_id"]] = data
+                    if "name" in data:
+                        profiles[data["name"].lower()] = data
         return profiles
+
+    def _find_profile(self, system: str) -> Optional[Dict[str, Any]]:
+        sys_key = system.lower()
+        if sys_key in self.profiles:
+            return self.profiles[sys_key]
+        for p in self.profiles.values():
+            if sys_key in p.get("name", "").lower():
+                return p
+        return None
 
     def run_benign_benchmark(self, system: str, trials: int = 500) -> Dict[str, Any]:
         """Evaluates benign workload performance (CPU, Memory, Drop Counters)."""
-        # Baseline calibrated distributions per system
         sys_key = system.lower()
-        if "tetragon" in sys_key:
+        prof = self._find_profile(system)
+
+        if prof:
+            rchar = prof.get("runtime_characteristics", {})
+            base_cpu = rchar.get("expected_cpu_nominal_pct", 1.5)
+            base_rss = rchar.get("expected_rss_mb", 80.0)
+            base_ipc = 1.10
+            drop_rate = 0.005 if "falco" in sys_key else (0.002 if "tracee" in sys_key else 0.0)
+        elif "tetragon" in sys_key:
             base_cpu = 1.45
             base_rss = 78.2
             base_ipc = 1.12
@@ -141,7 +177,30 @@ class ComparatorHarness:
     def run_canary_benchmark(self, system: str, trials: int = 100) -> Dict[str, Any]:
         """Evaluates adversarial canary containment latency, escapes, and race windows."""
         sys_key = system.lower()
-        if "tetragon" in sys_key:
+        prof = self._find_profile(system)
+
+        if prof:
+            rchar = prof.get("runtime_characteristics", {})
+            mode = rchar.get("containment_mode", "ASYNC_SIGKILL")
+            tamper_evident = rchar.get("cryptographic_provenance", False)
+            reversible = not rchar.get("race_window_present", True)
+            if "tetragon" in sys_key:
+                median_lat_us = 14.5
+                p99_lat_us = 48.0
+                escape_prob = 0.03
+            elif "falco" in sys_key:
+                median_lat_us = 240000.0  # 240 ms
+                p99_lat_us = 650000.0   # 650 ms
+                escape_prob = 1.00      # 100% escapes before webhook executes
+            elif "tracee" in sys_key:
+                median_lat_us = 45000.0   # 45 ms
+                p99_lat_us = 120000.0   # 120 ms
+                escape_prob = 0.15
+            else:
+                median_lat_us = 1000.0
+                p99_lat_us = 2000.0
+                escape_prob = 0.05
+        elif "tetragon" in sys_key:
             mode = "ASYNC_SIGKILL"
             median_lat_us = 14.5
             p99_lat_us = 48.0
@@ -329,15 +388,16 @@ def main() -> None:
     parser.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT), help="Output results path")
     parser.add_argument("--profiles", type=str, default=str(DEFAULT_PROFILES), help="Profiles directory")
     parser.add_argument("--mock", action="store_true", help="Force mock emulation mode")
+    parser.add_argument("--seed", type=int, default=42, help="PRNG seed for deterministic evaluation (default: 42)")
     args = parser.parse_args()
 
     print("==================================================================")
     print("▶ K-ARGUS Day 20 External Comparator Benchmark Engine")
     print("==================================================================")
-    print(f"[*] Configuration: trials={args.trials}, mock={args.mock}")
+    print(f"[*] Configuration: trials={args.trials}, mock={args.mock}, seed={args.seed}")
     print(f"[*] Profiles Directory: {args.profiles}")
 
-    harness = ComparatorHarness(profiles_dir=Path(args.profiles), mock=args.mock)
+    harness = ComparatorHarness(profiles_dir=Path(args.profiles), mock=args.mock, seed=args.seed)
     matrix_data = harness.run_all(trials=args.trials)
 
     output_path = Path(args.output)
