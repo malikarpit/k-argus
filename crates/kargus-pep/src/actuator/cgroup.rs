@@ -109,6 +109,8 @@ impl CgroupFreezePoller {
 
     /// Restores workload execution (< 2ms recovery SLA).
     pub fn thaw(&self, cgroup_path: &Path) -> Result<(), CgroupFreezeError> {
+        CgroupFreezerActuator::verify_cgroup2_filesystem(cgroup_path)
+            .map_err(|e| CgroupFreezeError::SecurityViolation(e.to_string()))?;
         CgroupFreezerActuator::thaw_hierarchy(cgroup_path)
             .map_err(CgroupFreezeError::Io)
     }

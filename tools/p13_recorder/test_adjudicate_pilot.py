@@ -167,6 +167,41 @@ class TestPilotAdjudicationEngine(unittest.TestCase):
             self.assertEqual(rec.adjudication_status, "FALSIFIED")
             self.assertIn("tamper", rec.rationale.lower())
 
+    def test_seccomp_profiles_structural_validity(self):
+        """Day 23 Audit: Seccomp profiles must enforce default KILL and prohibit unconditional socket/execve."""
+        for filename in ["kargus-assess.json", "kargus-assess-strict.json"]:
+            path = REPO_ROOT / "deploy" / "seccomp" / filename
+            self.assertTrue(path.exists(), f"Missing seccomp profile: {path}")
+            with open(path) as f:
+                data = json.load(f)
+
+            self.assertEqual(data.get("defaultAction"), "SCMP_ACT_KILL")
+            self.assertIn("SCMP_ARCH_X86_64", data.get("architectures", []))
+
+            # Unconditional rule must NOT include socket, execve, or raw bpf
+            forbidden_unconditional = {"socket", "bind", "listen", "accept", "execve", "fork", "bpf", "ptrace"}
+            found_socket_rule = False
+            for rule in data.get("syscalls", []):
+                names = set(rule.get("names", []))
+                if "args" not in rule:
+                    intersection = names & forbidden_unconditional
+                    self.assertEqual(
+                        intersection,
+                        set(),
+                        f"Unconditional allow list in {filename} contains forbidden syscalls: {intersection}",
+                    )
+                else:
+                    if "socket" in names:
+                        found_socket_rule = True
+                        args = rule.get("args", [])
+                        self.assertTrue(len(args) >= 1)
+                        self.assertEqual(args[0].get("index"), 0)
+                        self.assertEqual(args[0].get("value"), 1)  # AF_UNIX
+                        self.assertEqual(args[0].get("op"), "SCMP_CMP_EQ")
+
+            self.assertTrue(found_socket_rule, f"{filename} must have a conditional AF_UNIX socket rule")
+
 
 if __name__ == "__main__":
     unittest.main()
+

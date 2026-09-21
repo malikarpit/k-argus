@@ -144,3 +144,18 @@ fn test_cgroup_freeze_security_violation_spoofed_mount() {
 
     let _ = fs::remove_dir_all(&cgroup_dir);
 }
+
+#[test]
+fn test_cgroup_thaw_security_violation_spoofed_mount() {
+    let cgroup_dir = setup_mock_cgroup2_dir("thaw_spoofed");
+    // Write invalid magic to simulate tmpfs / ext4 mount spoofing (TEST-NEG-04)
+    fs::write(cgroup_dir.join(".cgroup2_magic"), "0x01021994\n").unwrap();
+
+    let poller = CgroupFreezePoller::new();
+    let res = poller.thaw(&cgroup_dir);
+
+    assert!(matches!(res, Err(CgroupFreezeError::SecurityViolation(_))));
+
+    let _ = fs::remove_dir_all(&cgroup_dir);
+}
+

@@ -15,7 +15,6 @@
         "epoll_ctl",
         "epoll_pwait",
         "epoll_pwait2",
-        "socket",
         "connect",
         "getsockopt",
         "setsockopt",
