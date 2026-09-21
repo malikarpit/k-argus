@@ -135,26 +135,65 @@ fn test_neg_p05_07_stale_lease_auto_bypass() {
 
 #[test]
 fn test_neg_p05_08_map_capacity_and_eviction() {
-    // NEG-P05-08: LPM trie map capacity saturation and eviction
-    let max_rules = 10;
+    // NEG-P05-08: LPM trie map capacity saturation, expired lease eviction, and MapFull error
+    let max_rules = 5;
     let actuator = XdpActuator::with_options("eth0", XdpAttachmentMode::NativeDriver, max_rules)
         .expect("Init failed");
-    let now = 1_000_000_000u64;
+    let t0 = 1_000_000_000u64;
 
-    // Fill capacity with rules: 5 expired, 5 active
-    for i in 1..=5 {
+    // Fill capacity (5 rules) at t0:
+    // Rules 1 & 2 have short leases expiring at t0 + 50ms
+    for i in 1..=2 {
         let p = IpPrefix::host(Ipv4Addr::new(198, 51, 100, i));
         actuator
-            .block_ip(p, ThreatReason::C2Beacon, now - 10, now) // already expired
-            .unwrap_or(()); // bypass check by inserting directly if needed
+            .block_ip(p, ThreatReason::C2Beacon, t0 + 50_000_000, t0)
+            .expect("Block short-lived rule failed");
     }
-    for i in 6..=10 {
+    // Rules 3..5 have longer leases expiring at t0 + 500ms
+    for i in 3..=5 {
         let p = IpPrefix::host(Ipv4Addr::new(198, 51, 100, i));
         actuator
-            .block_ip(p, ThreatReason::C2Beacon, now + 100_000_000, now)
-            .expect("Block active failed");
+            .block_ip(p, ThreatReason::C2Beacon, t0 + 500_000_000, t0)
+            .expect("Block long-lived rule failed");
     }
+    assert_eq!(actuator.get_active_rules().len(), 5);
 
+    // Advance time to t1 = t0 + 100ms: Rules 1 & 2 are now expired
+    let t1 = t0 + 100_000_000;
+
+    // Inserting Rule 6 at t1 triggers automatic eviction of oldest expired rule (Rule 1)
+    let p6 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 6));
+    actuator
+        .block_ip(p6, ThreatReason::Exfiltration, t1 + 500_000_000, t1)
+        .expect("Block rule 6 with eviction failed");
+    assert_eq!(actuator.get_active_rules().len(), 5);
+    // Rule 1 must have been evicted and pass
+    assert_eq!(
+        actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 1), 64, t1),
+        XdpAction::Pass
+    );
+
+    // Inserting Rule 7 at t1 triggers automatic eviction of next expired rule (Rule 2)
+    let p7 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 7));
+    actuator
+        .block_ip(p7, ThreatReason::Exfiltration, t1 + 500_000_000, t1)
+        .expect("Block rule 7 with eviction failed");
+    assert_eq!(actuator.get_active_rules().len(), 5);
+    // Rule 2 must have been evicted and pass
+    assert_eq!(
+        actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 2), 64, t1),
+        XdpAction::Pass
+    );
+
+    // Now all 5 rules in map (3, 4, 5, 6, 7) are active and unexpired at t1
+    // Attempting to insert Rule 8 when map is saturated and no expired rules exist must yield MapFull
+    let p8 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 8));
+    let err = actuator.block_ip(p8, ThreatReason::Exfiltration, t1 + 500_000_000, t1);
+    assert!(
+        matches!(err, Err(XdpError::MapFull(5))),
+        "Expected MapFull(5), got: {:?}",
+        err
+    );
     assert_eq!(actuator.get_active_rules().len(), 5);
 }
 
