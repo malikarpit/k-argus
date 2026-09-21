@@ -629,6 +629,115 @@ mod tests {
     }
 
     #[test]
+    fn test_veto_future_policy_epoch() {
+        // NEG-KEY-07 & INV-KEY-04: Unreasonable forward epoch jump (> epoch + 10) must be vetoed
+        use kargus_auth::rotation::KeyRotationManager;
+        let key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/victim_01".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let nonce = vec![9, 9, 9, 9];
+        let payload = compute_canonical_payload(
+            "token-epoch-future",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let (key_id, sig) = key_mgr.sign_payload(&payload);
+        let ring = key_mgr.export_public_key_ring();
+        let mut gate = SovereignAdmissionGate::new_with_ring(ring, "boot-uuid-001".to_string());
+        gate.set_policy_epoch(2); // PEP is on epoch 2
+
+        // Token asserts epoch 15 (> 2 + 10 = 12 -> FUTURE_POLICY_EPOCH)
+        let future_token = CapabilityTokenPayload {
+            token_id: "token-epoch-future".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig.to_vec(),
+            key_id: Some(key_id),
+            policy_epoch: Some(15),
+        };
+        assert_eq!(
+            gate.admit(&future_token, &anchor, 0),
+            AdmissionResult::Vetoed("FUTURE_POLICY_EPOCH")
+        );
+    }
+
+    #[test]
+    fn test_veto_missing_or_unknown_key_id_with_ring() {
+        // NEG-KEY-03 & NEG-KEY-16: Missing or unknown key ID with rotatable key ring
+        use kargus_auth::rotation::KeyRotationManager;
+        let key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let anchor = ProcessAnchor {
+            host_boot_uuid: "boot-uuid-001".to_string(),
+            cgroup_uuid: "/sys/fs/cgroup/kargus/victim_01".to_string(),
+            pidfd_birth_nsec: 1000000,
+            host_pid: 4096,
+            mnt_ns_id: 4026531840,
+        };
+        let nonce = vec![1, 1, 1, 1];
+        let payload = compute_canonical_payload(
+            "token-missing-key",
+            now,
+            now + 5,
+            "CGROUP_FREEZE",
+            &anchor,
+            &nonce,
+        );
+        let (_key_id, sig) = key_mgr.sign_payload(&payload);
+        let ring = key_mgr.export_public_key_ring();
+        let mut gate = SovereignAdmissionGate::new_with_ring(ring, "boot-uuid-001".to_string());
+
+        // 1. Missing key_id
+        let token_no_kid = CapabilityTokenPayload {
+            token_id: "token-missing-key".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce: nonce.clone(),
+            canonical_payload: payload.clone(),
+            signature: sig.to_vec(),
+            key_id: None,
+            policy_epoch: Some(1),
+        };
+        assert_eq!(
+            gate.admit(&token_no_kid, &anchor, 0),
+            AdmissionResult::Vetoed("KEY_ID_MISSING")
+        );
+
+        // 2. Unknown key_id
+        let token_unknown_kid = CapabilityTokenPayload {
+            token_id: "token-unknown-key".to_string(),
+            issued_at_unix: now,
+            expires_at_unix: now + 5,
+            action_type: "CGROUP_FREEZE".to_string(),
+            process_anchor: anchor.clone(),
+            nonce,
+            canonical_payload: payload,
+            signature: sig.to_vec(),
+            key_id: Some("unknown_key_999".to_string()),
+            policy_epoch: Some(1),
+        };
+        assert_eq!(
+            gate.admit(&token_unknown_kid, &anchor, 0),
+            AdmissionResult::Vetoed("KEY_ID_UNKNOWN")
+        );
+    }
+
+    #[test]
     fn test_veto_revoked_key_in_ring() {
         use kargus_auth::rotation::KeyRotationManager;
         let mut key_mgr = KeyRotationManager::new("auth-pep-test".into(), 60);
