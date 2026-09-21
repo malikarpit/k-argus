@@ -1,7 +1,14 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
 #pragma once
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -10,18 +17,94 @@
 namespace kargus::assess {
 
 /**
- * @brief Declarative Policy Specification (ADR-0014, INV-P12-10).
- * Defines target safe invariant state T_safe.
+ * @brief Drift Classification (ADR-0014, ADR-0024).
+ */
+enum class DriftClass {
+    Converged,           // S* == S_t (No drift)
+    AutoRepairable,      // Reversible, pre-authorized corrective action (re-freeze, BPF rule re-assert)
+    AmbiguousUnsafe      // Unrecognized delta, invalid signature, or rogue process -> SAFE_HOLD (E0)
+};
+
+/**
+ * @brief Approved Reversible Repair Action Types.
+ */
+enum class RepairActionType {
+    None,
+    ReassertBpfXdpDrop,  // Re-insert dropped BPF LPM rule
+    RefreezeCgroup,      // Re-freeze thawed suspect cgroup
+    RebindIpcSocket,     // Re-create unlinked UDS socket
+    TransitionSafeHold   // Fail-closed safe hold E0
+};
+
+/**
+ * @brief Desired BPF Drop Rule specification.
+ */
+struct BpfDropRule {
+    std::string cidr;
+    uint32_t prefixlen{32};
+    uint64_t lease_expiry_ns{0};
+    std::string threat_reason;
+};
+
+/**
+ * @brief Desired Cgroup Target State specification.
+ */
+struct CgroupTargetState {
+    std::string cgroup_path;
+    bool expected_frozen{true};
+    std::string host_boot_uuid;
+    uint32_t expected_pid{0};
+};
+
+/**
+ * @brief Desired Security State S* (ADR-0014).
+ */
+struct DesiredSecurityState {
+    uint64_t policy_epoch{1};
+    std::map<std::string, BpfDropRule> bpf_drop_rules;
+    std::map<std::string, CgroupTargetState> cgroup_targets;
+    std::vector<std::string> required_sockets;
+    std::string policy_signature;
+    bool valid_signature{true};
+};
+
+/**
+ * @brief Physical Kernel Observed State S_t.
+ */
+struct ObservedKernelState {
+    uint64_t observation_timestamp_ns{0};
+    std::map<std::string, bool> active_bpf_rules;
+    std::map<std::string, bool> cgroup_frozen_states;
+    std::map<std::string, uint32_t> cgroup_active_pids;
+    std::vector<std::string> active_sockets;
+    bool kernel_error_detected{false};
+    uint64_t active_kernel_epoch{1};
+};
+
+/**
+ * @brief Corrective Action Proposal CC_A (ADR-0023).
+ */
+struct DriftProposal {
+    RepairActionType action_type{RepairActionType::None};
+    std::string target_resource;
+    std::string rationale;
+    uint64_t policy_epoch{0};
+    uint64_t generated_at_ns{0};
+    std::string consequence_certificate_digest;
+};
+
+/**
+ * @brief Legacy Declarative Policy Specification (ADR-0014, INV-P12-10).
  */
 struct DeclarativePolicy {
     std::string rule_id;
     std::string cgroup_slice;
-    uint32_t target_containment_tier; // 0=E0, 1=E1(Freeze), etc.
-    uint64_t expected_config_hash;
+    uint32_t target_containment_tier{0}; // 0=E0, 1=E1(Freeze), etc.
+    uint64_t expected_config_hash{0};
 };
 
 /**
- * @brief Active Kernel Reality observed via BPF maps and /sys/fs/cgroup.
+ * @brief Legacy Active Kernel Reality observed via BPF maps and /sys/fs/cgroup.
  */
 struct KernelObservedState {
     std::unordered_set<std::string> active_cgroup_slices;
@@ -30,7 +113,7 @@ struct KernelObservedState {
 };
 
 /**
- * @brief Drift Reconciliation Report.
+ * @brief Legacy Drift Reconciliation Report.
  */
 struct DriftReport {
     bool drift_detected = false;
@@ -43,20 +126,49 @@ struct DriftReport {
 
 /**
  * @brief Continuous State Reconciler (Terraform/OpenTofu-Grade).
- * Evaluates symmetric difference Delta_drift = S_reality XOR T_safe.
- * SLA: scan_duration <= 5.0ms for 1,000 rules, CPU <= 0.1% (INV-P12-10).
+ * Evaluates asymmetric difference Delta_drift = S* \ominus S_t.
+ * SLA: scan_duration <= 5.0ms for 1,000 rules, CPU <= 0.05% (INV-P12-10, INV-DRIFT-06).
  */
 class StateReconciler {
 public:
     StateReconciler() = default;
+    explicit StateReconciler(DesiredSecurityState desired_state);
 
+    // Core 7-stage safety reconciliation loop (ADR-0014, ADR-0024)
+    DriftClass evaluate_drift(const ObservedKernelState& observed);
+
+    // Generate signed proposal CC_A for Zone 3A authorization
+    std::optional<DriftProposal> plan_repair(const ObservedKernelState& observed);
+
+    // Anti-flapping hysteresis & rate bounding (ADR-0026)
+    bool is_flapping_suppressed(const std::string& resource_id, uint64_t now_ns);
+    void record_mutation_event(const std::string& resource_id, uint64_t now_ns);
+
+    // Configuration
+    void set_desired_state(DesiredSecurityState new_desired);
+    const DesiredSecurityState& desired_state() const { return desired_; }
+    void set_dwell_time_ns(uint64_t dwell_ns) { dwell_time_ns_ = dwell_ns; }
+    void set_scan_interval_ms(uint32_t interval_ms) { scan_interval_ms_ = interval_ms; }
+
+    uint64_t dwell_time_ns() const { return dwell_time_ns_; }
+    uint32_t scan_interval_ms() const { return scan_interval_ms_; }
+
+    // Legacy backwards compatibility methods
     void add_desired_policy(const DeclarativePolicy& policy);
     void clear_desired_policies();
     size_t desired_policy_count() const { return desired_policies_.size(); }
-
     DriftReport reconcile_state(const KernelObservedState& reality);
 
 private:
+    DesiredSecurityState desired_;
+    uint64_t dwell_time_ns_{1'000'000'000ULL}; // 1.0 second dwell time (ADR-0026)
+    uint32_t scan_interval_ms_{500};           // 500ms scan interval
+
+    // Resource mutation history tracking for anti-flapping
+    std::map<std::string, std::vector<uint64_t>> mutation_history_;
+    std::map<std::string, uint64_t> backoff_until_ns_;
+
+    // Legacy policies
     std::unordered_map<std::string, DeclarativePolicy> desired_policies_;
 };
 

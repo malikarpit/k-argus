@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+//! # test_reconciliation_actuator
+//!
+//! Unit and integration test suite for Zone 3E PEP Reconciliation Actuator.
+//! Validates ADR-0014, ADR-0020, ADR-0024, and the Continuous Drift Negative Matrix
+//! (NEG-DRIFT-01, NEG-DRIFT-06, NEG-DRIFT-09, NEG-DRIFT-15).
+
+use std::fs;
+use std::sync::Arc;
+use std::time::Instant;
+
+use kargus_pep::actuator::reconciliation::{PepReconciliationActuator, ReconciliationStatus};
+use kargus_pep::actuator::xdp::{XdpAction, XdpActuator, XdpAttachmentMode};
+
+fn setup_mock_cgroup_dir(prefix: &str) -> std::path::PathBuf {
+    let temp_dir = std::env::temp_dir().join(format!("kargus_recon_test_{}_{}", prefix, std::process::id()));
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).expect("Failed to create mock cgroup dir");
+
+    let magic_file = temp_dir.join(".cgroup2_magic");
+    fs::write(&magic_file, "0x63677270\n").expect("Failed to write cgroup2 magic");
+
+    let freeze_file = temp_dir.join("cgroup.freeze");
+    fs::write(&freeze_file, "0\n").expect("Failed to write cgroup.freeze");
+
+    let events_file = temp_dir.join("cgroup.events");
+    fs::write(&events_file, "populated 1\nfrozen 0\n").expect("Failed to write cgroup.events");
+
+    temp_dir
+}
+
+#[test]
+fn test_reconciliation_refreeze_cgroup_success() {
+    let cgroup_dir = setup_mock_cgroup_dir("success");
+    let events_file = cgroup_dir.join("cgroup.events");
+    fs::write(&events_file, "populated 1\nfrozen 1\n").unwrap();
+
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "REFREEZE_CGROUP",
+        cgroup_dir.to_str().unwrap(),
+        1_000_000_000,
+        2_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(res, ReconciliationStatus::AppliedAndVerified);
+
+    let content = fs::read_to_string(cgroup_dir.join("cgroup.freeze")).unwrap();
+    assert_eq!(content.trim(), "1");
+}
+
+#[test]
+fn test_reconciliation_refreeze_cgroup_postcondition_failed() {
+    // NEG-DRIFT-09: cgroup write succeeds but cgroup.events remains 'frozen 0'
+    let cgroup_dir = setup_mock_cgroup_dir("postcond_fail");
+    let events_file = cgroup_dir.join("cgroup.events");
+    fs::write(&events_file, "populated 1\nfrozen 0\n").unwrap();
+
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "REFREEZE_CGROUP",
+        cgroup_dir.to_str().unwrap(),
+        1_000_000_000,
+        2_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(res, ReconciliationStatus::PostconditionFailed);
+}
+
+#[test]
+fn test_reconciliation_reassert_bpf_drop_success() {
+    // NEG-DRIFT-01: Re-assertion of dropped in-kernel XDP filter rule
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "REASSERT_BPF_DROP",
+        "192.168.1.100/32",
+        1_000_000_000,
+        5_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(res, ReconciliationStatus::AppliedAndVerified);
+}
+
+#[test]
+fn test_reconciliation_destructive_action_autonomous_veto() {
+    // NEG-DRIFT-06: Autonomous destructive action veto (ADR-0024, INV-DRIFT-03)
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let actions = ["KILL_CGROUP", "CGROUP_KILL", "SIGKILL", "DELETE_ROUTE"];
+    for action in actions {
+        let res = reconciler.apply_reconciliation_repair(
+            action,
+            "/sys/fs/cgroup/suspect",
+            1_000_000_000,
+            2_000_000_000,
+        ).expect("Reconciliation execution failed");
+
+        assert_eq!(
+            res,
+            ReconciliationStatus::AdmissionVetoed("DESTRUCTIVE_ACTION_AUTONOMOUS_VETO")
+        );
+    }
+}
+
+#[test]
+fn test_reconciliation_protected_management_subnet_veto() {
+    // NEG-DRIFT-15: Dropping protected loopback subnet is vetoed by target PEP (ADR-0020)
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "REASSERT_BPF_DROP",
+        "127.0.0.1/32",
+        1_000_000_000,
+        2_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("MANAGEMENT_SUBNET_VETO")
+    );
+}
+
+#[test]
+fn test_reconciliation_transition_safe_hold() {
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "TRANSITION_SAFE_HOLD",
+        "GLOBAL_NODE_TOPOLOGY",
+        1_000_000_000,
+        2_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(res, ReconciliationStatus::SafeHoldTriggered);
+}
+
+#[test]
+fn test_reconciliation_unknown_action_veto() {
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let res = reconciler.apply_reconciliation_repair(
+        "UNKNOWN_MYSTERY_ACTION",
+        "resource",
+        1_000_000_000,
+        2_000_000_000,
+    ).expect("Reconciliation execution failed");
+
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("UNKNOWN_REPAIR_ACTION")
+    );
+}

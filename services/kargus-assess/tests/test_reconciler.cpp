@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+#include "kargus/assess/reconciler.hpp"
+#include <cassert>
+#include <chrono>
+#include <iostream>
+
+using namespace kargus::assess;
+
+void test_baseline_converged() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.bpf_drop_rules["192.168.1.100/32"] = BpfDropRule{
+        .cidr = "192.168.1.100/32",
+        .prefixlen = 32,
+        .lease_expiry_ns = 2'000'000'000ULL,
+        .threat_reason = "ATTACK"
+    };
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+    desired.required_sockets = {"/run/kargus/obs.sock"};
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL; // before expiry
+    observed.active_kernel_epoch = 10;
+    observed.active_bpf_rules["192.168.1.100/32"] = true;
+    observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_suspect"] = true;
+    observed.cgroup_active_pids["/sys/fs/cgroup/kargus_suspect"] = 4096;
+    observed.active_sockets = {"/run/kargus/obs.sock"};
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::Converged);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(!proposal.has_value());
+    std::cout << "[✓] test_baseline_converged passed\n";
+}
+
+void test_neg_drift_01_bpf_drop_missing() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.bpf_drop_rules["192.168.1.100/32"] = BpfDropRule{
+        .cidr = "192.168.1.100/32",
+        .prefixlen = 32,
+        .lease_expiry_ns = 2'000'000'000ULL,
+        .threat_reason = "ATTACK"
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    // Missing from active_bpf_rules
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AutoRepairable);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(proposal.has_value());
+    assert(proposal->action_type == RepairActionType::ReassertBpfXdpDrop);
+    assert(proposal->target_resource == "192.168.1.100/32");
+    std::cout << "[✓] test_neg_drift_01_bpf_drop_missing passed\n";
+}
+
+void test_neg_drift_02_unauthorized_cgroup_thaw() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_suspect"] = false; // Thawed!
+    observed.cgroup_active_pids["/sys/fs/cgroup/kargus_suspect"] = 4096;
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AutoRepairable);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(proposal.has_value());
+    assert(proposal->action_type == RepairActionType::RefreezeCgroup);
+    assert(proposal->target_resource == "/sys/fs/cgroup/kargus_suspect");
+    std::cout << "[✓] test_neg_drift_02_unauthorized_cgroup_thaw passed\n";
+}
+
+void test_neg_drift_03_rogue_unanchored_pid() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_suspect"] = true;
+    observed.cgroup_active_pids["/sys/fs/cgroup/kargus_suspect"] = 9999; // Rogue unverified PID!
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(proposal.has_value());
+    assert(proposal->action_type == RepairActionType::TransitionSafeHold);
+    std::cout << "[✓] test_neg_drift_03_rogue_unanchored_pid passed\n";
+}
+
+void test_neg_drift_04_corrupted_signature() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = false; // Corrupted DSSE signature
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(proposal.has_value());
+    assert(proposal->action_type == RepairActionType::TransitionSafeHold);
+    std::cout << "[✓] test_neg_drift_04_corrupted_signature passed\n";
+}
+
+void test_neg_drift_05_stale_epoch() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 5; // Stale desired epoch
+    desired.valid_signature = true;
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 8; // Kernel reality is ahead
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+    std::cout << "[✓] test_neg_drift_05_stale_epoch passed\n";
+}
+
+void test_neg_drift_07_anti_flapping_hysteresis() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+
+    StateReconciler reconciler(desired);
+    std::string resource = "/sys/fs/cgroup/kargus_suspect";
+
+    uint64_t t0 = 10'000'000'000ULL;
+    // 1st mutation
+    reconciler.record_mutation_event(resource, t0);
+    // 2nd mutation after 100ms
+    reconciler.record_mutation_event(resource, t0 + 100'000'000ULL);
+    // 3rd mutation after 200ms
+    reconciler.record_mutation_event(resource, t0 + 200'000'000ULL);
+
+    // Now after 3 mutations within 5 seconds, flapping must be suppressed!
+    bool suppressed = reconciler.is_flapping_suppressed(resource, t0 + 250'000'000ULL);
+    assert(suppressed);
+    (void)suppressed;
+
+    // Observed thawed state should NOT generate RefreezeCgroup proposal during backoff
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = t0 + 250'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    observed.cgroup_frozen_states[resource] = false;
+    observed.cgroup_active_pids[resource] = 4096;
+
+    auto proposal = reconciler.plan_repair(observed);
+    // Auto-repair is suppressed
+    assert(!proposal.has_value());
+    std::cout << "[✓] test_neg_drift_07_anti_flapping_hysteresis passed\n";
+}
+
+void test_neg_drift_10_cgroup_vanished() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/vanished_target"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/vanished_target",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    // vanished_target is not present in cgroup_frozen_states at all!
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+    std::cout << "[✓] test_neg_drift_10_cgroup_vanished passed\n";
+}
+
+void test_neg_drift_11_kernel_error_detected() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.kernel_error_detected = true;
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+    std::cout << "[✓] test_neg_drift_11_kernel_error_detected passed\n";
+}
+
+void test_neg_drift_14_expired_rule_clean_purge() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.bpf_drop_rules["10.0.0.1/32"] = BpfDropRule{
+        .cidr = "10.0.0.1/32",
+        .prefixlen = 32,
+        .lease_expiry_ns = 1'000'000'000ULL, // Expired at t=1s
+        .threat_reason = "OLD_ATTACK"
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 2'000'000'000ULL; // Current time t=2s > expiry
+    observed.active_kernel_epoch = 10;
+    // Rule not active in kernel: since expired, should NOT trigger drift alert!
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::Converged);
+    (void)drift_class;
+    std::cout << "[✓] test_neg_drift_14_expired_rule_clean_purge passed\n";
+}
+
+void test_neg_drift_15_protected_cidr_veto() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.bpf_drop_rules["127.0.0.1/32"] = BpfDropRule{
+        .cidr = "127.0.0.1/32",
+        .prefixlen = 32,
+        .lease_expiry_ns = 2'000'000'000ULL,
+        .threat_reason = "INVALID_TARGET"
+    };
+
+    StateReconciler reconciler(desired);
+
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+
+    auto proposal = reconciler.plan_repair(observed);
+    // Dropping loopback 127.0.0.1 must be vetoed and not generated as a repair proposal
+    assert(!proposal.has_value());
+    std::cout << "[✓] test_neg_drift_15_protected_cidr_veto passed\n";
+}
+
+void test_legacy_backwards_compatibility() {
+    StateReconciler reconciler;
+    DeclarativePolicy p1;
+    p1.rule_id = "drop_syn_flood";
+    p1.cgroup_slice = "system.slice";
+    p1.target_containment_tier = 1;
+    reconciler.add_desired_policy(p1);
+    assert(reconciler.desired_policy_count() == 1);
+
+    KernelObservedState reality;
+    reality.active_cgroup_slices.insert("system.slice");
+    reality.active_bpf_lsm_rules["drop_syn_flood"] = 1;
+
+    auto report = reconciler.reconcile_state(reality);
+    assert(!report.drift_detected);
+    assert(report.missing_policies.empty());
+    std::cout << "[✓] test_legacy_backwards_compatibility passed\n";
+}
+
+int main() {
+    std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
+    test_baseline_converged();
+    test_neg_drift_01_bpf_drop_missing();
+    test_neg_drift_02_unauthorized_cgroup_thaw();
+    test_neg_drift_03_rogue_unanchored_pid();
+    test_neg_drift_04_corrupted_signature();
+    test_neg_drift_05_stale_epoch();
+    test_neg_drift_07_anti_flapping_hysteresis();
+    test_neg_drift_10_cgroup_vanished();
+    test_neg_drift_11_kernel_error_detected();
+    test_neg_drift_14_expired_rule_clean_purge();
+    test_neg_drift_15_protected_cidr_veto();
+    test_legacy_backwards_compatibility();
+    std::cout << "All 12 StateReconciler tests passed successfully.\n";
+    return 0;
+}

@@ -130,6 +130,14 @@ target_link_libraries(test_causal_cycle_detector PRIVATE
     kargus_assess_core
 )
 
+# Day 27: Continuous State Drift Reconciliation Engine & Negative Matrix
+add_executable(test_reconciler
+    tests/test_reconciler.cpp
+)
+target_link_libraries(test_reconciler PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
@@ -140,3 +148,5 @@ add_test(NAME kargus_day07_integration_tests COMMAND kargus_day07_integration_te
 add_test(NAME kargus_independence_tests COMMAND kargus_independence_tests)
 add_test(NAME test_lockfree_queue COMMAND test_lockfree_queue)
 add_test(NAME test_causal_cycle_detector COMMAND test_causal_cycle_detector)
+add_test(NAME test_reconciler COMMAND test_reconciler)
+

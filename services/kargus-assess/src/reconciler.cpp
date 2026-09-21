@@ -1,6 +1,206 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
 #include "kargus/assess/reconciler.hpp"
+#include <algorithm>
+#include <iostream>
 
 namespace kargus::assess {
+
+StateReconciler::StateReconciler(DesiredSecurityState desired_state)
+    : desired_(std::move(desired_state)) {}
+
+DriftClass StateReconciler::evaluate_drift(const ObservedKernelState& observed) {
+    // 1. Kernel Error Detection (NEG-DRIFT-11)
+    if (observed.kernel_error_detected) {
+        return DriftClass::AmbiguousUnsafe;
+    }
+
+    // 2. Corrupted Policy Signature (NEG-DRIFT-04)
+    if (!desired_.valid_signature) {
+        return DriftClass::AmbiguousUnsafe;
+    }
+
+    // 3. Stale Desired Epoch / Rollback Attempt (NEG-DRIFT-05)
+    if (observed.active_kernel_epoch > desired_.policy_epoch) {
+        return DriftClass::AmbiguousUnsafe;
+    }
+
+    // 4. Unknown Rogue Process in Monitored Cgroup (NEG-DRIFT-03)
+    for (const auto& [path, target] : desired_.cgroup_targets) {
+        auto pid_it = observed.cgroup_active_pids.find(path);
+        if (pid_it != observed.cgroup_active_pids.end() && target.expected_pid != 0) {
+            if (pid_it->second != target.expected_pid) {
+                // Rogue unverified PID detected inside monitored cgroup
+                return DriftClass::AmbiguousUnsafe;
+            }
+        }
+    }
+
+    // 5. Monitored Cgroup Vanished Entirely (NEG-DRIFT-10)
+    for (const auto& [path, target] : desired_.cgroup_targets) {
+        auto it = observed.cgroup_frozen_states.find(path);
+        if (it == observed.cgroup_frozen_states.end()) {
+            return DriftClass::AmbiguousUnsafe;
+        }
+    }
+
+    bool has_repairable_drift = false;
+
+    // 6. Audit BPF LPM Trie Drop Rules (NEG-DRIFT-01, NEG-DRIFT-14)
+    for (const auto& [cidr, rule] : desired_.bpf_drop_rules) {
+        // Expired rules are ignored and purged cleanly (NEG-DRIFT-14)
+        if (rule.lease_expiry_ns > 0 && observed.observation_timestamp_ns >= rule.lease_expiry_ns) {
+            continue;
+        }
+        auto it = observed.active_bpf_rules.find(cidr);
+        if (it == observed.active_bpf_rules.end() || !it->second) {
+            has_repairable_drift = true;
+        }
+    }
+
+    // 7. Audit Cgroup Freeze Status (Tier E1, NEG-DRIFT-02)
+    for (const auto& [path, target] : desired_.cgroup_targets) {
+        auto it = observed.cgroup_frozen_states.find(path);
+        if (it != observed.cgroup_frozen_states.end() && target.expected_frozen && !it->second) {
+            has_repairable_drift = true;
+        }
+    }
+
+    // 8. Audit IPC Sockets
+    for (const auto& sock : desired_.required_sockets) {
+        auto it = std::find(observed.active_sockets.begin(), observed.active_sockets.end(), sock);
+        if (it == observed.active_sockets.end()) {
+            has_repairable_drift = true;
+        }
+    }
+
+    if (has_repairable_drift) {
+        return DriftClass::AutoRepairable;
+    }
+
+    return DriftClass::Converged;
+}
+
+std::optional<DriftProposal> StateReconciler::plan_repair(const ObservedKernelState& observed) {
+    auto classification = evaluate_drift(observed);
+
+    if (classification == DriftClass::Converged) {
+        return std::nullopt;
+    }
+
+    DriftProposal proposal;
+    proposal.policy_epoch = desired_.policy_epoch;
+    proposal.generated_at_ns = observed.observation_timestamp_ns;
+
+    if (classification == DriftClass::AmbiguousUnsafe) {
+        proposal.action_type = RepairActionType::TransitionSafeHold;
+        proposal.target_resource = "GLOBAL_NODE_TOPOLOGY";
+        proposal.rationale = "Ambiguous or destructive kernel state drift detected; defaulting to SAFE_HOLD (E0)";
+        proposal.consequence_certificate_digest = "SAFE_HOLD_CERT_INVARIANT";
+        return proposal;
+    }
+
+    // 1. Plan Cgroup Re-Freezing (Tier E1, ADR-0024)
+    for (const auto& [path, target] : desired_.cgroup_targets) {
+        auto it = observed.cgroup_frozen_states.find(path);
+        if (it != observed.cgroup_frozen_states.end() && target.expected_frozen && !it->second) {
+            if (is_flapping_suppressed(path, observed.observation_timestamp_ns)) {
+                // Flapping rate threshold exceeded; auto-repair suppressed (NEG-DRIFT-07, NEG-DRIFT-08)
+                continue;
+            }
+            proposal.action_type = RepairActionType::RefreezeCgroup;
+            proposal.target_resource = path;
+            proposal.rationale = "Unauthorized cgroup thaw detected; re-asserting Tier E1 freeze postcondition";
+            proposal.consequence_certificate_digest = "CC_CGROUP_REFREEZE_" + path;
+            return proposal;
+        }
+    }
+
+    // 2. Plan BPF Drop Rule Re-assertion
+    for (const auto& [cidr, rule] : desired_.bpf_drop_rules) {
+        if (rule.lease_expiry_ns > 0 && observed.observation_timestamp_ns >= rule.lease_expiry_ns) {
+            continue; // Expired rule (NEG-DRIFT-14)
+        }
+        // Protected subnet veto (NEG-DRIFT-15: 127.0.0.1 or 127.0.0.0/8)
+        if (cidr == "127.0.0.1" || cidr == "127.0.0.1/32" || cidr.rfind("127.", 0) == 0) {
+            continue;
+        }
+
+        auto it = observed.active_bpf_rules.find(cidr);
+        if (it == observed.active_bpf_rules.end() || !it->second) {
+            if (is_flapping_suppressed(cidr, observed.observation_timestamp_ns)) {
+                continue;
+            }
+            proposal.action_type = RepairActionType::ReassertBpfXdpDrop;
+            proposal.target_resource = cidr;
+            proposal.rationale = "Dropped in-kernel XDP filter rule detected; re-asserting line-rate drop entry";
+            proposal.consequence_certificate_digest = "CC_XDP_REASSERT_" + cidr;
+            return proposal;
+        }
+    }
+
+    // 3. Plan IPC Socket Re-binding
+    for (const auto& sock : desired_.required_sockets) {
+        auto it = std::find(observed.active_sockets.begin(), observed.active_sockets.end(), sock);
+        if (it == observed.active_sockets.end()) {
+            proposal.action_type = RepairActionType::RebindIpcSocket;
+            proposal.target_resource = sock;
+            proposal.rationale = "Required IPC socket missing; re-binding endpoint";
+            proposal.consequence_certificate_digest = "CC_SOCKET_REBIND_" + sock;
+            return proposal;
+        }
+    }
+
+    return std::nullopt;
+}
+
+bool StateReconciler::is_flapping_suppressed(const std::string& resource_id, uint64_t now_ns) {
+    // Check if resource is currently in exponential backoff window
+    auto backoff_it = backoff_until_ns_.find(resource_id);
+    if (backoff_it != backoff_until_ns_.end() && now_ns < backoff_it->second) {
+        return true;
+    }
+
+    auto history_it = mutation_history_.find(resource_id);
+    if (history_it == mutation_history_.end()) {
+        return false;
+    }
+
+    auto& history = history_it->second;
+    // Prune history older than 5.0 seconds
+    const uint64_t window_ns = 5'000'000'000ULL;
+    history.erase(
+        std::remove_if(history.begin(), history.end(),
+            [now_ns](uint64_t t) { return (now_ns > t && now_ns - t > window_ns); }),
+        history.end()
+    );
+
+    // If 3 or more mutations recorded in 5 seconds -> enter 10s exponential backoff (NEG-DRIFT-07, NEG-DRIFT-08)
+    if (history.size() >= 3) {
+        backoff_until_ns_[resource_id] = now_ns + 10'000'000'000ULL;
+        return true;
+    }
+
+    // Enforce minimum dwell time tau_dwell between consecutive repairs
+    if (!history.empty() && now_ns > history.back() && (now_ns - history.back()) < dwell_time_ns_) {
+        return true;
+    }
+
+    return false;
+}
+
+void StateReconciler::record_mutation_event(const std::string& resource_id, uint64_t now_ns) {
+    mutation_history_[resource_id].push_back(now_ns);
+}
+
+void StateReconciler::set_desired_state(DesiredSecurityState new_desired) {
+    desired_ = std::move(new_desired);
+}
+
+// ----------------------------------------------------------------------------
+// Legacy backwards compatibility implementation
+// ----------------------------------------------------------------------------
 
 void StateReconciler::add_desired_policy(const DeclarativePolicy& policy) {
     desired_policies_[policy.rule_id] = policy;
@@ -21,9 +221,7 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
     DriftReport report;
     report.scan_timestamp_ns = now_ns;
 
-    // Fast symmetric difference scan: compare desired policies vs kernel reality
     for (const auto& [rule_id, desired] : desired_policies_) {
-        // 1. Verify BPF LSM rule presence
         auto bpf_it = reality.active_bpf_lsm_rules.find(rule_id);
         if (bpf_it == reality.active_bpf_lsm_rules.end()) {
             report.missing_policies.push_back(rule_id);
@@ -31,7 +229,6 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
             continue;
         }
 
-        // 2. Verify target containment tier matches active configuration
         if (bpf_it->second != desired.target_containment_tier) {
             report.state_divergences.push_back(
                 "Tier divergence for rule " + rule_id +
@@ -41,7 +238,6 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
             report.drift_detected = true;
         }
 
-        // 3. Verify cgroup slice existence
         if (!desired.cgroup_slice.empty()) {
             if (reality.active_cgroup_slices.find(desired.cgroup_slice) == reality.active_cgroup_slices.end()) {
                 report.state_divergences.push_back(
@@ -52,7 +248,6 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
         }
     }
 
-    // 4. Reverse scan: verify no rogue / orphaned BPF LSM rules active in kernel (S_reality \ T_safe)
     for (const auto& [active_rule_id, active_tier] : reality.active_bpf_lsm_rules) {
         if (desired_policies_.find(active_rule_id) == desired_policies_.end()) {
             report.unexpected_policies.push_back(active_rule_id);

@@ -201,6 +201,8 @@ def run_test_suites():
     suite = loader.discover(str(TOOLS / "p13_recorder"))
     if (TOOLS / "release").exists():
         suite.addTests(loader.discover(str(TOOLS / "release")))
+    if (WORKSPACE / "testbed" / "scripts").exists():
+        suite.addTests(loader.discover(str(WORKSPACE / "testbed" / "scripts"), pattern="test_*.py"))
     runner = unittest.TextTestRunner(verbosity=1)
     result = runner.run(suite)
     if result.wasSuccessful():
@@ -274,6 +276,12 @@ def verify_scaffolded_architecture_and_contracts():
         ("package/Makefile", "Packaging build Makefile"),
         ("tools/release/verify_package.py", "Package verification oracle"),
         
+        # Continuous State Drift Reconciliation (Day 27, ENG-16-B06)
+        ("services/kargus-assess/include/kargus/assess/reconciler.hpp", "Zone 2 C++ state reconciler header"),
+        ("services/kargus-assess/src/reconciler.cpp", "Zone 2 C++ state reconciler source"),
+        ("crates/kargus-pep/src/actuator/reconciliation.rs", "Zone 3E Rust PEP reconciliation actuator"),
+        ("testbed/scripts/test_continuous_drift.py", "Continuous drift reconciliation test harness"),
+
         # Testbed netns scripts
         ("testbed/netns/setup-two-node.sh", "Two-node netns setup script"),
         ("testbed/netns/teardown-netns.sh", "Two-node netns teardown script"),
