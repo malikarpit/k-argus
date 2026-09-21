@@ -282,6 +282,11 @@ def verify_scaffolded_architecture_and_contracts():
         ("crates/kargus-pep/src/actuator/reconciliation.rs", "Zone 3E Rust PEP reconciliation actuator"),
         ("testbed/scripts/test_continuous_drift.py", "Continuous drift reconciliation test harness"),
 
+        # Release Decision & Turnkey Reproducibility (Day 28, ENG-16 Exit Gate 10)
+        ("tools/p13_recorder/generate_artifact_package.sh", "Turnkey reproducibility packager"),
+        ("docs/reports/WEEK4_RELEASE_AND_PRODUCTION_REPORT.md", "Week 4 definitive release report"),
+        ("RELEASE_DECISION.json", "Signed release decision document"),
+
         # Testbed netns scripts
         ("testbed/netns/setup-two-node.sh", "Two-node netns setup script"),
         ("testbed/netns/teardown-netns.sh", "Two-node netns teardown script"),
