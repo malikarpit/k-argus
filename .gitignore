@@ -26,6 +26,9 @@ Thumbs.db
 /target/
 target/
 **/*.rs.bk
+dist/*.deb
+dist/*.rpm
+dist/*.tar.gz
 
 # 4. C, C++ & eBPF Compilation Artifacts & Generated Headers
 *.o

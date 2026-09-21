@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright (c) 2026 Arpit. All rights reserved.
+# Post-removal hook: handle purge clean-up
+set -eu
+
+case "$1" in
+    purge)
+        echo "[kargus:postrm] Purging K-ARGUS configuration, state, and service accounts..."
+
+        # Remove configuration and persistent state
+        rm -rf /etc/kargus
+        rm -rf /var/lib/kargus
+        rm -rf /run/kargus
+
+        # Delete system service accounts
+        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep"
+        for u in $USERS; do
+            if id "$u" >/dev/null 2>&1; then
+                userdel "$u" 2>/dev/null || true
+            fi
+        done
+
+        if getent group kargus >/dev/null 2>&1; then
+            groupdel kargus 2>/dev/null || true
+        fi
+
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade)
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+        ;;
+    *)
+        echo "postrm called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

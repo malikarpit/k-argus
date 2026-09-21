@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright (c) 2026 Arpit. All rights reserved.
+# Pre-install sanity check: evaluates Phi_kernel admission gate
+set -eu
+
+echo "[kargus:preinst] Evaluating Linux kernel admission predicate Phi_kernel..."
+
+# 1. Check Kernel Version >= 5.15
+KERNEL_RELEASE=$(uname -r)
+KERNEL_MAJOR=$(echo "$KERNEL_RELEASE" | cut -d. -f1)
+KERNEL_MINOR=$(echo "$KERNEL_RELEASE" | cut -d. -f2)
+
+if [ "$KERNEL_MAJOR" -lt 5 ] || { [ "$KERNEL_MAJOR" -eq 5 ] && [ "$KERNEL_MINOR" -lt 15 ]; }; then
+    echo "[!] ERROR: K-ARGUS requires Linux kernel >= 5.15 LTS (Detected: $KERNEL_RELEASE)." >&2
+    echo "[!] Package installation aborted in accordance with ADR-0010." >&2
+    exit 1
+fi
+
+# 2. Check cgroups v2 Unified Hierarchy
+if [ ! -f "/sys/fs/cgroup/cgroup.controllers" ]; then
+    echo "[!] ERROR: K-ARGUS requires cgroups v2 unified hierarchy (/sys/fs/cgroup/cgroup.controllers missing)." >&2
+    echo "[!] Please boot with 'systemd.unified_cgroup_hierarchy=1'." >&2
+    exit 1
+fi
+
+# 3. Check Kernel BTF Support (BPF CO-RE)
+if [ ! -f "/sys/kernel/btf/vmlinux" ]; then
+    echo "[!] WARNING: /sys/kernel/btf/vmlinux not found. BPF CO-RE requires kernel BTF." >&2
+    echo "[!] In-kernel LSM probes will operate in fallback observation mode." >&2
+fi
+
+echo "[kargus:preinst] Kernel pre-flight passed cleanly (Kernel $KERNEL_RELEASE, cgroup v2 verified)."
+exit 0

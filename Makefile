@@ -93,3 +93,11 @@ clean:
 	find . -type f -name "*.pyc" -delete
 	rm -rf target/
 	rm -rf services/kargus-assess/build/ build/
+	make -C package pkg-clean
+
+pkg-deb:
+	make -C package pkg-deb
+
+pkg-verify:
+	make -C package pkg-verify
+

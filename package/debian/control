@@ -1,0 +1,21 @@
+Package: kargus
+Version: 0.1.0
+Section: admin
+Priority: optional
+Architecture: amd64
+Depends: systemd (>= 245), libc6 (>= 2.31), libelf1 (>= 0.180), libzstd1 (>= 1.4.0)
+Recommends: bpftool
+Suggests: linux-tools-generic
+Maintainer: Arpit <malikarpit40@gmail.com>
+Installed-Size: 18432
+Homepage: https://github.com/malikarpit/kargus
+Description: K-ARGUS Zero-Trust Kernel Invariant Security Engine
+ K-ARGUS is an enterprise-grade, in-kernel zero-trust distributed security
+ architecture. It integrates in-kernel eBPF LSM interception, declarative
+ DAG consequence evaluation, and cryptographic capability-bounded authorization.
+ .
+ This package provides the four core isolation daemons:
+  - kargus-obs: Zone 1 kernel ring buffer ingestion broker
+  - kargus-assess: Zone 2 unprivileged DAG state engine
+  - kargus-auth: Zone 3 cryptographic authorization minter
+  - kargus-pep: Zone 3 sovereign policy enforcement point

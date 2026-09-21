@@ -199,13 +199,15 @@ def run_test_suites():
     print("\n--- 6. Running Repository Test Suites ---")
     loader = unittest.TestLoader()
     suite = loader.discover(str(TOOLS / "p13_recorder"))
+    if (TOOLS / "release").exists():
+        suite.addTests(loader.discover(str(TOOLS / "release")))
     runner = unittest.TextTestRunner(verbosity=1)
     result = runner.run(suite)
     if result.wasSuccessful():
-        log_pass(f"p13_recorder test suite passed ({result.testsRun} tests)")
+        log_pass(f"Repository test suites passed ({result.testsRun} tests)")
         return True
     else:
-        log_fail(f"p13_recorder test suite failed: {len(result.failures)} failures, {len(result.errors)} errors")
+        log_fail(f"Test suites failed: {len(result.failures)} failures, {len(result.errors)} errors")
         return False
 
 def verify_scaffolded_architecture_and_contracts():
@@ -264,6 +266,13 @@ def verify_scaffolded_architecture_and_contracts():
         ("deploy/systemd/kargus-auth.service", "Zone 3 auth systemd unit"),
         ("deploy/systemd/kargus-pep.service", "Zone 3 pep systemd unit"),
         ("deploy/seccomp/kargus-assess.json", "Zone 2 seccomp filter"),
+        
+        # Native Packaging & Distribution (Day 26, ENG-16-B05)
+        ("package/debian/control", "Debian package control metadata"),
+        ("package/debian/postinst", "Debian postinst script"),
+        ("package/rpm/kargus.spec", "RPM packaging spec sheet"),
+        ("package/Makefile", "Packaging build Makefile"),
+        ("tools/release/verify_package.py", "Package verification oracle"),
         
         # Testbed netns scripts
         ("testbed/netns/setup-two-node.sh", "Two-node netns setup script"),

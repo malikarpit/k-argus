@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright (c) 2026 Arpit. All rights reserved.
+# Post-install configuration: user provisioning, permission hardening, systemd registration
+set -eu
+
+case "$1" in
+    configure)
+        echo "[kargus:postinst] Provisioning dedicated unprivileged system service accounts..."
+
+        # 1. Create primary system group 'kargus'
+        if ! getent group kargus >/dev/null 2>&1; then
+            groupadd --system kargus
+        fi
+
+        # 2. Provision dedicated unprivileged system users without login shell (ADR-0007)
+        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep"
+        for u in $USERS; do
+            if ! id "$u" >/dev/null 2>&1; then
+                useradd --system \
+                        --no-create-home \
+                        --shell /usr/sbin/nologin \
+                        --gid kargus \
+                        --comment "K-ARGUS Isolated Service Account" \
+                        "$u"
+                # Lock password
+                passwd -l "$u" >/dev/null 2>&1 || true
+            fi
+        done
+
+        # 3. Harden FHS Directory Permissions
+        mkdir -p /etc/kargus /etc/kargus/keys
+        chown root:kargus /etc/kargus
+        chmod 0750 /etc/kargus
+        chmod 0700 /etc/kargus/keys
+
+        mkdir -p /var/lib/kargus /var/lib/kargus/audit /var/lib/kargus/state
+        chown root:kargus /var/lib/kargus
+        chmod 0750 /var/lib/kargus
+        chown _kargus-pep:kargus /var/lib/kargus/audit
+        chmod 0750 /var/lib/kargus/audit
+        chown _kargus-assess:kargus /var/lib/kargus/state
+        chmod 0750 /var/lib/kargus/state
+
+        # 4. Systemd Daemon Reload & Registration
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+            echo "[kargus:postinst] Systemd units registered successfully."
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

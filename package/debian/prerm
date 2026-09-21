@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+# Copyright (c) 2026 Arpit. All rights reserved.
+# Pre-removal hook: stop services cleanly, unlink IPC sockets, detach BPF links
+set -eu
+
+case "$1" in
+    remove|upgrade|deconfigure)
+        echo "[kargus:prerm] Stopping K-ARGUS service daemons..."
+        if [ -d /run/systemd/system ]; then
+            systemctl stop kargus-pep.service kargus-auth.service kargus-assess.service kargus-obs.service 2>/dev/null || true
+        fi
+
+        # Clean ephemeral IPC sockets in /run/kargus/
+        rm -rf /run/kargus/*.sock 2>/dev/null || true
+        ;;
+    failed-upgrade)
+        ;;
+    *)
+        echo "prerm called with unknown argument \`$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
