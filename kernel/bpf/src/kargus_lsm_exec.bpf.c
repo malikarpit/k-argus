@@ -238,7 +238,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
         record->anchor.mnt_ns_id = 0;
     }
 
-    /* Encode 64-bit cgroup_id into the 16-byte cgroup_uuid buffer */
+    /* Encode the numeric cgroup-v2 inode ID into the legacy 16-byte wire field. */
     __builtin_memset(record->anchor.cgroup_uuid, 0, 16);
     *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
 

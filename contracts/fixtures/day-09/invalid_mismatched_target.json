@@ -2,7 +2,7 @@
   "capability_id": "cap-target-mismatch-001",
   "target_process": {
     "host_boot_uuid": "11111111-1111-1111-1111-111111111111",
-    "cgroup_uuid": "99999999-9999-9999-9999-999999999999",
+    "cgroup_uuid": "24577",
     "pidfd_birth_nsec": 1000000,
     "host_pid": 42,
     "mnt_ns_id": 4026531840

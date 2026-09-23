@@ -14,7 +14,7 @@
     "Exec": {
       "anchor": {
         "host_boot_uuid": "not-a-valid-uuid",
-        "cgroup_uuid": "22222222-2222-2222-2222-222222222222",
+        "cgroup_uuid": "24576",
         "pidfd_birth_nsec": 1000,
         "host_pid": 101,
         "mnt_ns_id": 4026531840

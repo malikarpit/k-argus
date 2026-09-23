@@ -48,3 +48,11 @@ message CapabilityEnvelope {
   bytes payload = 2;                         // Deterministically serialized CapabilityToken
   repeated SignatureEntry signatures = 3;    // Authority Ed25519 signatures over PAE
 }
+
+// ContainmentExecutionRequest: Wire presentation frame carrying capability token and DPoP Proof of Possession.
+message ContainmentExecutionRequest {
+  CapabilityEnvelope envelope = 1;
+  bytes presenter_public_key = 2;            // 32-byte Ed25519 public key
+  bytes proof_of_possession_sig = 3;         // 64-byte Ed25519 signature over H(payload) || execution_time_ns
+  uint64 execution_time_ns = 4;
+}
