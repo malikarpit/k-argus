@@ -462,6 +462,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "kargus-common",
  "libc",
  "prost",
@@ -586,7 +587,9 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]

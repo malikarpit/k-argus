@@ -4,7 +4,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::Path;
 
@@ -109,16 +109,29 @@ impl PersistentEpochStore {
     /// and flushes to disk.
     pub fn initialize<P: AsRef<Path>>(path: P) -> Result<Self, std::io::Error> {
         let path_ref = path.as_ref();
-        if let Some(parent) = path_ref.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
             .open(path_ref)?;
+
+        // The epoch is security state. Never accept a symlink, a shared file,
+        // a hard-linked alias, or a file owned by another principal. Parent
+        // directories are provisioned by the service manager, not created here.
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.nlink() != 1
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || metadata.mode() & 0o077 != 0
+            || metadata.len() > (EpochSlot::SIZE * 2) as u64
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "epoch store must be a private, owner-controlled regular file of at most 48 bytes",
+            ));
+        }
 
         // Acquire exclusive kernel lock to prevent concurrent daemon races (P6.2-06)
         let fd = file.as_raw_fd();

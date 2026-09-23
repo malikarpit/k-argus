@@ -25,6 +25,8 @@ repository = "https://github.com/malikarpit/k-mesh"
 [workspace.dependencies]
 ed25519-dalek = { version = "2.1", default-features = false, features = ["alloc", "rand_core", "fast", "zeroize"] }
 blake3 = { version = "1.5", default-features = false }
+sha2 = "0.10"
+getrandom = "0.2"
 prost = "0.12"
 bytes = "1.5"
 thiserror = "1.0"

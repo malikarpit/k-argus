@@ -3,8 +3,9 @@
 //! Conforms to FIX-002, ADR-0003, ADR-0017, and INV-E03.
 //!
 //! Rationale:
-//! The kernel eBPF probes (Zone 0) sample timestamps via `bpf_ktime_get_ns()`
-//! which operates in the monotonic boot timeline (CLOCK_MONOTONIC / CLOCK_BOOTTIME).
+//! The kernel eBPF probes (Zone 0) sample timestamps via `bpf_ktime_get_ns()`,
+//! which uses the `CLOCK_MONOTONIC` timeline.  Userspace must use that same
+//! timeline for security decisions; `CLOCK_BOOTTIME` differs across suspend.
 //! To avoid causality inversions (INV-E03), NTP time-travel vulnerabilities, and
 //! clock domain mixing, all security-critical pipelines (Zones 1-3) MUST operate
 //! strictly in the monotonic nanosecond domain. Wall-clock (SystemTime / CLOCK_REALTIME)
@@ -18,24 +19,47 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// initialized at startup to allow converting monotonic timestamps to human-readable wall-clock.
 static WALL_CLOCK_OFFSET_NS: AtomicI64 = AtomicI64::new(0);
 
-/// Returns the current monotonic timestamp in nanoseconds.
-/// On Linux, uses CLOCK_BOOTTIME (matching bpf_ktime_get_boot_ns) or CLOCK_MONOTONIC.
-/// On non-Linux (e.g. Darwin), uses CLOCK_MONOTONIC.
+/// Returns the current `CLOCK_MONOTONIC` timestamp in nanoseconds or an OS error.
+/// Security-critical callers must propagate this error rather than treating zero
+/// as a valid coordinate.
+#[inline(always)]
+pub fn try_monotonic_now_ns() -> std::io::Result<u64> {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if ts.tv_sec < 0 || !(0..1_000_000_000).contains(&ts.tv_nsec) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "CLOCK_MONOTONIC returned an invalid timespec",
+        ));
+    }
+    let seconds = u64::try_from(ts.tv_sec)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic seconds overflow"))?;
+    let nanoseconds = u64::try_from(ts.tv_nsec)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic nanoseconds invalid"))?;
+    seconds
+        .checked_mul(1_000_000_000)
+        .and_then(|base| base.checked_add(nanoseconds))
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic timestamp overflow"))
+}
+
+/// Returns fallible Unix-epoch nanoseconds for validity intervals that are
+/// explicitly defined in wall-clock time (for example key activation windows).
+/// Keep this separate from monotonic lease/freshness coordinates.
+pub fn try_wall_clock_now_ns() -> std::io::Result<u64> {
+    let duration = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    u64::try_from(duration.as_nanos())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "wall-clock timestamp overflow"))
+}
+
+/// Compatibility convenience for non-security display and metrics paths.
 #[inline(always)]
 pub fn monotonic_now_ns() -> u64 {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    unsafe {
-        #[cfg(target_os = "linux")]
-        {
-            // CLOCK_BOOTTIME includes time during suspend, exactly mirroring BPF's monotonic boot timeline.
-            libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts);
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts);
-        }
-    }
-    (ts.tv_sec as u64).saturating_mul(1_000_000_000).saturating_add(ts.tv_nsec as u64)
+    try_monotonic_now_ns().unwrap_or(0)
 }
 
 /// Initializes the global wall-clock offset anchor.

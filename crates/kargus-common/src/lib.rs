@@ -263,7 +263,26 @@ pub fn parse_uuid_to_bytes(uuid_str: &str) -> Option<[u8; 16]> {
     Some(bytes)
 }
 
-/// Canonical 16-byte Cgroup UUID identifier type (ADR-0017, FIX-005).
+/// Canonical cgroup identity type (ADR-0017, FIX-005).
+/// Linux cgroup-v2 kernel identity. It is the cgroup directory inode ID used
+/// by BPF cgroup maps; it is not an RFC 4122 UUID.
+pub type CgroupId = u64;
+
+/// Decodes the first eight bytes emitted by the in-kernel record. The kernel
+/// and userspace run on the same host ABI, so native-endian preserves the BPF
+/// helper's `u64` value exactly.
+pub fn cgroup_id_from_raw(raw: &[u8; 16]) -> CgroupId {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&raw[..8]);
+    u64::from_ne_bytes(bytes)
+}
+
+pub fn parse_cgroup_id(value: &str) -> Option<CgroupId> {
+    value.parse::<u64>().ok().filter(|id| *id != 0)
+}
+
+/// Compatibility alias retained only for wire-schema migration. New code must
+/// use `CgroupId` rather than treating a numeric kernel identity as a UUID.
 pub type CgroupUuid = [u8; 16];
 
 /// Formats a 16-byte array into a standard RFC 4122 UUID string.
@@ -282,6 +301,9 @@ pub fn parse_cgroup_uuid(s: &str) -> Option<CgroupUuid> {
 
 pub mod clock;
 pub use clock::{
-    init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, wall_clock_now_ns,
-    wall_clock_offset_ns,
+    init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, try_monotonic_now_ns,
+    try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
 };
+
+pub mod cgroup_resolver;
+pub use cgroup_resolver::{CgroupDescriptorResolver, PinnedCgroupHandle};
