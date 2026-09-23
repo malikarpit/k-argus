@@ -9,20 +9,22 @@ StartLimitIntervalSec=30s
 Type=simple
 User=kargus-pep
 Group=kargus
-ExecStart=/usr/local/bin/kargus-pep --listen-socket /run/kargus/pep.sock
+EnvironmentFile=/etc/kargus/kargus-pep.env
+ExecStart=/usr/local/bin/kargus-pep --daemon --socket-path /run/kargus/kargus-pep.sock --auth-pubkey ${KARGUS_AUTH_PUBKEY} --allowed-client-uid ${KARGUS_ASSESS_UID} --cgroup-root /sys/fs/cgroup
 Restart=on-failure
 RestartSec=2s
 
-# Minimal Actuator Capabilities: CAP_SYS_ADMIN for cgroup.freeze, CAP_BPF for XDP (ADR-0015, ADR-0024)
-AmbientCapabilities=CAP_SYS_ADMIN CAP_BPF
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_BPF
+# The current PEP has no verified cgroup/BPF actuator backend. Keep it
+# unprivileged and fail closed until ENG-10 supplies a kernel-verified backend.
+AmbientCapabilities=
+CapabilityBoundingSet=
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ProtectKernelTunables=false
-ProtectControlGroups=false
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=true
 LockPersonality=true
 

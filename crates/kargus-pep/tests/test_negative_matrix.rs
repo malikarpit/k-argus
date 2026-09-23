@@ -10,9 +10,14 @@ use kargus_common::{
 use kargus_pep::{evaluate_admission, AdmissionContext, SlidingBitmaskReplayTracker};
 
 const TEST_BOOT_UUID: &str = "11111111-1111-1111-1111-111111111111";
-const TEST_CGROUP_UUID: &str = "22222222-2222-2222-2222-222222222222";
+const TEST_CGROUP_UUID: &str = "24576";
 const TEST_BOOT_BYTES: [u8; 16] = [0x11; 16];
-const TEST_CGROUP_BYTES: [u8; 16] = [0x22; 16];
+
+fn test_cgroup_bytes() -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&24_576u64.to_ne_bytes());
+    bytes
+}
 
 fn setup_test_rig() -> (
     SigningKey,
@@ -62,13 +67,14 @@ fn valid_proposal() -> ActionProposalObject {
 fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
     AdmissionContext {
         local_boot_uuid: TEST_BOOT_BYTES,
-        local_cgroup_uuid: TEST_CGROUP_BYTES,
+        local_cgroup_uuid: test_cgroup_bytes(),
         local_pidfd_birth_nsec: 1_000_000,
         local_host_pid: 42,
         local_mnt_ns_id: 4026531840,
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
+        key_lifecycle_time_unix_sec: 0,
         authority_public_key: auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
@@ -685,7 +691,7 @@ use kargus_common::enforcement::{
 };
 use kargus_pep::{
     BpfLsmActuator, CgroupFreezerActuator, ConflictDomainLockTable, DedupCheckResult,
-    DeduplicationStore, ExecutionReceipt, ObservationOracle, OracleObservation, RecheckResult,
+    DeduplicationStore, ExecutionReceipt, ObservationOracle, RecheckResult,
     RollbackSagaCoordinator, SagaOutcome, StateRechecker, TargetPepPipeline, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED,
 };
 use std::fs;
@@ -761,25 +767,24 @@ fn test_neg_03_pid_recycling_and_handle_pinning() {
 }
 
 // -----------------------------------------------------------------------------
-// TEST-NEG-04: Cgroup Mount Spoofing / Symlinks
+// TEST-NEG-04: Cgroup fake markers and untrusted paths are not accepted
 // -----------------------------------------------------------------------------
 #[test]
 fn test_neg_04_cgroup_mount_spoofing_rejected() {
     let temp_cgroup = std::env::temp_dir().join(format!("kargus_spoof_cgroup_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_cgroup);
 
-    // Create a mock magic file indicating a spoofed non-cgroup2 filesystem (e.g. tmpfs: 0x01021994)
+    // Marker files are data, not proof of the mounted kernel filesystem.
     let magic_file = temp_cgroup.join(".cgroup2_magic");
     fs::write(&magic_file, "0x01021994\n").unwrap();
 
     let res = CgroupFreezerActuator::verify_cgroup2_filesystem(&temp_cgroup);
     assert!(res.is_err());
-    let err_msg = res.unwrap_err().to_string();
-    assert!(err_msg.contains("CGROUP2_SUPER_MAGIC mismatch") || err_msg.contains("Security violation"));
+    let _err_msg = res.unwrap_err().to_string();
 
-    // Now test with genuine CGROUP2_SUPER_MAGIC (0x63677270)
+    // A forged "genuine" marker must not make an arbitrary /tmp directory valid.
     fs::write(&magic_file, "0x63677270\n").unwrap();
-    assert!(CgroupFreezerActuator::verify_cgroup2_filesystem(&temp_cgroup).is_ok());
+    assert!(CgroupFreezerActuator::verify_cgroup2_filesystem(&temp_cgroup).is_err());
 
     let _ = fs::remove_dir_all(&temp_cgroup);
 }
@@ -796,9 +801,10 @@ fn test_neg_05_d_state_freeze_hang_timeout() {
     let events_file = temp_cgroup.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 0\n").unwrap();
 
-    // Call oracle with small timeout (30 ms) simulating freeze hang in uninterruptible sleep
-    let obs = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_millis(30)).unwrap();
-    assert_eq!(obs, OracleObservation::TimeoutOrUnknown);
+    // Path-only observation is unavailable; only the descriptor-pinned oracle
+    // used by the admitted pipeline may inspect kernel cgroup state.
+    let res = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_millis(30));
+    assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
 
     let _ = fs::remove_dir_all(&temp_cgroup);
 }
@@ -815,15 +821,9 @@ fn test_neg_06_epoll_zero_spin_and_read_before_wait() {
     let events_file = temp_cgroup.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 1\n").unwrap();
 
-    // Read-before-Wait must observe immediately without sleeping
-    let obs = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_secs(1)).unwrap();
-    match obs {
-        OracleObservation::EffectObserved { latency_micros } => {
-            // Must complete virtually instantaneously (< 10 ms)
-            assert!(latency_micros < 10_000);
-        }
-        OracleObservation::TimeoutOrUnknown => panic!("Expected EffectObserved via Read-before-Wait"),
-    }
+    // Even a plausible `cgroup.events` file is not evidence of kernel state.
+    let res = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_secs(1));
+    assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
 
     let _ = fs::remove_dir_all(&temp_cgroup);
 }
@@ -864,10 +864,10 @@ fn test_neg_07_monotonic_fencing_split_brain() {
 }
 
 // -----------------------------------------------------------------------------
-// TEST-NEG-08: eBPF LSM Multi-Hook Denial & Sub-Cgroup Flags (ADR-0015, P5.7-03)
+// TEST-NEG-08: BPF LSM operations fail closed without a verified kernel backend.
 // -----------------------------------------------------------------------------
 #[test]
-fn test_neg_08_ebpf_lsm_multi_hook_denial_and_sub_cgroups() {
+fn test_neg_08_ebpf_lsm_backend_unavailable_is_not_reported_as_enforced() {
     let bpf_actuator = BpfLsmActuator::new();
     let target_cgroup_id = 123456789u64;
 
@@ -876,12 +876,11 @@ fn test_neg_08_ebpf_lsm_multi_hook_denial_and_sub_cgroups() {
         | kargus_pep::actuator::bpf::KARGUS_DENY_SOCKET
         | kargus_pep::actuator::bpf::KARGUS_DENY_FILE;
 
-    bpf_actuator.set_containment_flags(target_cgroup_id, flags).unwrap();
-    assert_eq!(bpf_actuator.get_containment_flags(target_cgroup_id).unwrap(), Some(flags));
+    assert!(bpf_actuator.set_containment_flags(target_cgroup_id, flags).is_err());
+    assert!(bpf_actuator.get_containment_flags(target_cgroup_id).is_err());
 
-    // Removing containment (compensating saga)
-    bpf_actuator.remove_containment(target_cgroup_id).unwrap();
-    assert_eq!(bpf_actuator.get_containment_flags(target_cgroup_id).unwrap(), None);
+    // Rollback also refuses to claim success without the kernel backend.
+    assert!(bpf_actuator.remove_containment(target_cgroup_id).is_err());
 }
 
 // -----------------------------------------------------------------------------
@@ -924,7 +923,7 @@ fn test_dedup_store_class_i_ii_iii_semantics() {
 // Rollback Sagas & Fail-Closed SAFE_HOLD (P5.7-10, P5.7-16, ADR-0024)
 // -----------------------------------------------------------------------------
 #[test]
-fn test_rollback_saga_and_safe_hold_transition() {
+fn test_rollback_saga_does_not_claim_unavailable_safe_hold() {
     let temp_cgroup = std::env::temp_dir().join(format!("kargus_saga_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_cgroup);
 
@@ -933,30 +932,26 @@ fn test_rollback_saga_and_safe_hold_transition() {
     let freeze_file = temp_cgroup.join("cgroup.freeze");
     fs::write(&freeze_file, "1\n").unwrap();
 
-    // Successful rollback (thaw hierarchy)
+    // Temporary directories are not authoritative cgroup handles and must not
+    // be writable through the production actuator.
     let outcome = RollbackSagaCoordinator::rollback_freeze(&temp_cgroup);
     match outcome {
-        SagaOutcome::CompensatedSuccessfully { latency_micros } => {
-            // Recovery budget SLA < 2 ms (2,000 µs)
-            assert!(latency_micros < 2_000);
-            assert_eq!(fs::read_to_string(&freeze_file).unwrap().trim(), "0");
+        SagaOutcome::CompensationFailed { reason } => {
+            assert!(reason.contains("SAFE_HOLD could not be engaged"));
         }
-        SagaOutcome::CompensationFailedTransitionSafeHold { reason } => {
-            panic!("Expected compensation success, got {}", reason);
-        }
+        SagaOutcome::CompensatedSuccessfully { .. } => panic!("unverified cgroup path was accepted"),
     }
 
-    // Failure on non-existent cgroup -> Unconditional transition to SAFE_HOLD (E0) (P5.7-16)
+    // Failure on a nonexistent target must report failure, not a fabricated
+    // SAFE_HOLD transition.
     let invalid_path = temp_cgroup.join("non_existent_subdir");
     let failure_outcome = RollbackSagaCoordinator::rollback_freeze(&invalid_path);
     match failure_outcome {
-        SagaOutcome::CompensationFailedTransitionSafeHold { reason } => {
+        SagaOutcome::CompensationFailed { reason } => {
             assert!(reason.contains("P5.7-16"));
-            assert!(reason.contains("SAFE_HOLD"));
+            assert!(reason.contains("SAFE_HOLD could not be engaged"));
         }
-        SagaOutcome::CompensatedSuccessfully { .. } => {
-            panic!("Expected SAFE_HOLD transition on compensation failure");
-        }
+        SagaOutcome::CompensatedSuccessfully { .. } => panic!("nonexistent target was accepted"),
     }
 
     let _ = fs::remove_dir_all(&temp_cgroup);
@@ -1060,25 +1055,11 @@ frozen 1
         &temp_cgroup_root,
     );
 
-    assert_eq!(result.outcome, ExecutionOutcome::AdmittedAndEnforced);
-    assert_eq!(result.confirmation_level, kargus_common::ConfirmationLevel::Observed);
+    // Numeric cgroup IDs must not be converted to cgroupfs paths. Until the
+    // FD-pinned resolver exists, freeze is intentionally unavailable.
+    assert_eq!(result.outcome, ExecutionOutcome::RejectedActuatorUnavailable);
+    assert_eq!(result.confirmation_level, kargus_common::ConfirmationLevel::Accepted);
     assert_eq!(result.audit_record.audit_id, "audit-pip-01");
-
-    // Second execution with same token returns cached receipt via DeduplicationStore
-    let result_dedup = pipeline.execute_containment(
-        "audit-pip-02".to_string(),
-        proposal.proposal_id,
-        &envelope,
-        &token,
-        Some(&dpop_sig),
-        Some(&pres_pubkey),
-        &mut tracker,
-        &ctx,
-        &temp_cgroup_root,
-    );
-
-    assert_eq!(result_dedup.outcome, ExecutionOutcome::AdmittedAndEnforced);
-    assert_eq!(result_dedup.confirmation_level, kargus_common::ConfirmationLevel::Committed);
 
     let _ = fs::remove_dir_all(&temp_cgroup_root);
 }
@@ -1096,7 +1077,7 @@ fn test_pipeline_cgroup_traversal_sanitization() {
         target.cgroup_uuid = "../escape_attempt".to_string();
     }
 
-    let (token, envelope) = minter
+    let mint_result = minter
         .mint_capability(
             &proposal,
             "spiffe://enforcer",
@@ -1105,45 +1086,10 @@ fn test_pipeline_cgroup_traversal_sanitization() {
             "00000000-0000-0000-0000-000000000088",
             1_000_000_500,
             5000,
-        )
-        .unwrap();
+        );
 
-    let ctx = standard_context(&auth_pubkey);
-    let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
-
-    let conflict_table = ConflictDomainLockTable::new();
-    let dedup_store = DeduplicationStore::new(1024);
-    let mut audit_logger = AuditLogger::new("pep-test-node".to_string());
-    let bpf_actuator = BpfLsmActuator::new();
-
-    let mut pipeline = TargetPepPipeline::new(
-        &conflict_table,
-        &dedup_store,
-        &mut audit_logger,
-        &bpf_actuator,
-    );
-
-    let temp_cgroup_root = std::env::temp_dir().join(format!("kargus_pipeline_trav_{}", std::process::id()));
-    let _ = fs::create_dir_all(&temp_cgroup_root);
-
-    let result = pipeline.execute_containment(
-        "audit-pip-trav-01".to_string(),
-        proposal.proposal_id,
-        &envelope,
-        &token,
-        Some(&dpop_sig),
-        Some(&pres_pubkey),
-        &mut tracker,
-        &ctx,
-        &temp_cgroup_root,
-    );
-
-    // Traversal must be rejected before actuation occurs (INV-AUTH-06)
-    assert!(
-        result.outcome == ExecutionOutcome::RejectedTargetMismatch
-            || result.outcome == ExecutionOutcome::RejectedParameterOutOfBounds
-    );
-
-    let _ = fs::remove_dir_all(&temp_cgroup_root);
+    // The authority rejects path-shaped cgroup input; no signed capability can
+    // reach the PEP with a filesystem traversal string.
+    assert!(mint_result.is_err());
 }
 

@@ -2,15 +2,17 @@
 // Copyright (c) 2026 Arpit. All rights reserved.
 
 //! # cgroup.rs
-//! Cgroup v2 Unified Freezer and Atomic Killer Actuator Substrate.
+//! Cgroup v2 Target Verification and Fail-Closed Actuator Boundary.
 //! Conforms to ADR-0024, Problem 5 §7, Invariant P5.7-03, and Day 23 D-State Timeout Specifications.
 
 #[allow(unused_imports)]
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use thiserror::Error;
+#[cfg(unix)]
+use std::os::unix::io::{AsRawFd, FromRawFd};
 
 pub const DEFAULT_FREEZE_TIMEOUT_MS: u64 = 200;
 pub const POLL_INTERVAL_MS: u64 = 10;
@@ -19,25 +21,16 @@ pub const POLL_INTERVAL_MS: u64 = 10;
 pub enum CgroupFreezeError {
     #[error("I/O error during cgroup freeze actuation: {0}")]
     Io(#[from] io::Error),
-    #[error("Cgroup freeze timed out after {0}ms; task blocked in D-state")]
-    FreezeTimeout(u64),
     #[error("Security violation: Target directory is not a genuine cgroup v2 mount: {0}")]
     SecurityViolation(String),
+    #[error("Cgroup actuator unavailable: {0}")]
+    ActuationUnavailable(&'static str),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FreezeResult {
-    /// Workload cleanly entered Tier E1 frozen state within the 200ms SLA.
-    Frozen,
-    /// Task stuck in D-state (TASK_UNINTERRUPTIBLE); escalated to Tier E2 line-rate XDP network drop.
-    TimedOutEscalatedToNetworkDrop,
-}
-
-/// Asynchronous non-blocking cgroup freeze poller (ADR-0024 & Day 23 D-state mitigation).
-pub struct CgroupFreezePoller {
-    timeout: Duration,
-    poll_interval: Duration,
-}
+/// Compatibility boundary for callers that still provide only a path.
+/// Path-based calls validate provenance and then fail closed; the PEP pipeline
+/// must use its admitted, descriptor-pinned handle instead.
+pub struct CgroupFreezePoller;
 
 impl Default for CgroupFreezePoller {
     fn default() -> Self {
@@ -47,160 +40,165 @@ impl Default for CgroupFreezePoller {
 
 impl CgroupFreezePoller {
     pub fn new() -> Self {
-        Self {
-            timeout: Duration::from_millis(DEFAULT_FREEZE_TIMEOUT_MS),
-            poll_interval: Duration::from_millis(POLL_INTERVAL_MS),
-        }
+        Self
     }
 
-    pub fn with_timeout(timeout: Duration, poll_interval: Duration) -> Self {
-        Self {
-            timeout,
-            poll_interval,
-        }
+    pub fn with_timeout(_timeout: Duration, _poll_interval: Duration) -> Self {
+        Self
     }
 
-    /// Asynchronously writes "1" to cgroup.freeze and polls cgroup.events for "frozen 1".
-    /// If target task is blocked in D-state (TASK_UNINTERRUPTIBLE) and timeout expires,
-    /// executes fallback closure (e.g. Tier E2 XDP packet drop) and returns TimedOutEscalatedToNetworkDrop.
+    /// Refuses unanchored path actuation; production callers must provide a
+    /// process-bound cgroup handle from canonical admission.
     pub fn freeze_with_timeout<F>(
         &self,
         cgroup_path: &Path,
-        fallback_network_actuation: F,
-    ) -> Result<FreezeResult, CgroupFreezeError>
+        _fallback_network_actuation: F,
+    ) -> Result<(), CgroupFreezeError>
     where
         F: FnOnce() -> Result<(), String>,
     {
-        CgroupFreezerActuator::verify_cgroup2_filesystem(cgroup_path)
+        let _directory = CgroupFreezerActuator::open_cgroup_directory(cgroup_path)
             .map_err(|e| CgroupFreezeError::SecurityViolation(e.to_string()))?;
-
-        let freeze_file = cgroup_path.join("cgroup.freeze");
-        let events_file = cgroup_path.join("cgroup.events");
-
-        // 1. Non-blocking atomic write "1" to cgroup.freeze
-        {
-            let mut file = OpenOptions::new().write(true).open(&freeze_file)?;
-            file.write_all(b"1\n")?;
-            file.flush()?;
-        }
-
-        // 2. Bounded polling on cgroup.events
-        let start = Instant::now();
-        let mut buffer = String::with_capacity(128);
-
-        while start.elapsed() < self.timeout {
-            buffer.clear();
-            if let Ok(mut f) = File::open(&events_file) {
-                if f.read_to_string(&mut buffer).is_ok() && buffer.contains("frozen 1") {
-                    return Ok(FreezeResult::Frozen);
-                }
-            }
-            std::thread::sleep(self.poll_interval);
-        }
-
-        // 3. Timeout exceeded: D-state thread stall detected (Operational Fault Report §4)
-        // Escalate immediately to fallback Tier E2 line-rate XDP network isolation
-        if let Err(e) = fallback_network_actuation() {
-            eprintln!("[!] Warning: Fallback Tier E2 network actuation failed: {}", e);
-        }
-
-        Ok(FreezeResult::TimedOutEscalatedToNetworkDrop)
+        Err(CgroupFreezeError::ActuationUnavailable(
+            "no process-bound cgroup handle from canonical admission is available",
+        ))
     }
 
     /// Restores workload execution (< 2ms recovery SLA).
     pub fn thaw(&self, cgroup_path: &Path) -> Result<(), CgroupFreezeError> {
-        CgroupFreezerActuator::verify_cgroup2_filesystem(cgroup_path)
+        let _directory = CgroupFreezerActuator::open_cgroup_directory(cgroup_path)
             .map_err(|e| CgroupFreezeError::SecurityViolation(e.to_string()))?;
-        CgroupFreezerActuator::thaw_hierarchy(cgroup_path)
-            .map_err(CgroupFreezeError::Io)
+        Err(CgroupFreezeError::ActuationUnavailable(
+            "no process-bound cgroup handle from canonical admission is available",
+        ))
     }
 }
 
 pub struct CgroupFreezerActuator;
 
 impl CgroupFreezerActuator {
-    /// Atomic write to /sys/fs/cgroup/<scope>/cgroup.freeze (ADR-0024, Tier E1).
-    /// Hardened against mount spoofing and symlink traversal via fstatfs(CGROUP2_SUPER_MAGIC).
-    pub fn freeze_hierarchy(cgroup_path: &Path) -> io::Result<()> {
-        Self::verify_cgroup2_filesystem(cgroup_path)?;
-        let freeze_file = cgroup_path.join("cgroup.freeze");
-        let mut file = OpenOptions::new().write(true).open(freeze_file)?;
-        file.write_all(b"1\n")?;
-        file.flush()?;
+    /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
+    /// The common resolver supplies the descriptor but does not expose mutation.
+    pub(crate) fn freeze_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
+        let child = b"cgroup.freeze\0";
+        let fd = unsafe {
+            libc::openat(
+                handle.as_raw_fd(),
+                child.as_ptr().cast(),
+                libc::O_WRONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut control = unsafe { File::from_raw_fd(fd) };
+        control.write_all(b"1\n")?;
+        control.flush()
+    }
+
+    /// Resolves an absolute cgroup path beneath the trusted cgroup v2 mount and
+    /// pins the directory with openat2 before touching any control file.
+    /// Symlinks, magic links, traversal, and the hierarchy root are rejected.
+    #[cfg(target_os = "linux")]
+    fn open_cgroup_directory(cgroup_path: &Path) -> io::Result<File> {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let mount = Path::new("/sys/fs/cgroup");
+        let relative = cgroup_path.strip_prefix(mount).map_err(|_| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "cgroup target must be beneath /sys/fs/cgroup")
+        })?;
+        let bytes = relative.as_os_str().as_bytes();
+        if bytes.is_empty()
+            || bytes.contains(&0)
+            || bytes.split(|byte| *byte == b'/').any(|part| part.is_empty() || part == b"." || part == b"..")
+        {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup root or non-canonical path is not a valid target"));
+        }
+        let relative = CString::new(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cgroup path contains NUL"))?;
+        let mut root_options = std::fs::OpenOptions::new();
+        root_options.read(true).custom_flags(
+            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        );
+        let root = root_options.open(mount)?;
+        Self::verify_cgroup2_fd(&root)?;
+        let directory = Self::openat2_child(&root, &relative)?;
+        Self::verify_cgroup2_fd(&directory)?;
+        Ok(directory)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn open_cgroup_directory(_cgroup_path: &Path) -> io::Result<File> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup v2 actuation requires Linux openat2"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn openat2_child(directory: &File, name: &std::ffi::CStr) -> io::Result<File> {
+        #[repr(C)]
+        struct OpenHow { flags: u64, mode: u64, resolve: u64 }
+        const RESOLVE_NO_XDEV: u64 = 0x01;
+        const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
+        const RESOLVE_NO_SYMLINKS: u64 = 0x04;
+        const RESOLVE_BENEATH: u64 = 0x08;
+        let how = OpenHow {
+            flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64,
+            mode: 0,
+            resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV,
+        };
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_openat2,
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                &how as *const OpenHow,
+                std::mem::size_of::<OpenHow>(),
+            )
+        };
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        Ok(unsafe { File::from_raw_fd(fd as i32) })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn verify_cgroup2_fd(directory: &File) -> io::Result<()> {
+        let mut statfs_buf: libc::statfs = unsafe { std::mem::zeroed() };
+        let result = unsafe { libc::fstatfs(directory.as_raw_fd(), &mut statfs_buf) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if statfs_buf.f_type as u64 != 0x63677270 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "target is not on a cgroup v2 filesystem"));
+        }
         Ok(())
+    }
+
+    /// Refuses path-only actuation until canonical admission supplies a
+    /// process-bound cgroup handle and independently verified postcondition.
+    pub fn freeze_hierarchy(cgroup_path: &Path) -> io::Result<()> {
+        let _directory = Self::open_cgroup_directory(cgroup_path)?;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup freeze requires a process-bound admission handle"))
     }
 
     /// Rollback / Compensating Saga: Atomic write to thaw hierarchy (< 2 ms recovery).
     pub fn thaw_hierarchy(cgroup_path: &Path) -> io::Result<()> {
-        Self::verify_cgroup2_filesystem(cgroup_path)?;
-        let freeze_file = cgroup_path.join("cgroup.freeze");
-        let mut file = OpenOptions::new().write(true).open(freeze_file)?;
-        file.write_all(b"0\n")?;
-        file.flush()?;
-        Ok(())
+        let _directory = Self::open_cgroup_directory(cgroup_path)?;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup thaw requires a process-bound admission handle"))
     }
 
     /// Atomic kill hierarchy via cgroup.kill (Linux 5.14+, Tier E4).
     pub fn kill_hierarchy(cgroup_path: &Path) -> io::Result<()> {
-        Self::verify_cgroup2_filesystem(cgroup_path)?;
-        let kill_file = cgroup_path.join("cgroup.kill");
-        let mut file = OpenOptions::new().write(true).open(kill_file)?;
-        file.write_all(b"1\n")?;
-        file.flush()?;
-        Ok(())
+        let _ = cgroup_path;
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "autonomous cgroup.kill is prohibited by ADR-0024",
+        ))
     }
 
     /// Verifies that descriptor belongs genuinely to cgroup2 unified hierarchy (0x63677270).
     /// Defeats mount spoofing attacks where tmpfs or ext4 is bind-mounted (TEST-NEG-04).
     pub fn verify_cgroup2_filesystem(cgroup_path: &Path) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            // Support test harnesses and simulated cgroup environments
-            let magic_file = cgroup_path.join(".cgroup2_magic");
-            if magic_file.exists() {
-                let content = std::fs::read_to_string(&magic_file)?;
-                if content.trim() != "0x63677270" {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "Security violation: Target directory is not a genuine cgroup v2 mount (CGROUP2_SUPER_MAGIC mismatch)",
-                    ));
-                }
-                return Ok(());
-            }
-
-            use std::os::unix::io::AsRawFd;
-            let dir = File::open(cgroup_path)?;
-            let mut statfs_buf: libc::statfs = unsafe { std::mem::zeroed() };
-            let res = unsafe { libc::fstatfs(dir.as_raw_fd(), &mut statfs_buf) };
-            if res < 0 || statfs_buf.f_type as u64 != 0x63677270 /* CGROUP2_SUPER_MAGIC */ {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "Security violation: Target directory is not a genuine cgroup v2 mount (CGROUP2_SUPER_MAGIC mismatch)",
-                ));
-            }
-            Ok(())
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            if !cgroup_path.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    "Cgroup directory not found",
-                ));
-            }
-            // Check for simulated test override marker (TEST-NEG-04 support on non-Linux runner)
-            let magic_file = cgroup_path.join(".cgroup2_magic");
-            if magic_file.exists() {
-                let content = std::fs::read_to_string(&magic_file)?;
-                if content.trim() != "0x63677270" {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidInput,
-                        "Security violation: Target directory is not a genuine cgroup v2 mount (CGROUP2_SUPER_MAGIC mismatch)",
-                    ));
-                }
-            }
-            Ok(())
-        }
+        let _directory = Self::open_cgroup_directory(cgroup_path)?;
+        Ok(())
     }
 }

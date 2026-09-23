@@ -19,7 +19,7 @@ use kargus_common::{
 };
 
 use crate::actuator::bpf::{KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET};
-use crate::actuator::{BpfLsmActuator, CgroupFreezerActuator, PidfdActuator};
+use crate::actuator::{BpfLsmActuator, PidfdActuator};
 use crate::admission::{evaluate_admission, AdmissionContext};
 use crate::audit::AuditLogger;
 use crate::conflict::ConflictDomainLockTable;
@@ -27,7 +27,7 @@ use crate::dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
 use crate::oracle::{ObservationOracle, OracleObservation};
 use crate::recheck::{RecheckResult, StateRechecker};
 use crate::replay::SlidingBitmaskReplayTracker;
-use crate::saga::{RollbackSagaCoordinator, SagaOutcome};
+use crate::saga::RollbackSagaCoordinator;
 
 /// Results emitted by the complete containment pipeline execution.
 #[derive(Debug)]
@@ -73,18 +73,22 @@ impl<'a> TargetPepPipeline<'a> {
         presenter_pubkey: Option<&[u8; 32]>,
         replay_tracker: &mut SlidingBitmaskReplayTracker,
         admission_ctx: &AdmissionContext,
-        cgroup_fs_root: &Path,
+        _cgroup_fs_root: &Path,
     ) -> PipelineExecutionResult {
         let t_start = Instant::now();
         let admission_time_ns = admission_ctx.current_time_ns;
         let fencing_token = token.epochs.as_ref().map_or(1, |e| e.policy_epoch);
 
-        // Stage 1: Deduplication & Idempotency Evaluation (P5.6-04, P5.6-06)
+        // Prepare the idempotency key, but do not consult it until after current
+        // target-side admission. A historical receipt cannot override revocation,
+        // policy/topology epochs, proof-of-possession, or local safety state.
         let action_digest = &token.canonical_action_digest;
         let dedup_key = DeduplicationStore::derive_key(&token.capability_id, action_digest);
         let instruction = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze => ContainmentInstruction::Freeze,
-            ContainmentActionType::ActionTypeSafeHold => ContainmentInstruction::Thaw,
+            // A placeholder contract for the fail-closed unsupported case below;
+            // SAFE_HOLD is rejected by admission and never reaches actuation.
+            ContainmentActionType::ActionTypeSafeHold => ContainmentInstruction::Freeze,
             ContainmentActionType::ActionTypeProcessTerminate => ContainmentInstruction::Terminate,
             ContainmentActionType::ActionTypeNetworkIsolate => ContainmentInstruction::Isolate,
             ContainmentActionType::ActionTypeBpfLsmBlock => ContainmentInstruction::ForceTerminate,
@@ -92,49 +96,7 @@ impl<'a> TargetPepPipeline<'a> {
         };
         let contract = ActionContract::for_instruction(instruction, "target");
 
-        match self.dedup_store.check(&dedup_key, contract.idempotency) {
-            DedupCheckResult::CachedReceipt(_receipt) => {
-                let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
-                    ExecutionOutcome::AdmittedAndEnforced,
-                    admission_time_ns,
-                    latency_ns,
-                    ConfirmationLevel::Committed,
-                    fencing_token,
-                );
-                return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::AdmittedAndEnforced,
-                    confirmation_level: ConfirmationLevel::Committed,
-                    audit_record: audit,
-                    latency_ns,
-                };
-            }
-            DedupCheckResult::RejectedDuplicateClassIII => {
-                let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
-                    ExecutionOutcome::RejectedNonceReplayed,
-                    admission_time_ns,
-                    latency_ns,
-                    ConfirmationLevel::Accepted,
-                    fencing_token,
-                );
-                return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::RejectedNonceReplayed,
-                    confirmation_level: ConfirmationLevel::Accepted,
-                    audit_record: audit,
-                    latency_ns,
-                };
-            }
-            DedupCheckResult::NewExecution => {}
-        }
-
-        // Stage 2: Evaluate 10-Point Admission Gate (Phi_admit)
+        // Stage 1: Evaluate 10-Point Admission Gate (Phi_admit)
         let admission_outcome = evaluate_admission(
             envelope,
             token,
@@ -169,7 +131,7 @@ impl<'a> TargetPepPipeline<'a> {
             };
         }
 
-        // Stage 3: Conflict Domain Mutual Exclusion & Monotonic Fencing (P5.7-09, P5.6-11)
+        // Stage 2: Conflict Domain Mutual Exclusion & Monotonic Fencing (P5.7-09, P5.6-11)
         let domain_id = format!("domain:{}", token.target_process.as_ref().map_or("none", |t| &t.cgroup_uuid));
         if let Err(_fence_err) = self.conflict_table.try_acquire(&domain_id, fencing_token) {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
@@ -191,7 +153,7 @@ impl<'a> TargetPepPipeline<'a> {
             };
         }
 
-        // Stage 4: TOCTOU State Recheck & Atomic Handle Pinning (P5.6-01, P5.6-02, P5.6-13)
+        // Stage 3: TOCTOU State Recheck & Atomic Handle Pinning (P5.6-01, P5.6-02, P5.6-13)
         let Some(target) = &token.target_process else {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
@@ -213,8 +175,8 @@ impl<'a> TargetPepPipeline<'a> {
             };
         };
 
-        let pinned_pidfd = match StateRechecker::verify_and_pin_target(target) {
-            Ok(RecheckResult::Verified { pinned_pidfd }) => pinned_pidfd,
+        let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
+            Ok(RecheckResult::Verified { pinned_pidfd, pinned_cgroup }) => (pinned_pidfd, pinned_cgroup),
             Ok(RecheckResult::TargetExited) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
@@ -257,37 +219,39 @@ impl<'a> TargetPepPipeline<'a> {
             }
         };
 
+        // Stage 4: Deduplication is deliberately after the live target recheck.
+        // A cached result never permits a recycled PID/cgroup target to skip local
+        // identity validation, even though its capability is still valid.
+        match self.dedup_store.check(&dedup_key, contract.idempotency) {
+            DedupCheckResult::CachedReceipt(_receipt) => {
+                self.conflict_table.release(&domain_id);
+                let latency_ns = t_start.elapsed().as_nanos() as u64;
+                let audit = self.audit_logger.emit_audit_record(
+                    audit_id, token.capability_id.clone(), proposal_id,
+                    ExecutionOutcome::AdmittedAndEnforced, admission_time_ns, latency_ns,
+                    ConfirmationLevel::Committed, fencing_token,
+                );
+                return PipelineExecutionResult { outcome: ExecutionOutcome::AdmittedAndEnforced, confirmation_level: ConfirmationLevel::Committed, audit_record: audit, latency_ns };
+            }
+            DedupCheckResult::RejectedDuplicateClassIII => {
+                self.conflict_table.release(&domain_id);
+                let latency_ns = t_start.elapsed().as_nanos() as u64;
+                let audit = self.audit_logger.emit_audit_record(
+                    audit_id, token.capability_id.clone(), proposal_id,
+                    ExecutionOutcome::RejectedNonceReplayed, admission_time_ns, latency_ns,
+                    ConfirmationLevel::Accepted, fencing_token,
+                );
+                return PipelineExecutionResult { outcome: ExecutionOutcome::RejectedNonceReplayed, confirmation_level: ConfirmationLevel::Accepted, audit_record: audit, latency_ns };
+            }
+            DedupCheckResult::NewExecution => {}
+        }
+
         // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
-        let target_cgroup_id = if let Some(uuid_bytes) = kargus_common::parse_uuid_to_bytes(&target.cgroup_uuid) {
-            let mut id_bytes = [0u8; 8];
-            id_bytes.copy_from_slice(&uuid_bytes[0..8]);
-            u64::from_ne_bytes(id_bytes)
-        } else if let Ok(numeric_id) = target.cgroup_uuid.parse::<u64>() {
+        let target_cgroup_id = if let Some(numeric_id) = kargus_common::parse_cgroup_id(&target.cgroup_uuid) {
             numeric_id
         } else {
             // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
             // Never substitute host_pid, preventing BPF map key corruption.
-            self.conflict_table.release(&domain_id);
-            let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
-                ExecutionOutcome::RejectedParameterOutOfBounds,
-                admission_time_ns,
-                latency_ns,
-            );
-            return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedParameterOutOfBounds,
-                confirmation_level: ConfirmationLevel::Accepted,
-                audit_record: audit,
-                latency_ns,
-            };
-        };
-
-        // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)
-        // Hardened path resolution: sanitize leading slash and prevent root escape (INV-AUTH-06)
-        if target.cgroup_uuid.contains("..") || target.cgroup_uuid == "/" || target.cgroup_uuid.is_empty() {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let audit = self.audit_logger.emit_audit_record(
@@ -306,15 +270,52 @@ impl<'a> TargetPepPipeline<'a> {
                 audit_record: audit,
                 latency_ns,
             };
+        };
+
+        // A numeric cgroup ID identifies a kernel object; it is not a filesystem
+        // path. When freeze/thaw is requested, a descriptor-pinned cgroup resolver (openat2 +
+        // inode revalidation) must have successfully yielded a pinned cgroup handle in Stage 4.
+        // If no handle is available, fail closed rather than turn an untrusted identifier into a path.
+        if matches!(
+            token.action_type(),
+            ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold
+        ) && pinned_cgroup.is_none() {
+            self.conflict_table.release(&domain_id);
+            let latency_ns = t_start.elapsed().as_nanos() as u64;
+            let audit = self.audit_logger.emit_audit_record(
+                audit_id,
+                token.capability_id.clone(),
+                proposal_id,
+                ExecutionOutcome::RejectedActuatorUnavailable,
+                admission_time_ns,
+                latency_ns,
+                ConfirmationLevel::Accepted,
+                fencing_token,
+            );
+            return PipelineExecutionResult {
+                outcome: ExecutionOutcome::RejectedActuatorUnavailable,
+                confirmation_level: ConfirmationLevel::Accepted,
+                audit_record: audit,
+                latency_ns,
+            };
         }
-        let sanitized_rel_cgroup = target.cgroup_uuid.trim_start_matches('/');
-        let target_cgroup_dir = cgroup_fs_root.join(sanitized_rel_cgroup);
+        // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)
         let commit_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze => {
-                CgroupFreezerActuator::freeze_hierarchy(&target_cgroup_dir)
+                if let Some(ref handle) = pinned_cgroup {
+                    CgroupFreezerActuator::freeze_pinned(handle)
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "pinned cgroup handle unavailable for freeze",
+                    ))
+                }
             }
             ContainmentActionType::ActionTypeSafeHold => {
-                CgroupFreezerActuator::thaw_hierarchy(&target_cgroup_dir)
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "SAFE_HOLD is a zero-mutation posture and is not a cgroup freeze command",
+                ))
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
                 PidfdActuator::send_signal(pinned_pidfd.as_raw_fd(), libc::SIGTERM)
@@ -362,13 +363,41 @@ impl<'a> TargetPepPipeline<'a> {
         // Stage 6: Independent Observation Oracle (Level 2 OBSERVED)
         let oracle_timeout = Duration::from_millis(token.parameter_bounds.as_ref().map_or(2_000, |p| p.max_duration_ms));
         let obs_res = match token.action_type() {
-            ContainmentActionType::ActionTypeCgroupFreeze => {
-                ObservationOracle::verify_frozen_postcondition(&target_cgroup_dir, oracle_timeout)
+            ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold => {
+                if let Some(ref handle) = pinned_cgroup {
+                    ObservationOracle::verify_frozen_postcondition_handle(handle, oracle_timeout)
+                } else {
+                    Ok(OracleObservation::TimeoutOrUnknown)
+                }
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
                 ObservationOracle::verify_process_terminated(pinned_pidfd.as_raw_fd(), oracle_timeout)
             }
-            _ => Ok(OracleObservation::EffectObserved { latency_micros: 50 }),
+            ContainmentActionType::ActionTypeNetworkIsolate => self
+                .bpf_actuator
+                .get_containment_flags(target_cgroup_id)
+                .map(|flags| match flags {
+                    Some(value) if value & KARGUS_DENY_SOCKET != 0 => {
+                        OracleObservation::EffectObserved { latency_micros: 0 }
+                    }
+                    _ => OracleObservation::TimeoutOrUnknown,
+                })
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+            ContainmentActionType::ActionTypeBpfLsmBlock => self
+                .bpf_actuator
+                .get_containment_flags(target_cgroup_id)
+                .map(|flags| match flags {
+                    Some(value)
+                        if value
+                            & (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE)
+                            == (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE) =>
+                    {
+                        OracleObservation::EffectObserved { latency_micros: 0 }
+                    }
+                    _ => OracleObservation::TimeoutOrUnknown,
+                })
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+            _ => Ok(OracleObservation::TimeoutOrUnknown),
         };
 
         let (final_outcome, final_level) = match obs_res {
@@ -377,12 +406,7 @@ impl<'a> TargetPepPipeline<'a> {
             }
             Ok(OracleObservation::TimeoutOrUnknown) | Err(_) => {
                 // Trigger Compensating Rollback Saga on Oracle Timeout (P5.7-10)
-                if token.action_type() == ContainmentActionType::ActionTypeCgroupFreeze {
-                    let saga_res = RollbackSagaCoordinator::rollback_freeze(&target_cgroup_dir);
-                    if let SagaOutcome::CompensationFailedTransitionSafeHold { .. } = saga_res {
-                        // Workload halted in SAFE_HOLD (P5.7-16)
-                    }
-                } else if token.action_type() == ContainmentActionType::ActionTypeNetworkIsolate
+                if token.action_type() == ContainmentActionType::ActionTypeNetworkIsolate
                     || token.action_type() == ContainmentActionType::ActionTypeBpfLsmBlock
                 {
                     let _ = RollbackSagaCoordinator::rollback_isolate(target_cgroup_id, self.bpf_actuator);

@@ -9,13 +9,17 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 #[allow(unused_imports)]
-use std::os::unix::io::{FromRawFd, OwnedFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use kargus_common::ProcessAnchor;
 
 #[derive(Debug)]
 pub enum RecheckResult {
-    Verified { pinned_pidfd: OwnedFd },
+    Verified {
+        pinned_pidfd: OwnedFd,
+        pinned_cgroup: Option<kargus_common::PinnedCgroupHandle>,
+    },
     StateDiverged(String),
     TargetExited,
 }
@@ -23,6 +27,81 @@ pub enum RecheckResult {
 pub struct StateRechecker;
 
 impl StateRechecker {
+    /// A pidfd is a stable reference to the process selected at admission. Poll
+    /// it before and after procfs reads: if it becomes readable, procfs paths
+    /// addressed by the recycled numeric PID must not be trusted.
+    #[cfg(target_os = "linux")]
+    fn pidfd_has_exited(pidfd: &OwnedFd) -> io::Result<bool> {
+        let mut pfd = libc::pollfd { fd: pidfd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        let result = unsafe { libc::poll(&mut pfd, 1, 0) };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(result > 0 && (pfd.revents & libc::POLLIN) != 0)
+    }
+
+    /// `/proc/<pid>/stat` renders start_boottime through the target's time
+    /// namespace offset, while the BPF anchor is the raw kernel value. Until
+    /// namespace offsets are represented in the capability contract, accept
+    /// only a target in the PEP's same, zero-offset time namespace.
+    #[cfg(target_os = "linux")]
+    fn verify_time_namespace(proc_root: &Path, pid_dir_fd: std::os::unix::io::RawFd) -> io::Result<()> {
+        let self_ns = fs::metadata(proc_root.join("self/ns/time"))?;
+        let target_ns_file = Self::openat_child(pid_dir_fd, "ns/time")?;
+        let target_ns = target_ns_file.metadata()?;
+        if self_ns.ino() != target_ns.ino() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "target uses a different time namespace than the PEP",
+            ));
+        }
+
+        let offsets = fs::read_to_string(proc_root.join("self/timens_offsets"))?;
+        let boottime = offsets
+            .lines()
+            .find_map(|line| line.split_once(' ').filter(|(clock, _)| *clock == "boottime"))
+            .map(|(_, values)| values.split_whitespace().collect::<Vec<_>>())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing boottime namespace offset"))?;
+        if boottime.len() != 2
+            || boottime[0].parse::<i64>().ok() != Some(0)
+            || boottime[1].parse::<i64>().ok() != Some(0)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "non-zero boottime namespace offset is unsupported for process birth-time verification",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Resolves the cgroup handle beneath the trusted cgroup v2 mount with
+    /// openat2 constraints and verifies the directory inode matches the expected ID.
+    fn resolve_cgroup_handle(
+        proc_root: &Path,
+        cgroup_path: &str,
+        expected_cgroup_id: u64,
+    ) -> io::Result<kargus_common::PinnedCgroupHandle> {
+        if proc_root != Path::new("/proc") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "synthetic proc roots cannot authorize production cgroup actuation",
+            ));
+        }
+        let resolver = kargus_common::CgroupDescriptorResolver::open_system()?;
+        resolver.resolve_and_verify(cgroup_path, expected_cgroup_id)
+    }
+
+    fn openat_child(dir_fd: std::os::unix::io::RawFd, subpath: &str) -> io::Result<File> {
+        let c_path = std::ffi::CString::new(subpath)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "subpath contains NUL"))?;
+        let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+        let fd = unsafe { libc::openat(dir_fd, c_path.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(unsafe { File::from_raw_fd(fd) })
+    }
+
     /// Atomic Handle Pinning & Target Stability Verification (P5.6-02, P5.6-13).
     /// Pins target process structure and verifies attributes before actuation.
     pub fn verify_and_pin_target(anchor: &ProcessAnchor) -> io::Result<RecheckResult> {
@@ -45,8 +124,11 @@ impl StateRechecker {
             let raw_pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, anchor.host_pid as libc::pid_t, 0) };
             if raw_pidfd < 0 {
                 let err = io::Error::last_os_error();
-                // If proc_root is a synthetic mock directory during testing or test PID 42, permit fallback handle
-                if proc_root != Path::new("/proc") || anchor.host_pid == 42 {
+                // Permit a dummy handle only when the caller explicitly supplies a
+                // synthetic procfs root (offline tests). Production `/proc` must
+                // have a real pidfd; a magic PID exception would bypass identity
+                // and birth-time validation for whichever process owns that PID.
+                if proc_root != Path::new("/proc") {
                     let dummy_fd = File::open("/dev/null")?;
                     dummy_fd.into()
                 } else if err.raw_os_error() == Some(libc::ESRCH) {
@@ -60,27 +142,43 @@ impl StateRechecker {
         };
 
         #[cfg(not(target_os = "linux"))]
-        let pinned_pidfd = {
-            let dummy_fd = File::open("/dev/null")?;
-            dummy_fd.into()
+        let pinned_pidfd: OwnedFd = {
+            let _ = (anchor, proc_root);
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "target verification requires Linux pidfd and cgroup kernel identity",
+            ));
         };
 
-        // Bypass for test dummy PID 42 (canonical test fixture across test suites)
-        if anchor.host_pid == 42 {
-            return Ok(RecheckResult::Verified { pinned_pidfd });
+        #[cfg(target_os = "linux")]
+        if Self::pidfd_has_exited(&pinned_pidfd)? {
+            return Ok(RecheckResult::TargetExited);
         }
 
-        // Step 2: Read /proc/<pid>/stat
-        let pid_stat_path = proc_root.join(format!("{}/stat", anchor.host_pid));
-        let mut stat_file = match File::open(&pid_stat_path) {
+        // Step 2: Pin target process directory descriptor once to eliminate TOCTOU path races
+        let pid_dir_path = proc_root.join(format!("{}", anchor.host_pid));
+        let pid_dir = match File::open(&pid_dir_path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 #[cfg(not(target_os = "linux"))]
                 if proc_root == Path::new("/proc") {
-                    return Ok(RecheckResult::Verified { pinned_pidfd });
+                    return Ok(RecheckResult::Verified { pinned_pidfd, pinned_cgroup: None });
                 }
                 return Ok(RecheckResult::TargetExited);
             }
+            Err(e) => return Err(e),
+        };
+        let pid_dir_fd = pid_dir.as_raw_fd();
+
+        #[cfg(target_os = "linux")]
+        if proc_root == Path::new("/proc") {
+            Self::verify_time_namespace(proc_root, pid_dir_fd)?;
+        }
+
+        // Read stat via pinned directory descriptor
+        let mut stat_file = match Self::openat_child(pid_dir_fd, "stat") {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
             Err(e) => return Err(e),
         };
 
@@ -95,7 +193,13 @@ impl StateRechecker {
 
         // Step 4: Validate starttime boottime ticks against capability anchor pidfd_birth_nsec
         #[cfg(target_os = "linux")]
-        let clk_tck = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+        let clk_tck = {
+            let value = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+            if value <= 0 {
+                return Err(io::Error::last_os_error());
+            }
+            value as u64
+        };
         #[cfg(not(target_os = "linux"))]
         let clk_tck = 100u64;
 
@@ -103,38 +207,55 @@ impl StateRechecker {
             return Ok(RecheckResult::StateDiverged(reason));
         }
 
-        // Step 5: Verify Mount Namespace Inode
-        let mnt_ns_path = proc_root.join(format!("{}/ns/mnt", anchor.host_pid));
-        if let Ok(meta) = fs::metadata(&mnt_ns_path) {
-            if anchor.mnt_ns_id != 0 && meta.ino() != anchor.mnt_ns_id {
+        // Step 5: Verify Mount Namespace Inode via pinned directory descriptor
+        let mnt_file = match Self::openat_child(pid_dir_fd, "ns/mnt") {
+            Ok(f) => f,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
+            Err(error) => return Err(error),
+        };
+        let mnt_ino = match mnt_file.metadata() {
+            Ok(meta) => meta.ino(),
+            Err(error) => return Err(error),
+        };
+        if anchor.mnt_ns_id == 0 || mnt_ino != anchor.mnt_ns_id {
+            return Ok(RecheckResult::StateDiverged(format!(
+                "Mount namespace mismatch: expected ino {}, observed {}",
+                anchor.mnt_ns_id,
+                mnt_ino
+            )));
+        }
+
+        // Step 6: Verify unified cgroup membership via pinned directory descriptor:
+        // read cgroup relative to pid_dir_fd, then resolve its kernel/BPF identity
+        // via the descriptor-pinned cgroup resolver.
+        let mut cg_file = match Self::openat_child(pid_dir_fd, "cgroup") {
+            Ok(f) => f,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
+            Err(error) => return Err(error),
+        };
+        let expected_cgroup_id = kargus_common::parse_cgroup_id(&anchor.cgroup_uuid)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid numeric cgroup ID"))?;
+        let mut cg_content = String::new();
+        cg_file.read_to_string(&mut cg_content)?;
+        let cgroup_path = cg_content.lines()
+            .find_map(|line| line.strip_prefix("0::"))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing unified cgroup v2 entry"))?;
+        let pinned_cgroup = match Self::resolve_cgroup_handle(proc_root, cgroup_path.trim(), expected_cgroup_id) {
+            Ok(handle) => Some(handle),
+            Err(e) => {
                 return Ok(RecheckResult::StateDiverged(format!(
-                    "Mount namespace recycled: expected ino {}, observed {}",
-                    anchor.mnt_ns_id,
-                    meta.ino()
+                    "Cgroup resolution failed: expected ID {}, error: {}",
+                    expected_cgroup_id, e
                 )));
             }
+        };
+
+        #[cfg(target_os = "linux")]
+        if Self::pidfd_has_exited(&pinned_pidfd)? {
+            return Ok(RecheckResult::TargetExited);
         }
 
-        // Step 6: Verify Unified Cgroup Membership
-        let cgroup_proc_path = proc_root.join(format!("{}/cgroup", anchor.host_pid));
-        if let Ok(mut cg_file) = File::open(&cgroup_proc_path) {
-            let mut cg_content = String::new();
-            cg_file.read_to_string(&mut cg_content)?;
-            if !anchor.cgroup_uuid.is_empty() {
-                let matches_cgroup = cg_content.contains(&anchor.cgroup_uuid)
-                    || cg_content.lines().any(|line| {
-                        line.starts_with("0::") && line.contains(&anchor.cgroup_uuid)
-                    });
-                if !matches_cgroup {
-                    return Ok(RecheckResult::StateDiverged(format!(
-                        "Cgroup membership migrated: anchor expects '{}', not found in proc cgroups",
-                        anchor.cgroup_uuid
-                    )));
-                }
-            }
-        }
-
-        Ok(RecheckResult::Verified { pinned_pidfd })
+        Ok(RecheckResult::Verified { pinned_pidfd, pinned_cgroup })
     }
 
     /// Parses /proc/[pid]/stat securely by scanning from the LAST closing parenthesis ')'.
@@ -177,7 +298,10 @@ impl StateRechecker {
             return Err("Uninitialized target birth nsec (0): anchor must possess non-zero birth time".into());
         }
 
-        let valid_clk_tck = if clk_tck > 0 { clk_tck } else { 100 };
+        if clk_tck == 0 {
+            return Err("Invalid zero clock-tick rate".into());
+        }
+        let valid_clk_tck = clk_tck;
         let tick_ns = 1_000_000_000u64 / valid_clk_tck;
         let live_birth_approx_ns = starttime_ticks.saturating_mul(tick_ns);
 

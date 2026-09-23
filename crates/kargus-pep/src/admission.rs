@@ -6,7 +6,7 @@ use crate::replay::SlidingBitmaskReplayTracker;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use kargus_auth::canonical::{action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding};
 use kargus_common::{
-    parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
+    parse_cgroup_id, parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
 };
 use prost::Message;
 
@@ -24,6 +24,9 @@ pub struct AdmissionContext<'a> {
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
     pub current_time_ns: u64,
+    /// Unix seconds for key-ring activation/grace windows. This is intentionally
+    /// separate from the monotonic nanoseconds used for capability leases.
+    pub key_lifecycle_time_unix_sec: u64,
     pub authority_public_key: &'a [u8; 32],
     pub key_ring: Option<&'a kargus_auth::RotatablePublicKeyRing>,
     pub dry_run_mode: bool,
@@ -51,33 +54,31 @@ pub fn evaluate_admission(
         return ExecutionOutcome::RejectedSignatureInvalid;
     }
     let pae = dsse_pre_authentication_encoding(&envelope.payload_type, &envelope.payload);
-    let Ok(authority_vk) = VerifyingKey::from_bytes(ctx.authority_public_key) else {
-        return ExecutionOutcome::RejectedSignatureInvalid;
+    // A configured key ring is the sole authority for key lifecycle decisions.  In
+    // particular, a revoked key must never be resurrected by the bootstrap key.
+    // The static key exists only for deployments that have not enabled rotation.
+    let sig_valid = if let Some(ring) = ctx.key_ring {
+        let now_sec = ctx.key_lifecycle_time_unix_sec;
+        envelope.signatures.iter().any(|sig_entry| {
+            let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) else {
+                return false;
+            };
+            !sig_entry.keyid.is_empty()
+                && ring
+                    .verify_signature(&sig_entry.keyid, &pae, &sig_bytes, now_sec)
+                    .is_ok()
+        })
+    } else {
+        let Ok(authority_vk) = VerifyingKey::from_bytes(ctx.authority_public_key) else {
+            return ExecutionOutcome::RejectedSignatureInvalid;
+        };
+        envelope.signatures.iter().any(|sig_entry| {
+            let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) else {
+                return false;
+            };
+            authority_vk.verify(&pae, &Signature::from_bytes(&sig_bytes)).is_ok()
+        })
     };
-
-    let mut sig_valid = false;
-    for sig_entry in &envelope.signatures {
-        if let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) {
-            let signature = Signature::from_bytes(&sig_bytes);
-
-            // 1. Check rotatable key ring if present and keyid is provided (FIX-004, ADR-0020)
-            if let Some(ring) = ctx.key_ring {
-                if !sig_entry.keyid.is_empty() {
-                    let now_sec = ctx.current_time_ns / 1_000_000_000;
-                    if ring.verify_signature(&sig_entry.keyid, &pae, &sig_bytes, now_sec).is_ok() {
-                        sig_valid = true;
-                        break;
-                    }
-                }
-            }
-
-            // 2. Direct authority public key check
-            if authority_vk.verify(&pae, &signature).is_ok() {
-                sig_valid = true;
-                break;
-            }
-        }
-    }
     if !sig_valid {
         return ExecutionOutcome::RejectedSignatureInvalid;
     }
@@ -145,14 +146,14 @@ pub fn evaluate_admission(
     let Some(target) = &token.target_process else {
         return ExecutionOutcome::RejectedTargetMismatch;
     };
-    let (Some(target_boot_uuid), Some(target_cgroup_uuid)) = (
+    let (Some(target_boot_uuid), Some(target_cgroup_id)) = (
         parse_uuid_to_bytes(&target.host_boot_uuid),
-        parse_uuid_to_bytes(&target.cgroup_uuid),
+        parse_cgroup_id(&target.cgroup_uuid),
     ) else {
         return ExecutionOutcome::RejectedTargetMismatch;
     };
     if target_boot_uuid != ctx.local_boot_uuid
-        || target_cgroup_uuid != ctx.local_cgroup_uuid
+        || target_cgroup_id != u64::from_ne_bytes(ctx.local_cgroup_uuid[..8].try_into().unwrap())
         || target.pidfd_birth_nsec != ctx.local_pidfd_birth_nsec
         || target.host_pid != ctx.local_host_pid
         || target.mnt_ns_id != ctx.local_mnt_ns_id
@@ -165,6 +166,20 @@ pub fn evaluate_admission(
     // -------------------------------------------------------------------------
     if token.action_type() == ContainmentActionType::ActionTypeUnspecified {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+    // ADR-0024 and the target-side trust model prohibit autonomous destructive
+    // process termination. Authority-side policy is not a substitute for this
+    // independent local veto: a compromised or misconfigured issuer must not
+    // turn a valid signature into permission to kill a process.
+    if token.action_type() == ContainmentActionType::ActionTypeProcessTerminate {
+        return ExecutionOutcome::RejectedLocalInvariantVeto;
+    }
+    // SAFE_HOLD is a zero-mutation posture, not an alias for cgroup.freeze or
+    // cgroup.thaw. This PEP has no independently verified SAFE_HOLD state backend;
+    // reject before replay state is committed rather than silently amplifying it
+    // into a workload action (including for essential services).
+    if token.action_type() == ContainmentActionType::ActionTypeSafeHold {
+        return ExecutionOutcome::RejectedActuatorUnavailable;
     }
     let Some(params) = &token.parameter_bounds else {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
@@ -368,6 +383,7 @@ mod tests {
             min_policy_epoch: 1,
             current_topology_epoch: 1,
             current_time_ns: 1_000_000_000,
+            key_lifecycle_time_unix_sec: kargus_common::try_wall_clock_now_ns().unwrap() / 1_000_000_000,
             authority_public_key: &dummy_pubkey, // Dummy: should match via ring, not this pubkey
             key_ring: Some(&ring),
             dry_run_mode: false,

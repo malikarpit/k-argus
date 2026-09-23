@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kargus_pep::actuator::reconciliation::{PepReconciliationActuator, ReconciliationStatus};
-use kargus_pep::actuator::xdp::{XdpAction, XdpActuator, XdpAttachmentMode};
+use kargus_pep::actuator::xdp::{XdpActuator, XdpAttachmentMode};
 
 fn setup_mock_cgroup_dir(prefix: &str) -> std::path::PathBuf {
     let temp_dir = std::env::temp_dir().join(format!("kargus_recon_test_{}_{}", prefix, std::process::id()));
@@ -32,7 +32,7 @@ fn setup_mock_cgroup_dir(prefix: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn test_reconciliation_refreeze_cgroup_success() {
+fn test_reconciliation_refreeze_cgroup_rejects_unanchored_path() {
     let cgroup_dir = setup_mock_cgroup_dir("success");
     let events_file = cgroup_dir.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 1\n").unwrap();
@@ -47,15 +47,14 @@ fn test_reconciliation_refreeze_cgroup_success() {
         2_000_000_000,
     ).expect("Reconciliation execution failed");
 
-    assert_eq!(res, ReconciliationStatus::AppliedAndVerified);
+    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
 
     let content = fs::read_to_string(cgroup_dir.join("cgroup.freeze")).unwrap();
-    assert_eq!(content.trim(), "1");
+    assert_eq!(content.trim(), "0");
 }
 
 #[test]
-fn test_reconciliation_refreeze_cgroup_postcondition_failed() {
-    // NEG-DRIFT-09: cgroup write succeeds but cgroup.events remains 'frozen 0'
+fn test_reconciliation_refreeze_cgroup_does_not_touch_unanchored_target() {
     let cgroup_dir = setup_mock_cgroup_dir("postcond_fail");
     let events_file = cgroup_dir.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 0\n").unwrap();
@@ -70,12 +69,13 @@ fn test_reconciliation_refreeze_cgroup_postcondition_failed() {
         2_000_000_000,
     ).expect("Reconciliation execution failed");
 
-    assert_eq!(res, ReconciliationStatus::PostconditionFailed);
+    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
+    assert_eq!(fs::read_to_string(cgroup_dir.join("cgroup.freeze")).unwrap().trim(), "0");
 }
 
 #[test]
-fn test_reconciliation_reassert_bpf_drop_success() {
-    // NEG-DRIFT-01: Re-assertion of dropped in-kernel XDP filter rule
+fn test_reconciliation_reassert_bpf_drop_fails_without_kernel_backend() {
+    // NEG-DRIFT-01: Missing kernel link/map must not be reported as repair success.
     let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
@@ -84,9 +84,9 @@ fn test_reconciliation_reassert_bpf_drop_success() {
         "192.168.1.100/32",
         1_000_000_000,
         5_000_000_000,
-    ).expect("Reconciliation execution failed");
+    );
 
-    assert_eq!(res, ReconciliationStatus::AppliedAndVerified);
+    assert_eq!(res.unwrap(), ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
 }
 
 #[test]
@@ -126,12 +126,12 @@ fn test_reconciliation_protected_management_subnet_veto() {
 
     assert_eq!(
         res,
-        ReconciliationStatus::AdmissionVetoed("MANAGEMENT_SUBNET_VETO")
+        ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")
     );
 }
 
 #[test]
-fn test_reconciliation_transition_safe_hold() {
+fn test_reconciliation_does_not_claim_unavailable_safe_hold() {
     let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
@@ -142,7 +142,7 @@ fn test_reconciliation_transition_safe_hold() {
         2_000_000_000,
     ).expect("Reconciliation execution failed");
 
-    assert_eq!(res, ReconciliationStatus::SafeHoldTriggered);
+    assert_eq!(res, ReconciliationStatus::SafeHoldUnavailable);
 }
 
 #[test]

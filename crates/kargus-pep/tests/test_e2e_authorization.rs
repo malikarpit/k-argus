@@ -20,9 +20,14 @@ use kargus_pep::{
 };
 
 const TEST_BOOT_UUID: &str = "11111111-1111-1111-1111-111111111111";
-const TEST_CGROUP_UUID: &str = "22222222-2222-2222-2222-222222222222";
+const TEST_CGROUP_UUID: &str = "24576";
 const TEST_BOOT_BYTES: [u8; 16] = [0x11; 16];
-const TEST_CGROUP_BYTES: [u8; 16] = [0x22; 16];
+
+fn test_cgroup_bytes() -> [u8; 16] {
+    let mut bytes = [0u8; 16];
+    bytes[..8].copy_from_slice(&24_576u64.to_ne_bytes());
+    bytes
+}
 
 fn sign_dpop(pres_key: &SigningKey, payload: &[u8], t_exec: u64) -> Vec<u8> {
     let mut msg = blake3::hash(payload).as_bytes().to_vec();
@@ -89,13 +94,14 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
     // 2. Presenter DPoP Attestation
     let ctx = AdmissionContext {
         local_boot_uuid: TEST_BOOT_BYTES,
-        local_cgroup_uuid: TEST_CGROUP_BYTES,
+        local_cgroup_uuid: test_cgroup_bytes(),
         local_pidfd_birth_nsec: 1_000_000,
         local_host_pid: 42,
         local_mnt_ns_id: 4026531840,
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
+        key_lifecycle_time_unix_sec: 0,
         authority_public_key: &auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
@@ -189,13 +195,14 @@ fn test_dry_run_zero_side_effect() {
 
     let ctx = AdmissionContext {
         local_boot_uuid: TEST_BOOT_BYTES,
-        local_cgroup_uuid: TEST_CGROUP_BYTES,
+        local_cgroup_uuid: test_cgroup_bytes(),
         local_pidfd_birth_nsec: 1_000_000,
         local_host_pid: 42,
         local_mnt_ns_id: 4026531840,
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
+        key_lifecycle_time_unix_sec: 0,
         authority_public_key: &auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
@@ -338,13 +345,14 @@ fn test_performance_latency_budgets() {
     // Measure L_admit over 100 iterations
     let ctx = AdmissionContext {
         local_boot_uuid: TEST_BOOT_BYTES,
-        local_cgroup_uuid: TEST_CGROUP_BYTES,
+        local_cgroup_uuid: test_cgroup_bytes(),
         local_pidfd_birth_nsec: 1_000_000,
         local_host_pid: 42,
         local_mnt_ns_id: 4026531840,
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
+        key_lifecycle_time_unix_sec: 0,
         authority_public_key: &auth_pubkey,
         key_ring: None,
         dry_run_mode: false,

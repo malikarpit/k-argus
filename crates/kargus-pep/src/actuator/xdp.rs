@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
 
@@ -147,7 +146,6 @@ pub struct XdpStats {
 pub struct XdpActuator {
     interface_name: String,
     mode: XdpAttachmentMode,
-    is_attached: Arc<AtomicBool>,
     protected_subnets: Vec<IpPrefix>,
     max_entries: usize,
     rules: Arc<RwLock<HashMap<IpPrefix, XdpRule>>>,
@@ -181,15 +179,11 @@ impl XdpActuator {
         // Dynamic Feature Probing (ADR-0010): Fallback gracefully if driver mode unsupported
         let active_mode = requested_mode;
 
-        // SECURITY INVARIANT (FIX-003): is_attached starts as FALSE. The constructor
-        // performs no kernel interaction — no BPF_PROG_LOAD, no BPF_LINK_CREATE, no
-        // netlink XDP_ATTACH. Callers MUST call attach() explicitly before relying on
-        // enforcement. Reporting is_attached=true without kernel verification creates
-        // a false sense of security that defeats drift detection.
+        // No kernel link/map backend is supplied here. The adapter is intentionally
+        // unusable for enforcement until the loader integration exists.
         Ok(Self {
             interface_name: interface_name.to_string(),
             mode: active_mode,
-            is_attached: Arc::new(AtomicBool::new(false)),
             protected_subnets: protected,
             max_entries,
             rules: Arc::new(RwLock::new(HashMap::new())),
@@ -199,8 +193,7 @@ impl XdpActuator {
 
     /// Explicitly attaches the XDP program to the network interface.
     ///
-    /// On Linux: This would invoke BPF_LINK_CREATE and verify via bpf_link_get_info_by_fd.
-    /// On non-Linux (test/Darwin): Marks as attached in simulation mode.
+    /// Requires a real, kernel-verifiable attachment backend.
     ///
     /// # Security Invariant (FIX-003)
     /// Callers MUST call this method before relying on `is_attached()`.
@@ -209,26 +202,24 @@ impl XdpActuator {
         if self.interface_name.is_empty() {
             return Err(XdpError::InterfaceNotFound("Cannot attach to empty interface".to_string()));
         }
-        // TODO(ENG-10): On Linux, replace with actual BPF_LINK_CREATE + kernel verification.
-        // Current implementation is simulation-mode for test/Darwin environments.
-        self.is_attached.store(true, Ordering::SeqCst);
-        Ok(())
+        // No BPF link or LPM map FD is currently owned by this adapter.  A
+        // successful return would therefore be a false enforcement claim.
+        Err(XdpError::AttachmentFailed(
+            self.interface_name.clone(),
+            "kernel XDP attachment unavailable: no verified BPF link/map backend".into(),
+        ))
     }
 
     /// Detaches the XDP program from the network interface.
-    pub fn detach(&self) {
-        self.is_attached.store(false, Ordering::SeqCst);
-    }
+    /// This is a no-op because this adapter never owns a kernel attachment.
+    pub fn detach(&self) {}
 
     /// Verifies attachment state against kernel reality.
     ///
-    /// On Linux: Would query bpf_link_get_info_by_fd to confirm the BPF program
-    /// is actually attached at the kernel level (defeating TOCTOU races).
-    /// On non-Linux: Returns the userspace-tracked state.
+    /// No verified link handle is currently owned by this adapter, so userspace
+    /// state is never accepted as proof of attachment on any platform.
     pub fn verify_attachment(&self) -> bool {
-        // TODO(ENG-10): On Linux, query kernel via bpf_link_get_info_by_fd.
-        // Current implementation returns userspace tracking state.
-        self.is_attached.load(Ordering::SeqCst)
+        false
     }
 
     pub fn interface_name(&self) -> &str {
@@ -240,7 +231,7 @@ impl XdpActuator {
     }
 
     pub fn is_attached(&self) -> bool {
-        self.is_attached.load(Ordering::SeqCst)
+        self.verify_attachment()
     }
 
     pub fn add_protected_subnet(&mut self, prefix: IpPrefix) {
@@ -278,6 +269,13 @@ impl XdpActuator {
                     prefix.addr, prefix.prefixlen, protected.addr, protected.prefixlen
                 )));
             }
+        }
+
+        if !self.verify_attachment() {
+            return Err(XdpError::AttachmentFailed(
+                self.interface_name.clone(),
+                "refusing in-memory XDP rule: no verified kernel attachment".into(),
+            ));
         }
 
         // 3. LPM Trie Map Capacity Check & Eviction

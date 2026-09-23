@@ -21,20 +21,38 @@ pub enum OracleObservation {
 pub struct ObservationOracle;
 
 impl ObservationOracle {
-    /// Event-driven notification using epoll(2) on cgroup.events (EPOLLPRI / EPOLLERR).
-    /// Operationalizes Epistemic Confirmation Level 2 (OBSERVED).
-    /// Enforces Read-before-Wait to eliminate race conditions (TEST-NEG-06) and loops
-    /// on intermediate events until the timeout horizon is exhausted.
-    pub fn verify_frozen_postcondition(
-        cgroup_path: &Path,
+    /// Event-driven notification using epoll(2) on cgroup.events (EPOLLPRI / EPOLLERR)
+    /// via a descriptor-pinned handle, eliminating path-traversal TOCTOU races.
+    pub fn verify_frozen_postcondition_handle(
+        handle: &kargus_common::PinnedCgroupHandle,
         timeout: Duration,
     ) -> io::Result<OracleObservation> {
-        let events_path = cgroup_path.join("cgroup.events");
-        let mut file = File::open(&events_path)?;
+        let mut file = handle.open_events()?;
+        Self::verify_frozen_events_file(&mut file, timeout)
+    }
+
+    /// Path-only observation is not an authenticated cgroup identity and may
+    /// block on attacker-controlled special or remote files. Production callers
+    /// must use `verify_frozen_postcondition_handle` with the admitted handle.
+    pub fn verify_frozen_postcondition(
+        _cgroup_path: &Path,
+        _timeout: Duration,
+    ) -> io::Result<OracleObservation> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "path-only cgroup observation is disabled; a pinned admission handle is required",
+        ))
+    }
+
+    /// Core event-driven verification loop over an open cgroup.events file.
+    fn verify_frozen_events_file(
+        file: &mut File,
+        timeout: Duration,
+    ) -> io::Result<OracleObservation> {
         let start = Instant::now();
 
         // Step 1: Read-before-Wait: Check if already frozen before blocking
-        if Self::is_frozen(&mut file)? {
+        if Self::is_frozen(file)? {
             return Ok(OracleObservation::EffectObserved {
                 latency_micros: start.elapsed().as_micros() as u64,
             });
@@ -223,15 +241,32 @@ impl ObservationOracle {
     }
 
     /// Parses cgroup.events to verify if "frozen 1" is asserted.
-    pub fn is_frozen(file: &mut File) -> io::Result<bool> {
-        let mut buf = String::with_capacity(256);
+    fn is_frozen(file: &mut File) -> io::Result<bool> {
+        const MAX_EVENTS_BYTES: usize = 1024;
+        let mut buf = Vec::with_capacity(MAX_EVENTS_BYTES);
         file.seek(SeekFrom::Start(0))?;
-        file.read_to_string(&mut buf)?;
-        for line in buf.lines() {
-            if line.trim() == "frozen 1" {
-                return Ok(true);
+        Read::by_ref(file)
+            .take((MAX_EVENTS_BYTES + 1) as u64)
+            .read_to_end(&mut buf)?;
+        if buf.len() > MAX_EVENTS_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "cgroup.events exceeds size ceiling"));
+        }
+        let contents = std::str::from_utf8(&buf)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8"))?;
+        let mut frozen = None;
+        for line in contents.lines() {
+            let mut fields = line.split_ascii_whitespace();
+            if fields.next() == Some("frozen") {
+                let state = match (fields.next(), fields.next()) {
+                    (Some("0"), None) => false,
+                    (Some("1"), None) => true,
+                    _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed cgroup.events frozen state")),
+                };
+                if frozen.replace(state).is_some() {
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate frozen state in cgroup.events"));
+                }
             }
         }
-        Ok(false)
+        frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events omitted frozen state"))
     }
 }

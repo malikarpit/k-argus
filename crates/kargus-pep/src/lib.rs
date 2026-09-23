@@ -3,7 +3,9 @@
 //! Conforms to ADR-0004, ADR-0005, ADR-0007, ADR-0020, and Grand Safety Composition Lemma 7.2-A.
 
 pub mod admission;
-pub mod admission_gate;
+// The divergent prototype gate remains in the repository only as historical
+// source; it is deliberately not compiled or exported.  All callers use the
+// canonical `admission::evaluate_admission` predicate.
 pub mod audit;
 pub mod dry_run;
 pub mod replay;
@@ -31,7 +33,7 @@ pub use replay::{
 
 pub use actuator::{
     plan_reconciliation_diff, ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller,
-    CgroupFreezerActuator, DeclaredSecurityPosture, FreezeResult, IpPrefix, ObservedSecurityState,
+    CgroupFreezerActuator, DeclaredSecurityPosture, IpPrefix, ObservedSecurityState,
     PepReconciliationActuator, PidfdActuator, ReconciliationAction, ReconciliationStatus,
     ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
 };

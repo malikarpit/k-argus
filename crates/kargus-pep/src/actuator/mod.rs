@@ -12,7 +12,7 @@ pub mod reconciliation;
 pub mod xdp;
 
 pub use bpf::BpfLsmActuator;
-pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator, FreezeResult};
+pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 pub use pidfd::PidfdActuator;
 pub use reconciliation::{
     plan_reconciliation_diff, DeclaredSecurityPosture, ObservedSecurityState,

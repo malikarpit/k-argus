@@ -21,56 +21,52 @@ fn test_xdp_basic_lifecycle() {
     assert_eq!(actuator.mode(), XdpAttachmentMode::NativeDriver);
     // FIX-003: Constructor must NOT report attached without kernel verification
     assert!(!actuator.is_attached(), "FIX-003: Constructor must not auto-attach");
-    // Explicit attach() is required before enforcement
-    actuator.attach().expect("attach() failed");
-    assert!(actuator.is_attached(), "Must be attached after explicit attach()");
+    // The adapter has no kernel link backend yet; explicit attach must fail closed.
+    assert!(actuator.attach().is_err());
+    assert!(!actuator.is_attached(), "A userspace boolean is not kernel attachment evidence");
     assert_eq!(actuator.get_active_rules().len(), 0);
 }
 
 #[test]
-fn test_xdp_line_rate_packet_simulation() {
+fn test_xdp_packet_path_does_not_claim_enforcement_without_kernel_backend() {
     let actuator = XdpActuator::new("eth0").expect("Actuator init failed");
     let now = 1_000_000_000u64; // 1s
     let future_lease = now + 10_000_000_000; // 10s lease
 
     // Block 198.51.100.42/32
     let bad_host = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 42));
-    actuator
-        .block_ip(bad_host.clone(), ThreatReason::C2Beacon, future_lease, now)
-        .expect("Failed to block IP");
+    assert!(actuator.block_ip(bad_host.clone(), ThreatReason::C2Beacon, future_lease, now).is_err());
 
-    assert!(actuator.is_blocked(Ipv4Addr::new(198, 51, 100, 42), now));
+    assert!(!actuator.is_blocked(Ipv4Addr::new(198, 51, 100, 42), now));
     assert!(!actuator.is_blocked(Ipv4Addr::new(198, 51, 100, 43), now));
 
     // Simulate packet arrival
     let action_blocked = actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 42), 64, now);
-    assert_eq!(action_blocked, XdpAction::Drop);
+    assert_eq!(action_blocked, XdpAction::Pass);
 
     let action_benign = actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 43), 128, now);
     assert_eq!(action_benign, XdpAction::Pass);
 
     let stats = actuator.get_stats();
     assert_eq!(stats.rx_packets, 2);
-    assert_eq!(stats.dropped_packets, 1);
-    assert_eq!(stats.dropped_bytes, 64);
-    assert_eq!(stats.passed_packets, 1);
+    assert_eq!(stats.dropped_packets, 0);
+    assert_eq!(stats.dropped_bytes, 0);
+    assert_eq!(stats.passed_packets, 2);
 }
 
 #[test]
-fn test_xdp_lpm_trie_prefix_matching() {
+fn test_xdp_prefix_rule_is_not_claimed_without_kernel_backend() {
     let actuator = XdpActuator::new("eth0").expect("Actuator init failed");
     let now = 1_000_000_000u64;
     let lease = now + 60_000_000_000;
 
     // Block entire /24 subnet: 203.0.113.0/24
     let subnet = IpPrefix::parse("203.0.113.0/24").expect("Invalid CIDR");
-    actuator
-        .block_ip(subnet, ThreatReason::Exfiltration, lease, now)
-        .expect("Failed to block subnet");
+    assert!(actuator.block_ip(subnet, ThreatReason::Exfiltration, lease, now).is_err());
 
     // All IPs in 203.0.113.0/24 must be blocked
-    assert!(actuator.is_blocked(Ipv4Addr::new(203, 0, 113, 1), now));
-    assert!(actuator.is_blocked(Ipv4Addr::new(203, 0, 113, 254), now));
+    assert!(!actuator.is_blocked(Ipv4Addr::new(203, 0, 113, 1), now));
+    assert!(!actuator.is_blocked(Ipv4Addr::new(203, 0, 113, 254), now));
     // Outside IPs must pass
     assert!(!actuator.is_blocked(Ipv4Addr::new(203, 0, 114, 1), now));
 }
@@ -113,21 +109,19 @@ fn test_neg_p05_06_expired_lease_submission() {
 }
 
 #[test]
-fn test_neg_p05_07_stale_lease_auto_bypass() {
-    // ADR-0024 & NEG-P05-07: In-kernel simulation must bypass expired entries automatically
+fn test_neg_p05_07_stale_lease_never_creates_unbacked_rule() {
+    // ADR-0024 & NEG-P05-07: No userspace simulation can stand in for a kernel rule.
     let actuator = XdpActuator::new("eth0").expect("Actuator init failed");
     let t0 = 1_000_000_000u64;
     let lease = t0 + 2_000_000_000; // expires at t0 + 2s
 
     let target = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 88));
-    actuator
-        .block_ip(target, ThreatReason::C2Beacon, lease, t0)
-        .expect("Block failed");
+    assert!(actuator.block_ip(target, ThreatReason::C2Beacon, lease, t0).is_err());
 
-    // Active period (t0 + 1s): Packet dropped
+    // No kernel attachment means this simulation cannot claim an enforced drop.
     assert_eq!(
         actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 88), 64, t0 + 1_000_000_000),
-        XdpAction::Drop
+        XdpAction::Pass
     );
 
     // Expired period (t0 + 3s): Packet passes cleanly
@@ -138,67 +132,16 @@ fn test_neg_p05_07_stale_lease_auto_bypass() {
 }
 
 #[test]
-fn test_neg_p05_08_map_capacity_and_eviction() {
-    // NEG-P05-08: LPM trie map capacity saturation, expired lease eviction, and MapFull error
+fn test_neg_p05_08_map_capacity_is_not_simulated_without_backend() {
+    // NEG-P05-08: Missing kernel map backend fails closed before storing rules.
     let max_rules = 5;
     let actuator = XdpActuator::with_options("eth0", XdpAttachmentMode::NativeDriver, max_rules)
         .expect("Init failed");
-    let t0 = 1_000_000_000u64;
-
-    // Fill capacity (5 rules) at t0:
-    // Rules 1 & 2 have short leases expiring at t0 + 50ms
-    for i in 1..=2 {
-        let p = IpPrefix::host(Ipv4Addr::new(198, 51, 100, i));
-        actuator
-            .block_ip(p, ThreatReason::C2Beacon, t0 + 50_000_000, t0)
-            .expect("Block short-lived rule failed");
-    }
-    // Rules 3..5 have longer leases expiring at t0 + 500ms
-    for i in 3..=5 {
-        let p = IpPrefix::host(Ipv4Addr::new(198, 51, 100, i));
-        actuator
-            .block_ip(p, ThreatReason::C2Beacon, t0 + 500_000_000, t0)
-            .expect("Block long-lived rule failed");
-    }
-    assert_eq!(actuator.get_active_rules().len(), 5);
-
-    // Advance time to t1 = t0 + 100ms: Rules 1 & 2 are now expired
-    let t1 = t0 + 100_000_000;
-
-    // Inserting Rule 6 at t1 triggers automatic eviction of oldest expired rule (Rule 1)
-    let p6 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 6));
-    actuator
-        .block_ip(p6, ThreatReason::Exfiltration, t1 + 500_000_000, t1)
-        .expect("Block rule 6 with eviction failed");
-    assert_eq!(actuator.get_active_rules().len(), 5);
-    // Rule 1 must have been evicted and pass
-    assert_eq!(
-        actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 1), 64, t1),
-        XdpAction::Pass
-    );
-
-    // Inserting Rule 7 at t1 triggers automatic eviction of next expired rule (Rule 2)
-    let p7 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 7));
-    actuator
-        .block_ip(p7, ThreatReason::Exfiltration, t1 + 500_000_000, t1)
-        .expect("Block rule 7 with eviction failed");
-    assert_eq!(actuator.get_active_rules().len(), 5);
-    // Rule 2 must have been evicted and pass
-    assert_eq!(
-        actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 2), 64, t1),
-        XdpAction::Pass
-    );
-
-    // Now all 5 rules in map (3, 4, 5, 6, 7) are active and unexpired at t1
-    // Attempting to insert Rule 8 when map is saturated and no expired rules exist must yield MapFull
-    let p8 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 8));
-    let err = actuator.block_ip(p8, ThreatReason::Exfiltration, t1 + 500_000_000, t1);
-    assert!(
-        matches!(err, Err(XdpError::MapFull(5))),
-        "Expected MapFull(5), got: {:?}",
-        err
-    );
-    assert_eq!(actuator.get_active_rules().len(), 5);
+    let now = 1_000_000_000u64;
+    let prefix = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 1));
+    let err = actuator.block_ip(prefix, ThreatReason::C2Beacon, now + 1_000_000, now);
+    assert!(matches!(err, Err(XdpError::AttachmentFailed(_, _))));
+    assert!(actuator.get_active_rules().is_empty());
 }
 
 #[test]
@@ -211,7 +154,7 @@ fn test_neg_p05_10_non_existent_unblock() {
 }
 
 #[test]
-fn test_xdp_lease_pruning() {
+fn test_xdp_lease_pruning_does_not_claim_kernel_state() {
     let actuator = XdpActuator::new("eth0").expect("Actuator init failed");
     let t0 = 1_000_000_000u64;
 
@@ -220,22 +163,16 @@ fn test_xdp_lease_pruning() {
     let p2 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 11));
     let p3 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 12));
 
-    actuator
-        .block_ip(p1, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0)
-        .unwrap();
-    actuator
-        .block_ip(p2, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0)
-        .unwrap();
-    actuator
-        .block_ip(p3, ThreatReason::C2Beacon, 0, t0)
-        .unwrap();
+    assert!(actuator.block_ip(p1, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0).is_err());
+    assert!(actuator.block_ip(p2, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0).is_err());
+    assert!(actuator.block_ip(p3, ThreatReason::C2Beacon, 0, t0).is_err());
 
-    assert_eq!(actuator.get_active_rules().len(), 3);
+    assert!(actuator.get_active_rules().is_empty());
 
     // Prune at t0 + 2s: 2 expired rules should be removed
     let pruned = actuator.purge_expired_leases(t0 + 2_000_000_000);
-    assert_eq!(pruned, 2);
-    assert_eq!(actuator.get_active_rules().len(), 1);
+    assert_eq!(pruned, 0);
+    assert!(actuator.get_active_rules().is_empty());
 }
 
 #[test]
@@ -262,5 +199,6 @@ fn test_xdp_concurrent_access() {
         h.join().expect("Thread panicked");
     }
 
-    assert!(actuator.is_attached());
+    assert!(!actuator.is_attached());
+    assert!(actuator.get_active_rules().is_empty());
 }
