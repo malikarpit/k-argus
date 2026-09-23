@@ -14,6 +14,7 @@ pub const MAX_LEASE_DURATION_NS: u64 = 10_000_000_000; // 10 seconds ceiling (IN
 pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11)
 pub const CAPABILITY_PAYLOAD_TYPE: &str = "application/vnd.kargus.capability+proto";
 
+#[derive(Clone)]
 pub struct AdmissionContext<'a> {
     pub local_boot_uuid: [u8; 16],
     pub local_cgroup_uuid: [u8; 16],
@@ -24,6 +25,7 @@ pub struct AdmissionContext<'a> {
     pub current_topology_epoch: u64,
     pub current_time_ns: u64,
     pub authority_public_key: &'a [u8; 32],
+    pub key_ring: Option<&'a kargus_auth::RotatablePublicKeyRing>,
     pub dry_run_mode: bool,
     pub actuator_ready: bool,
     pub active_affected_nodes: u32,
@@ -57,6 +59,19 @@ pub fn evaluate_admission(
     for sig_entry in &envelope.signatures {
         if let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) {
             let signature = Signature::from_bytes(&sig_bytes);
+
+            // 1. Check rotatable key ring if present and keyid is provided (FIX-004, ADR-0020)
+            if let Some(ring) = ctx.key_ring {
+                if !sig_entry.keyid.is_empty() {
+                    let now_sec = ctx.current_time_ns / 1_000_000_000;
+                    if ring.verify_signature(&sig_entry.keyid, &pae, &sig_bytes, now_sec).is_ok() {
+                        sig_valid = true;
+                        break;
+                    }
+                }
+            }
+
+            // 2. Direct authority public key check
             if authority_vk.verify(&pae, &signature).is_ok() {
                 sig_valid = true;
                 break;
@@ -317,6 +332,84 @@ mod tests {
                 node_current_epoch: 5,
             })
         );
+    }
+
+    #[test]
+    fn test_admission_with_rotatable_key_ring() {
+        use kargus_auth::rotation::KeyRotationManager;
+        use kargus_common::proto::{CapabilityEnvelope, CapabilitySignature};
+
+        let seed = [0x55u8; 32];
+        let mut mgr = KeyRotationManager::from_seed("auth-authority-1".into(), &seed, 60);
+
+        let pae = dsse_pre_authentication_encoding(CAPABILITY_PAYLOAD_TYPE, b"test-token-payload");
+        let (key_id, sig) = mgr.sign_payload(&pae);
+
+        let ring = mgr.export_public_key_ring();
+
+        // 1. Valid signature with active key in ring
+        let envelope = CapabilityEnvelope {
+            payload_type: CAPABILITY_PAYLOAD_TYPE.to_string(),
+            payload: b"test-token-payload".to_vec(),
+            signatures: vec![CapabilitySignature {
+                keyid: key_id.clone(),
+                sig: sig.to_vec(),
+            }],
+        };
+
+        // When evaluating against a key ring containing the active key
+        let dummy_pubkey = [0u8; 32];
+        let ctx = AdmissionContext {
+            local_boot_uuid: [0u8; 16],
+            local_cgroup_uuid: [0u8; 16],
+            local_pidfd_birth_nsec: 0,
+            local_host_pid: 0,
+            local_mnt_ns_id: 0,
+            min_policy_epoch: 1,
+            current_topology_epoch: 1,
+            current_time_ns: 1_000_000_000,
+            authority_public_key: &dummy_pubkey, // Dummy: should match via ring, not this pubkey
+            key_ring: Some(&ring),
+            dry_run_mode: false,
+            actuator_ready: true,
+            active_affected_nodes: 0,
+            is_essential_service: false,
+        };
+
+        let mut replay_tracker = SlidingBitmaskReplayTracker::new(64);
+        let token = CapabilityToken::default();
+
+        // Even though authority_public_key is zeroed dummy bytes, signature validation succeeds
+        // via key_ring (fails later at payload binding because payload is not a valid CapabilityToken proto)
+        let outcome = evaluate_admission(
+            &envelope,
+            &token,
+            None,
+            None,
+            &mut replay_tracker,
+            &ctx,
+        );
+        // If signature check failed, it would return RejectedSignatureInvalid.
+        // It proceeded past signature check and rejected due to missing authority id / payload.
+        assert_ne!(outcome, ExecutionOutcome::RejectedSignatureInvalid);
+
+        // 2. Revoked key in ring
+        mgr.revoke_key(&key_id, 2);
+        let revoked_ring = mgr.export_public_key_ring();
+        let revoked_ctx = AdmissionContext {
+            key_ring: Some(&revoked_ring),
+            ..ctx
+        };
+
+        let revoked_outcome = evaluate_admission(
+            &envelope,
+            &token,
+            None,
+            None,
+            &mut replay_tracker,
+            &revoked_ctx,
+        );
+        assert_eq!(revoked_outcome, ExecutionOutcome::RejectedSignatureInvalid);
     }
 }
 

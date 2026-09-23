@@ -93,10 +93,7 @@ impl AntiEquivocationTracker {
         if let Some(&existing_digest) = state.digests.get(&slot) {
             if existing_digest != payload_digest {
                 // EQUIVOCATION DETECTED!
-                let now_ns = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_nanos() as u64;
+                let now_ns = kargus_common::monotonic_now_ns();
 
                 // Attempt to retrieve full previous message from Tier 2 ring buffer
                 let existing_msg = state

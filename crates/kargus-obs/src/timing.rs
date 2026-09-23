@@ -2,9 +2,8 @@
 //! Nanosecond-Precision Stage Timing Adapter for Zone 1 Observation Broker.
 //! Conforms to Problem 12 (P12.19), INV-P12-02, INV-P12-09, INV-P12-12, and ADR-0017.
 
+use kargus_common::monotonic_now_ns;
 use kargus_common::proto::{BenchmarkTemporalCoordinate, StageTimingTrace};
-#[cfg(not(target_os = "linux"))]
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TemporalCoordinate {
@@ -34,24 +33,10 @@ impl TemporalCoordinate {
     }
 }
 
-/// Nanosecond-precision clock reading using CLOCK_MONOTONIC_RAW (or fallback).
+/// Nanosecond-precision clock reading using unified monotonic time domain (FIX-002, INV-E03).
 #[inline(always)]
 pub fn monotonic_raw_nanos() -> u64 {
-    #[cfg(target_os = "linux")]
-    {
-        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-        unsafe {
-            libc::clock_gettime(libc::CLOCK_MONOTONIC_RAW, &mut ts);
-        }
-        (ts.tv_sec as u64) * 1_000_000_000 + (ts.tv_nsec as u64)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64
-    }
+    monotonic_now_ns()
 }
 
 /// Stage Timing Adapter for attributing nanosecond latency across Zone 1.

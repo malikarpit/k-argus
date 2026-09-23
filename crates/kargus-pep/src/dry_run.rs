@@ -32,21 +32,8 @@ impl DryRunTracer {
         ctx: &AdmissionContext,
     ) -> DryRunDecisionTrace {
         // Enforce dry_run_mode flag in context copy
-        let dry_run_ctx = AdmissionContext {
-            local_boot_uuid: ctx.local_boot_uuid,
-            local_cgroup_uuid: ctx.local_cgroup_uuid,
-            local_pidfd_birth_nsec: ctx.local_pidfd_birth_nsec,
-            local_host_pid: ctx.local_host_pid,
-            local_mnt_ns_id: ctx.local_mnt_ns_id,
-            min_policy_epoch: ctx.min_policy_epoch,
-            current_topology_epoch: ctx.current_topology_epoch,
-            current_time_ns: ctx.current_time_ns,
-            authority_public_key: ctx.authority_public_key,
-            dry_run_mode: true,
-            actuator_ready: ctx.actuator_ready,
-            active_affected_nodes: ctx.active_affected_nodes,
-            is_essential_service: ctx.is_essential_service,
-        };
+        let mut dry_run_ctx = ctx.clone();
+        dry_run_ctx.dry_run_mode = true;
 
         let outcome = evaluate_admission(
             envelope,

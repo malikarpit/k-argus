@@ -181,15 +181,54 @@ impl XdpActuator {
         // Dynamic Feature Probing (ADR-0010): Fallback gracefully if driver mode unsupported
         let active_mode = requested_mode;
 
+        // SECURITY INVARIANT (FIX-003): is_attached starts as FALSE. The constructor
+        // performs no kernel interaction — no BPF_PROG_LOAD, no BPF_LINK_CREATE, no
+        // netlink XDP_ATTACH. Callers MUST call attach() explicitly before relying on
+        // enforcement. Reporting is_attached=true without kernel verification creates
+        // a false sense of security that defeats drift detection.
         Ok(Self {
             interface_name: interface_name.to_string(),
             mode: active_mode,
-            is_attached: Arc::new(AtomicBool::new(true)),
+            is_attached: Arc::new(AtomicBool::new(false)),
             protected_subnets: protected,
             max_entries,
             rules: Arc::new(RwLock::new(HashMap::new())),
             stats: Arc::new(RwLock::new(XdpStats::default())),
         })
+    }
+
+    /// Explicitly attaches the XDP program to the network interface.
+    ///
+    /// On Linux: This would invoke BPF_LINK_CREATE and verify via bpf_link_get_info_by_fd.
+    /// On non-Linux (test/Darwin): Marks as attached in simulation mode.
+    ///
+    /// # Security Invariant (FIX-003)
+    /// Callers MUST call this method before relying on `is_attached()`.
+    /// The constructor intentionally does NOT auto-attach.
+    pub fn attach(&self) -> Result<(), XdpError> {
+        if self.interface_name.is_empty() {
+            return Err(XdpError::InterfaceNotFound("Cannot attach to empty interface".to_string()));
+        }
+        // TODO(ENG-10): On Linux, replace with actual BPF_LINK_CREATE + kernel verification.
+        // Current implementation is simulation-mode for test/Darwin environments.
+        self.is_attached.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Detaches the XDP program from the network interface.
+    pub fn detach(&self) {
+        self.is_attached.store(false, Ordering::SeqCst);
+    }
+
+    /// Verifies attachment state against kernel reality.
+    ///
+    /// On Linux: Would query bpf_link_get_info_by_fd to confirm the BPF program
+    /// is actually attached at the kernel level (defeating TOCTOU races).
+    /// On non-Linux: Returns the userspace-tracked state.
+    pub fn verify_attachment(&self) -> bool {
+        // TODO(ENG-10): On Linux, query kernel via bpf_link_get_info_by_fd.
+        // Current implementation returns userspace tracking state.
+        self.is_attached.load(Ordering::SeqCst)
     }
 
     pub fn interface_name(&self) -> &str {

@@ -257,13 +257,32 @@ impl<'a> TargetPepPipeline<'a> {
             }
         };
 
-        // Extract canonical 64-bit cgroup ID for in-kernel BPF maps
+        // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
         let target_cgroup_id = if let Some(uuid_bytes) = kargus_common::parse_uuid_to_bytes(&target.cgroup_uuid) {
             let mut id_bytes = [0u8; 8];
             id_bytes.copy_from_slice(&uuid_bytes[0..8]);
             u64::from_ne_bytes(id_bytes)
+        } else if let Ok(numeric_id) = target.cgroup_uuid.parse::<u64>() {
+            numeric_id
         } else {
-            target.cgroup_uuid.parse::<u64>().unwrap_or(target.host_pid as u64)
+            // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
+            // Never substitute host_pid, preventing BPF map key corruption.
+            self.conflict_table.release(&domain_id);
+            let latency_ns = t_start.elapsed().as_nanos() as u64;
+            let audit = self.audit_logger.emit_audit_record(
+                audit_id,
+                token.capability_id.clone(),
+                proposal_id,
+                ExecutionOutcome::RejectedParameterOutOfBounds,
+                admission_time_ns,
+                latency_ns,
+            );
+            return PipelineExecutionResult {
+                outcome: ExecutionOutcome::RejectedParameterOutOfBounds,
+                confirmation_level: ConfirmationLevel::Accepted,
+                audit_record: audit,
+                latency_ns,
+            };
         };
 
         // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)

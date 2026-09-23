@@ -7,10 +7,10 @@ pub mod proto;
 pub use proto::*;
 
 use bytes::BytesMut;
+use kargus_common::monotonic_now_ns;
 use kargus_common::{KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC};
 use prost::Message;
 use std::fs;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Converts a 16-byte raw array into a standard RFC 4122 UUID string.
 pub fn format_uuid_bytes(b: &[u8; 16]) -> String {
@@ -83,10 +83,7 @@ impl ReusableNormalizer {
     /// Normalizes a raw 640-byte in-kernel event record into a typed ObservationEvent ($O_1$).
     /// Binds the immutable 5-point temporal coordinate: T = <t_e, t_o, t_r, t_p, t_v>.
     pub fn normalize(&self, record: &KargusEventRecord, receive_time_ns: u64) -> ObservationEvent {
-        let now_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64;
+        let now_ns = monotonic_now_ns();
 
         let host_boot_uuid = if record.anchor.host_boot_uuid != [0u8; 16] {
             format_uuid_bytes(&record.anchor.host_boot_uuid)

@@ -192,6 +192,27 @@ void test_sibling_saturation_bound() {
     std::cout << "  [PASS] P6.9-05 sibling saturation bound verified (>16 saturated vs <=16 success).\n";
 }
 
+void test_parallel_branch_execution() {
+    IncrementalEvidenceGraph graph(50, 100);
+
+    ProcessAnchor a{};
+    TemporalCoordinate t{100, 110, 120, 130, 200, 5};
+
+    auto nRoot = *graph.add_node("root-fanout", a, t, "p", "E", "v_root", 1.0);
+    for (size_t i = 0; i < 8; ++i) {
+        auto branch = *graph.add_node("branch-" + std::to_string(i), a, t, "p", "E", "v_" + std::to_string(i), 1.0);
+        assert(graph.add_edge(nRoot, branch, EdgeRelation::DERIVES_FROM, 1.0));
+    }
+
+    DeclarativeDAGEngine engine(4);
+    auto res = engine.execute_graph(graph);
+
+    assert(res.status == DAGStatus::SUCCESS);
+    assert(res.execution_order.size() == 9);
+    assert(res.parallel_branches_executed == 4);
+
+    std::cout << "  [PASS] FIX-006 Parallel branch execution verified (utilized 4 worker threads for 8 parallel branches).\n";
+}
 
 int main() {
     std::cout << "=== Running Declarative DAG Engine Tests (ENG-07-B04) ===\n";
@@ -201,7 +222,9 @@ int main() {
     test_scm_intervention_graph_surgery();
     test_deep_chain_stack_safety();
     test_sibling_saturation_bound();
+    test_parallel_branch_execution();
     std::cout << "All Declarative DAG Engine tests passed successfully!\n";
     return 0;
 }
+
 

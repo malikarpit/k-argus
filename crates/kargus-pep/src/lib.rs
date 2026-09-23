@@ -30,9 +30,10 @@ pub use replay::{
 };
 
 pub use actuator::{
-    ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator,
-    FreezeResult, IpPrefix, PidfdActuator, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode,
-    XdpError,
+    plan_reconciliation_diff, ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller,
+    CgroupFreezerActuator, DeclaredSecurityPosture, FreezeResult, IpPrefix, ObservedSecurityState,
+    PepReconciliationActuator, PidfdActuator, ReconciliationAction, ReconciliationStatus,
+    ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};

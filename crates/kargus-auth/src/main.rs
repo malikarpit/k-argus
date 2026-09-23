@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
-use kargus_common::ActionProposalObject;
+use kargus_common::{monotonic_now_ns, ActionProposalObject};
 use prost::Message;
 
 fn print_help() {
@@ -119,10 +119,7 @@ fn handle_client(mut stream: UnixStream, minter: &CapabilityMinter) -> io::Resul
     let proposal = ActionProposalObject::decode(&payload[..])
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
 
-    let now_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64;
+    let now_ns = monotonic_now_ns();
 
     let presenter_pubkey = [0x42u8; 32];
     let nonce = format!("{:016x}-{:016x}", now_ns, 1);

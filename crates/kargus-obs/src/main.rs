@@ -5,7 +5,10 @@
 //! and signing with in-toto DSSE Ed25519 envelopes with zero dynamic heap allocations.
 //! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
-use kargus_common::{CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC, KargusEventRecord};
+use kargus_common::{
+    monotonic_now_ns, CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
+    KargusEventRecord,
+};
 use kargus_ebpf::BpfObserver;
 use kargus_obs::evidence::{
     current_session_epoch, EvidenceObject, EvidenceSigner, ShardedReplayCache,
@@ -266,10 +269,7 @@ fn main() {
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
-        let receive_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64;
+        let receive_ns = monotonic_now_ns();
 
         let poll_res = observer.poll_events(config.timeout_ms, |record| {
             let obs = normalizer.normalize(record, receive_ns);

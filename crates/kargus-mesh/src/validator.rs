@@ -307,7 +307,51 @@ impl ReceiverValidator {
             }
         }
 
-        // Stage 6: Sharded Anti-Replay Ring Cache Check O(1) [INV-E05]
+        // Stage 6: In-Toto DSSE Signature Verification O(Crypto) [ADR-0005, INV-E01]
+        // SECURITY INVARIANT (FIX-001): Signature verification MUST execute before ANY
+        // state mutation (anti-replay insertion, equivocation tracking). Otherwise, an
+        // attacker can forge frames that pollute the replay cache and equivocation tracker,
+        // causing DoS amplification against legitimate peers.
+        let pae_bytes = compute_dsse_pae(&evidence.payload_type, &evidence.payload);
+        let sig_entry = match evidence.signatures.first() {
+            Some(s) => s,
+            None => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::InvalidSignature(
+                        "Evidence envelope contains zero signatures".into(),
+                    ),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+        };
+
+        let sig = match Signature::from_slice(&sig_entry.sig) {
+            Ok(s) => s,
+            Err(e) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::InvalidSignature(format!(
+                        "Malformed Ed25519 signature bytes: {}",
+                        e
+                    )),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+        };
+
+        if let Err(e) = pubkey.verify(&pae_bytes, &sig) {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::InvalidSignature(format!(
+                    "Ed25519 signature verification failed: {}",
+                    e
+                )),
+                authenticated_header: Some(auth_header),
+            };
+        }
+
+        // Stage 7: Sharded Anti-Replay Ring Cache Check O(1) [INV-E05]
+        // NOTE: This stage intentionally follows signature verification (Stage 6).
+        // The anti-replay insert is a state mutation — only authenticated frames may
+        // occupy cache slots (FIX-001).
         let frame_hash = blake3::hash(raw_bytes);
         if !self.anti_replay.insert_if_absent(*frame_hash.as_bytes()) {
             return ValidationOutcome::Rejected {
@@ -319,6 +363,9 @@ impl ReceiverValidator {
         }
 
         // Anti-Equivocation Dot Binding (P6.6-14, P6.7-03)
+        // NOTE: Equivocation state mutation is gated by successful signature verification
+        // above. Only cryptographically authenticated frames may update the equivocation
+        // tracker state (FIX-001).
         let expected_digest = blake3::hash(&evidence.payload);
         if msg.payload_digest != expected_digest.as_bytes() {
             return ValidationOutcome::Rejected {
@@ -359,43 +406,6 @@ impl ReceiverValidator {
                     authenticated_header: Some(auth_header),
                 };
             }
-        }
-
-        // Stage 7: In-Toto DSSE Signature Verification O(Crypto) [ADR-0005, INV-E01]
-        let pae_bytes = compute_dsse_pae(&evidence.payload_type, &evidence.payload);
-        let sig_entry = match evidence.signatures.first() {
-            Some(s) => s,
-            None => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::InvalidSignature(
-                        "Evidence envelope contains zero signatures".into(),
-                    ),
-                    authenticated_header: Some(auth_header),
-                };
-            }
-        };
-
-        let sig = match Signature::from_slice(&sig_entry.sig) {
-            Ok(s) => s,
-            Err(e) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::InvalidSignature(format!(
-                        "Malformed Ed25519 signature bytes: {}",
-                        e
-                    )),
-                    authenticated_header: Some(auth_header),
-                };
-            }
-        };
-
-        if let Err(e) = pubkey.verify(&pae_bytes, &sig) {
-            return ValidationOutcome::Rejected {
-                error: ValidationError::InvalidSignature(format!(
-                    "Ed25519 signature verification failed: {}",
-                    e
-                )),
-                authenticated_header: Some(auth_header),
-            };
         }
 
         // Stage 8: Epistemic Distrust Gate O(1) [REQ-ID-001, ADR-0020]

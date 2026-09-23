@@ -2,6 +2,8 @@
 #include <unordered_set>
 #include <algorithm>
 #include <ctime>
+#include <thread>
+#include <mutex>
 
 namespace kargus::assess {
 
@@ -312,13 +314,13 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     ExecutionContext ctx;
     ctx.initialize(graph, overlay);
 
-    std::queue<NodeHandle> work_queue;
+    std::vector<NodeHandle> current_level;
 
     if (!roots.empty()) {
         for (const auto& r : roots) {
             auto it = ctx.in_degrees.find(r.slot_index);
             if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
-                work_queue.push(r);
+                current_level.push_back(r);
             }
         }
     } else {
@@ -332,50 +334,90 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
 
             auto it = ctx.in_degrees.find(i);
             if (it != ctx.in_degrees.end() && it->second.load(std::memory_order_relaxed) == 0) {
-                work_queue.push(h);
+                current_level.push_back(h);
             }
         }
     }
 
-    size_t parallel_branches = 0;
+    size_t max_parallel_workers_utilized = 0;
 
-    while (!work_queue.empty()) {
-        parallel_branches = std::max(parallel_branches, work_queue.size());
-        auto curr = work_queue.front();
-        work_queue.pop();
-        ctx.execution_order.push_back(curr);
+    // Parallel Level-Based Topological BFS (FIX-006, ADR-0014)
+    while (!current_level.empty()) {
+        const size_t level_size = current_level.size();
+        const size_t active_workers = std::min(worker_threads_, level_size);
+        max_parallel_workers_utilized = std::max(max_parallel_workers_utilized, active_workers);
 
-        const auto* slot = graph.get_node(curr);
-        if (!slot) continue;
+        for (const auto& h : current_level) {
+            ctx.execution_order.push_back(h);
+        }
 
-        uint32_t edge_idx = slot->head_outgoing_edge;
-        while (edge_idx != UINT32_MAX && edge_idx < graph.edge_count()) {
-            const auto* edge = graph.get_edge(edge_idx);
-            if (edge) {
-                bool severed = false;
-                if (overlay.has_value() && edge->target == overlay->intervened_node) {
-                    if (overlay->severed_incoming_edges.count(edge_idx) > 0) {
-                        severed = true;
+        std::vector<NodeHandle> next_level;
+        std::mutex next_level_mutex;
+
+        auto process_node = [&](const NodeHandle& curr) {
+            const auto* slot = graph.get_node(curr);
+            if (!slot) return;
+
+            uint32_t edge_idx = slot->head_outgoing_edge;
+            while (edge_idx != UINT32_MAX && edge_idx < graph.edge_count()) {
+                const auto* edge = graph.get_edge(edge_idx);
+                if (edge) {
+                    bool severed = false;
+                    if (overlay.has_value() && edge->target == overlay->intervened_node) {
+                        if (overlay->severed_incoming_edges.count(edge_idx) > 0) {
+                            severed = true;
+                        }
                     }
-                }
 
-                if (!severed) {
-                    const auto* tgt = graph.get_node(edge->target);
-                    if (tgt && !tgt->is_tombstone) {
-                        auto it = ctx.in_degrees.find(edge->target.slot_index);
-                        if (it != ctx.in_degrees.end()) {
-                            uint32_t prev = it->second.fetch_sub(1, std::memory_order_acq_rel);
-                            if (prev == 1) {
-                                work_queue.push(edge->target);
+                    if (!severed) {
+                        const auto* tgt = graph.get_node(edge->target);
+                        if (tgt && !tgt->is_tombstone) {
+                            auto it = ctx.in_degrees.find(edge->target.slot_index);
+                            if (it != ctx.in_degrees.end()) {
+                                uint32_t prev = it->second.fetch_sub(1, std::memory_order_acq_rel);
+                                if (prev == 1) {
+                                    std::lock_guard<std::mutex> lock(next_level_mutex);
+                                    next_level.push_back(edge->target);
+                                }
                             }
                         }
                     }
+                    edge_idx = edge->next_edge_idx;
+                } else {
+                    edge_idx = UINT32_MAX;
                 }
-                edge_idx = edge->next_edge_idx;
-            } else {
-                edge_idx = UINT32_MAX;
+            }
+        };
+
+        if (active_workers > 1 && level_size > 1) {
+            std::vector<std::thread> workers;
+            workers.reserve(active_workers);
+            const size_t chunk_size = (level_size + active_workers - 1) / active_workers;
+
+            for (size_t w = 0; w < active_workers; ++w) {
+                const size_t start_idx = w * chunk_size;
+                if (start_idx >= level_size) break;
+                const size_t end_idx = std::min(start_idx + chunk_size, level_size);
+
+                workers.emplace_back([&, start_idx, end_idx]() {
+                    for (size_t i = start_idx; i < end_idx; ++i) {
+                        process_node(current_level[i]);
+                    }
+                });
+            }
+
+            for (auto& t : workers) {
+                if (t.joinable()) {
+                    t.join();
+                }
+            }
+        } else {
+            for (const auto& curr : current_level) {
+                process_node(curr);
             }
         }
+
+        current_level = std::move(next_level);
     }
 
     // Check P6.9-05: Strict Sibling Bound (max 16 conflicting hypotheses)
@@ -450,7 +492,7 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     }
 
     result.execution_order = std::move(ctx.execution_order);
-    result.parallel_branches_executed = std::min(worker_threads_, parallel_branches);
+    result.parallel_branches_executed = max_parallel_workers_utilized;
 
     if (result.execution_order.size() < expected_nodes) {
         result.status = DAGStatus::CYCLE_DETECTED;

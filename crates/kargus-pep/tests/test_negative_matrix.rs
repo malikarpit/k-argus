@@ -70,6 +70,7 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
         authority_public_key: auth_pubkey,
+        key_ring: None,
         dry_run_mode: false,
         actuator_ready: true,
         active_affected_nodes: 0,

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kargus_common::{CapabilityEnvelope, CapabilityToken};
+use kargus_common::{monotonic_now_ns, CapabilityEnvelope, CapabilityToken};
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
     SlidingBitmaskReplayTracker, TargetPepPipeline,
@@ -80,30 +80,14 @@ fn handle_client(
     let token = CapabilityToken::decode(&envelope.payload[..])
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Capability token decode error: {}", e)))?;
 
-    let now_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64;
+    let now_ns = monotonic_now_ns();
 
     let audit_id = format!("audit-{:016x}", now_ns);
     let proposal_id = format!("prop-{}", &token.capability_id);
 
     // Refresh admission context with exact current timestamp per request (Fixes Frozen Timestamp DoS / Replay)
-    let request_admission_ctx = AdmissionContext {
-        local_boot_uuid: admission_ctx.local_boot_uuid,
-        local_cgroup_uuid: admission_ctx.local_cgroup_uuid,
-        local_pidfd_birth_nsec: admission_ctx.local_pidfd_birth_nsec,
-        local_host_pid: admission_ctx.local_host_pid,
-        local_mnt_ns_id: admission_ctx.local_mnt_ns_id,
-        min_policy_epoch: admission_ctx.min_policy_epoch,
-        current_topology_epoch: admission_ctx.current_topology_epoch,
-        current_time_ns: now_ns,
-        authority_public_key: admission_ctx.authority_public_key,
-        dry_run_mode: admission_ctx.dry_run_mode,
-        actuator_ready: admission_ctx.actuator_ready,
-        active_affected_nodes: admission_ctx.active_affected_nodes,
-        is_essential_service: admission_ctx.is_essential_service,
-    };
+    let mut request_admission_ctx = admission_ctx.clone();
+    request_admission_ctx.current_time_ns = now_ns;
 
     let result = pipeline.execute_containment(
         audit_id,
@@ -216,10 +200,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut replay_tracker = SlidingBitmaskReplayTracker::new(1024);
 
-    let now_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos() as u64;
+    let now_ns = monotonic_now_ns();
 
     let admission_ctx = AdmissionContext {
         local_boot_uuid: [0u8; 16],
@@ -231,6 +212,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         current_topology_epoch: 1,
         current_time_ns: now_ns,
         authority_public_key: &trusted_auth_pubkey,
+        key_ring: None,
         dry_run_mode: false,
         actuator_ready: true,
         active_affected_nodes: 1,

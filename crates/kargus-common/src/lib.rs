@@ -199,6 +199,14 @@ mod tests {
         assert!(parse_uuid_to_bytes("invalid-uuid-too-short").is_none());
         assert!(parse_uuid_to_bytes("a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5g").is_none());
     }
+
+    #[test]
+    fn test_cgroup_uuid_roundtrip() {
+        let orig_uuid = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+        let parsed = parse_cgroup_uuid(orig_uuid).expect("Should parse valid cgroup UUID");
+        let formatted = format_cgroup_uuid(&parsed);
+        assert_eq!(formatted, orig_uuid);
+    }
 }
 
 // Re-export generated protobuf contracts (ADR-0004, Phase ENG-09)
@@ -254,3 +262,26 @@ pub fn parse_uuid_to_bytes(uuid_str: &str) -> Option<[u8; 16]> {
     }
     Some(bytes)
 }
+
+/// Canonical 16-byte Cgroup UUID identifier type (ADR-0017, FIX-005).
+pub type CgroupUuid = [u8; 16];
+
+/// Formats a 16-byte array into a standard RFC 4122 UUID string.
+pub fn format_cgroup_uuid(b: &[u8; 16]) -> String {
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
+/// Parses an RFC 4122 UUID string into a 16-byte canonical array (ADR-0017, FIX-005).
+pub fn parse_cgroup_uuid(s: &str) -> Option<CgroupUuid> {
+    parse_uuid_to_bytes(s)
+}
+
+
+pub mod clock;
+pub use clock::{
+    init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, wall_clock_now_ns,
+    wall_clock_offset_ns,
+};

@@ -1,6 +1,10 @@
 //! # rotation.rs
 //! Zero-Downtime Cryptographic Key Ring Rotation Manager and Epoch Fencing.
 //! Conforms to ADR-0004, ADR-0005, ADR-0016, ADR-0020, and Day 24 Invariants (INV-KEY-01..INV-KEY-07).
+//!
+//! NOTE: The current implementation uses bare Ed25519 keys with custom lifecycle management (ADR-0005).
+//! This is an MVP-grade design providing microsecond-latency token verification. Full SPIFFE X509-SVID
+//! certificate chain validation and automated CA enrollment are deferred to ENG-12 (see `svid.rs`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -70,14 +74,17 @@ impl RotatablePublicKeyRing {
         now_sec: u64,
     ) -> Result<(), &'static str> {
         // 1. Check revocation list first (O(1))
+        // TODO(ENG-12): Implement X.509 CRL / OCSP-stapled revocation checks when SVIDs are integrated.
         if self.revoked_key_ids.contains_key(key_id) {
             return Err("KEY_REVOKED");
         }
 
         // 2. Lookup key in ring
+        // TODO(ENG-12): Replace flat key lookup with SPIFFE Trust Domain bundle path resolution.
         let entry = self.keys.get(key_id).ok_or("KEY_ID_UNKNOWN")?;
 
         // 3. State validation
+        // TODO(ENG-12): Validate X.509 NotBefore / NotAfter ASN.1 validity intervals and SAN SpiffeId.
         match entry.state {
             KeyState::Active => {
                 if now_sec < entry.activated_at_unix {
@@ -94,6 +101,7 @@ impl RotatablePublicKeyRing {
         }
 
         // 4. Cryptographic Ed25519 verification
+        // TODO(ENG-12): Verify intermediate CA signatures up to the SPIFFE trust root.
         let vk = VerifyingKey::from_bytes(&entry.verifying_key_bytes)
             .map_err(|_| "KEY_BYTES_MALFORMED")?;
         let sig = Signature::from_bytes(signature_bytes);

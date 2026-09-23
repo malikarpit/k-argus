@@ -73,6 +73,13 @@ pub fn compute_canonical_payload(
     buf
 }
 
+/// DEPRECATED: `SovereignAdmissionGate` is a legacy prototype admission gate.
+/// The canonical, specification-compliant admission gate is `evaluate_admission()` in `admission.rs`
+/// which natively evaluates Protobuf DSSE envelopes, 10-point predicate, and sliding bitmask replay tracking.
+#[deprecated(
+    since = "2.1.0",
+    note = "SovereignAdmissionGate is superseded by canonical evaluate_admission() in admission.rs (ADR-0020, FIX-004)"
+)]
 pub struct SovereignAdmissionGate {
     auth_public_key: VerifyingKey,
     key_ring: Option<RotatablePublicKeyRing>,

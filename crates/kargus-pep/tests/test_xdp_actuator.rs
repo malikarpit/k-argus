@@ -19,7 +19,11 @@ fn test_xdp_basic_lifecycle() {
     let actuator = XdpActuator::new("eth0").expect("Failed to initialize XdpActuator");
     assert_eq!(actuator.interface_name(), "eth0");
     assert_eq!(actuator.mode(), XdpAttachmentMode::NativeDriver);
-    assert!(actuator.is_attached());
+    // FIX-003: Constructor must NOT report attached without kernel verification
+    assert!(!actuator.is_attached(), "FIX-003: Constructor must not auto-attach");
+    // Explicit attach() is required before enforcement
+    actuator.attach().expect("attach() failed");
+    assert!(actuator.is_attached(), "Must be attached after explicit attach()");
     assert_eq!(actuator.get_active_rules().len(), 0);
 }
 
