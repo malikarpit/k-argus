@@ -2,7 +2,7 @@
 //! Declarative Policy Evaluator for Zone 3A Policy Authority.
 //! Evaluates incoming ActionProposalObject (O4) against security rules and consequence certificates (INV-AUTH-03, INV-AUTH-09).
 
-use kargus_common::{ActionProposalObject, ContainmentActionType};
+use kargus_common::{parse_cgroup_id, parse_uuid_to_bytes, ActionProposalObject, ContainmentActionType};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub enum PolicyEvaluationError {
     MissingConsequenceCertificate,
     #[error("proposal missing required target process anchor (INV-AUTH-06)")]
     MissingTargetProcess,
+    #[error("proposal target has an invalid host boot UUID or numeric cgroup-v2 ID")]
+    InvalidTargetAnchor,
     #[error("proposal action type is unspecified")]
     UnspecifiedActionType,
     #[error("destructive action requires human approval quorum (INV-AUTH-17)")]
@@ -67,8 +69,16 @@ impl PolicyEngine {
         }
 
         // 2. Mandatory Target Process Anchor check (INV-AUTH-06)
-        if proposal.target_process.is_none() {
-            return Err(PolicyEvaluationError::MissingTargetProcess);
+        let target = proposal.target_process.as_ref().ok_or(PolicyEvaluationError::MissingTargetProcess)?;
+        // The kernel emits a cgroup-v2 inode ID, not a caller-selected path or
+        // UUID. Refuse malformed identities before a signed capability exists.
+        if parse_uuid_to_bytes(&target.host_boot_uuid).is_none()
+            || parse_cgroup_id(&target.cgroup_uuid).is_none()
+            || target.pidfd_birth_nsec == 0
+            || target.host_pid == 0
+            || target.mnt_ns_id == 0
+        {
+            return Err(PolicyEvaluationError::InvalidTargetAnchor);
         }
 
         let action = proposal.action_type();
@@ -125,7 +135,7 @@ mod tests {
             proposal_id: "test-proposal-uuid".to_string(),
             target_process: Some(ProcessAnchor {
                 host_boot_uuid: "boot-uuid".to_string(),
-                cgroup_uuid: "cgroup-uuid".to_string(),
+                cgroup_uuid: "24576".to_string(),
                 pidfd_birth_nsec: 1000,
                 host_pid: 1234,
                 mnt_ns_id: 4026531840,

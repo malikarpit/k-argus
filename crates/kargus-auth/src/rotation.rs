@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeyState {
@@ -131,32 +132,31 @@ fn compute_key_id(vk: &VerifyingKey) -> String {
     hex
 }
 
-fn secure_random_seed() -> [u8; 32] {
+fn secure_random_seed() -> Result<[u8; 32], getrandom::Error> {
     let mut buf = [0u8; 32];
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            if f.read_exact(&mut buf).is_ok() {
-                return buf;
-            }
-        }
+    if let Err(error) = getrandom::getrandom(&mut buf) {
+        buf.zeroize();
+        return Err(error);
     }
-    // Fallback using high-resolution timestamps + BLAKE3
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(&now.to_le_bytes());
-    buf.copy_from_slice(&hasher.finalize().as_bytes()[0..32]);
-    buf
+    Ok(buf)
 }
 
 impl KeyRotationManager {
+    /// Creates a rotation manager only when the operating system CSPRNG is
+    /// available. There is deliberately no timestamp-derived seed fallback.
+    pub fn try_new(
+        authority_id: String,
+        grace_period_sec: u64,
+    ) -> Result<Self, getrandom::Error> {
+        let mut seed = secure_random_seed()?;
+        let manager = Self::from_seed(authority_id, &seed, grace_period_sec);
+        seed.zeroize();
+        Ok(manager)
+    }
+
     pub fn new(authority_id: String, grace_period_sec: u64) -> Self {
-        let seed = secure_random_seed();
-        Self::from_seed(authority_id, &seed, grace_period_sec)
+        Self::try_new(authority_id, grace_period_sec)
+            .expect("operating-system CSPRNG unavailable; refusing weak authority key")
     }
 
     pub fn from_seed(authority_id: String, initial_seed: &[u8; 32], grace_period_sec: u64) -> Self {
@@ -212,8 +212,17 @@ impl KeyRotationManager {
 
     /// Stage a new keypair without activating it
     pub fn stage_new_key(&mut self) -> String {
-        let seed = secure_random_seed();
-        self.stage_key_from_seed(&seed)
+        self.try_stage_new_key()
+            .expect("operating-system CSPRNG unavailable; refusing weak staged key")
+    }
+
+    /// Fallible variant for daemon callers that must handle entropy failure
+    /// without panicking or introducing a deterministic fallback.
+    pub fn try_stage_new_key(&mut self) -> Result<String, getrandom::Error> {
+        let mut seed = secure_random_seed()?;
+        let key_id = self.stage_key_from_seed(&seed);
+        seed.zeroize();
+        Ok(key_id)
     }
 
     pub fn stage_key_from_seed(&mut self, seed: &[u8; 32]) -> String {

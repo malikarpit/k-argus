@@ -7,8 +7,10 @@ StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-DynamicUser=yes
-ExecStart=/usr/local/bin/kargus-auth --listen-socket /run/kargus/auth.sock --key-dir /etc/kargus/keys
+User=kargus-auth
+Group=kargus
+EnvironmentFile=/etc/kargus/kargus-auth.env
+ExecStart=/usr/local/bin/kargus-auth --daemon --socket-path /run/kargus/kargus-auth.sock --key-file ${KARGUS_AUTH_KEY_FILE} --allowed-client-uid ${KARGUS_ASSESS_UID} --presenter-id ${KARGUS_PRESENTER_ID} --presenter-pubkey ${KARGUS_PRESENTER_PUBKEY}
 Restart=on-failure
 RestartSec=2s
 

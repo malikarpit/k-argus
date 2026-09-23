@@ -21,7 +21,7 @@ fn test_mint_capability_roundtrip() {
         proposal_id: "prop-4a7b-8c9d".to_string(),
         target_process: Some(ProcessAnchor {
             host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
-            cgroup_uuid: "66666666-7777-8888-9999-000000000000".to_string(),
+            cgroup_uuid: "24576".to_string(),
             pidfd_birth_nsec: 123456789,
             host_pid: 42,
             mnt_ns_id: 4026531840,
