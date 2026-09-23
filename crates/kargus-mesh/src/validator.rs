@@ -111,10 +111,13 @@ struct TemporalEnvelope {
     temporal: Option<TemporalFields>,
 }
 
+fn signed_delta(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     pub enrolled_keys: HashMap<String, VerifyingKey>,
-    pub anti_replay: ShardedReplayCache,
     pub equivocation_tracker: AntiEquivocationTracker,
     pub max_drift_ns: u64, // Default: 5,000,000,000 ns (5.0s)
 }
@@ -128,7 +131,6 @@ impl ReceiverValidator {
         Self {
             local_spiffe_id,
             enrolled_keys,
-            anti_replay: ShardedReplayCache::default(),
             equivocation_tracker: AntiEquivocationTracker::default(),
             max_drift_ns,
         }
@@ -201,6 +203,13 @@ impl ReceiverValidator {
             };
         }
 
+        if header.sequence_dot == 0 {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::SchemaViolation("sequence_dot must be nonzero".into()),
+                authenticated_header: None,
+            };
+        }
+
         if header.recipient_spiffe_id != self.local_spiffe_id {
             return ValidationOutcome::Rejected {
                 error: ValidationError::SchemaViolation(format!(
@@ -252,30 +261,20 @@ impl ReceiverValidator {
             sequence_dot: header.sequence_dot,
         };
 
-        // Stage 5: 5-Point Temporal Freshness & Non-Inversion O(1) [INV-E03, P6.5]
+        // Stage 5: sender-local temporal binding [INV-E03, P6.5]. Monotonic
+        // timestamps from different hosts have unrelated origins; never compare
+        // the sender's timestamp with this receiver's monotonic clock.
         let send_time = header.send_timestamp_ns;
-        // Clock skew guard: Reject frames claiming to be sent >500ms in the future
-        if send_time > current_time_ns + 500_000_000 {
+        if send_time == 0 {
             return ValidationOutcome::Rejected {
-                error: ValidationError::TemporalDriftExceeded {
-                    diff_ns: (send_time - current_time_ns) as i64,
-                    max_drift_ns: self.max_drift_ns,
-                },
-                authenticated_header: Some(auth_header),
-            };
-        }
-        // Max delay guard: Reject stale telemetry exceeding max drift
-        if current_time_ns > send_time && (current_time_ns - send_time) > self.max_drift_ns {
-            return ValidationOutcome::Rejected {
-                error: ValidationError::TemporalDriftExceeded {
-                    diff_ns: (current_time_ns - send_time) as i64,
-                    max_drift_ns: self.max_drift_ns,
-                },
+                error: ValidationError::SchemaViolation("Sender monotonic timestamp must be nonzero".into()),
                 authenticated_header: Some(auth_header),
             };
         }
 
-        // Zero-allocation stack temporal non-inversion check within payload (t_e <= t_o <= t_s + 10ms) [INV-E03]
+        // Check event/observation/transmit ordering only within the sender's
+        // single monotonic domain. Receiver-side age requires a challenge or a
+        // separately specified synchronized-clock uncertainty contract.
         if let Ok(temporal_env) = serde_json::from_slice::<TemporalEnvelope>(&evidence.payload) {
             let t_e = temporal_env
                 .event_time_ns
@@ -288,17 +287,28 @@ impl ReceiverValidator {
                 if te > to {
                     return ValidationOutcome::Rejected {
                         error: ValidationError::TemporalDriftExceeded {
-                            diff_ns: (te - to) as i64,
+                            diff_ns: signed_delta(te - to),
                             max_drift_ns: self.max_drift_ns,
                         },
                         authenticated_header: Some(auth_header),
                     };
                 }
-                // Strict causality bound: observation must happen at or before transmission (+10ms jitter tolerance)
-                if to > send_time + 10_000_000 {
+                // Observation must not postdate transmission. A sender may also
+                // not forward evidence that was already stale in its own clock
+                // domain by more than the configured bound.
+                if to > send_time {
                     return ValidationOutcome::Rejected {
                         error: ValidationError::TemporalDriftExceeded {
-                            diff_ns: (to - send_time) as i64,
+                            diff_ns: signed_delta(to - send_time),
+                            max_drift_ns: self.max_drift_ns,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                if send_time - to > self.max_drift_ns {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::TemporalDriftExceeded {
+                            diff_ns: signed_delta(send_time - to),
                             max_drift_ns: self.max_drift_ns,
                         },
                         authenticated_header: Some(auth_header),
@@ -313,12 +323,20 @@ impl ReceiverValidator {
         // attacker can forge frames that pollute the replay cache and equivocation tracker,
         // causing DoS amplification against legitimate peers.
         let pae_bytes = compute_dsse_pae(&evidence.payload_type, &evidence.payload);
-        let sig_entry = match evidence.signatures.first() {
-            Some(s) => s,
-            None => {
+        let sig_entry = match evidence.signatures.as_slice() {
+            [signature] => signature,
+            [] => {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::InvalidSignature(
                         "Evidence envelope contains zero signatures".into(),
+                    ),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            _ => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::InvalidSignature(
+                        "Evidence envelope contains multiple signatures; this protocol requires exactly one enrolled signer".into(),
                     ),
                     authenticated_header: Some(auth_header),
                 };
@@ -348,26 +366,11 @@ impl ReceiverValidator {
             };
         }
 
-        // Stage 7: Sharded Anti-Replay Ring Cache Check O(1) [INV-E05]
-        // NOTE: This stage intentionally follows signature verification (Stage 6).
-        // The anti-replay insert is a state mutation — only authenticated frames may
-        // occupy cache slots (FIX-001).
-        let frame_hash = blake3::hash(raw_bytes);
-        if !self.anti_replay.insert_if_absent(*frame_hash.as_bytes()) {
-            return ValidationOutcome::Rejected {
-                error: ValidationError::ReplayDetected {
-                    hash: *frame_hash.as_bytes(),
-                },
-                authenticated_header: Some(auth_header),
-            };
-        }
-
-        // Anti-Equivocation Dot Binding (P6.6-14, P6.7-03)
-        // NOTE: Equivocation state mutation is gated by successful signature verification
-        // above. Only cryptographically authenticated frames may update the equivocation
-        // tracker state (FIX-001).
+        // Verify every semantic integrity binding before mutating any receiver
+        // state.  A valid signer may still submit a malformed envelope; that
+        // envelope must not consume replay-cache capacity.
         let expected_digest = blake3::hash(&evidence.payload);
-        if msg.payload_digest != expected_digest.as_bytes() {
+        if msg.payload_digest.as_slice() != expected_digest.as_bytes() {
             return ValidationOutcome::Rejected {
                 error: ValidationError::SchemaViolation(
                     "Payload digest does not match BLAKE3(evidence.payload)".into(),
@@ -376,11 +379,21 @@ impl ReceiverValidator {
             };
         }
 
-        match self.equivocation_tracker.observe(
+        // Stage 7: Replay + anti-equivocation transaction (INV-E05, P6.6-14,
+        // P6.7-03). The per-peer tracker checks both identities before committing
+        // either one. Rejected equivocation, stale, or duplicate frames cannot
+        // consume one cache while leaving the other unchanged.
+        let mut replay_hasher = blake3::Hasher::new();
+        replay_hasher.update(b"KARGUS-MESH-REPLAY-v2\0");
+        replay_hasher.update(expected_digest.as_bytes());
+        let replay_digest = *replay_hasher.finalize().as_bytes();
+        match self.equivocation_tracker.observe_authenticated(
             peer_session_svid,
             header.sequence_dot,
             expected_digest.into(),
+            replay_digest,
             &msg,
+            current_time_ns,
         ) {
             Ok(()) => {}
             Err(EquivocationError::EquivocationDetected(proof)) => {
@@ -403,6 +416,28 @@ impl ReceiverValidator {
                         high_watermark,
                         max_jump,
                     },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::PeerCapacityExceeded { max_peers }) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::QueueSaturated {
+                        current: max_peers,
+                        capacity: max_peers,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::ReplayDetected(_))
+            | Err(EquivocationError::StaleSequence { .. }) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::ReplayDetected { hash: replay_digest },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::InvalidSequence) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::SchemaViolation("sequence_dot must be nonzero".into()),
                     authenticated_header: Some(auth_header),
                 };
             }

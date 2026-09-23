@@ -135,12 +135,12 @@ fn test_cat02_recipient_mismatch_rejected() {
 // ====================================================================
 
 #[test]
-fn test_cat03_future_clock_skew_exceeded_rejected() {
+fn test_cat03_receiver_does_not_compare_unrelated_monotonic_origins_future_value() {
     let (sk, vk) = test_keys();
     let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
 
     let now_ns = 1_000_000_000;
-    // Frame claims to be sent 600ms in the future (>500ms skew tolerance)
+    // Sender monotonic time is not comparable with receiver monotonic time.
     let frame = make_valid_frame(
         "spiffe://kargus.mesh/node/node-b",
         "spiffe://kargus.mesh/node/node-a",
@@ -151,17 +151,17 @@ fn test_cat03_future_clock_skew_exceeded_rejected() {
         now_ns + 600_000_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
-    assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
+    let outcome = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    assert!(outcome.is_admitted());
 }
 
 #[test]
-fn test_cat03_stale_telemetry_exceeding_max_drift_rejected() {
+fn test_cat03_receiver_does_not_compare_unrelated_monotonic_origins_past_value() {
     let (sk, vk) = test_keys();
     let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
 
     let now_ns = 10_000_000_000;
-    // Frame timestamp is 6 seconds old (>5.0s max drift)
+    // Receiver cannot derive sender age by subtracting cross-host monotonic clocks.
     let frame = make_valid_frame(
         "spiffe://kargus.mesh/node/node-b",
         "spiffe://kargus.mesh/node/node-a",
@@ -172,8 +172,8 @@ fn test_cat03_stale_telemetry_exceeding_max_drift_rejected() {
         now_ns - 6_000_000_000,
     );
 
-    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
-    assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
+    let outcome = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    assert!(outcome.is_admitted());
 }
 
 #[test]
@@ -222,9 +222,38 @@ fn test_cat04_replayed_frame_rejected_inv_e05() {
     let res1 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
     assert!(res1.is_ok());
 
-    // Duplicate submission: REJECTED by anti-replay ring cache
+    // Duplicate submission: REJECTED by evidence-bound anti-replay cache
     let res2 = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns + 10_000).into_result();
     assert!(matches!(res2, Err(ValidationError::ReplayDetected { .. })));
+}
+
+#[test]
+fn test_cat04_repacked_evidence_rejected_after_unsigned_header_change() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440014",
+        1,
+        &sk,
+        b"immutable_evidence_once",
+        now_ns - 100_000,
+    );
+    assert!(validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).is_admitted());
+
+    let mut repacked = MeshEvidenceMessage::decode(frame.as_slice()).unwrap();
+    let header = repacked.header.as_mut().unwrap();
+    header.message_id = "550e8400-e29b-41d4-a716-446655440015".to_string();
+    header.send_timestamp_ns += 1;
+    let mut repacked_bytes = Vec::new();
+    repacked.encode(&mut repacked_bytes).unwrap();
+
+    let rejected = validator
+        .validate_frame(&repacked_bytes, "spiffe://kargus.mesh/node/node-b", now_ns + 1)
+        .into_result();
+    assert!(matches!(rejected, Err(ValidationError::ReplayDetected { .. })));
 }
 
 // ====================================================================

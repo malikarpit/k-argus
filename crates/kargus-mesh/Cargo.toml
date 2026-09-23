@@ -22,6 +22,8 @@ bytes.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+zeroize.workspace = true
+libc.workspace = true
 
 [build-dependencies]
 prost-build = "0.12"

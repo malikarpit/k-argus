@@ -1,10 +1,11 @@
 use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
 use futures_util::{SinkExt, StreamExt};
 use prost::Message;
+use std::collections::HashMap;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use std::time::Duration;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::codec::Framed;
 use crate::codec::MeshLengthPrefixedCodec;
@@ -14,12 +15,18 @@ use crate::types::AdmittedEvidence;
 use crate::validator::{ReceiverValidator, ValidationError, ValidationOutcome};
 
 pub const DEFAULT_MAX_QUEUE_CAPACITY: usize = 1_000;
+pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
+pub const DEFAULT_MAX_CONNECTIONS_PER_PEER: usize = 8;
+const FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const ACK_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct MeshServer {
     listener: TcpListener,
     acceptor: TlsAcceptor,
     validator: Arc<ReceiverValidator>,
     queue_tx: mpsc::Sender<AdmittedEvidence>,
+    connection_budget: Arc<Semaphore>,
+    peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl MeshServer {
@@ -31,6 +38,14 @@ impl MeshServer {
         validator: Arc<ReceiverValidator>,
         max_queue_capacity: usize,
     ) -> Result<(Self, mpsc::Receiver<AdmittedEvidence>), Box<dyn std::error::Error + Send + Sync>> {
+        if !(1..=DEFAULT_MAX_QUEUE_CAPACITY).contains(&max_queue_capacity) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("mesh queue capacity must be between 1 and {DEFAULT_MAX_QUEUE_CAPACITY}"),
+            )
+            .into());
+        }
+
         let cert_der = parse_certificate(cert_pem_or_der)?;
         let key_der = parse_private_key(key_pem_or_der)?;
 
@@ -46,6 +61,8 @@ impl MeshServer {
                 acceptor,
                 validator,
                 queue_tx,
+                connection_budget: Arc::new(Semaphore::new(DEFAULT_MAX_CONNECTIONS)),
+                peer_budgets: Arc::new(Mutex::new(HashMap::new())),
             },
             queue_rx,
         ))
@@ -72,9 +89,17 @@ impl MeshServer {
                     let acceptor = self.acceptor.clone();
                     let validator = self.validator.clone();
                     let queue_tx = self.queue_tx.clone();
+                    let peer_budgets = Arc::clone(&self.peer_budgets);
+                    let permit = match self.connection_budget.clone().try_acquire_owned() {
+                        Ok(permit) => permit,
+                        Err(_) => {
+                            eprintln!("[WARN] Dropping peer connection from {}: connection limit reached", peer_addr);
+                            continue;
+                        }
+                    };
 
                     tokio::spawn(async move {
-                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx).await {
+                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx, permit, peer_budgets).await {
                             eprintln!("[INFO] Peer connection ({}) closed: {}", peer_addr, e);
                         }
                     });
@@ -90,23 +115,59 @@ async fn handle_connection(
     acceptor: TlsAcceptor,
     validator: Arc<ReceiverValidator>,
     queue_tx: mpsc::Sender<AdmittedEvidence>,
+    _connection_permit: OwnedSemaphorePermit,
+    peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let tls_stream = acceptor.accept(tcp_stream).await?;
+    // Do not let unauthenticated slow handshakes hold one of the bounded
+    // connection slots indefinitely.
+    let tls_stream = tokio::time::timeout(Duration::from_secs(5), acceptor.accept(tcp_stream))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "TLS handshake deadline exceeded"))??;
     let (_, session) = tls_stream.get_ref();
 
     let client_certs = session.peer_certificates().ok_or("No peer client certificates presented")?;
     let end_entity = client_certs.first().ok_or("Empty peer certificate list")?;
     let client_spiffe_id = SpiffeVerifier::extract_single_san_uri(end_entity.as_ref())
         .map_err(|e| format!("Failed to extract client SPIFFE ID: {}", e))?;
+    let _peer_permit = PeerSessionPermit::acquire(
+        peer_budgets,
+        client_spiffe_id.clone(),
+        DEFAULT_MAX_CONNECTIONS_PER_PEER,
+    )?;
 
     let mut framed = Framed::new(tls_stream, MeshLengthPrefixedCodec);
 
-    while let Some(frame_res) = framed.next().await {
+    loop {
+        let frame_res = tokio::time::timeout(FRAME_IDLE_TIMEOUT, framed.next())
+            .await
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "mesh frame idle deadline exceeded"))?;
+        let Some(frame_res) = frame_res else {
+            break;
+        };
         let raw_bytes = frame_res?;
-        let current_time_ns = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64;
+        let current_time_ns = kargus_common::try_monotonic_now_ns()?;
+
+        // Reserve queue capacity before validation can commit replay or
+        // equivocation state. Otherwise a full ingress queue would drop an
+        // authenticated frame after permanently consuming its replay slot.
+        let queue_permit = match queue_tx.try_reserve() {
+            Ok(permit) => permit,
+            Err(_) => {
+                let ack = MeshAckMessage {
+                    ack_message_id: String::new(),
+                    sequence_dot: 0,
+                    status: MeshStatus::RejectedQueueSaturated as i32,
+                    error_detail: "Ingress queue full (REQ-FAIL-001 backpressure)".to_string(),
+                    receive_timestamp_ns: current_time_ns,
+                };
+                let mut ack_bytes = Vec::with_capacity(ack.encoded_len());
+                ack.encode(&mut ack_bytes)?;
+                tokio::time::timeout(ACK_WRITE_TIMEOUT, framed.send(ack_bytes))
+                    .await
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "mesh ACK write deadline exceeded"))??;
+                continue;
+            }
+        };
 
         let outcome = validator.validate_frame(&raw_bytes, &client_spiffe_id, current_time_ns);
 
@@ -115,25 +176,18 @@ async fn handle_connection(
                 let msg_id = admitted.message_id.clone();
                 let dot = admitted.sequence_dot;
 
-                // Push to bounded ingress channel (Backpressure check)
-                match queue_tx.try_send(admitted) {
-                    Ok(()) => MeshAckMessage {
-                        ack_message_id: msg_id,
-                        sequence_dot: dot,
-                        status: MeshStatus::Accepted as i32,
-                        error_detail: String::new(),
-                        receive_timestamp_ns: current_time_ns,
-                    },
-                    Err(_) => MeshAckMessage {
-                        ack_message_id: msg_id,
-                        sequence_dot: dot,
-                        status: MeshStatus::RejectedQueueSaturated as i32,
-                        error_detail: "Ingress queue full (REQ-FAIL-001 backpressure)".to_string(),
-                        receive_timestamp_ns: current_time_ns,
-                    },
+                queue_permit.send(admitted);
+                MeshAckMessage {
+                    ack_message_id: msg_id,
+                    sequence_dot: dot,
+                    status: MeshStatus::Accepted as i32,
+                    error_detail: String::new(),
+                    receive_timestamp_ns: current_time_ns,
                 }
             }
             ValidationOutcome::Rejected { error, authenticated_header } => {
+                // A rejected frame did not consume the reserved queue slot.
+                drop(queue_permit);
                 let (ack_message_id, sequence_dot) = match authenticated_header {
                     Some(hdr) => (hdr.message_id, hdr.sequence_dot),
                     None => (String::new(), 0),
@@ -163,8 +217,52 @@ async fn handle_connection(
 
         let mut ack_bytes = Vec::new();
         ack.encode(&mut ack_bytes)?;
-        framed.send(ack_bytes).await?;
+        tokio::time::timeout(ACK_WRITE_TIMEOUT, framed.send(ack_bytes))
+            .await
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "mesh ACK write deadline exceeded"))??;
     }
 
     Ok(())
+}
+
+struct PeerSessionPermit {
+    peer_id: String,
+    budgets: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl PeerSessionPermit {
+    fn acquire(
+        budgets: Arc<Mutex<HashMap<String, usize>>>,
+        peer_id: String,
+        limit: usize,
+    ) -> Result<Self, std::io::Error> {
+        let mut active = budgets.lock().map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::Other, "peer connection budget lock poisoned")
+        })?;
+        let count = active.entry(peer_id.clone()).or_insert(0);
+        if *count >= limit {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "peer connection limit reached",
+            ));
+        }
+        *count += 1;
+        Ok(Self { peer_id, budgets: Arc::clone(&budgets) })
+    }
+}
+
+impl Drop for PeerSessionPermit {
+    fn drop(&mut self) {
+        let mut active = match self.budgets.lock() {
+            Ok(active) => active,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some(count) = active.get_mut(&self.peer_id) {
+            if *count <= 1 {
+                active.remove(&self.peer_id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
 }

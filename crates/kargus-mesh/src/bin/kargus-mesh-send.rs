@@ -77,12 +77,65 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  CA File:         {}", ca_path);
     eprintln!("  Evidence Fixture:{}", fixture_path);
 
-    let cert_bytes = std::fs::read(&cert_path)
-        .map_err(|e| format!("Failed to read cert file {}: {}", cert_path, e))?;
-    let key_bytes = std::fs::read(&key_path)
-        .map_err(|e| format!("Failed to read key file {}: {}", key_path, e))?;
-    let ca_bytes = std::fs::read(&ca_path)
-        .map_err(|e| format!("Failed to read CA file {}: {}", ca_path, e))?;
+use std::fs::OpenOptions;
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use zeroize::Zeroize;
+
+fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| format!("Failed to securely open file '{}': {}", path, e))?;
+
+    let metadata = file
+        .metadata()
+        .map_err(|e| format!("Failed to inspect opened file '{}': {}", path, e))?;
+
+    if !metadata.file_type().is_file() {
+        return Err(format!("File '{}' is not a regular file", path));
+    }
+
+    if is_secret {
+        let mode = metadata.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "Secret file '{}' has insecure group/world permissions ({:o}), require 0600",
+                path, mode
+            ));
+        }
+    }
+
+    let file_len = metadata.len() as usize;
+    if file_len > max_bytes {
+        return Err(format!(
+            "File '{}' exceeds maximum allowed size ({} > {} bytes)",
+            path, file_len, max_bytes
+        ));
+    }
+
+    let mut buf = Vec::with_capacity(file_len);
+    if let Err(e) = Read::by_ref(&mut file).take((max_bytes + 1) as u64).read_to_end(&mut buf) {
+        if is_secret {
+            buf.zeroize();
+        }
+        return Err(format!("Failed to read file '{}': {}", path, e));
+    }
+
+    if buf.len() > max_bytes {
+        if is_secret {
+            buf.zeroize();
+        }
+        return Err(format!("File '{}' grew beyond bounded limit during read", path));
+    }
+
+    Ok(buf)
+}
+
+    let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
+    let key_bytes = read_secure_file(&key_path, true, 8192)?;
+    let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
 
     let cert_der = parse_certificate(&cert_bytes)?;
     let key_der = parse_private_key(&key_bytes)?;
@@ -139,7 +192,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             recipient_spiffe_id: recipient_spiffe_id.clone(),
             sequence_dot: 0,
             sender_incarnation: 1,
-            send_timestamp_ns: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos() as u64,
+            send_timestamp_ns: kargus_common::try_monotonic_now_ns()?,
         }),
         evidence: Some(evidence.clone()),
         payload_digest: payload_digest.clone(),
@@ -153,10 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut latencies = Vec::with_capacity(message_count);
 
     for m_idx in 1..=message_count {
-        let now_ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos() as u64;
+        let now_ns = kargus_common::try_monotonic_now_ns()?;
 
         let msg_id = format!("550e8400-e29b-41d4-a716-{:012x}", m_idx);
         let message = MeshEvidenceMessage {
