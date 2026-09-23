@@ -51,9 +51,27 @@ UdsStreamListener& UdsStreamListener::operator=(UdsStreamListener&& other) noexc
 
 bool UdsStreamListener::start() {
     if (server_fd_ >= 0) return true;
+    if (!allowed_peer_uid_.has_value() || socket_path_.empty()) return false;
 
-    if (!socket_path_.empty()) {
-        ::unlink(socket_path_.c_str());
+    sockaddr_un addr{};
+    if (socket_path_.size() >= sizeof(addr.sun_path)) return false;
+
+    const auto slash = socket_path_.find_last_of('/');
+    const std::string parent = slash == std::string::npos ? "." :
+        (slash == 0 ? "/" : socket_path_.substr(0, slash));
+    struct stat parent_stat{};
+    if (::lstat(parent.c_str(), &parent_stat) != 0 || !S_ISDIR(parent_stat.st_mode)
+        || (parent_stat.st_uid != 0 && parent_stat.st_uid != ::geteuid())
+        || (parent_stat.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+        return false;
+    }
+
+    struct stat existing{};
+    if (::lstat(socket_path_.c_str(), &existing) == 0) {
+        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != ::geteuid()) return false;
+        if (::unlink(socket_path_.c_str()) != 0) return false;
+    } else if (errno != ENOENT) {
+        return false;
     }
 
     server_fd_ = ::socket(AF_UNIX, SOCK_STREAM, 0);
@@ -64,10 +82,8 @@ bool UdsStreamListener::start() {
         ::fcntl(server_fd_, F_SETFL, flags | O_NONBLOCK);
     }
 
-    struct sockaddr_un addr;
-    std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
-    std::strncpy(addr.sun_path, socket_path_.c_str(), sizeof(addr.sun_path) - 1);
+    std::memcpy(addr.sun_path, socket_path_.c_str(), socket_path_.size() + 1);
 
     if (::bind(server_fd_, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) < 0) {
         ::close(server_fd_);
@@ -97,7 +113,7 @@ bool UdsStreamListener::start() {
 
 bool UdsStreamListener::authenticate_peer(int fd) const {
     if (!allowed_peer_uid_.has_value()) {
-        return true;
+        return false;
     }
 #if defined(__linux__)
     struct ucred cred{};
@@ -105,16 +121,16 @@ bool UdsStreamListener::authenticate_peer(int fd) const {
     if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) < 0) {
         return false;
     }
-    return (cred.uid == *allowed_peer_uid_ || cred.uid == 0);
+    return cred.uid == *allowed_peer_uid_;
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__)
     uid_t euid = 0;
     gid_t egid = 0;
     if (::getpeereid(fd, &euid, &egid) < 0) {
         return false;
     }
-    return (static_cast<uint32_t>(euid) == *allowed_peer_uid_ || euid == 0);
+    return static_cast<uint32_t>(euid) == *allowed_peer_uid_;
 #else
-    return true;
+    return false;
 #endif
 }
 

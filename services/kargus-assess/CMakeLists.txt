@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 project(kargus_assess VERSION 1.0.0 LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
+
 # ADR-0002 & ADR-0014: C++20 Analytical Core & DAG Engine
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -48,6 +50,7 @@ target_include_directories(kargus_assess_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
+target_link_libraries(kargus_assess_core PUBLIC Threads::Threads)
 
 # Zone 2 Daemon Executable (Unprivileged nobody worker)
 add_executable(kargus-assess

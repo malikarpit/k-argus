@@ -2,12 +2,13 @@
 #include <iomanip>
 #include <unistd.h>
 #include "kargus/assess/dag_engine.hpp"
-#include "kargus/assess/ipc_server.hpp"
 #include "kargus/assess/baseline_b0.hpp"
 
-int main(int argc, char* argv[]) {
-    (void)argc;
-    (void)argv;
+int main(int argc, char*[]) {
+    if (argc > 1) {
+        std::cerr << "[FATAL] Zone 2 runtime IPC/service wiring is not implemented; refusing daemon-style arguments.\n";
+        return 2;
+    }
 
     std::cout << "======================================================================\n";
     std::cout << "  K-ARGUS Zone 2 Analytical Assessment Engine (v1.0.0-CANONICAL)\n";
@@ -80,15 +81,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Initialize UDS Listener (non-blocking framing verification)
-    std::string sock_path = "/tmp/kargus_assess_test.sock";
-    kargus::assess::UdsStreamListener listener(sock_path);
-    if (listener.start()) {
-        std::cout << "[IPC] UdsStreamListener bound and listening on: " << sock_path << " (ADR-0006)\n";
-        listener.stop();
-        std::cout << "[IPC] UdsStreamListener shutdown cleanly.\n";
-    }
-
-    std::cout << "[READY] Zone 2 Analytical Daemon operational with Plan vs. Apply isolation.\n";
+    std::cout << "[DEMO COMPLETE] Zone 2 library demonstration only; production IPC service is not enabled.\n";
     return 0;
 }

@@ -10,8 +10,11 @@ StartLimitIntervalSec=30s
 Type=simple
 DynamicUser=yes
 ExecStart=/usr/local/bin/kargus-assess --ipc-socket /run/kargus/obs.sock --proposal-socket /run/kargus/assess.sock
-Restart=on-failure
-RestartSec=2s
+# The checked-in executable is a library/demo entry point, not the long-running
+# Zone 2 IPC runtime. It intentionally rejects these service arguments and
+# systemd leaves the unit visibly failed instead of restart-looping or claiming
+# a live assessment service.
+Restart=no
 
 # Extreme Isolation: ZERO Linux Capabilities & ZERO Network Egress (ADR-0007, ADR-0016)
 CapabilityBoundingSet=

@@ -30,7 +30,8 @@ public:
 
     /**
      * Binds and listens on the Unix Domain Socket path.
-     * Unlinks any stale socket file at socket_path before binding.
+     * Requires an explicit allowed peer UID and a trusted, non-writable parent.
+     * Unlinks only a stale socket owned by this service UID.
      * @return true on success, false on failure.
      */
     bool start();
@@ -56,7 +57,7 @@ public:
 
     /**
      * Sets the allowed peer UID for peer credential verification (SO_PEERCRED / getpeereid).
-     * If configured, incoming connections from unauthorized UIDs are rejected.
+     * Incoming connections are rejected unless this exact UID is configured.
      */
     void set_allowed_peer_uid(uint32_t uid) noexcept { allowed_peer_uid_ = uid; }
     [[nodiscard]] std::optional<uint32_t> allowed_peer_uid() const noexcept { return allowed_peer_uid_; }
