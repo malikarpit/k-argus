@@ -62,7 +62,7 @@ fn test_fixture_06_malformed_cgroup_uuid() {
     let data = fs::read_to_string(fixture_path("invalid_06_malformed_cgroup_uuid.json")).unwrap();
     let event: ObservationEvent = serde_json::from_str(&data).unwrap();
     let res = ObservationValidator::validate(&event, 5000);
-    assert!(matches!(res, Err(ValidationError::InvalidCgroupUuid(_))));
+    assert!(matches!(res, Err(ValidationError::InvalidCgroupId(_))));
 }
 
 #[test]

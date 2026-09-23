@@ -4,19 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SHARD_COUNT: usize = 16;
 pub const SHARD_CAPACITY: usize = 1024; // 16 * 1024 = 16,384 entries total
-
-/// Derives the local daemon session epoch at process initialization.
-/// Uses monotonic Unix epoch seconds, guaranteeing epoch_new > last_epoch across restarts.
-pub fn current_session_epoch() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
 pub struct ShardedReplayCache {
     shards: Vec<Mutex<CacheShard>>,

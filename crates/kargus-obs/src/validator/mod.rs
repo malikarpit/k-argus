@@ -28,8 +28,8 @@ pub enum ValidationError {
     #[error("ERR_INVALID_BOOT_UUID: host_boot_uuid does not conform to RFC 4122: {0}")]
     InvalidBootUuid(String),
 
-    #[error("ERR_INVALID_CGROUP_UUID: cgroup_uuid does not conform to RFC 4122: {0}")]
-    InvalidCgroupUuid(String),
+    #[error("ERR_INVALID_CGROUP_ID: cgroup_id must be a non-zero decimal cgroup-v2 inode ID: {0}")]
+    InvalidCgroupId(String),
 
     #[error("ERR_ZERO_HOST_PID: host_pid must be positive (got 0)")]
     ZeroHostPid,
@@ -118,8 +118,8 @@ impl ObservationValidator {
         if !Self::is_valid_rfc4122_uuid(&anchor.host_boot_uuid) {
             return Err(ValidationError::InvalidBootUuid(anchor.host_boot_uuid.clone()));
         }
-        if !Self::is_valid_rfc4122_uuid(&anchor.cgroup_uuid) {
-            return Err(ValidationError::InvalidCgroupUuid(anchor.cgroup_uuid.clone()));
+        if kargus_common::parse_cgroup_id(&anchor.cgroup_uuid).is_none() {
+            return Err(ValidationError::InvalidCgroupId(anchor.cgroup_uuid.clone()));
         }
         if anchor.host_pid == 0 {
             return Err(ValidationError::ZeroHostPid);
@@ -187,7 +187,7 @@ mod tests {
             payload: Some(ObservationPayload::Exec(ProcessExecutionEvent {
                 anchor: Some(ProcessAnchor {
                     host_boot_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
-                    cgroup_uuid: "22222222-2222-2222-2222-222222222222".to_string(),
+                    cgroup_uuid: "24576".to_string(),
                     pidfd_birth_nsec: 10_000,
                     host_pid: 1234,
                     mnt_ns_id: 4026531840,

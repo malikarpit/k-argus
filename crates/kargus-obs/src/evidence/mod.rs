@@ -8,7 +8,7 @@ pub mod replay;
 pub mod signer;
 
 pub use pae::{PaeEncoder, DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO};
-pub use replay::{current_session_epoch, ShardedReplayCache};
+pub use replay::ShardedReplayCache;
 pub use signer::{DsseError, EvidenceSigner, EvidenceVerifier};
 
 use prost::Message;

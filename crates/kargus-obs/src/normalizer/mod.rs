@@ -7,10 +7,13 @@ pub mod proto;
 pub use proto::*;
 
 use bytes::BytesMut;
-use kargus_common::monotonic_now_ns;
-use kargus_common::{KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC};
+use kargus_common::try_monotonic_now_ns;
+use kargus_common::{cgroup_id_from_raw, KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC};
 use prost::Message;
-use std::fs;
+use sha2::{Digest, Sha256};
+use std::fs::{self, OpenOptions};
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 
 /// Converts a 16-byte raw array into a standard RFC 4122 UUID string.
 pub fn format_uuid_bytes(b: &[u8; 16]) -> String {
@@ -27,21 +30,58 @@ pub fn read_system_boot_uuid() -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// Computes SHA-256 of the binary file if it exists and is readable.
+/// Computes a bounded SHA-256 over the opened regular file, if available.
+///
+/// This runs on the ingress path, so it must not read an attacker-controlled
+/// arbitrarily large executable into memory. A skipped or unavailable digest is
+/// represented as empty, matching the existing protobuf contract.
 pub fn hash_binary_file(path: &str) -> Vec<u8> {
     if path.is_empty() {
         return Vec::new();
     }
 
-    if let Ok(data) = fs::read(path) {
-        use blake3::Hasher;
-        // In K-ARGUS, we use BLAKE3/SHA-256 digests; here we compute standard 32-byte digest
-        let mut hasher = Hasher::new();
-        hasher.update(&data);
-        hasher.finalize().as_bytes().to_vec()
-    } else {
-        Vec::new()
+    const MAX_BINARY_HASH_BYTES: u64 = 16 * 1024 * 1024;
+    const CHUNK_BYTES: usize = 8 * 1024;
+
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(_) => return Vec::new(),
+    };
+    let metadata = match file.metadata() {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_BINARY_HASH_BYTES => metadata,
+        _ => return Vec::new(),
+    };
+
+    // Hash exactly the opened inode using fixed-size reads. Stop at the byte
+    // ceiling even if a concurrently modified file grows after metadata().
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; CHUNK_BYTES];
+    let mut total = 0u64;
+    loop {
+        let read = match file.read(&mut buffer) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Vec::new(),
+        };
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > MAX_BINARY_HASH_BYTES {
+            return Vec::new();
+        }
+        hasher.update(&buffer[..read]);
     }
+
+    // Detect a truncated or unexpectedly replaced-on-write content snapshot.
+    if total != metadata.len() {
+        return Vec::new();
+    }
+    hasher.finalize().to_vec()
 }
 
 /// Error types for Protobuf serialization and length-delimited framing.
@@ -82,8 +122,12 @@ impl ReusableNormalizer {
 
     /// Normalizes a raw 640-byte in-kernel event record into a typed ObservationEvent ($O_1$).
     /// Binds the immutable 5-point temporal coordinate: T = <t_e, t_o, t_r, t_p, t_v>.
-    pub fn normalize(&self, record: &KargusEventRecord, receive_time_ns: u64) -> ObservationEvent {
-        let now_ns = monotonic_now_ns();
+    pub fn normalize(
+        &self,
+        record: &KargusEventRecord,
+        receive_time_ns: u64,
+    ) -> std::io::Result<ObservationEvent> {
+        let now_ns = try_monotonic_now_ns()?;
 
         let host_boot_uuid = if record.anchor.host_boot_uuid != [0u8; 16] {
             format_uuid_bytes(&record.anchor.host_boot_uuid)
@@ -93,7 +137,9 @@ impl ReusableNormalizer {
             "00000000-0000-0000-0000-000000000000".to_string()
         };
 
-        let cgroup_uuid = format_uuid_bytes(&record.anchor.cgroup_uuid);
+        // `bpf_get_current_cgroup_id()` yields a numeric cgroup-v2 inode ID.
+        // Preserve it as decimal rather than fabricating an RFC 4122 UUID.
+        let cgroup_uuid = cgroup_id_from_raw(&record.anchor.cgroup_uuid).to_string();
 
         let anchor = ProcessAnchor {
             host_boot_uuid,
@@ -134,13 +180,13 @@ impl ReusableNormalizer {
                 sha256_binary,
             };
 
-            ObservationEvent {
+            Ok(ObservationEvent {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::BprmExec as i32,
                 kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Exec(exec)),
-            }
+            })
         } else if record.event_type == KARGUS_EVENT_CONNECT {
             let connect = SocketConnectEvent {
                 anchor: Some(anchor),
@@ -149,21 +195,21 @@ impl ReusableNormalizer {
                 remote_port: 0,
             };
 
-            ObservationEvent {
+            Ok(ObservationEvent {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::SocketConnect as i32,
                 kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Connect(connect)),
-            }
+            })
         } else {
-            ObservationEvent {
+            Ok(ObservationEvent {
                 event_id,
                 temporal: Some(temporal),
                 syscall_type: SyscallType::Unspecified as i32,
                 kernel_sequence: sequence,
                 payload: None,
-            }
+            })
         }
     }
 
@@ -266,7 +312,7 @@ mod tests {
         record.payload[..test_path.len()].copy_from_slice(test_path);
         record.payload_len = test_path.len() as u32;
 
-        let obs = normalizer.normalize(&record, 50_005_000);
+        let obs = normalizer.normalize(&record, 50_005_000).unwrap();
         assert_eq!(obs.kernel_sequence, 101);
         assert_eq!(obs.syscall_type, SyscallType::BprmExec as i32);
 
@@ -286,7 +332,7 @@ mod tests {
             assert_eq!(anchor.pidfd_birth_nsec, 123456);
             assert_eq!(anchor.mnt_ns_id, 4026531840);
             assert_eq!(anchor.host_boot_uuid, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-            assert_eq!(anchor.cgroup_uuid, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
+            assert_eq!(anchor.cgroup_uuid, cgroup_id_from_raw(&[0xBB; 16]).to_string());
         } else {
             panic!("Expected exec payload");
         }

@@ -6,22 +6,24 @@
 //! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
 use kargus_common::{
-    monotonic_now_ns, CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
-    KargusEventRecord,
+    try_monotonic_now_ns, CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
+    KargusEventRecord, PersistentEpochStore,
 };
 use kargus_ebpf::BpfObserver;
 use kargus_obs::evidence::{
-    current_session_epoch, EvidenceObject, EvidenceSigner, ShardedReplayCache,
+    EvidenceObject, EvidenceSigner, ShardedReplayCache,
     DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO,
 };
 use kargus_obs::normalizer::ReusableNormalizer;
 use kargus_obs::validator::ObservationValidator;
 use prost::Message;
 use std::env;
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use zeroize::Zeroize;
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
 
@@ -37,22 +39,6 @@ fn setup_signal_handlers() {
     }
 }
 
-fn generate_ephemeral_signer() -> EvidenceSigner {
-    let mut seed = [0u8; 32];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        if f.read_exact(&mut seed).is_ok() {
-            return EvidenceSigner::from_bytes(&seed);
-        }
-    }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(1);
-    let hash = blake3::hash(&now.to_le_bytes());
-    seed.copy_from_slice(hash.as_bytes());
-    EvidenceSigner::from_bytes(&seed)
-}
-
 struct DaemonConfig {
     bpf_obj_path: String,
     timeout_ms: i32,
@@ -60,8 +46,10 @@ struct DaemonConfig {
     json_output: bool,
     dsse_mode: bool,
     socket_path: Option<String>,
+    socket_peer_uid: Option<u32>,
     mock_mode: bool,
     key_file: Option<String>,
+    epoch_file: Option<String>,
 }
 
 impl DaemonConfig {
@@ -73,29 +61,47 @@ impl DaemonConfig {
         let mut json_output = false;
         let mut dsse_mode = false;
         let mut socket_path = None;
+        let mut socket_peer_uid = None;
         let mut mock_mode = false;
         let mut key_file = None;
+        let mut epoch_file = None;
 
         let mut i = 1;
         while i < args.len() {
             match args[i].as_str() {
+                "--bpf-obj" if i + 1 < args.len() => {
+                    bpf_obj_path = args[i + 1].clone();
+                    i += 1;
+                }
                 "--bpf-obj" => {
-                    if i + 1 < args.len() {
-                        bpf_obj_path = args[i + 1].clone();
-                        i += 1;
+                    eprintln!("[FATAL] --bpf-obj requires a path.");
+                    std::process::exit(2);
+                }
+                "--timeout-ms" if i + 1 < args.len() => {
+                    timeout_ms = args[i + 1].parse().unwrap_or_else(|_| {
+                        eprintln!("[FATAL] --timeout-ms must be a positive integer.");
+                        std::process::exit(2);
+                    });
+                    if timeout_ms <= 0 {
+                        eprintln!("[FATAL] --timeout-ms must be a positive integer.");
+                        std::process::exit(2);
                     }
+                    i += 1;
                 }
                 "--timeout-ms" => {
-                    if i + 1 < args.len() {
-                        timeout_ms = args[i + 1].parse().unwrap_or(100);
-                        i += 1;
-                    }
+                    eprintln!("[FATAL] --timeout-ms requires a value.");
+                    std::process::exit(2);
+                }
+                "--count" if i + 1 < args.len() => {
+                    max_count = args[i + 1].parse().unwrap_or_else(|_| {
+                        eprintln!("[FATAL] --count must be a non-negative integer.");
+                        std::process::exit(2);
+                    });
+                    i += 1;
                 }
                 "--count" => {
-                    if i + 1 < args.len() {
-                        max_count = args[i + 1].parse().unwrap_or(0);
-                        i += 1;
-                    }
+                    eprintln!("[FATAL] --count requires a value.");
+                    std::process::exit(2);
                 }
                 "--json" => {
                     json_output = true;
@@ -103,19 +109,43 @@ impl DaemonConfig {
                 "--dsse" => {
                     dsse_mode = true;
                 }
+                "--socket-out" if i + 1 < args.len() => {
+                    socket_path = Some(args[i + 1].clone());
+                    i += 1;
+                }
                 "--socket-out" => {
-                    if i + 1 < args.len() {
-                        socket_path = Some(args[i + 1].clone());
-                        i += 1;
-                    }
+                    eprintln!("[FATAL] --socket-out requires a path.");
+                    std::process::exit(2);
+                }
+                "--socket-peer-uid" if i + 1 < args.len() => {
+                    socket_peer_uid = Some(args[i + 1].parse().unwrap_or_else(|_| {
+                        eprintln!("[FATAL] --socket-peer-uid must be a numeric UID.");
+                        std::process::exit(2);
+                    }));
+                    i += 1;
+                }
+                "--socket-peer-uid" => {
+                    eprintln!("[FATAL] --socket-peer-uid requires a UID.");
+                    std::process::exit(2);
                 }
                 "--mock" => {
                     mock_mode = true;
                 }
+                "--key-file" if i + 1 < args.len() => {
+                    key_file = Some(args[i + 1].clone());
+                    i += 1;
+                }
                 "--key-file" => {
+                    eprintln!("[FATAL] --key-file requires a path.");
+                    std::process::exit(2);
+                }
+                "--epoch-file" => {
                     if i + 1 < args.len() {
-                        key_file = Some(args[i + 1].clone());
+                        epoch_file = Some(args[i + 1].clone());
                         i += 1;
+                    } else {
+                        eprintln!("[FATAL] --epoch-file requires a path.");
+                        std::process::exit(2);
                     }
                 }
                 "--help" | "-h" => {
@@ -128,12 +158,17 @@ impl DaemonConfig {
                     println!("  --json                Emit structured JSON to stdout");
                     println!("  --dsse                Emit in-toto DSSE signed evidence envelopes in JSON mode");
                     println!("  --socket-out <PATH>   Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
+                    println!("  --socket-peer-uid <N> Required peer UID when --socket-out is configured");
                     println!("  --key-file <PATH>     Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
+                    println!("  --epoch-file <PATH>   Private persistent monotonic epoch state (required outside --mock)");
                     println!("  --mock                Run in mock mode without attaching kernel probe");
                     println!("  --help, -h            Print this help message");
                     std::process::exit(0);
                 }
-                _ => {}
+                unknown => {
+                    eprintln!("[FATAL] Unknown option: {}", unknown);
+                    std::process::exit(2);
+                }
             }
             i += 1;
         }
@@ -145,10 +180,46 @@ impl DaemonConfig {
             json_output,
             dsse_mode,
             socket_path,
+            socket_peer_uid,
             mock_mode,
             key_file,
+            epoch_file,
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_socket_peer_uid(stream: &UnixStream, expected_uid: u32) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut credentials as *mut libc::ucred as *mut libc::c_void,
+            &mut length,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if length as usize != std::mem::size_of::<libc::ucred>() || credentials.uid != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "observation socket peer UID mismatch",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn verify_socket_peer_uid(_stream: &UnixStream, _expected_uid: u32) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "secure socket peer UID verification is required",
+    ))
 }
 
 fn main() {
@@ -157,40 +228,87 @@ fn main() {
 
     // Initialize cryptographic signer with secure key hierarchy (ADR-0005, ADR-0016)
     let signer = if let Some(ref path) = config.key_file {
-        match std::fs::read(path) {
-            Ok(bytes) if bytes.len() >= 32 => {
-                let mut seed = [0u8; 32];
-                seed.copy_from_slice(&bytes[..32]);
-                EvidenceSigner::from_bytes(&seed)
-            }
-            Ok(_) => {
-                eprintln!("[FATAL] Key file '{}' is too short (requires >= 32 bytes). Failing closed.", path);
+        // Bind validation to the opened inode. Reject symlinks and non-regular
+        // files so a mutable path cannot substitute the signing identity.
+        let mut key_file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) => {
+                eprintln!("[FATAL] Failed to securely open key file '{}': {}. Failing closed.", path, e);
                 std::process::exit(1);
             }
+        };
+        let metadata = match key_file.metadata() {
+            Ok(metadata) => metadata,
             Err(e) => {
-                eprintln!("[FATAL] Failed to read key file '{}': {}. Failing closed.", path, e);
+                eprintln!("[FATAL] Failed to inspect opened key file '{}': {}. Failing closed.", path, e);
+                std::process::exit(1);
+            }
+        };
+        let mode = metadata.permissions().mode() & 0o777;
+        if !metadata.file_type().is_file()
+            || metadata.uid() != unsafe { libc::geteuid() }
+            || mode & 0o077 != 0
+            || metadata.len() != 32
+        {
+            eprintln!("[FATAL] Refusing observation key '{}': require an owner-controlled regular file, exact 32-byte length, and private permissions (observed mode {:o}, length {}).", path, mode, metadata.len());
+            std::process::exit(1);
+        }
+        let mut seed = [0u8; 32];
+        if let Err(error) = key_file.read_exact(&mut seed) {
+            seed.zeroize();
+            eprintln!("[FATAL] Failed to read exact observation key '{}': {}. Failing closed.", path, error);
+            std::process::exit(1);
+        }
+        // Stat+read is bound to this already-open inode. Detect growth after the
+        // metadata check without an unbounded read or allocation.
+        let mut trailing = [0u8; 1];
+        match key_file.read(&mut trailing) {
+            Ok(0) => {}
+            Ok(_) => {
+                seed.zeroize();
+                eprintln!("[FATAL] Observation key '{}' changed or contains trailing bytes.", path);
+                std::process::exit(1);
+            }
+            Err(error) => {
+                seed.zeroize();
+                eprintln!("[FATAL] Failed to verify observation key length '{}': {}.", path, error);
                 std::process::exit(1);
             }
         }
+        let signer = EvidenceSigner::from_bytes(&seed);
+        seed.zeroize();
+        signer
     } else if config.mock_mode {
         // Deterministic synthetic key seed for unprivileged and mock test verification
         EvidenceSigner::from_bytes(&[0x42u8; 32])
     } else {
-        let default_path = "/etc/kargus/keys/node_private.key";
-        if let Ok(bytes) = std::fs::read(default_path) {
-            if bytes.len() >= 32 {
-                let mut seed = [0u8; 32];
-                seed.copy_from_slice(&bytes[..32]);
-                EvidenceSigner::from_bytes(&seed)
-            } else {
-                generate_ephemeral_signer()
-            }
-        } else {
-            generate_ephemeral_signer()
-        }
+        eprintln!("[FATAL] Persistent observation signer key is required outside --mock; pass --key-file.");
+        std::process::exit(1);
     };
 
-    let session_epoch = current_session_epoch();
+    // Sequence epochs must advance durably across daemon restarts. A wall clock
+    // timestamp is not an epoch: clock rollback can resurrect stale evidence,
+    // while a forward jump can poison downstream high-water marks.
+    let epoch_store = if config.mock_mode {
+        None
+    } else {
+        let Some(path) = config.epoch_file.as_deref() else {
+            eprintln!("[FATAL] Persistent monotonic epoch state is required outside --mock; pass --epoch-file.");
+            std::process::exit(1);
+        };
+        match PersistentEpochStore::initialize(path) {
+            Ok(store) => Some(store),
+            Err(error) => {
+                eprintln!("[FATAL] Cannot safely initialize persistent epoch store '{}': {}.", path, error);
+                std::process::exit(1);
+            }
+        }
+    };
+    let session_epoch = epoch_store.as_ref().map_or(1, PersistentEpochStore::current_epoch);
     let replay_cache = ShardedReplayCache::new();
 
     eprintln!("=== K-ARGUS Zone 1 Ingress Observation Broker ===");
@@ -250,14 +368,24 @@ fn main() {
     let normalizer = ReusableNormalizer::new();
     let mut ipc_stream: Option<UnixStream> = None;
 
+    if config.socket_path.is_some() && config.socket_peer_uid.is_none() {
+        eprintln!("[FATAL] --socket-peer-uid is required with --socket-out.");
+        std::process::exit(1);
+    }
+
     if let Some(ref path) = config.socket_path {
         match UnixStream::connect(path) {
             Ok(stream) => {
+                if let Err(error) = verify_socket_peer_uid(&stream, config.socket_peer_uid.unwrap()) {
+                    eprintln!("[FATAL] Refusing unauthenticated Zone 2 socket peer: {}", error);
+                    std::process::exit(1);
+                }
                 eprintln!("  Connected to Zone 2 UDS socket: {}", path);
                 ipc_stream = Some(stream);
             }
             Err(e) => {
-                eprintln!("[WARN] Could not connect to {}: {} (will continue without UDS stream)", path, e);
+                eprintln!("[FATAL] Could not connect to configured Zone 2 socket {}: {}", path, e);
+                std::process::exit(1);
             }
         }
     }
@@ -269,10 +397,22 @@ fn main() {
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
-        let receive_ns = monotonic_now_ns();
+        let receive_ns = match try_monotonic_now_ns() {
+            Ok(timestamp) => timestamp,
+            Err(error) => {
+                eprintln!("[FATAL] Monotonic clock unavailable on observation path: {}", error);
+                std::process::exit(1);
+            }
+        };
 
         let poll_res = observer.poll_events(config.timeout_ms, |record| {
-            let obs = normalizer.normalize(record, receive_ns);
+            let obs = match normalizer.normalize(record, receive_ns) {
+                Ok(obs) => obs,
+                Err(error) => {
+                    eprintln!("[FATAL] Monotonic clock unavailable during normalization: {}", error);
+                    std::process::exit(1);
+                }
+            };
 
             // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
             if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {
@@ -312,8 +452,8 @@ fn main() {
             if let Some(ref mut stream) = ipc_stream {
                 if let Ok(()) = evidence.serialize_framed(&mut framed_evidence_buf) {
                     if let Err(e) = stream.write_all(&framed_evidence_buf) {
-                        eprintln!("[WARN] IPC stream socket write failed: {}. Disabling socket output.", e);
-                        ipc_stream = None;
+                        eprintln!("[FATAL] IPC evidence delivery failed: {}. Stopping broker rather than silently dropping the stream.", e);
+                        std::process::exit(1);
                     }
                 }
             }

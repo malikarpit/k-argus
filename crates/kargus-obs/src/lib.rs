@@ -10,8 +10,8 @@ pub mod timing;
 pub use normalizer::{FramingError, ObservationEvent, ReusableNormalizer};
 pub use validator::{ObservationValidator, ValidationError};
 pub use evidence::{
-    current_session_epoch, EvidenceObject, EvidenceSigner, EvidenceVerifier, PaeEncoder,
-    ShardedReplayCache, SignatureEntry,
+    EvidenceObject, EvidenceSigner, EvidenceVerifier, PaeEncoder, ShardedReplayCache,
+    SignatureEntry,
 };
 pub use backpressure::{
     BackpressureError, BoundedDedupArena, BoundedEventQueue, RecoveryRateLimiter,

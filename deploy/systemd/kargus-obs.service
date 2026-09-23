@@ -10,7 +10,8 @@ StartLimitIntervalSec=30s
 Type=simple
 User=kargus-obs
 Group=kargus
-ExecStart=/usr/local/bin/kargus-obs --ringbuf-size 4194304 --socket-path /run/kargus/obs.sock
+EnvironmentFile=/etc/kargus/kargus-obs.env
+ExecStart=/usr/local/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus/obs.sock --socket-peer-uid ${KARGUS_ASSESS_UID} --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
 Restart=on-failure
 RestartSec=2s
 
@@ -36,6 +37,8 @@ CPUQuota=25%
 LimitNOFILE=65536
 RuntimeDirectory=kargus
 RuntimeDirectoryMode=0750
+StateDirectory=kargus-obs
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

@@ -9,6 +9,8 @@ kargus-common = { path = "../kargus-common" }
 kargus-ebpf = { path = "../kargus-ebpf" }
 ed25519-dalek = { workspace = true }
 blake3 = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true }
 prost = { workspace = true }
 bytes = { workspace = true }
 serde = { workspace = true }
