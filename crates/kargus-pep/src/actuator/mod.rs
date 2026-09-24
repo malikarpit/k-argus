@@ -6,19 +6,26 @@
 //! Conforms to ADR-0015, ADR-0024, Problem 5 §7, and Invariants P5.7-01..P5.7-16.
 
 pub mod bpf;
+pub mod bpf_sys;
 pub mod cgroup;
 pub mod pidfd;
 pub mod reconciliation;
 pub mod xdp;
 
-pub use bpf::BpfLsmActuator;
+pub use bpf::{
+    BpfLsmActuator, DEFAULT_BPF_LSM_MAP_PIN_PATH, KARGUS_DENY_EXEC, KARGUS_DENY_FILE,
+    KARGUS_DENY_SOCKET,
+};
 pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 pub use pidfd::PidfdActuator;
 pub use reconciliation::{
     plan_reconciliation_diff, DeclaredSecurityPosture, ObservedSecurityState,
     PepReconciliationActuator, ReconciliationAction, ReconciliationStatus,
 };
-pub use xdp::{IpPrefix, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError};
+pub use xdp::{
+    IpPrefix, KargusLpmKey, KargusXdpActionVal, ThreatReason, XdpAction, XdpActuator,
+    XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
+};
 
 use thiserror::Error;
 
