@@ -397,15 +397,17 @@ fn main() {
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
-        let receive_ns = match try_monotonic_now_ns() {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                eprintln!("[FATAL] Monotonic clock unavailable on observation path: {}", error);
-                std::process::exit(1);
-            }
-        };
-
         let poll_res = observer.poll_events(config.timeout_ms, |record| {
+            // Stamp each callback when the broker actually receives this event;
+            // sampling before poll would let an empty wait age every event in
+            // the next batch and manufacture stale receive coordinates.
+            let receive_ns = match try_monotonic_now_ns() {
+                Ok(timestamp) => timestamp,
+                Err(error) => {
+                    eprintln!("[FATAL] Monotonic clock unavailable on observation path: {}", error);
+                    std::process::exit(1);
+                }
+            };
             let obs = match normalizer.normalize(record, receive_ns) {
                 Ok(obs) => obs,
                 Err(error) => {

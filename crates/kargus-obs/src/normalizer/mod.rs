@@ -169,7 +169,14 @@ impl ReusableNormalizer {
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
-            let sha256_binary = hash_binary_file(&binary_path);
+            // Do not resolve and read an attacker-controlled path on the
+            // latency-sensitive event callback. The event currently carries
+            // no pinned executable file identity, so synchronous path hashing
+            // can both stall ring-buffer draining and bind a replacement file
+            // rather than the object that was executed. Keep the optional
+            // digest absent until an inode-bound, bounded off-path enricher is
+            // integrated; an absent digest must never be treated as trust.
+            let sha256_binary = Vec::new();
 
             let exec = ProcessExecutionEvent {
                 anchor: Some(anchor),
