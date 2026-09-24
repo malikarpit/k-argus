@@ -275,7 +275,7 @@ void ExecutionContext::initialize(
 }
 
 DeclarativeDAGEngine::DeclarativeDAGEngine(size_t worker_threads)
-    : worker_threads_(worker_threads) {}
+    : worker_threads_(std::clamp(worker_threads, size_t{1}, MAX_WORKER_THREADS)) {}
 
 DAGExecutionResult DeclarativeDAGEngine::execute_graph(
     const IncrementalEvidenceGraph& graph,
@@ -344,7 +344,12 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     // Parallel Level-Based Topological BFS (FIX-006, ADR-0014)
     while (!current_level.empty()) {
         const size_t level_size = current_level.size();
-        const size_t active_workers = std::min(worker_threads_, level_size);
+        // Avoid creating a short-lived thread set for narrow/deep attacker- or
+        // input-controlled DAGs. The graph has a hard node ceiling and worker
+        // count is independently clamped by the constructor.
+        const size_t active_workers = level_size >= MIN_PARALLEL_LEVEL_SIZE
+            ? std::min(worker_threads_, level_size)
+            : size_t{1};
         max_parallel_workers_utilized = std::max(max_parallel_workers_utilized, active_workers);
 
         for (const auto& h : current_level) {

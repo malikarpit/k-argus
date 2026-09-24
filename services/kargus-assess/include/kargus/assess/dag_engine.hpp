@@ -229,6 +229,9 @@ struct DAGExecutionResult {
 /// Declarative DAG Execution Engine (ADR-0014, P6.8-06)
 class DeclarativeDAGEngine {
 public:
+    static constexpr size_t MAX_WORKER_THREADS = 16;
+    static constexpr size_t MIN_PARALLEL_LEVEL_SIZE = 128;
+
     explicit DeclarativeDAGEngine(size_t worker_threads = 4);
     ~DeclarativeDAGEngine() = default;
 
