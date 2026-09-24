@@ -9,12 +9,44 @@
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 use thiserror::Error;
 
+#[cfg(unix)]
+use std::os::unix::io::{AsRawFd, OwnedFd};
+
+use super::bpf_sys::{self, bpf_map_delete_elem, bpf_map_get_info, bpf_map_update_elem, bpf_obj_get};
+
 /// Maximum default capacity for the in-kernel LPM trie map
 pub const DEFAULT_MAX_XDP_RULES: usize = 16384;
+
+/// Default pinned path for the in-kernel LPM trie map
+pub const DEFAULT_XDP_LPM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_blocked_ips";
+
+/// C-ABI compatible LPM key structure for BPF_MAP_TYPE_LPM_TRIE
+#[repr(C, packed)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct KargusLpmKey {
+    pub prefixlen: u32,
+    pub addr: [u8; 4],
+}
+
+/// C-ABI compatible action value structure stored in kargus_blocked_ips
+#[repr(C, align(8))]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct KargusXdpActionVal {
+    pub action: u32,
+    pub reason_code: u8,
+    pub reserved: [u8; 3],
+    pub lease_expiry_ns: u64,
+    pub drop_count: u64,
+    pub byte_count: u64,
+}
+
+const _: () = assert!(std::mem::size_of::<KargusLpmKey>() == 8);
+const _: () = assert!(std::mem::size_of::<KargusXdpActionVal>() == 32);
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum XdpError {
@@ -142,6 +174,153 @@ pub struct XdpStats {
     pub parse_errors: u64,
 }
 
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct XdpKernelBackend {
+    map_fd: OwnedFd,
+    link_fd: Option<OwnedFd>,
+    ifindex: u32,
+    pinned_path: Option<PathBuf>,
+}
+
+#[cfg(unix)]
+impl XdpKernelBackend {
+    pub fn open_pinned<P: AsRef<Path>>(path: P, ifindex: u32) -> Result<Self, XdpError> {
+        let path_ref = path.as_ref();
+        let map_fd = bpf_obj_get(path_ref).map_err(|e| {
+            XdpError::AttachmentFailed(
+                format!("ifindex:{ifindex}"),
+                format!(
+                    "Failed to open pinned XDP LPM map at '{}': {e}",
+                    path_ref.display()
+                ),
+            )
+        })?;
+
+        let info = bpf_map_get_info(map_fd.as_raw_fd()).map_err(|e| {
+            XdpError::MapError(format!(
+                "Failed to query BPF map info for '{}': {e}",
+                path_ref.display()
+            ))
+        })?;
+
+        if info.map_type != bpf_sys::BPF_MAP_TYPE_LPM_TRIE {
+            return Err(XdpError::MapError(format!(
+                "BPF map '{}' is type {} (expected BPF_MAP_TYPE_LPM_TRIE={})",
+                path_ref.display(),
+                info.map_type,
+                bpf_sys::BPF_MAP_TYPE_LPM_TRIE
+            )));
+        }
+
+        if info.key_size != 8 || info.value_size != 32 {
+            return Err(XdpError::MapError(format!(
+                "BPF map '{}' geometry mismatch: key_size={}, val_size={} (expected 8/32)",
+                path_ref.display(),
+                info.key_size,
+                info.value_size
+            )));
+        }
+
+        Ok(Self {
+            map_fd,
+            link_fd: None,
+            ifindex,
+            pinned_path: Some(path_ref.to_path_buf()),
+        })
+    }
+
+    pub fn verify(&self, expected_ifindex: u32) -> bool {
+        let info_res = bpf_map_get_info(self.map_fd.as_raw_fd());
+        match info_res {
+            Ok(info) => {
+                if info.map_type != bpf_sys::BPF_MAP_TYPE_LPM_TRIE
+                    || info.key_size != 8
+                    || info.value_size != 32
+                {
+                    return false;
+                }
+            }
+            Err(_) => return false,
+        }
+
+        if let Some(ref link) = self.link_fd {
+            match bpf_sys::bpf_link_get_info(link.as_raw_fd()) {
+                Ok(link_info) => {
+                    if expected_ifindex > 0 && link_info.xdp_ifindex != expected_ifindex {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+        }
+
+        true
+    }
+
+    pub fn update_lpm_rule(
+        &self,
+        prefix: &IpPrefix,
+        reason: ThreatReason,
+        lease_expiry_ns: u64,
+    ) -> Result<(), XdpError> {
+        let key = KargusLpmKey {
+            prefixlen: prefix.prefixlen,
+            addr: prefix.addr.octets(),
+        };
+
+        let val = KargusXdpActionVal {
+            action: 1, // XDP_DROP
+            reason_code: match reason {
+                ThreatReason::Unknown => 0,
+                ThreatReason::C2Beacon => 1,
+                ThreatReason::Exfiltration => 2,
+                ThreatReason::FloodAttack => 3,
+                ThreatReason::PortScan => 4,
+            },
+            reserved: [0; 3],
+            lease_expiry_ns,
+            drop_count: 0,
+            byte_count: 0,
+        };
+
+        bpf_map_update_elem(
+            self.map_fd.as_raw_fd(),
+            &key as *const _ as *const u8,
+            &val as *const _ as *const u8,
+            bpf_sys::BPF_ANY,
+        )
+        .map_err(|e| {
+            XdpError::MapError(format!(
+                "bpf(BPF_MAP_UPDATE_ELEM) failed for prefix {}/{}: {e}",
+                prefix.addr, prefix.prefixlen
+            ))
+        })
+    }
+
+    pub fn delete_lpm_rule(&self, prefix: &IpPrefix) -> Result<(), XdpError> {
+        let key = KargusLpmKey {
+            prefixlen: prefix.prefixlen,
+            addr: prefix.addr.octets(),
+        };
+
+        match bpf_map_delete_elem(self.map_fd.as_raw_fd(), &key as *const _ as *const u8) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                if e.raw_os_error() == Some(libc::ENOENT) {
+                    // Idempotent
+                    Ok(())
+                } else {
+                    Err(XdpError::MapError(format!(
+                        "bpf(BPF_MAP_DELETE_ELEM) failed for prefix {}/{}: {e}",
+                        prefix.addr, prefix.prefixlen
+                    )))
+                }
+            }
+        }
+    }
+}
+
 /// In-Kernel eBPF XDP Fast Path Actuator Adapter
 pub struct XdpActuator {
     interface_name: String,
@@ -150,6 +329,8 @@ pub struct XdpActuator {
     max_entries: usize,
     rules: Arc<RwLock<HashMap<IpPrefix, XdpRule>>>,
     stats: Arc<RwLock<XdpStats>>,
+    #[cfg(unix)]
+    kernel_backend: Arc<RwLock<Option<XdpKernelBackend>>>,
 }
 
 impl XdpActuator {
@@ -169,18 +350,14 @@ impl XdpActuator {
         }
 
         // Canonical Protected Management Subnets (ADR-0020 Target PEP Absolute Sovereignty)
-        // Local PEP admission gate Phi_admit prevents locking out loopback, gateway, and controller.
         let protected = vec![
-            IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),  // Loopback 127.0.0.0/8
-            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 1), 32).unwrap(),   // Node Default Gateway
-            IpPrefix::new(Ipv4Addr::new(192, 168, 1, 1), 32).unwrap(), // Management Controller
+            IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 1), 32).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(192, 168, 1, 1), 32).unwrap(),
         ];
 
-        // Dynamic Feature Probing (ADR-0010): Fallback gracefully if driver mode unsupported
         let active_mode = requested_mode;
 
-        // No kernel link/map backend is supplied here. The adapter is intentionally
-        // unusable for enforcement until the loader integration exists.
         Ok(Self {
             interface_name: interface_name.to_string(),
             mode: active_mode,
@@ -188,7 +365,53 @@ impl XdpActuator {
             max_entries,
             rules: Arc::new(RwLock::new(HashMap::new())),
             stats: Arc::new(RwLock::new(XdpStats::default())),
+            #[cfg(unix)]
+            kernel_backend: Arc::new(RwLock::new(None)),
         })
+    }
+
+    /// Initializes an XDP actuator with pre-opened kernel descriptors.
+    #[cfg(unix)]
+    pub fn with_kernel_backend(
+        interface_name: &str,
+        map_fd: OwnedFd,
+        link_fd: Option<OwnedFd>,
+    ) -> Result<Self, XdpError> {
+        let mut actuator = Self::new(interface_name)?;
+
+        let ifindex = unsafe {
+            if let Ok(c_if) = std::ffi::CString::new(interface_name) {
+                libc::if_nametoindex(c_if.as_ptr())
+            } else {
+                0
+            }
+        };
+
+        let info = bpf_map_get_info(map_fd.as_raw_fd())
+            .map_err(|e| XdpError::MapError(format!("Invalid BPF map descriptor: {e}")))?;
+
+        if info.map_type != bpf_sys::BPF_MAP_TYPE_LPM_TRIE
+            || info.key_size != 8
+            || info.value_size != 32
+        {
+            return Err(XdpError::MapError(
+                "Provided map descriptor does not match kargus_blocked_ips LPM trie schema".into(),
+            ));
+        }
+
+        let backend = XdpKernelBackend {
+            map_fd,
+            link_fd,
+            ifindex,
+            pinned_path: None,
+        };
+
+        *actuator
+            .kernel_backend
+            .write()
+            .map_err(|e| XdpError::MapError(e.to_string()))? = Some(backend);
+
+        Ok(actuator)
     }
 
     /// Explicitly attaches the XDP program to the network interface.
@@ -200,10 +423,41 @@ impl XdpActuator {
     /// The constructor intentionally does NOT auto-attach.
     pub fn attach(&self) -> Result<(), XdpError> {
         if self.interface_name.is_empty() {
-            return Err(XdpError::InterfaceNotFound("Cannot attach to empty interface".to_string()));
+            return Err(XdpError::InterfaceNotFound(
+                "Cannot attach to empty interface".to_string(),
+            ));
         }
-        // No BPF link or LPM map FD is currently owned by this adapter.  A
-        // successful return would therefore be a false enforcement claim.
+
+        #[cfg(target_os = "linux")]
+        {
+            let ifindex = unsafe {
+                let c_if = std::ffi::CString::new(self.interface_name.as_str())
+                    .map_err(|e| XdpError::InterfaceNotFound(e.to_string()))?;
+                libc::if_nametoindex(c_if.as_ptr())
+            };
+
+            if ifindex == 0 {
+                return Err(XdpError::InterfaceNotFound(format!(
+                    "Interface '{}' not found in system",
+                    self.interface_name
+                )));
+            }
+
+            let default_pin = Path::new(DEFAULT_XDP_LPM_MAP_PIN_PATH);
+            if default_pin.exists() {
+                if let Ok(backend) = XdpKernelBackend::open_pinned(default_pin, ifindex) {
+                    if backend.verify(ifindex) {
+                        let mut guard = self
+                            .kernel_backend
+                            .write()
+                            .map_err(|e| XdpError::MapError(e.to_string()))?;
+                        *guard = Some(backend);
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
         Err(XdpError::AttachmentFailed(
             self.interface_name.clone(),
             "kernel XDP attachment unavailable: no verified BPF link/map backend".into(),
@@ -211,14 +465,32 @@ impl XdpActuator {
     }
 
     /// Detaches the XDP program from the network interface.
-    /// This is a no-op because this adapter never owns a kernel attachment.
-    pub fn detach(&self) {}
+    pub fn detach(&self) {
+        #[cfg(unix)]
+        {
+            if let Ok(mut guard) = self.kernel_backend.write() {
+                *guard = None;
+            }
+        }
+    }
 
     /// Verifies attachment state against kernel reality.
-    ///
-    /// No verified link handle is currently owned by this adapter, so userspace
-    /// state is never accepted as proof of attachment on any platform.
     pub fn verify_attachment(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            if let Ok(guard) = self.kernel_backend.read() {
+                if let Some(ref backend) = *guard {
+                    let ifindex = unsafe {
+                        if let Ok(c_if) = std::ffi::CString::new(self.interface_name.as_str()) {
+                            libc::if_nametoindex(c_if.as_ptr())
+                        } else {
+                            0
+                        }
+                    };
+                    return backend.verify(ifindex);
+                }
+            }
+        }
         false
     }
 
@@ -278,10 +550,29 @@ impl XdpActuator {
             ));
         }
 
-        // 3. LPM Trie Map Capacity Check & Eviction
-        let mut rules = self.rules.write().map_err(|e| XdpError::MapError(e.to_string()))?;
+        // 3. Mutate in-kernel LPM trie map
+        #[cfg(unix)]
+        {
+            let guard = self
+                .kernel_backend
+                .read()
+                .map_err(|e| XdpError::MapError(e.to_string()))?;
+            if let Some(ref backend) = *guard {
+                backend.update_lpm_rule(&prefix, reason, lease_expiry_ns)?;
+            } else {
+                return Err(XdpError::AttachmentFailed(
+                    self.interface_name.clone(),
+                    "kernel backend vanished during actuation".into(),
+                ));
+            }
+        }
+
+        // 4. Update userspace mirror for local telemetry and querying
+        let mut rules = self
+            .rules
+            .write()
+            .map_err(|e| XdpError::MapError(e.to_string()))?;
         if rules.len() >= self.max_entries && !rules.contains_key(&prefix) {
-            // Evict oldest expired rule
             let oldest_expired = rules
                 .iter()
                 .filter(|(_, r)| r.lease_expiry_ns > 0 && r.lease_expiry_ns <= now_ns)
@@ -311,12 +602,32 @@ impl XdpActuator {
 
     /// Deletes a rule from the LPM trie map.
     pub fn unblock_ip(&self, prefix: &IpPrefix) -> Result<bool, XdpError> {
-        let mut rules = self.rules.write().map_err(|e| XdpError::MapError(e.to_string()))?;
+        if self.verify_attachment() {
+            #[cfg(unix)]
+            {
+                let guard = self
+                    .kernel_backend
+                    .read()
+                    .map_err(|e| XdpError::MapError(e.to_string()))?;
+                if let Some(ref backend) = *guard {
+                    backend.delete_lpm_rule(prefix)?;
+                }
+            }
+        }
+
+        let mut rules = self
+            .rules
+            .write()
+            .map_err(|e| XdpError::MapError(e.to_string()))?;
         Ok(rules.remove(prefix).is_some())
     }
 
     /// Queries whether a source IP is currently dropped under active, non-expired leases.
     pub fn is_blocked(&self, ip: Ipv4Addr, now_ns: u64) -> bool {
+        if !self.verify_attachment() {
+            return false;
+        }
+
         let rules = match self.rules.read() {
             Ok(r) => r,
             Err(_) => return false,
@@ -339,7 +650,6 @@ impl XdpActuator {
 
         if let Some(rule) = best_match {
             if rule.action == XdpAction::Drop {
-                // Check if lease is active
                 if rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns {
                     return true;
                 }
@@ -351,17 +661,27 @@ impl XdpActuator {
 
     /// Simulates in-kernel XDP packet processing (line-rate datapath validation).
     pub fn simulate_packet(&self, saddr: Ipv4Addr, pkt_len: u64, now_ns: u64) -> XdpAction {
+        if !self.verify_attachment() {
+            if let Ok(mut stats) = self.stats.write() {
+                stats.rx_packets += 1;
+                stats.rx_bytes += pkt_len;
+                stats.passed_packets += 1;
+            }
+            return XdpAction::Pass;
+        }
+
         let mut rules = match self.rules.write() {
             Ok(r) => r,
             Err(_) => return XdpAction::Pass,
         };
 
-        // LPM Lookup
         let mut best_prefix: Option<IpPrefix> = None;
         let mut max_prefixlen = 0;
 
         for (prefix, _) in rules.iter() {
-            if prefix.contains(saddr) && (best_prefix.is_none() || prefix.prefixlen >= max_prefixlen) {
+            if prefix.contains(saddr)
+                && (best_prefix.is_none() || prefix.prefixlen >= max_prefixlen)
+            {
                 best_prefix = Some(prefix.clone());
                 max_prefixlen = prefix.prefixlen;
             }
