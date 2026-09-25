@@ -146,11 +146,11 @@ fn test_neg_p05_08_map_capacity_is_not_simulated_without_backend() {
 
 #[test]
 fn test_neg_p05_10_non_existent_unblock() {
-    // NEG-P05-10: Unblocking a non-blocked CIDR returns false cleanly
+    // NEG-P05-10: Unblocking without a verified kernel backend fails closed
     let actuator = XdpActuator::new("eth0").expect("Actuator init failed");
     let target = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 200));
-    let unblocked = actuator.unblock_ip(&target).expect("Unblock error");
-    assert!(!unblocked);
+    let err = actuator.unblock_ip(&target);
+    assert!(matches!(err, Err(XdpError::AttachmentFailed(_, _))));
 }
 
 #[test]

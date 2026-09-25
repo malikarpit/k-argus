@@ -135,9 +135,9 @@ fn test_xdp_actuator_unattached_fails_closed() {
     let action = actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 10), 128, now);
     assert_eq!(action, XdpAction::Pass);
 
-    // Unblocking an unblocked prefix succeeds idempotently
+    // Unblocking without a verified kernel backend fails closed
     let unblock_res = actuator.unblock_ip(&target);
-    assert_eq!(unblock_res, Ok(false));
+    assert!(matches!(unblock_res, Err(XdpError::AttachmentFailed(_, _))));
 
     // Detach is safe to call
     actuator.detach();

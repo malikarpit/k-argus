@@ -105,7 +105,8 @@ fn handle_client(
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Capability token decode error: {}", e)))?;
 
     let now_ns = try_monotonic_now_ns()?;
-    let key_lifecycle_time_unix_sec = try_wall_clock_now_ns()? / 1_000_000_000;
+    let now_wall_unix_ns = try_wall_clock_now_ns()?;
+    let key_lifecycle_time_unix_sec = now_wall_unix_ns / 1_000_000_000;
 
     let audit_id = format!("audit-{:016x}", now_ns);
     let proposal_id = format!("prop-{}", &token.capability_id);
@@ -113,6 +114,7 @@ fn handle_client(
     // Refresh admission context with exact current timestamp per request (Fixes Frozen Timestamp DoS / Replay)
     let mut request_admission_ctx = admission_ctx.clone();
     request_admission_ctx.current_time_ns = now_ns;
+    request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
     request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
 
     let result = pipeline.execute_containment(
@@ -259,6 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut replay_tracker = SlidingBitmaskReplayTracker::new(1024);
 
     let now_ns = try_monotonic_now_ns()?;
+    let now_wall_unix_ns = try_wall_clock_now_ns()?;
 
     let admission_ctx = AdmissionContext {
         local_boot_uuid: [0u8; 16],
@@ -269,7 +272,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: now_ns,
-        key_lifecycle_time_unix_sec: try_wall_clock_now_ns()? / 1_000_000_000,
+        current_wall_time_unix_ns: now_wall_unix_ns,
+        key_lifecycle_time_unix_sec: now_wall_unix_ns / 1_000_000_000,
         authority_public_key: &trusted_auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
@@ -280,7 +284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("[PEP] Initialized local admission and audit state.");
-    println!("[PEP] PEP IPC requests currently fail closed because the wire frame has no presenter proof-of-possession.");
+    println!("[PEP] PEP IPC requires presenter proof-of-possession; missing or invalid proof is rejected. Kernel actuators remain unavailable until verified backends are wired.");
 
     if !daemon_mode {
         println!("[PEP] Initialization sanity check passed. To start server, use --daemon");
