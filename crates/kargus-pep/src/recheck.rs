@@ -27,6 +27,20 @@ pub enum RecheckResult {
 pub struct StateRechecker;
 
 impl StateRechecker {
+    fn read_bounded_proc_text(file: File, max_bytes: usize) -> io::Result<String> {
+        let read_limit = max_bytes.saturating_add(1) as u64;
+        let mut bytes = Vec::with_capacity(max_bytes.saturating_add(1));
+        file.take(read_limit).read_to_end(&mut bytes)?;
+        if bytes.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "procfs identity record exceeded its configured size limit",
+            ));
+        }
+        String::from_utf8(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "procfs identity record is not UTF-8"))
+    }
+
     /// A pidfd is a stable reference to the process selected at admission. Poll
     /// it before and after procfs reads: if it becomes readable, procfs paths
     /// addressed by the recycled numeric PID must not be trusted.
@@ -176,14 +190,13 @@ impl StateRechecker {
         }
 
         // Read stat via pinned directory descriptor
-        let mut stat_file = match Self::openat_child(pid_dir_fd, "stat") {
+        let stat_file = match Self::openat_child(pid_dir_fd, "stat") {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
             Err(e) => return Err(e),
         };
 
-        let mut stat_content = String::with_capacity(512);
-        stat_file.read_to_string(&mut stat_content)?;
+        let stat_content = Self::read_bounded_proc_text(stat_file, 4096)?;
 
         // Step 3: Secure procfs parsing immune to comm whitespace/parenthesis injection (CVE-2018-1124)
         let (_comm, starttime_ticks) = match Self::parse_proc_stat_content(&stat_content) {
@@ -228,15 +241,14 @@ impl StateRechecker {
         // Step 6: Verify unified cgroup membership via pinned directory descriptor:
         // read cgroup relative to pid_dir_fd, then resolve its kernel/BPF identity
         // via the descriptor-pinned cgroup resolver.
-        let mut cg_file = match Self::openat_child(pid_dir_fd, "cgroup") {
+        let cg_file = match Self::openat_child(pid_dir_fd, "cgroup") {
             Ok(f) => f,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
             Err(error) => return Err(error),
         };
         let expected_cgroup_id = kargus_common::parse_cgroup_id(&anchor.cgroup_uuid)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid numeric cgroup ID"))?;
-        let mut cg_content = String::new();
-        cg_file.read_to_string(&mut cg_content)?;
+        let cg_content = Self::read_bounded_proc_text(cg_file, 64 * 1024)?;
         let cgroup_path = cg_content.lines()
             .find_map(|line| line.strip_prefix("0::"))
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing unified cgroup v2 entry"))?;
@@ -287,8 +299,10 @@ impl StateRechecker {
         Ok((comm, starttime_ticks))
     }
 
-    /// Verifies clock ticks converted to nanoseconds within a +/- 2 tick tolerance window.
-    /// Eliminates clock tick dimensionality mismatch while detecting PID recycling (TEST-NEG-02).
+    /// Verifies the exact USER_HZ bucket produced by Linux's nsec_to_clock_t().
+    /// `/proc/<pid>/stat` does not expose nanosecond precision, so a multi-tick
+    /// tolerance would accept unrelated process births. This is a consistency
+    /// check only; it cannot distinguish two births inside one tick bucket.
     pub fn verify_process_timing(
         anchor_birth_nsec: u64,
         starttime_ticks: u64,
@@ -301,21 +315,21 @@ impl StateRechecker {
         if clk_tck == 0 {
             return Err("Invalid zero clock-tick rate".into());
         }
-        let valid_clk_tck = clk_tck;
-        let tick_ns = 1_000_000_000u64 / valid_clk_tck;
-        let live_birth_approx_ns = starttime_ticks.saturating_mul(tick_ns);
-
-        let diff = if live_birth_approx_ns >= anchor_birth_nsec {
-            live_birth_approx_ns - anchor_birth_nsec
-        } else {
-            anchor_birth_nsec - live_birth_approx_ns
-        };
-
-        let max_tolerance = 2 * tick_ns;
-        if diff > max_tolerance {
+        if 1_000_000_000u64 % clk_tck != 0 {
             return Err(format!(
-                "PID recycled: expected birth {} ns, observed approx {} ns (diff {} ns > {} ns tolerance)",
-                anchor_birth_nsec, live_birth_approx_ns, diff, max_tolerance
+                "Unsupported USER_HZ {clk_tck}: exact Linux starttime conversion cannot be reproduced safely"
+            ));
+        }
+        let tick_ns = 1_000_000_000u64 / clk_tck;
+        if tick_ns == 0 {
+            return Err("Invalid USER_HZ produced a zero-width starttime bucket".into());
+        }
+
+        let expected_starttime_ticks = anchor_birth_nsec / tick_ns;
+        if starttime_ticks != expected_starttime_ticks {
+            return Err(format!(
+                "PID birth-time bucket mismatch: anchor {} ns maps to USER_HZ tick {}, observed tick {}",
+                anchor_birth_nsec, expected_starttime_ticks, starttime_ticks
             ));
         }
 

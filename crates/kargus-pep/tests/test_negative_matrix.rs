@@ -714,29 +714,29 @@ fn test_neg_01_procfs_comm_injection_cve_2018_1124() {
 }
 
 // -----------------------------------------------------------------------------
-// TEST-NEG-02: Jiffies Dimensionality & Tick Skew Tolerance
+// TEST-NEG-02: Jiffies Dimensionality & Exact USER_HZ Bucket
 // -----------------------------------------------------------------------------
 #[test]
-fn test_neg_02_jiffies_dimensionality_and_tick_skew() {
+fn test_neg_02_jiffies_dimensionality_and_exact_tick_bucket() {
     let clk_tck = 100u64; // 10 ms (10,000,000 ns) per tick
     let starttime_ticks = 5_000u64; // Approx 50,000,000,000 ns
 
-    // 1. Within +/- 2 tick tolerance window (<= 20 ms / 20,000,000 ns) -> ACCEPTED
-    let anchor_birth_within_tolerance = 50_015_000_000u64; // 15 ms diff (1.5 ticks <= 2 ticks)
+    // 1. Same quantized USER_HZ bucket -> accepted as a consistency check.
+    let anchor_birth_same_bucket = 50_009_999_999u64;
     assert!(StateRechecker::verify_process_timing(
-        anchor_birth_within_tolerance,
+        anchor_birth_same_bucket,
         starttime_ticks,
         clk_tck
     ).is_ok());
 
-    // 2. Beyond +/- 2 tick tolerance window (> 20 ms / 20,000,000 ns) -> REJECTED (PID recycled)
-    let anchor_birth_beyond_tolerance = 50_035_000_000u64; // 35 ms diff (3.5 ticks > 2 ticks)
+    // 2. The next USER_HZ bucket must be rejected; there is no multi-tick tolerance.
+    let anchor_birth_next_bucket = 50_010_000_000u64;
     let err = StateRechecker::verify_process_timing(
-        anchor_birth_beyond_tolerance,
+        anchor_birth_next_bucket,
         starttime_ticks,
         clk_tck
     ).unwrap_err();
-    assert!(err.contains("PID recycled"));
+    assert!(err.contains("bucket mismatch"));
 }
 
 // -----------------------------------------------------------------------------
