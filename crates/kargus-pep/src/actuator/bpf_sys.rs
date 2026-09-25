@@ -14,6 +14,7 @@ use std::path::Path;
 pub const BPF_MAP_LOOKUP_ELEM: u32 = 1;
 pub const BPF_MAP_UPDATE_ELEM: u32 = 2;
 pub const BPF_MAP_DELETE_ELEM: u32 = 3;
+pub const BPF_PROG_GET_FD_BY_ID: u32 = 13;
 pub const BPF_OBJ_PIN: u32 = 6;
 pub const BPF_OBJ_GET: u32 = 7;
 pub const BPF_OBJ_GET_INFO_BY_FD: u32 = 15;
@@ -25,7 +26,12 @@ pub const BPF_EXIST: u64 = 2;
 
 pub const BPF_MAP_TYPE_HASH: u32 = 1;
 pub const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
+pub const BPF_F_NO_PREALLOC: u32 = 1;
+pub const BPF_PROG_TYPE_XDP: u32 = 6;
+pub const BPF_PROG_TYPE_LSM: u32 = 29;
+pub const BPF_ATTACH_TYPE_LSM_MAC: u32 = 28;
 pub const BPF_LINK_TYPE_XDP: u32 = 6;
+pub const BPF_LINK_TYPE_TRACING: u32 = 2;
 pub const BPF_XDP: u32 = 37;
 
 #[repr(C)]
@@ -52,6 +58,32 @@ pub struct BpfAttrObjInfo {
     pub bpf_fd: u32,
     pub info_len: u32,
     pub info: u64,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+struct BpfProgGetFdByIdAttr {
+    prog_id: u32,
+    next_id: u32,
+    open_flags: u32,
+}
+
+/// Stable prefix through `map_ids` from Linux UAPI `struct bpf_prog_info`.
+/// Newer kernel fields are intentionally not represented or read.
+#[repr(C, align(8))]
+#[derive(Copy, Clone, Default)]
+struct BpfProgInfoMapIds {
+    prog_type: u32,
+    id: u32,
+    tag: [u8; 8],
+    jited_prog_len: u32,
+    xlated_prog_len: u32,
+    jited_prog_insns: u64,
+    xlated_prog_insns: u64,
+    load_time: u64,
+    created_by_uid: u32,
+    nr_map_ids: u32,
+    map_ids: u64,
 }
 
 #[repr(C)]
@@ -92,7 +124,8 @@ pub struct BpfLinkInfo {
     pub link_type: u32,
     pub id: u32,
     pub prog_id: u32,
-    pub xdp_ifindex: u32,
+    /// First `u32` in the link-type-specific union: tracing attach_type or XDP ifindex.
+    pub attach_type_or_ifindex: u32,
     pub padding: [u8; 56],
 }
 
@@ -214,6 +247,94 @@ pub fn bpf_link_get_info(link_fd: RawFd) -> io::Result<BpfLinkInfo> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "bpf(BPF_OBJ_GET_INFO_BY_FD) is only supported on Linux",
+        ))
+    }
+}
+
+/// Checks kernel-reported program type and map references for a live BPF link.
+/// A map fd alone is not evidence that any attached program consults that map.
+#[cfg(unix)]
+pub fn bpf_link_program_uses_map(
+    link_fd: RawFd,
+    expected_link_type: u32,
+    expected_attach_or_ifindex: u32,
+    expected_prog_type: u32,
+    map_id: u32,
+) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let link = bpf_link_get_info(link_fd)?;
+        if link.link_type != expected_link_type
+            || link.prog_id == 0
+            || link.attach_type_or_ifindex != expected_attach_or_ifindex
+        {
+            return Ok(false);
+        }
+
+        let attr = BpfProgGetFdByIdAttr {
+            prog_id: link.prog_id,
+            next_id: 0,
+            open_flags: 0,
+        };
+        let prog_fd = unsafe {
+            bpf_syscall(
+                BPF_PROG_GET_FD_BY_ID,
+                &attr as *const _ as *const libc::c_void,
+                std::mem::size_of::<BpfProgGetFdByIdAttr>(),
+            )
+        };
+        if prog_fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let prog_fd = unsafe { OwnedFd::from_raw_fd(prog_fd as RawFd) };
+
+        const MAX_PROGRAM_MAPS: usize = 64;
+        let mut map_ids = [0u32; MAX_PROGRAM_MAPS];
+        let mut info = BpfProgInfoMapIds {
+            nr_map_ids: MAX_PROGRAM_MAPS as u32,
+            map_ids: map_ids.as_mut_ptr() as u64,
+            ..BpfProgInfoMapIds::default()
+        };
+        let info_attr = BpfAttrObjInfo {
+            bpf_fd: prog_fd.as_raw_fd() as u32,
+            info_len: std::mem::size_of::<BpfProgInfoMapIds>() as u32,
+            info: &mut info as *mut _ as u64,
+        };
+        let result = unsafe {
+            bpf_syscall(
+                BPF_OBJ_GET_INFO_BY_FD,
+                &info_attr as *const _ as *const libc::c_void,
+                std::mem::size_of::<BpfAttrObjInfo>(),
+            )
+        };
+        if result < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.id != link.prog_id || info.prog_type != expected_prog_type {
+            return Ok(false);
+        }
+        let count = info.nr_map_ids as usize;
+        if count > map_ids.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "BPF program references more maps than the bounded verification buffer",
+            ));
+        }
+        Ok(map_ids[..count].contains(&map_id))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            link_fd,
+            expected_link_type,
+            expected_attach_or_ifindex,
+            expected_prog_type,
+            map_id,
+        );
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "BPF link verification is only supported on Linux",
         ))
     }
 }

@@ -6,15 +6,16 @@
 //! Conforms to ADR-0003, ADR-0010, ADR-0015, ADR-0020, ADR-0024,
 //! Problem 5 §7, and Invariants P5.7-01..P5.7-16.
 //!
-//! Enforces sub-microsecond inline denial directly in the Linux kernel
-//! by mutating `kargus_denied_cgroups` (`BPF_MAP_TYPE_HASH`).
+//! Provides a fail-closed userspace adapter for the kernel-owned
+//! `kargus_denied_cgroups` (`BPF_MAP_TYPE_HASH`) map. A map update is not
+//! reported as enforcement unless the live link/program/map binding verifies.
 
 use super::bpf_sys::{
-    self, bpf_map_delete_elem, bpf_map_get_info, bpf_map_lookup_elem, bpf_map_update_elem,
-    bpf_obj_get, BPF_ANY, BPF_MAP_TYPE_HASH,
+    self, bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
+    bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get, BPF_ANY, BPF_MAP_TYPE_HASH,
 };
 use super::ActuatorError;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 #[cfg(unix)]
@@ -23,6 +24,7 @@ use std::os::unix::io::{AsRawFd, OwnedFd};
 pub const KARGUS_DENY_EXEC: u32 = 1 << 0;
 pub const KARGUS_DENY_SOCKET: u32 = 1 << 1;
 pub const KARGUS_DENY_FILE: u32 = 1 << 2;
+const KARGUS_SUPPORTED_DENY_FLAGS: u32 = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE;
 
 /// Default pin path for the in-kernel BPF LSM containment hash map
 pub const DEFAULT_BPF_LSM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_denied_cgroups";
@@ -32,7 +34,6 @@ pub const DEFAULT_BPF_LSM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_denied
 pub struct BpfLsmKernelBackend {
     map_fd: OwnedFd,
     link_fd: Option<OwnedFd>,
-    pinned_path: Option<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -63,46 +64,47 @@ impl BpfLsmKernelBackend {
                 BPF_MAP_TYPE_HASH
             )));
         }
-        if info.key_size != 8 || info.value_size != 4 {
+        if info.key_size != 8 || info.value_size != 4 || info.max_entries != 1024 {
             return Err(ActuatorError::BpfError(format!(
-                "BPF map '{}' geometry mismatch: key_size={}, val_size={} (expected 8/4)",
+                "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={} (expected 8/4/1024)",
                 path_ref.display(),
                 info.key_size,
-                info.value_size
+                info.value_size,
+                info.max_entries
             )));
         }
 
         Ok(Self {
             map_fd,
             link_fd: None,
-            pinned_path: Some(path_ref.to_path_buf()),
         })
     }
 
-    /// Verifies the map descriptor and optional link descriptor against kernel reality.
+    /// Verifies the map descriptor and its live LSM link/program association.
     pub fn verify(&self) -> bool {
-        let info_res = bpf_map_get_info(self.map_fd.as_raw_fd());
-        match info_res {
-            Ok(info) => {
-                if info.map_type != BPF_MAP_TYPE_HASH || info.key_size != 8 || info.value_size != 4
-                {
-                    return false;
-                }
-            }
-            Err(_) => return false,
-        }
-
-        if let Some(ref link) = self.link_fd {
-            if bpf_sys::bpf_link_get_info(link.as_raw_fd()).is_err() {
-                return false;
-            }
-        }
-
-        true
+        let info = match bpf_map_get_info(self.map_fd.as_raw_fd()) {
+            Ok(info)
+                if info.map_type == BPF_MAP_TYPE_HASH
+                    && info.key_size == 8
+                    && info.value_size == 4
+                    && info.max_entries == 1024 => info,
+            _ => return false,
+        };
+        let Some(link) = self.link_fd.as_ref() else {
+            return false;
+        };
+        bpf_link_program_uses_map(
+            link.as_raw_fd(),
+            bpf_sys::BPF_LINK_TYPE_TRACING,
+            bpf_sys::BPF_ATTACH_TYPE_LSM_MAC,
+            bpf_sys::BPF_PROG_TYPE_LSM,
+            info.id,
+        )
+        .unwrap_or(false)
     }
 
     /// Inserts or updates containment policy flags for target cgroup.
-    pub fn update_cgroup_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
+    fn update_cgroup_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
         let val_bytes = flags.to_ne_bytes();
 
@@ -120,7 +122,7 @@ impl BpfLsmKernelBackend {
     }
 
     /// Removes containment policy flags for target cgroup.
-    pub fn delete_cgroup_flags(&self, cgroup_id: u64) -> Result<(), ActuatorError> {
+    fn delete_cgroup_flags(&self, cgroup_id: u64) -> Result<(), ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
 
         match bpf_map_delete_elem(self.map_fd.as_raw_fd(), key_bytes.as_ptr()) {
@@ -139,7 +141,7 @@ impl BpfLsmKernelBackend {
     }
 
     /// Queries active containment policy flags directly from the in-kernel map.
-    pub fn lookup_cgroup_flags(&self, cgroup_id: u64) -> Result<Option<u32>, ActuatorError> {
+    fn lookup_cgroup_flags(&self, cgroup_id: u64) -> Result<Option<u32>, ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
         let mut val_bytes = [0u8; 4];
 
@@ -183,6 +185,9 @@ impl BpfLsmActuator {
         #[cfg(unix)]
         {
             let backend = BpfLsmKernelBackend::open_pinned(path)?;
+            if !backend.verify() {
+                return Self::unavailable();
+            }
             Ok(Self {
                 inner: Arc::new(RwLock::new(Some(backend))),
             })
@@ -200,7 +205,11 @@ impl BpfLsmActuator {
         let info = bpf_map_get_info(map_fd.as_raw_fd())
             .map_err(|e| ActuatorError::BpfError(format!("Invalid BPF map descriptor: {e}")))?;
 
-        if info.map_type != BPF_MAP_TYPE_HASH || info.key_size != 8 || info.value_size != 4 {
+        if info.map_type != BPF_MAP_TYPE_HASH
+            || info.key_size != 8
+            || info.value_size != 4
+            || info.max_entries != 1024
+        {
             return Err(ActuatorError::BpfError(
                 "Provided map descriptor does not match kargus_denied_cgroups schema".into(),
             ));
@@ -209,8 +218,10 @@ impl BpfLsmActuator {
         let backend = BpfLsmKernelBackend {
             map_fd,
             link_fd,
-            pinned_path: None,
         };
+        if !backend.verify() {
+            return Self::unavailable();
+        }
 
         Ok(Self {
             inner: Arc::new(RwLock::new(Some(backend))),
@@ -222,6 +233,9 @@ impl BpfLsmActuator {
         #[cfg(unix)]
         {
             let backend = BpfLsmKernelBackend::open_pinned(path)?;
+            if !backend.verify() {
+                return Self::unavailable();
+            }
             let mut guard = self
                 .inner
                 .write()
@@ -262,6 +276,11 @@ impl BpfLsmActuator {
 
     /// Inserts containment policy flags for target cgroup into the kernel map.
     pub fn set_containment_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
+        if flags == 0 || flags & !KARGUS_SUPPORTED_DENY_FLAGS != 0 {
+            return Err(ActuatorError::BpfError(
+                "containment flags are empty or contain unsupported bits".into(),
+            ));
+        }
         #[cfg(unix)]
         {
             let guard = self
@@ -269,6 +288,9 @@ impl BpfLsmActuator {
                 .read()
                 .map_err(|e| ActuatorError::BpfError(e.to_string()))?;
             if let Some(ref backend) = *guard {
+                if !backend.verify() {
+                    return Self::unavailable();
+                }
                 return backend.update_cgroup_flags(cgroup_id, flags);
             }
         }
@@ -285,6 +307,9 @@ impl BpfLsmActuator {
                 .read()
                 .map_err(|e| ActuatorError::BpfError(e.to_string()))?;
             if let Some(ref backend) = *guard {
+                if !backend.verify() {
+                    return Self::unavailable();
+                }
                 return backend.delete_cgroup_flags(cgroup_id);
             }
         }
@@ -301,6 +326,9 @@ impl BpfLsmActuator {
                 .read()
                 .map_err(|e| ActuatorError::BpfError(e.to_string()))?;
             if let Some(ref backend) = *guard {
+                if !backend.verify() {
+                    return Self::unavailable();
+                }
                 return backend.lookup_cgroup_flags(cgroup_id);
             }
         }
