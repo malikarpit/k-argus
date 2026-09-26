@@ -19,7 +19,7 @@ message FreshnessEpochs {
 }
 
 message ValidityWindow {
-  uint64 not_before_ns = 1;                  // UNIX epoch timestamp in nanoseconds
+  uint64 not_before_ns = 1;                  // UTC Unix epoch nanoseconds (cross-host)
   uint64 not_after_ns = 2;                   // not_after_ns - not_before_ns <= 10s
 }
 
@@ -54,5 +54,5 @@ message ContainmentExecutionRequest {
   CapabilityEnvelope envelope = 1;
   bytes presenter_public_key = 2;            // 32-byte Ed25519 public key
   bytes proof_of_possession_sig = 3;         // 64-byte Ed25519 signature over H(payload) || execution_time_ns
-  uint64 execution_time_ns = 4;
+  uint64 execution_time_ns = 4;              // Presenter CLOCK_MONOTONIC ns; PEP enforces bounded receipt skew
 }
