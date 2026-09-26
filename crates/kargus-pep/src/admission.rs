@@ -23,7 +23,14 @@ pub struct AdmissionContext<'a> {
     pub local_mnt_ns_id: u64,
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
+    /// Monotonic time for local sequencing, freshness, and DPoP replay binding.
     pub current_time_ns: u64,
+    /// Presenter-provided monotonic coordinate from the DPoP request frame.
+    /// It is checked against `current_time_ns` before signature verification.
+    pub presenter_execution_time_ns: Option<u64>,
+    /// Signed cross-host capability window is UTC Unix nanoseconds, not a
+    /// host-local monotonic coordinate.
+    pub current_wall_time_unix_ns: u64,
     /// Unix seconds for key-ring activation/grace windows. This is intentionally
     /// separate from the monotonic nanoseconds used for capability leases.
     pub key_lifecycle_time_unix_sec: u64,
@@ -127,7 +134,14 @@ pub fn evaluate_admission(
         let payload_hash = blake3::hash(&envelope.payload);
         let mut dpop_msg = [0u8; 40];
         dpop_msg[..32].copy_from_slice(payload_hash.as_bytes());
-        dpop_msg[32..40].copy_from_slice(&ctx.current_time_ns.to_be_bytes());
+        let presenter_execution_time_ns = ctx
+            .presenter_execution_time_ns
+            .unwrap_or(ctx.current_time_ns);
+        let execution_skew_ns = presenter_execution_time_ns.abs_diff(ctx.current_time_ns);
+        if presenter_execution_time_ns == 0 || execution_skew_ns > CLOCK_SKEW_TOLERANCE_NS {
+            return ExecutionOutcome::RejectedPresenterMismatch;
+        }
+        dpop_msg[32..40].copy_from_slice(&presenter_execution_time_ns.to_be_bytes());
 
         let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes) else {
             return ExecutionOutcome::RejectedPresenterMismatch;
@@ -203,14 +217,14 @@ pub fn evaluate_admission(
     // Phi_5: Temporal Freshness Window & Lease Ceiling (INV-AUTH-11, Safeguard 8)
     // -------------------------------------------------------------------------
     if let Some(val) = &token.validity {
-        if val.not_after_ns < val.not_before_ns {
+        if ctx.current_wall_time_unix_ns == 0 || val.not_after_ns < val.not_before_ns {
             return ExecutionOutcome::RejectedLeaseExpired;
         }
         if val.not_after_ns.saturating_sub(val.not_before_ns) > MAX_LEASE_DURATION_NS {
             return ExecutionOutcome::RejectedLeaseExpired;
         }
-        if ctx.current_time_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS) < val.not_before_ns
-            || ctx.current_time_ns > val.not_after_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+        if ctx.current_wall_time_unix_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS) < val.not_before_ns
+            || ctx.current_wall_time_unix_ns > val.not_after_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
         {
             return ExecutionOutcome::RejectedLeaseExpired;
         }
@@ -383,6 +397,8 @@ mod tests {
             min_policy_epoch: 1,
             current_topology_epoch: 1,
             current_time_ns: 1_000_000_000,
+            presenter_execution_time_ns: None,
+            current_wall_time_unix_ns: 1_000_000_000,
             key_lifecycle_time_unix_sec: kargus_common::try_wall_clock_now_ns().unwrap() / 1_000_000_000,
             authority_public_key: &dummy_pubkey, // Dummy: should match via ring, not this pubkey
             key_ring: Some(&ring),

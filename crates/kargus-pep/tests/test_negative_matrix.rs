@@ -74,6 +74,8 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: 1_000_000_500,
+        presenter_execution_time_ns: None,
+        current_wall_time_unix_ns: 1_000_000_500,
         key_lifecycle_time_unix_sec: 0,
         authority_public_key: auth_pubkey,
         key_ring: None,
@@ -651,6 +653,7 @@ fn test_v2_symmetric_clock_skew_tolerance_at_expiry_boundary() {
     // 1. Evaluated at not_after_ns + 50ms (within 100ms tolerance) -> ADMITTED
     let mut ctx = standard_context(&auth_pubkey);
     ctx.current_time_ns = not_after_ns + 50_000_000;
+    ctx.current_wall_time_unix_ns = not_after_ns + 50_000_000;
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
 
     let outcome = evaluate_admission(
@@ -666,6 +669,7 @@ fn test_v2_symmetric_clock_skew_tolerance_at_expiry_boundary() {
     // 2. Evaluated at not_after_ns + 150ms (beyond 100ms tolerance) -> REJECTED
     let mut tracker2 = SlidingBitmaskReplayTracker::new(1);
     ctx.current_time_ns = not_after_ns + 150_000_000;
+    ctx.current_wall_time_unix_ns = not_after_ns + 150_000_000;
     let dpop_sig2 = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
 
     let outcome2 = evaluate_admission(
