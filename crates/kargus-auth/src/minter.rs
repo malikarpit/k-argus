@@ -68,7 +68,7 @@ impl CapabilityMinter {
         presenter_public_key: &[u8; 32],
         target_seq: u64,
         nonce_uuid: &str,
-        current_time_ns: u64,
+        current_wall_time_unix_ns: u64,
         lease_duration_ms: u64,
     ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
         // 1. Evaluate proposal under policy rules
@@ -102,8 +102,8 @@ impl CapabilityMinter {
 
         let lease_duration_ns = parameter_bounds.max_duration_ms * 1_000_000;
         let validity = ValidityWindow {
-            not_before_ns: current_time_ns,
-            not_after_ns: current_time_ns.saturating_add(lease_duration_ns),
+            not_before_ns: current_wall_time_unix_ns,
+            not_after_ns: current_wall_time_unix_ns.saturating_add(lease_duration_ns),
         };
 
         let epochs = FreshnessEpochs {

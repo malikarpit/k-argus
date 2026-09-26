@@ -16,7 +16,7 @@ use std::time::Duration;
 use zeroize::Zeroize;
 
 use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
-use kargus_common::{try_monotonic_now_ns, ActionProposalObject};
+use kargus_common::{try_wall_clock_now_ns, ActionProposalObject};
 use prost::Message;
 
 fn print_help() {
@@ -203,7 +203,7 @@ fn handle_client(
     let proposal = ActionProposalObject::decode(&payload[..])
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
 
-    let now_ns = try_monotonic_now_ns()?;
+    let now_unix_ns = try_wall_clock_now_ns()?;
 
     let nonce = generate_nonce()?;
 
@@ -213,7 +213,7 @@ fn handle_client(
         presenter_pubkey,
         1,
         &nonce,
-        now_ns,
+        now_unix_ns,
         5000,
     ) {
         Ok((_token, envelope)) => {
