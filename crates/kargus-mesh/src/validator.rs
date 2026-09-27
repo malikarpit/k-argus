@@ -29,6 +29,13 @@ pub enum ValidationError {
     QueueSaturated { current: usize, capacity: usize },
     #[error("Equivocation detected: producer={producer_spiffe_id}, dot={sequence_dot} (P6.7-03)")]
     EquivocationDetected { producer_spiffe_id: String, sequence_dot: u64 },
+    #[error("Equivocation digest conflict detected without retained signed proof: producer={producer_spiffe_id}, dot={sequence_dot}, first={first_payload_digest:?}, second={second_payload_digest:?}")]
+    EquivocationEvidenceUnavailable {
+        producer_spiffe_id: String,
+        sequence_dot: u64,
+        first_payload_digest: [u8; 32],
+        second_payload_digest: [u8; 32],
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -401,6 +408,22 @@ impl ReceiverValidator {
                     error: ValidationError::EquivocationDetected {
                         producer_spiffe_id: proof.producer_spiffe_id,
                         sequence_dot: proof.sequence_dot,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::EquivocationEvidenceUnavailable {
+                producer_spiffe_id,
+                sequence_dot,
+                first_payload_digest,
+                second_payload_digest,
+            }) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::EquivocationEvidenceUnavailable {
+                        producer_spiffe_id,
+                        sequence_dot,
+                        first_payload_digest,
+                        second_payload_digest,
                     },
                     authenticated_header: Some(auth_header),
                 };

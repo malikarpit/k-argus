@@ -203,7 +203,10 @@ async fn handle_connection(
                     ValidationError::ReplayDetected { .. } => MeshStatus::RejectedReplayDetected,
                     ValidationError::InvalidSignature(_) => MeshStatus::RejectedInvalidSignature,
                     ValidationError::QueueSaturated { .. } => MeshStatus::RejectedQueueSaturated,
-                    ValidationError::EquivocationDetected { .. } => MeshStatus::RejectedEquivocationDetected,
+                    ValidationError::EquivocationDetected { .. }
+                    | ValidationError::EquivocationEvidenceUnavailable { .. } => {
+                        MeshStatus::RejectedEquivocationDetected
+                    }
                 };
                 MeshAckMessage {
                     ack_message_id,

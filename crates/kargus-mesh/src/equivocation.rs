@@ -35,6 +35,12 @@ pub enum EquivocationError {
     ReplayDetected([u8; 32]),
     StaleSequence { slot: u64, oldest_accepted: u64 },
     EquivocationDetected(EquivocationProofRecord),
+    EquivocationEvidenceUnavailable {
+        producer_spiffe_id: String,
+        sequence_dot: u64,
+        first_payload_digest: [u8; 32],
+        second_payload_digest: [u8; 32],
+    },
     ForwardJumpExceeded {
         slot: u64,
         high_watermark: u64,
@@ -179,12 +185,19 @@ impl AntiEquivocationTracker {
                     .recent_messages
                     .iter()
                     .find(|(s, _)| *s == slot)
-                    .map(|(_, m)| m.clone())
-                    .unwrap_or_else(|| {
-                        let mut syn = message.clone();
-                        syn.payload_digest = existing_digest.to_vec();
-                        syn
+                    .map(|(_, m)| m.clone());
+                let Some(existing_msg) = existing_msg else {
+                    // Never fabricate a prior signed envelope by copying the
+                    // conflicting frame and swapping its digest. Preserve the
+                    // known digest conflict, but report that portable proof
+                    // material has aged out of the bounded message cache.
+                    return Err(EquivocationError::EquivocationEvidenceUnavailable {
+                        producer_spiffe_id: peer_id.to_string(),
+                        sequence_dot: slot,
+                        first_payload_digest: existing_digest,
+                        second_payload_digest: payload_digest,
                     });
+                };
                 let (message_1, message_2) = if existing_digest < payload_digest {
                     (existing_msg, message.clone())
                 } else {
