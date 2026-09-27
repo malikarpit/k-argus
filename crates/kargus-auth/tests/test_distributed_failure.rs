@@ -27,11 +27,11 @@ fn test_inv_p11_02_e3_e5_freeze_and_e0_e2_degraded_continuation() {
 
     // In steady-state healthy condition, all tiers are permitted
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
         AuthorizationOutcome::Permitted
     );
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
         AuthorizationOutcome::Permitted
     );
 
@@ -40,33 +40,33 @@ fn test_inv_p11_02_e3_e5_freeze_and_e0_e2_degraded_continuation() {
 
     // Tiers E0–E2 continue with DegradedLocalPermitted marker
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeSafeHold, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeSafeHold, t_now - 100, t_now),
         AuthorizationOutcome::DegradedLocalPermitted
     );
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
         AuthorizationOutcome::DegradedLocalPermitted
     );
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeBpfLsmBlock, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeBpfLsmBlock, t_now - 100, t_now),
         AuthorizationOutcome::DegradedLocalPermitted
     );
 
     // Tiers E3–E5 are strictly frozen (INV-P11-02)
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeNetworkIsolate
         }
     );
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeProcessTerminate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeProcessTerminate, t_now - 100, t_now),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeProcessTerminate
         }
     );
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeNodeDrain, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNodeDrain, t_now - 100, t_now),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeNodeDrain
         }
@@ -80,19 +80,19 @@ fn test_inv_p11_05_hard_stale_lease_expiration() {
 
     // Within lease window: permitted
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 499_999_999),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 499_999_999),
         AuthorizationOutcome::Permitted
     );
 
     // Exactly at expiry boundary: permitted
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_000),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_000),
         AuthorizationOutcome::Permitted
     );
 
     // 1 ns past expiry: expired lease rejected
     assert_eq!(
-        ctrl.evaluate_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_001),
+        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_001),
         AuthorizationOutcome::ExpiredLeaseRejected
     );
 }
@@ -123,7 +123,7 @@ fn test_inv_p11_09_mr7_anti_resurrection_across_crash_restart() {
 
     // Phase 3: Assert pre-crash token CANNOT be resurrected (INV-P11-09)
     let ctrl = PartitionPolicyController::new(post_epoch, DEFAULT_MAX_STALE_LEASE_NS);
-    let outcome = ctrl.evaluate_containment_request(
+    let outcome = ctrl.evaluate_local_monotonic_containment_request(
         pre_crash_token_epoch,
         ContainmentActionType::ActionTypeCgroupFreeze,
         1000,
