@@ -106,7 +106,11 @@ impl BpfLsmKernelBackend {
     /// Inserts or updates containment policy flags for target cgroup.
     fn update_cgroup_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
-        let val_bytes = flags.to_ne_bytes();
+        // Additive containment must not clear a different active denial class.
+        // PEP serializes writers through its actuator lock; recovery uses the
+        // separately authorized removal path.
+        let existing = self.lookup_cgroup_flags(cgroup_id)?.unwrap_or(0);
+        let val_bytes = (existing | flags).to_ne_bytes();
 
         bpf_map_update_elem(
             self.map_fd.as_raw_fd(),
@@ -285,7 +289,7 @@ impl BpfLsmActuator {
         {
             let guard = self
                 .inner
-                .read()
+                .write()
                 .map_err(|e| ActuatorError::BpfError(e.to_string()))?;
             if let Some(ref backend) = *guard {
                 if !backend.verify() {

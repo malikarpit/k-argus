@@ -85,20 +85,20 @@ fn handle_client(
     let mut payload = vec![0u8; msg_len];
     stream.read_exact(&mut payload)?;
 
-    let (envelope, presenter_pubkey, proof_of_possession_sig) = if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
+    let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) = if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
         if let Some(env) = req.envelope {
             let pk = if req.presenter_public_key.is_empty() { None } else { Some(req.presenter_public_key) };
             let pop = if req.proof_of_possession_sig.is_empty() { None } else { Some(req.proof_of_possession_sig) };
-            (env, pk, pop)
+            (env, pk, pop, Some(req.execution_time_ns))
         } else {
             let env = CapabilityEnvelope::decode(&payload[..])
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
-            (env, None, None)
+            (env, None, None, None)
         }
     } else {
         let env = CapabilityEnvelope::decode(&payload[..])
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
-        (env, None, None)
+        (env, None, None, None)
     };
 
     let token = CapabilityToken::decode(&envelope.payload[..])
@@ -114,6 +114,7 @@ fn handle_client(
     // Refresh admission context with exact current timestamp per request (Fixes Frozen Timestamp DoS / Replay)
     let mut request_admission_ctx = admission_ctx.clone();
     request_admission_ctx.current_time_ns = now_ns;
+    request_admission_ctx.presenter_execution_time_ns = presenter_execution_time_ns;
     request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
     request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
 
@@ -272,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         min_policy_epoch: 1,
         current_topology_epoch: 1,
         current_time_ns: now_ns,
+        presenter_execution_time_ns: None,
         current_wall_time_unix_ns: now_wall_unix_ns,
         key_lifecycle_time_unix_sec: now_wall_unix_ns / 1_000_000_000,
         authority_public_key: &trusted_auth_pubkey,
