@@ -11,8 +11,9 @@ pub const MAX_TARGET_REPLAY_TRACKERS: usize = 512;
 pub const MIN_BLOOM_CAPACITY_BYTES: usize = 1024;
 pub const MAX_BLOOM_CAPACITY_BYTES: usize = 4 * 1024 * 1024;
 
-/// Fixed-size sliding-window bitmask replay tracker for a single target process.
-/// Memory: strictly 128 bytes bitmask + 16 KB ring buffer (O(1) memory, INV-AUTH-21).
+/// Fixed-size, in-memory sliding-window replay tracker for a single target.
+/// It is not durable across process restarts and must not be the production
+/// replay authority. Storage is a fixed bitset and 1,024-entry nonce ring.
 #[derive(Debug, Clone)]
 pub struct SlidingBitmaskReplayTracker {
     base_sequence: u64,
@@ -31,11 +32,8 @@ impl SlidingBitmaskReplayTracker {
         }
     }
 
-/// In-memory sequence/nonce replay tracker. It is not durable across process
-/// restarts and must not be the production replay authority.
-///
-/// Read-only inspection of sequence number and UUID nonce (Safeguard 6).
-/// GUARANTEE: Zero side-effects; never mutates bitmask or consumes nonces during dry-run (INV-AUTH-05).
+    /// Read-only inspection of sequence number and UUID nonce (Safeguard 6).
+    /// GUARANTEE: Zero side-effects; never mutates bitmask or consumes nonces during dry-run (INV-AUTH-05).
     pub fn check_replay(&self, seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         // 1. UUID uniqueness check in ring buffer (O(W) bounded memory)
         for slot in &self.recent_uuids {
@@ -261,7 +259,7 @@ impl BoundedBloomFilter {
 /// Tier 1: Per-target 1024-bit sliding bitmask fast path.
 /// Tier 2: Static bounded Bloom filter for process-lifetime deduplication.
 /// Bloom memory is capped at 4 MiB; Tier 1 is separately capped at 512
-/// fixed-size target trackers (approximately 8 MiB of replay rings).
+/// fixed-size target trackers (approximately 8.6 MiB of replay rings).
 #[derive(Debug)]
 pub struct TwoTierReplayStore {
     tier1_targets: TargetReplayManager,
