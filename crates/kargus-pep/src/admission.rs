@@ -284,7 +284,9 @@ pub fn evaluate_admission(
         // Zero state mutation in dry-run mode
         ExecutionOutcome::DryRunAdmitted
     } else {
-        // Commit sequence number and nonce to persistent filter ONLY upon successful admission
+        // Commit sequence number and nonce to the in-memory filter only after
+        // successful admission. The production PEP must remain actuator-disabled
+        // until a durable replay backend is wired into this admission path.
         if !replay_tracker.commit_replay(token.target_sequence_number, &uuid_bytes) {
             return ExecutionOutcome::RejectedNonceReplayed;
         }

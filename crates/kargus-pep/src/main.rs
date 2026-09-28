@@ -259,6 +259,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &bpf_actuator,
     );
 
+    // Process-local replay state is not restart-safe. Keep the PEP actuator
+    // gate disabled until a durable, crash-consistent replay store is wired.
     let mut replay_tracker = SlidingBitmaskReplayTracker::new(1024);
 
     let now_ns = try_monotonic_now_ns()?;

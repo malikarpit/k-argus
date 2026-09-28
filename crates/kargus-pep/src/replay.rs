@@ -7,6 +7,9 @@ use std::collections::HashMap;
 /// Maximum permissible forward sequence jump within valid lease window.
 /// Defends against sequence jump DoS attacks (T12) and arithmetic overflow hazards (Safeguard 2).
 pub const MAX_FORWARD_WINDOW: u64 = 65_536;
+pub const MAX_TARGET_REPLAY_TRACKERS: usize = 512;
+pub const MIN_BLOOM_CAPACITY_BYTES: usize = 1024;
+pub const MAX_BLOOM_CAPACITY_BYTES: usize = 4 * 1024 * 1024;
 
 /// Fixed-size sliding-window bitmask replay tracker for a single target process.
 /// Memory: strictly 128 bytes bitmask + 16 KB ring buffer (O(1) memory, INV-AUTH-21).
@@ -28,8 +31,11 @@ impl SlidingBitmaskReplayTracker {
         }
     }
 
-    /// Read-only inspection of sequence number and UUID nonce (Safeguard 6).
-    /// GUARANTEE: Zero side-effects; never mutates bitmask or consumes nonces during dry-run (INV-AUTH-05).
+/// In-memory sequence/nonce replay tracker. It is not durable across process
+/// restarts and must not be the production replay authority.
+///
+/// Read-only inspection of sequence number and UUID nonce (Safeguard 6).
+/// GUARANTEE: Zero side-effects; never mutates bitmask or consumes nonces during dry-run (INV-AUTH-05).
     pub fn check_replay(&self, seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         // 1. UUID uniqueness check in ring buffer (O(W) bounded memory)
         for slot in &self.recent_uuids {
@@ -66,7 +72,7 @@ impl SlidingBitmaskReplayTracker {
         true
     }
 
-    /// Commit sequence number and UUID nonce to persistent sliding window filter.
+    /// Commit sequence number and UUID nonce to this in-memory sliding window.
     /// Called ONLY after all 10 admission predicates have passed AND dry_run_mode is false.
     pub fn commit_replay(&mut self, seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         if !self.check_replay(seq, uuid_bytes) {
@@ -120,30 +126,52 @@ impl SlidingBitmaskReplayTracker {
     }
 }
 
-/// Manages per-target replay trackers to prevent cross-target sequence contamination (Safeguard 4).
-#[derive(Debug, Default)]
+/// Manages a fixed maximum number of per-target replay trackers to prevent
+/// cross-target sequence contamination and attacker-driven map growth.
+#[derive(Debug)]
 pub struct TargetReplayManager {
     trackers: HashMap<[u8; 16], SlidingBitmaskReplayTracker>,
+    max_targets: usize,
+}
+
+impl Default for TargetReplayManager {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TargetReplayManager {
     pub fn new() -> Self {
         Self {
             trackers: HashMap::new(),
+            max_targets: MAX_TARGET_REPLAY_TRACKERS,
         }
     }
 
-    /// Read-only check for a specific target cgroup UUID
-    pub fn check_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
-        let tracker = self
-            .trackers
-            .entry(*target_cgroup)
-            .or_insert_with(|| SlidingBitmaskReplayTracker::new(seq.saturating_sub(64)));
-        tracker.check_replay(seq, uuid_bytes)
+    pub fn with_max_targets(max_targets: usize) -> Self {
+        Self {
+            trackers: HashMap::new(),
+            max_targets: max_targets.min(MAX_TARGET_REPLAY_TRACKERS),
+        }
+    }
+
+    /// Read-only check for a target cgroup UUID. Unknown targets are evaluated
+    /// against a temporary tracker and never inserted into the target map.
+    pub fn check_replay(&self, target_cgroup: &[u8; 16], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
+        if let Some(tracker) = self.trackers.get(target_cgroup) {
+            return tracker.check_replay(seq, uuid_bytes);
+        }
+        if self.trackers.len() >= self.max_targets {
+            return false;
+        }
+        SlidingBitmaskReplayTracker::new(seq.saturating_sub(64)).check_replay(seq, uuid_bytes)
     }
 
     /// Commit replay for a specific target cgroup UUID
     pub fn commit_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
+        if !self.check_replay(target_cgroup, seq, uuid_bytes) {
+            return false;
+        }
         let tracker = self
             .trackers
             .entry(*target_cgroup)
@@ -151,16 +179,27 @@ impl TargetReplayManager {
         tracker.commit_replay(seq, uuid_bytes)
     }
 
-    /// Get or create tracker for target
-    pub fn get_or_create(&mut self, target_cgroup: &[u8; 16], initial_seq: u64) -> &mut SlidingBitmaskReplayTracker {
-        self.trackers
-            .entry(*target_cgroup)
-            .or_insert_with(|| SlidingBitmaskReplayTracker::new(initial_seq))
+    /// Get an existing tracker or create one within the global target bound.
+    pub fn get_or_create(
+        &mut self,
+        target_cgroup: &[u8; 16],
+        initial_seq: u64,
+    ) -> Option<&mut SlidingBitmaskReplayTracker> {
+        if !self.trackers.contains_key(target_cgroup) {
+            if self.trackers.len() >= self.max_targets {
+                return None;
+            }
+            self.trackers.insert(
+                *target_cgroup,
+                SlidingBitmaskReplayTracker::new(initial_seq),
+            );
+        }
+        self.trackers.get_mut(target_cgroup)
     }
 }
 
-/// Tier 2 Global Replay Deduplication: Static Bounded Bloom Filter (INV-KEY-05).
-/// Memory: strictly pre-allocated (default 2 MB = 2^24 bits) with zero runtime heap growth.
+/// Tier 2 process-local replay deduplication: bounded Bloom filter (INV-KEY-05).
+/// The bitset is fixed after construction; it is not durable across restarts.
 #[derive(Debug, Clone)]
 pub struct BoundedBloomFilter {
     bits: Vec<u64>,
@@ -170,7 +209,7 @@ pub struct BoundedBloomFilter {
 
 impl BoundedBloomFilter {
     pub fn new(capacity_bytes: usize) -> Self {
-        let capacity = capacity_bytes.max(1024);
+        let capacity = capacity_bytes.clamp(MIN_BLOOM_CAPACITY_BYTES, MAX_BLOOM_CAPACITY_BYTES);
         let num_words = capacity / 8;
         Self {
             bits: vec![0u64; num_words],
@@ -220,8 +259,9 @@ impl BoundedBloomFilter {
 
 /// Two-Tier Replay Deduplication Store (INV-AUTH-12, INV-KEY-05).
 /// Tier 1: Per-target 1024-bit sliding bitmask fast path.
-/// Tier 2: Static bounded Bloom filter for historical cross-epoch deduplication.
-/// Memory Guarantee: strictly bounded <= 4 MB total resident memory.
+/// Tier 2: Static bounded Bloom filter for process-lifetime deduplication.
+/// Bloom memory is capped at 4 MiB; Tier 1 is separately capped at 512
+/// fixed-size target trackers (approximately 8 MiB of replay rings).
 #[derive(Debug)]
 pub struct TwoTierReplayStore {
     tier1_targets: TargetReplayManager,
@@ -236,7 +276,7 @@ impl TwoTierReplayStore {
         }
     }
 
-    pub fn check_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+    pub fn check_replay(&self, target_cgroup: &[u8; 16], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
         // Tier 2: Global historical bloom check
         if self.tier2_bloom.contains(nonce_uuid) {
             return false;
