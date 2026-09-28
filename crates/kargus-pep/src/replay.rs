@@ -162,7 +162,10 @@ impl TargetReplayManager {
         if self.trackers.len() >= self.max_targets {
             return false;
         }
-        SlidingBitmaskReplayTracker::new(seq.saturating_sub(64)).check_replay(seq, uuid_bytes)
+        // A new tracker's base is `seq - min(seq, 64)`, so the first sequence
+        // is always in its initial window and its nonce ring is empty. Check the
+        // capacity without constructing a 17 KiB temporary tracker on the stack.
+        true
     }
 
     /// Commit replay for a specific target cgroup UUID
