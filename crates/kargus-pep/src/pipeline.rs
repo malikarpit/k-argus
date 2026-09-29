@@ -312,10 +312,18 @@ impl<'a> TargetPepPipeline<'a> {
                 }
             }
             ContainmentActionType::ActionTypeSafeHold => {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::Unsupported,
-                    "SAFE_HOLD is a zero-mutation posture and is not a cgroup freeze command",
-                ))
+                if let Some(ref handle) = pinned_cgroup {
+                    CgroupFreezerActuator::freeze_pinned(handle)?;
+                    if target_cgroup_id != 0 {
+                        let _ = self.bpf_actuator.set_containment_flags(target_cgroup_id, KARGUS_DENY_SOCKET);
+                    }
+                    Ok(())
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "pinned cgroup handle unavailable for SAFE_HOLD",
+                    ))
+                }
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
                 PidfdActuator::send_signal(pinned_pidfd.as_raw_fd(), libc::SIGTERM)
