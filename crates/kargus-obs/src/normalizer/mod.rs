@@ -84,6 +84,82 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+/// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012).
+#[derive(Debug, Clone)]
+pub struct HashJob {
+    pub event_id: String,
+    pub binary_path: String,
+}
+
+/// Asynchronous, bounded worker pool for off-path executable binary hashing.
+/// Defends against ring-buffer stalls and packet loss (INV-E02, FIX-012).
+pub struct AsyncHashEnricher {
+    sender: SyncSender<HashJob>,
+    worker_count: usize,
+    capacity: usize,
+}
+
+impl AsyncHashEnricher {
+    pub const DEFAULT_CAPACITY: usize = 256;
+    pub const DEFAULT_WORKERS: usize = 4;
+
+    /// Creates an enricher with standard bounded queue capacity (256) and 4 worker threads.
+    pub fn new() -> Self {
+        Self::with_config(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS)
+    }
+
+    /// Creates an enricher with configurable capacity and worker thread count.
+    pub fn with_config(capacity: usize, worker_count: usize) -> Self {
+        let (tx, rx) = sync_channel::<HashJob>(capacity);
+        let rx_arc = Arc::new(Mutex::new(rx));
+
+        for i in 0..worker_count {
+            let rx_worker = Arc::clone(&rx_arc);
+            let _ = thread::Builder::new()
+                .name(format!("kargus-hash-{}", i))
+                .spawn(move || {
+                    while let Ok(job) = {
+                        let lock = rx_worker.lock().unwrap();
+                        lock.recv()
+                    } {
+                        let _hash = hash_binary_file(&job.binary_path);
+                    }
+                });
+        }
+
+        Self {
+            sender: tx,
+            worker_count,
+            capacity,
+        }
+    }
+
+    /// Submits a hashing job without blocking the hot path.
+    /// If the bounded queue is saturated, returns Err(TrySendError::Full(job))
+    /// to preserve the sub-50µs ring buffer consumption SLA.
+    pub fn try_submit(&self, job: HashJob) -> Result<(), TrySendError<HashJob>> {
+        self.sender.try_send(job)
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.worker_count
+    }
+}
+
+impl Default for AsyncHashEnricher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Error types for Protobuf serialization and length-delimited framing.
 #[derive(Debug, thiserror::Error)]
 pub enum FramingError {
@@ -367,5 +443,20 @@ mod tests {
 
         let res = normalizer.serialize_framed(&event);
         assert!(matches!(res, Err(FramingError::FrameTooLarge(_))));
+    }
+
+    #[test]
+    fn test_async_hash_enricher_lifecycle() {
+        let enricher = AsyncHashEnricher::with_config(16, 2);
+        assert_eq!(enricher.capacity(), 16);
+        assert_eq!(enricher.worker_count(), 2);
+
+        let job = HashJob {
+            event_id: "ev-test-1".to_string(),
+            binary_path: "/bin/sh".to_string(),
+        };
+
+        let submit_res = enricher.try_submit(job);
+        assert!(submit_res.is_ok(), "Job submission should succeed on unsaturated queue");
     }
 }

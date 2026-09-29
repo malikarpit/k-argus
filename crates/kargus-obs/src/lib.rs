@@ -7,7 +7,9 @@ pub mod evidence;
 pub mod backpressure;
 pub mod timing;
 
-pub use normalizer::{FramingError, ObservationEvent, ReusableNormalizer};
+pub use normalizer::{
+    AsyncHashEnricher, FramingError, HashJob, ObservationEvent, ReusableNormalizer,
+};
 pub use validator::{ObservationValidator, ValidationError};
 pub use evidence::{
     EvidenceObject, EvidenceSigner, EvidenceVerifier, PaeEncoder, ShardedReplayCache,
