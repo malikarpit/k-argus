@@ -77,7 +77,7 @@ impl CgroupFreezePoller {
 pub struct CgroupFreezerActuator;
 
 impl CgroupFreezerActuator {
-    /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
+    /// Tier E1 freeze is reachable only inside this crate's admitted pipeline and reconciler.
     /// The common resolver supplies the descriptor but does not expose mutation.
     pub(crate) fn freeze_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
         let child = b"cgroup.freeze\0";
@@ -93,6 +93,24 @@ impl CgroupFreezerActuator {
         }
         let mut control = unsafe { File::from_raw_fd(fd) };
         control.write_all(b"1\n")?;
+        control.flush()
+    }
+
+    /// Rollback / Compensating Saga: Thaw frozen cgroup hierarchy (< 2ms recovery SLA, ADR-0024).
+    pub(crate) fn thaw_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
+        let child = b"cgroup.freeze\0";
+        let fd = unsafe {
+            libc::openat(
+                handle.as_raw_fd(),
+                child.as_ptr().cast(),
+                libc::O_WRONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut control = unsafe { File::from_raw_fd(fd) };
+        control.write_all(b"0\n")?;
         control.flush()
     }
 

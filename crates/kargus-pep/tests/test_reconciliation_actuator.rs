@@ -162,3 +162,48 @@ fn test_reconciliation_unknown_action_veto() {
         ReconciliationStatus::AdmissionVetoed("UNKNOWN_REPAIR_ACTION")
     );
 }
+
+#[test]
+fn test_reconciliation_authorized_repair_rejects_unvalidated_capability() {
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let prefix = kargus_pep::actuator::IpPrefix::parse("198.51.100.42/32").unwrap();
+    let action = kargus_pep::actuator::ReconciliationAction::ReassertBpfDrop(prefix);
+
+    let token = kargus_common::CapabilityToken::default();
+    let envelope = kargus_common::CapabilityEnvelope::default();
+    let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
+
+    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
+    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    assert!(!reconciler.xdp().is_blocked(prefix, 1_000));
+}
+
+#[test]
+fn test_reconciliation_authorized_repair_rejects_unimplemented_safe_hold() {
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let action = kargus_pep::actuator::ReconciliationAction::TransitionSafeHold;
+    let token = kargus_common::CapabilityToken::default();
+    let envelope = kargus_common::CapabilityEnvelope::default();
+    let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
+
+    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
+    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+}
+
+#[test]
+fn test_reconciliation_authorized_repair_rejects_unvalidated_refreeze() {
+    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let reconciler = PepReconciliationActuator::new(xdp);
+
+    let action = kargus_pep::actuator::ReconciliationAction::RefreezeCgroup("/sys/fs/cgroup/victim".to_string());
+    let token = kargus_common::CapabilityToken::default();
+    let envelope = kargus_common::CapabilityEnvelope::default();
+    let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
+
+    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
+    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+}

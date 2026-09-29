@@ -35,8 +35,8 @@ pub use actuator::{
     plan_reconciliation_diff, ActuatorError, BpfLsmActuator, CgroupFreezeError, CgroupFreezePoller,
     CgroupFreezerActuator, DeclaredSecurityPosture, IpPrefix, KargusLpmKey, KargusXdpActionVal,
     ObservedSecurityState, PepReconciliationActuator, PidfdActuator, ReconciliationAction,
-    ReconciliationStatus, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
-    DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
+    ReconciliationAuthContext, ReconciliationStatus, ThreatReason, XdpAction, XdpActuator,
+    XdpAttachmentMode, XdpError, DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
     KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
