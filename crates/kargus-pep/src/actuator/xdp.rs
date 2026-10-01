@@ -21,12 +21,14 @@ use super::bpf_sys::{
     self, bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
     bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get,
 };
+use crate::pipeline::AdmittedXdpMutation;
 
 /// Maximum default capacity for the in-kernel LPM trie map
 pub const DEFAULT_MAX_XDP_RULES: usize = 16384;
 
 /// Default pinned path for the in-kernel LPM trie map
 pub const DEFAULT_XDP_LPM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_blocked_ips";
+pub const DEFAULT_XDP_LINK_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_xdp_link";
 
 /// C-ABI compatible LPM key structure for BPF_MAP_TYPE_LPM_TRIE
 #[repr(C, packed)]
@@ -69,6 +71,8 @@ pub enum XdpError {
     InterfaceNotFound(String),
     #[error("ADR-0024 safety violation: {0}")]
     ReversiblePriorityViolation(String),
+    #[error("Target-side canonical capability admission is required: {0}")]
+    AdmissionRequired(&'static str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,14 +191,28 @@ pub struct XdpKernelBackend {
 
 #[cfg(unix)]
 impl XdpKernelBackend {
-    pub fn open_pinned<P: AsRef<Path>>(path: P, ifindex: u32) -> Result<Self, XdpError> {
+    pub fn open_pinned<P: AsRef<Path>, Q: AsRef<Path>>(
+        path: P,
+        link_path: Q,
+        ifindex: u32,
+    ) -> Result<Self, XdpError> {
         let path_ref = path.as_ref();
+        let link_path_ref = link_path.as_ref();
         let map_fd = bpf_obj_get(path_ref).map_err(|e| {
             XdpError::AttachmentFailed(
                 format!("ifindex:{ifindex}"),
                 format!(
                     "Failed to open pinned XDP LPM map at '{}': {e}",
                     path_ref.display()
+                ),
+            )
+        })?;
+        let link_fd = bpf_obj_get(link_path_ref).map_err(|e| {
+            XdpError::AttachmentFailed(
+                format!("ifindex:{ifindex}"),
+                format!(
+                    "Failed to open pinned XDP link at '{}': {e}",
+                    link_path_ref.display()
                 ),
             )
         })?;
@@ -234,7 +252,7 @@ impl XdpKernelBackend {
 
         Ok(Self {
             map_fd,
-            link_fd: None,
+            link_fd: Some(link_fd),
             ifindex,
         })
     }
@@ -268,38 +286,29 @@ impl XdpKernelBackend {
     fn update_lpm_rule(
         &self,
         prefix: &IpPrefix,
-        reason: ThreatReason,
         lease_expiry_ns: u64,
     ) -> Result<(), XdpError> {
         let key = KargusLpmKey {
             prefixlen: prefix.prefixlen,
             addr: prefix.addr.octets(),
         };
-
-        let val = KargusXdpActionVal {
-            action: 1, // XDP_DROP
-            reason_code: match reason {
-                ThreatReason::Unknown => 0,
-                ThreatReason::C2Beacon => 1,
-                ThreatReason::Exfiltration => 2,
-                ThreatReason::FloodAttack => 3,
-                ThreatReason::PortScan => 4,
-            },
+        let value = KargusXdpActionVal {
+            action: XdpAction::Drop as u32,
+            reason_code: ThreatReason::Unknown as u8,
             reserved: [0; 3],
             lease_expiry_ns,
             drop_count: 0,
             byte_count: 0,
         };
-
         bpf_map_update_elem(
             self.map_fd.as_raw_fd(),
             &key as *const _ as *const u8,
-            &val as *const _ as *const u8,
+            &value as *const _ as *const u8,
             bpf_sys::BPF_ANY,
         )
-        .map_err(|e| {
+        .map_err(|error| {
             XdpError::MapError(format!(
-                "bpf(BPF_MAP_UPDATE_ELEM) failed for prefix {}/{}: {e}",
+                "bpf(BPF_MAP_UPDATE_ELEM) failed for prefix {}/{}: {error}",
                 prefix.addr, prefix.prefixlen
             ))
         })
@@ -310,20 +319,13 @@ impl XdpKernelBackend {
             prefixlen: prefix.prefixlen,
             addr: prefix.addr.octets(),
         };
-
         match bpf_map_delete_elem(self.map_fd.as_raw_fd(), &key as *const _ as *const u8) {
             Ok(()) => Ok(()),
-            Err(e) => {
-                if e.raw_os_error() == Some(libc::ENOENT) {
-                    // Idempotent
-                    Ok(())
-                } else {
-                    Err(XdpError::MapError(format!(
-                        "bpf(BPF_MAP_DELETE_ELEM) failed for prefix {}/{}: {e}",
-                        prefix.addr, prefix.prefixlen
-                    )))
-                }
-            }
+            Err(error) if error.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+            Err(error) => Err(XdpError::MapError(format!(
+                "bpf(BPF_MAP_DELETE_ELEM) failed for prefix {}/{}: {error}",
+                prefix.addr, prefix.prefixlen
+            ))),
         }
     }
 
@@ -345,6 +347,26 @@ impl XdpKernelBackend {
             Ok(false) => Ok(None),
             Err(e) => Err(XdpError::MapError(format!(
                 "bpf(BPF_MAP_LOOKUP_ELEM) failed for address {ip}: {e}"
+            ))),
+        }
+    }
+
+    fn lookup_exact_rule(&self, prefix: &IpPrefix) -> Result<Option<KargusXdpActionVal>, XdpError> {
+        let key = KargusLpmKey {
+            prefixlen: prefix.prefixlen,
+            addr: prefix.addr.octets(),
+        };
+        let mut value = KargusXdpActionVal::default();
+        match bpf_map_lookup_elem(
+            self.map_fd.as_raw_fd(),
+            &key as *const _ as *const u8,
+            &mut value as *mut _ as *mut u8,
+        ) {
+            Ok(true) => Ok(Some(value)),
+            Ok(false) => Ok(None),
+            Err(error) => Err(XdpError::MapError(format!(
+                "bpf(BPF_MAP_LOOKUP_ELEM) failed for exact prefix {}/{}: {error}",
+                prefix.addr, prefix.prefixlen
             ))),
         }
     }
@@ -485,8 +507,9 @@ impl XdpActuator {
             }
 
             let default_pin = Path::new(DEFAULT_XDP_LPM_MAP_PIN_PATH);
-            if default_pin.exists() {
-                if let Ok(backend) = XdpKernelBackend::open_pinned(default_pin, ifindex) {
+            let default_link_pin = Path::new(DEFAULT_XDP_LINK_PIN_PATH);
+            if default_pin.exists() && default_link_pin.exists() {
+                if let Ok(backend) = XdpKernelBackend::open_pinned(default_pin, default_link_pin, ifindex) {
                     if backend.verify(ifindex) {
                         let mut guard = self
                             .kernel_backend
@@ -554,6 +577,8 @@ impl XdpActuator {
     }
 
     /// Evaluates Target Admission Gate Phi_admit and adds a line-rate block rule.
+    /// Validates the request but rejects direct mutation. Capability-scoped
+    /// mutations go through `TargetPepPipeline` and its private receipt path.
     pub fn block_ip(
         &self,
         prefix: IpPrefix,
@@ -590,123 +615,207 @@ impl XdpActuator {
                 "refusing in-memory XDP rule: no verified kernel attachment".into(),
             ));
         }
+        // A verified link proves the datapath exists, not that this caller may
+        // change it. Only the PEP's private receipt-gated path can mutate it.
+        let _ = reason;
+        Err(XdpError::AdmissionRequired(
+            "XDP block mutation requires the canonical PEP pipeline's scoped receipt",
+        ))
+    }
 
-        // Reserve mirror capacity before kernel mutation so a userspace allocation
-        // or capacity failure cannot leave an untracked active block rule.
+    /// Performs a block only with the opaque receipt created by the canonical
+    /// PEP after verifying the signed resource scope, target identity, lease,
+    /// replay state, and local management-network veto.
+    pub(crate) fn block_ip_after_admission(
+        &self,
+        admission: &AdmittedXdpMutation,
+        prefix: &IpPrefix,
+    ) -> Result<(), XdpError> {
+        #[cfg(not(target_os = "linux"))]
+        return Err(XdpError::AdmissionRequired(
+            "XDP actuation requires the supported Linux kernel backend",
+        ));
+
+        let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+        if !admission.is_block() || !admission.permits(&prefix) {
+            return Err(XdpError::AdmissionRequired(
+                "XDP receipt is expired or does not bind the exact prefix",
+            ));
+        }
+
+        for protected in &self.protected_subnets {
+            if prefix.overlaps(protected) {
+                return Err(XdpError::ManagementSubnetVeto(format!(
+                    "{}/{} overlaps protected management subnet {}/{}",
+                    prefix.addr, prefix.prefixlen, protected.addr, protected.prefixlen
+                )));
+            }
+        }
+
+        let now_ns = kargus_common::try_monotonic_now_ns()
+            .map_err(|error| XdpError::MapError(format!("monotonic clock unavailable: {error}")))?;
+        let lease_expiry_ns = admission.lease_expiry_ns();
+        if lease_expiry_ns <= now_ns {
+            return Err(XdpError::ExpiredLease {
+                lease_expiry_ns,
+                now_ns,
+            });
+        }
+
         let mut rules = self
             .rules
             .write()
-            .map_err(|e| XdpError::MapError(e.to_string()))?;
+            .map_err(|error| XdpError::MapError(error.to_string()))?;
         let expired_to_evict = if rules.len() >= self.max_entries && !rules.contains_key(&prefix) {
-            Some(rules
-                .iter()
-                .filter(|(_, r)| r.lease_expiry_ns > 0 && r.lease_expiry_ns <= now_ns)
-                .min_by_key(|(_, r)| r.created_at_ns)
-                .map(|(k, _)| k.clone())
-                .ok_or(XdpError::MapFull(rules.len()))?)
+            Some(
+                rules
+                    .iter()
+                    .filter(|(_, rule)| rule.lease_expiry_ns > 0 && rule.lease_expiry_ns <= now_ns)
+                    .min_by_key(|(_, rule)| rule.created_at_ns)
+                    .map(|(key, _)| key.clone())
+                    .ok_or(XdpError::MapFull(rules.len()))?,
+            )
         } else {
             None
         };
-        let additional_capacity = if rules.contains_key(&prefix) || expired_to_evict.is_some() {
-            0
-        } else {
+        let additional_capacity = if !rules.contains_key(&prefix) && expired_to_evict.is_none() {
             1
+        } else {
+            0
         };
         rules
             .try_reserve(additional_capacity)
-            .map_err(|e| XdpError::MapError(format!("cannot reserve bounded rule mirror capacity: {e}")))?;
+            .map_err(|error| XdpError::MapError(format!("cannot reserve bounded rule mirror capacity: {error}")))?;
 
-        // 3. Mutate in-kernel LPM trie map only after all fallible mirror setup.
         #[cfg(unix)]
         {
             let guard = self
                 .kernel_backend
                 .read()
-                .map_err(|e| XdpError::MapError(e.to_string()))?;
-            if let Some(ref backend) = *guard {
-                let ifindex = unsafe {
-                    std::ffi::CString::new(self.interface_name.as_str())
-                        .ok()
-                        .map_or(0, |name| libc::if_nametoindex(name.as_ptr()))
-                };
-                if !backend.verify(ifindex) {
-                    return Err(XdpError::AttachmentFailed(
-                        self.interface_name.clone(),
-                        "kernel link/program/map binding changed before rule update".into(),
-                    ));
-                }
-                if let Some(ref expired_key) = expired_to_evict {
-                    backend.delete_lpm_rule(expired_key)?;
-                }
-                backend.update_lpm_rule(&prefix, reason, lease_expiry_ns)?;
-            } else {
-                return Err(XdpError::AttachmentFailed(
+                .map_err(|error| XdpError::MapError(error.to_string()))?;
+            let backend = guard.as_ref().ok_or_else(|| {
+                XdpError::AttachmentFailed(
                     self.interface_name.clone(),
                     "kernel backend vanished during actuation".into(),
+                )
+            })?;
+            let ifindex = unsafe {
+                std::ffi::CString::new(self.interface_name.as_str())
+                    .ok()
+                    .map_or(0, |name| libc::if_nametoindex(name.as_ptr()))
+            };
+            if !backend.verify(ifindex) || !admission.permits(&prefix) {
+                return Err(XdpError::AttachmentFailed(
+                    self.interface_name.clone(),
+                    "admission receipt expired or live XDP link/map binding changed before update".into(),
                 ));
             }
+            if let Some(expired_key) = &expired_to_evict {
+                backend.delete_lpm_rule(expired_key)?;
+            }
+            if !admission.permits(&prefix) || !backend.verify(ifindex) {
+                return Err(XdpError::AdmissionRequired(
+                    "XDP receipt expired or kernel attachment changed at mutation boundary",
+                ));
+            }
+            backend.update_lpm_rule(&prefix, lease_expiry_ns)?;
         }
 
-        // 4. Update userspace mirror for local telemetry and querying.
         if let Some(expired_key) = expired_to_evict {
             rules.remove(&expired_key);
         }
-
-        let rule = XdpRule {
-            prefix: prefix.clone(),
-            action: XdpAction::Drop,
-            reason,
-            lease_expiry_ns,
-            created_at_ns: now_ns,
-            drop_count: 0,
-            byte_count: 0,
-        };
-
-        rules.insert(prefix, rule);
+        rules.insert(
+            prefix.clone(),
+            XdpRule {
+                prefix,
+                action: XdpAction::Drop,
+                reason: ThreatReason::Unknown,
+                lease_expiry_ns,
+                created_at_ns: now_ns,
+                drop_count: 0,
+                byte_count: 0,
+            },
+        );
         Ok(())
+    }
+
+    /// Removes one exact XDP rule only with a signed NETWORK_RELEASE receipt.
+    /// This preserves the recovery capability without exposing ambient rule
+    /// deletion through the public actuator API.
+    pub(crate) fn unblock_ip_after_admission(
+        &self,
+        admission: &AdmittedXdpMutation,
+        prefix: &IpPrefix,
+    ) -> Result<bool, XdpError> {
+        #[cfg(not(target_os = "linux"))]
+        return Err(XdpError::AdmissionRequired(
+            "XDP actuation requires the supported Linux kernel backend",
+        ));
+
+        let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+        if admission.is_block() || !admission.permits(&prefix) {
+            return Err(XdpError::AdmissionRequired(
+                "XDP release receipt is expired or does not bind this exact prefix and operation",
+            ));
+        }
+        let mut rules = self
+            .rules
+            .write()
+            .map_err(|error| XdpError::MapError(error.to_string()))?;
+        #[cfg(unix)]
+        {
+            let guard = self
+                .kernel_backend
+                .read()
+                .map_err(|error| XdpError::MapError(error.to_string()))?;
+            let backend = guard.as_ref().ok_or_else(|| {
+                XdpError::AttachmentFailed(
+                    self.interface_name.clone(),
+                    "kernel backend vanished during authorized release".into(),
+                )
+            })?;
+            let ifindex = unsafe {
+                std::ffi::CString::new(self.interface_name.as_str())
+                    .ok()
+                    .map_or(0, |name| libc::if_nametoindex(name.as_ptr()))
+            };
+            if !backend.verify(ifindex) || !admission.permits(&prefix) {
+                return Err(XdpError::AttachmentFailed(
+                    self.interface_name.clone(),
+                    "admission receipt expired or live XDP link/map binding changed before release".into(),
+                ));
+            }
+            let was_present = backend.lookup_exact_rule(&prefix)?.is_some();
+            if !admission.permits(&prefix) || !backend.verify(ifindex) {
+                return Err(XdpError::AdmissionRequired(
+                    "XDP release receipt expired or attachment changed at mutation boundary",
+                ));
+            }
+            backend.delete_lpm_rule(&prefix)?;
+            rules.remove(&prefix);
+            Ok(was_present)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (&mut rules, prefix);
+            Err(XdpError::AdmissionRequired("XDP backend unavailable"))
+        }
     }
 
     /// Deletes a rule from the LPM trie map.
     pub fn unblock_ip(&self, prefix: &IpPrefix) -> Result<bool, XdpError> {
-        let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+        let _prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
         if !self.verify_attachment() {
             return Err(XdpError::AttachmentFailed(
                 self.interface_name.clone(),
                 "refusing to report rule removal without a verified kernel link/map binding".into(),
             ));
         }
-        #[cfg(unix)]
-        {
-            let guard = self
-                .kernel_backend
-                .read()
-                .map_err(|e| XdpError::MapError(e.to_string()))?;
-            if let Some(ref backend) = *guard {
-                let ifindex = unsafe {
-                    std::ffi::CString::new(self.interface_name.as_str())
-                        .ok()
-                        .map_or(0, |name| libc::if_nametoindex(name.as_ptr()))
-                };
-                if !backend.verify(ifindex) {
-                    return Err(XdpError::AttachmentFailed(
-                        self.interface_name.clone(),
-                        "kernel link/program/map binding changed before rule removal".into(),
-                    ));
-                }
-                backend.delete_lpm_rule(&prefix)?;
-            } else {
-                return Err(XdpError::AttachmentFailed(
-                    self.interface_name.clone(),
-                    "kernel backend vanished during rule removal".into(),
-                ));
-            }
-        }
-
-        let mut rules = self
-            .rules
-            .write()
-            .map_err(|e| XdpError::MapError(e.to_string()))?;
-        Ok(rules.remove(&prefix).is_some())
+        // Removing a deny rule weakens enforcement. Recovery is available only
+        // through the separately signed NETWORK_RELEASE action in the PEP.
+        Err(XdpError::AdmissionRequired(
+            "XDP rule removal requires the canonical PEP NETWORK_RELEASE action",
+        ))
     }
 
     /// Queries the kernel LPM map, not the userspace mirror. Use this fallible
@@ -740,6 +849,42 @@ impl XdpActuator {
             return Ok(false);
         }
         Ok(rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns)
+    }
+
+    /// Confirms an exact map entry for the requested prefix rather than a
+    /// broader LPM match. Used as independent post-actuation evidence.
+    pub(crate) fn try_has_exact_block(
+        &self,
+        prefix: &IpPrefix,
+        now_ns: u64,
+    ) -> Result<bool, XdpError> {
+        let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+        let guard = self
+            .kernel_backend
+            .read()
+            .map_err(|error| XdpError::MapError(error.to_string()))?;
+        let backend = guard.as_ref().ok_or_else(|| {
+            XdpError::AttachmentFailed(
+                self.interface_name.clone(),
+                "kernel backend is unavailable".into(),
+            )
+        })?;
+        let ifindex = unsafe {
+            std::ffi::CString::new(self.interface_name.as_str())
+                .ok()
+                .map_or(0, |name| libc::if_nametoindex(name.as_ptr()))
+        };
+        if !backend.verify(ifindex) {
+            return Err(XdpError::AttachmentFailed(
+                self.interface_name.clone(),
+                "kernel link/program/map binding is not verified".into(),
+            ));
+        }
+        let Some(rule) = backend.lookup_exact_rule(&prefix)? else {
+            return Ok(false);
+        };
+        Ok(rule.action == XdpAction::Drop as u32
+            && (rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns))
     }
 
     /// Best-effort compatibility query. Errors collapse to false; security and

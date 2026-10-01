@@ -61,6 +61,7 @@ fn valid_proposal() -> ActionProposalObject {
         consequence_certificate_hash: "cert-hash-valid".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
+        target_resource: String::new(),
     }
 }
 
@@ -83,6 +84,8 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         actuator_ready: true,
         active_affected_nodes: 0,
         is_essential_service: false,
+        allow_network_release: false,
+        allow_bpf_release: false,
     }
 }
 

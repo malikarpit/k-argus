@@ -15,12 +15,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kargus_common::{
-    try_monotonic_now_ns, try_wall_clock_now_ns, CapabilityEnvelope, CapabilityToken,
-    ContainmentExecutionRequest,
+    parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns, CapabilityEnvelope,
+    CapabilityToken, ContainmentExecutionRequest,
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
-    SlidingBitmaskReplayTracker, TargetPepPipeline,
+    TargetReplayManager, TargetPepPipeline,
+    XdpActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
 
@@ -33,13 +34,18 @@ fn print_help() {
     println!("  -h, --help               Print this help menu and exit");
     println!("  --socket-path <PATH>     Unix domain socket path (default: /run/kargus/kargus-pep.sock)");
     println!("  --cgroup-root <PATH>     Cgroup v2 unified hierarchy root (default: /sys/fs/cgroup)");
+    println!("  --xdp-interface <IFACE>  Use a verified, pre-attached XDP datapath for signed CIDR scopes");
+    println!("  --bpf-map <PATH>         Pinned BPF LSM denial map (pair with --bpf-link)");
+    println!("  --bpf-link <PATH>        Pinned BPF LSM link using the selected denial map");
+    println!("  --deny-network-release   Locally veto signed exact-prefix NETWORK_RELEASE actions (default: allowed)");
+    println!("  --deny-bpf-release       Locally veto signed BPF_LSM_RELEASE actions (default: allowed)");
     println!("  --auth-pubkey <HEX>      32-byte hex-encoded Ed25519 authority public key");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --node-id <ID>           Node identifier for audit logging (default: kargus-node-local)");
     println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
     println!("\nSECURITY INVARIANTS (ADR-0020, ADR-0024, Lemma 7.2-A):");
     println!("  - Target-Side Absolute Sovereignty (Phi_admit): Target PEP independently evaluates all 10 admission gates");
-    println!("  - Cgroup freeze/thaw remains disabled until descriptor-pinned cgroup resolution is available");
+    println!("  - Workload anchors are checked with pidfd/procfs and descriptor-pinned cgroup identity");
     println!("  - Monotonic Fencing: ConflictDomainLockTable defeats concurrent split-brain mutations (P5.7-09)");
     println!("  - Cryptographic Audit Chaining: Every actuation emits a BLAKE3 tamper-evident receipt");
 }
@@ -56,10 +62,20 @@ fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
+fn read_local_boot_uuid() -> io::Result<[u8; 16]> {
+    let value = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    parse_uuid_to_bytes(value.trim()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "kernel boot_id is missing or not a canonical UUID",
+        )
+    })
+}
+
 fn handle_client(
     mut stream: UnixStream,
     pipeline: &mut TargetPepPipeline,
-    replay_tracker: &mut SlidingBitmaskReplayTracker,
+    replay_tracker: &mut TargetReplayManager,
     admission_ctx: &AdmissionContext,
     cgroup_root: &Path,
     allowed_uid: u32,
@@ -184,10 +200,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut socket_path = PathBuf::from("/run/kargus/kargus-pep.sock");
     let mut cgroup_root = PathBuf::from("/sys/fs/cgroup");
+    let mut xdp_interface: Option<String> = None;
+    let mut bpf_map_pin: Option<PathBuf> = None;
+    let mut bpf_link_pin: Option<PathBuf> = None;
     let mut auth_pubkey_bytes: Option<[u8; 32]> = None;
     let mut node_id = "kargus-node-local".to_string();
     let mut daemon_mode = false;
     let mut allowed_client_uid: Option<u32> = None;
+    let mut allow_network_release = true;
+    let mut allow_bpf_release = true;
 
     let mut i = 1;
     while i < args.len() {
@@ -208,6 +229,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     i += 1;
                 }
             }
+            "--xdp-interface" => {
+                if i + 1 < args.len() {
+                    xdp_interface = Some(args[i + 1].clone());
+                    i += 1;
+                }
+            }
+            "--bpf-map" => {
+                if i + 1 < args.len() {
+                    bpf_map_pin = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
+            "--bpf-link" => {
+                if i + 1 < args.len() {
+                    bpf_link_pin = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
             "--auth-pubkey" => {
                 if i + 1 < args.len() {
                     auth_pubkey_bytes = decode_hex_32(&args[i + 1]);
@@ -222,6 +261,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--daemon" => {
                 daemon_mode = true;
+            }
+            "--allow-network-release" => {
+                allow_network_release = true;
+            }
+            "--allow-bpf-release" => {
+                allow_bpf_release = true;
+            }
+            "--deny-network-release" => {
+                allow_network_release = false;
+            }
+            "--deny-bpf-release" => {
+                allow_bpf_release = false;
             }
             "--allowed-client-uid" if i + 1 < args.len() => {
                 allowed_client_uid = args[i + 1].parse().ok();
@@ -250,7 +301,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conflict_table = ConflictDomainLockTable::new();
     let dedup_store = DeduplicationStore::new(4096);
     let mut audit_logger = AuditLogger::new(node_id);
-    let bpf_actuator = BpfLsmActuator::new();
+    let bpf_actuator = match (bpf_map_pin, bpf_link_pin) {
+        (Some(map), Some(link)) => BpfLsmActuator::open_pinned(map, link)?,
+        (Some(_), None) | (None, Some(_)) => {
+            return Err("--bpf-map and --bpf-link must be supplied together".into());
+        }
+        (None, None) => {
+            let map = Path::new(DEFAULT_BPF_LSM_MAP_PIN_PATH);
+            let link = Path::new(DEFAULT_BPF_LSM_LINK_PIN_PATH);
+            if map.exists() && link.exists() {
+                BpfLsmActuator::open_pinned(map, link)?
+            } else {
+                if map.exists() != link.exists() {
+                    eprintln!("[PEP] Incomplete default BPF LSM pin pair; BPF actions will report actuator unavailable");
+                }
+                BpfLsmActuator::new()
+            }
+        }
+    };
+    let local_boot_uuid = read_local_boot_uuid()?;
+
+    let xdp_actuator = if let Some(interface) = xdp_interface {
+        let actuator = XdpActuator::new(&interface)?;
+        actuator.attach()?;
+        println!("[PEP] Verified XDP backend attached to interface: {interface}");
+        Some(actuator)
+    } else {
+        None
+    };
 
     let mut pipeline = TargetPepPipeline::new(
         &conflict_table,
@@ -258,19 +336,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &mut audit_logger,
         &bpf_actuator,
     );
+    if let Some(ref actuator) = xdp_actuator {
+        pipeline = pipeline.with_xdp_actuator(actuator);
+    }
 
-    // Process-local replay state is not restart-safe. Keep the PEP actuator
-    // gate disabled until a durable, crash-consistent replay store is wired.
-    let mut replay_tracker = SlidingBitmaskReplayTracker::new(1024);
+    // Replay state is isolated by immutable boot+cgroup target identity. It is
+    // still process-local, so the canonical admission gate remains non-actuating
+    // until a durable, crash-consistent backend is integrated.
+    let mut replay_tracker = TargetReplayManager::new();
 
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
 
     let admission_ctx = AdmissionContext {
-        local_boot_uuid: [0u8; 16],
+        local_boot_uuid,
         local_cgroup_uuid: [0u8; 16],
         local_pidfd_birth_nsec: 0,
-        local_host_pid: std::process::id(),
+        // The node PEP is not the workload process. Stage 3 validates each
+        // signed process anchor through pidfd/procfs and a pinned cgroup handle.
+        local_host_pid: 0,
         local_mnt_ns_id: 0,
         min_policy_epoch: 1,
         current_topology_epoch: 1,
@@ -281,14 +365,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         authority_public_key: &trusted_auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
-        // No live BPF/XDP/cgroup backend is wired into this PEP build.
+        // Durable crash-consistent replay is not yet wired, so the admission
+        // gate stays non-actuating even if an XDP interface was verified.
         actuator_ready: false,
         active_affected_nodes: 1,
         is_essential_service: false,
+        allow_network_release,
+        allow_bpf_release,
     };
 
     println!("[PEP] Initialized local admission and audit state.");
-    println!("[PEP] PEP IPC requires presenter proof-of-possession; missing or invalid proof is rejected. Kernel actuators remain unavailable until verified backends are wired.");
+    println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain disabled until durable replay storage is integrated.");
 
     if !daemon_mode {
         println!("[PEP] Initialization sanity check passed. To start server, use --daemon");

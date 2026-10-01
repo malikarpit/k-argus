@@ -12,9 +12,11 @@
 
 use super::bpf_sys::{
     self, bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
-    bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get, BPF_ANY, BPF_MAP_TYPE_HASH,
+    bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get, BPF_ANY,
+    BPF_ATTACH_TYPE_LSM_MAC, BPF_LINK_TYPE_TRACING, BPF_MAP_TYPE_HASH, BPF_PROG_TYPE_LSM,
 };
 use super::ActuatorError;
+use crate::pipeline::AdmittedBpfMutation;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
@@ -28,6 +30,7 @@ const KARGUS_SUPPORTED_DENY_FLAGS: u32 = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET |
 
 /// Default pin path for the in-kernel BPF LSM containment hash map
 pub const DEFAULT_BPF_LSM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_denied_cgroups";
+pub const DEFAULT_BPF_LSM_LINK_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_lsm_link";
 
 #[cfg(unix)]
 #[derive(Debug)]
@@ -38,20 +41,31 @@ pub struct BpfLsmKernelBackend {
 
 #[cfg(unix)]
 impl BpfLsmKernelBackend {
-    /// Opens the pinned BPF LSM map and validates its in-kernel properties.
-    pub fn open_pinned<P: AsRef<Path>>(path: P) -> Result<Self, ActuatorError> {
-        let path_ref = path.as_ref();
-        let map_fd = bpf_obj_get(path_ref).map_err(|e| {
+    /// Opens both pinned objects and validates the map schema. The enclosing
+    /// actuator also verifies that this live LSM link references this exact map.
+    pub fn open_pinned<P: AsRef<Path>, Q: AsRef<Path>>(
+        map_path: P,
+        link_path: Q,
+    ) -> Result<Self, ActuatorError> {
+        let map_path_ref = map_path.as_ref();
+        let link_path_ref = link_path.as_ref();
+        let map_fd = bpf_obj_get(map_path_ref).map_err(|e| {
             ActuatorError::BpfError(format!(
                 "Failed to open pinned BPF map at '{}': {e}",
-                path_ref.display()
+                map_path_ref.display()
+            ))
+        })?;
+        let link_fd = bpf_obj_get(link_path_ref).map_err(|error| {
+            ActuatorError::BpfError(format!(
+                "Failed to open pinned BPF LSM link at '{}': {error}",
+                link_path_ref.display()
             ))
         })?;
 
         let info = bpf_map_get_info(map_fd.as_raw_fd()).map_err(|e| {
             ActuatorError::BpfError(format!(
                 "Failed to query BPF map info for '{}': {e}",
-                path_ref.display()
+                map_path_ref.display()
             ))
         })?;
 
@@ -59,7 +73,7 @@ impl BpfLsmKernelBackend {
         if info.map_type != BPF_MAP_TYPE_HASH {
             return Err(ActuatorError::BpfError(format!(
                 "BPF map '{}' is type {} (expected BPF_MAP_TYPE_HASH={})",
-                path_ref.display(),
+                map_path_ref.display(),
                 info.map_type,
                 BPF_MAP_TYPE_HASH
             )));
@@ -67,7 +81,7 @@ impl BpfLsmKernelBackend {
         if info.key_size != 8 || info.value_size != 4 || info.max_entries != 1024 {
             return Err(ActuatorError::BpfError(format!(
                 "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={} (expected 8/4/1024)",
-                path_ref.display(),
+                map_path_ref.display(),
                 info.key_size,
                 info.value_size,
                 info.max_entries
@@ -76,7 +90,7 @@ impl BpfLsmKernelBackend {
 
         Ok(Self {
             map_fd,
-            link_fd: None,
+            link_fd: Some(link_fd),
         })
     }
 
@@ -95,22 +109,35 @@ impl BpfLsmKernelBackend {
         };
         bpf_link_program_uses_map(
             link.as_raw_fd(),
-            bpf_sys::BPF_LINK_TYPE_TRACING,
-            bpf_sys::BPF_ATTACH_TYPE_LSM_MAC,
-            bpf_sys::BPF_PROG_TYPE_LSM,
+            BPF_LINK_TYPE_TRACING,
+            BPF_ATTACH_TYPE_LSM_MAC,
+            BPF_PROG_TYPE_LSM,
             info.id,
         )
         .unwrap_or(false)
     }
 
     /// Inserts or updates containment policy flags for target cgroup.
-    fn update_cgroup_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
+    fn update_cgroup_flags(
+        &self,
+        cgroup_id: u64,
+        flags: u32,
+        admission: &AdmittedBpfMutation,
+    ) -> Result<(), ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
         // Additive containment must not clear a different active denial class.
         // PEP serializes writers through its actuator lock; recovery uses the
         // separately authorized removal path.
         let existing = self.lookup_cgroup_flags(cgroup_id)?.unwrap_or(0);
         let val_bytes = (existing | flags).to_ne_bytes();
+
+        // Revalidate both lease and link/map ownership after the lookup and
+        // immediately before the mutating syscall.
+        if !admission.permits(cgroup_id, flags, false) || !self.verify() {
+            return Err(ActuatorError::BpfError(
+                "admission receipt expired or BPF link/map binding changed before update".into(),
+            ));
+        }
 
         bpf_map_update_elem(
             self.map_fd.as_raw_fd(),
@@ -125,22 +152,44 @@ impl BpfLsmKernelBackend {
         })
     }
 
-    /// Removes containment policy flags for target cgroup.
-    fn delete_cgroup_flags(&self, cgroup_id: u64) -> Result<(), ActuatorError> {
+    fn remove_cgroup_flags(
+        &self,
+        cgroup_id: u64,
+        flags: u32,
+        admission: &AdmittedBpfMutation,
+    ) -> Result<(), ActuatorError> {
+        let Some(existing) = self.lookup_cgroup_flags(cgroup_id)? else {
+            return Ok(());
+        };
+        let remaining = existing & !flags;
+        if !admission.permits(cgroup_id, flags, true) || !self.verify() {
+            return Err(ActuatorError::BpfError(
+                "release receipt expired or BPF link/map binding changed before update".into(),
+            ));
+        }
+        if remaining == existing {
+            return Ok(());
+        }
         let key_bytes = cgroup_id.to_ne_bytes();
-
-        match bpf_map_delete_elem(self.map_fd.as_raw_fd(), key_bytes.as_ptr()) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                if e.raw_os_error() == Some(libc::ENOENT) {
-                    // Idempotent deletion: Entry was already absent
-                    Ok(())
-                } else {
-                    Err(ActuatorError::BpfError(format!(
-                        "bpf(BPF_MAP_DELETE_ELEM) failed for cgroup {cgroup_id}: {e}"
-                    )))
-                }
-            }
+        if remaining == 0 {
+            bpf_map_delete_elem(self.map_fd.as_raw_fd(), key_bytes.as_ptr()).map_err(|error| {
+                ActuatorError::BpfError(format!(
+                    "bpf(BPF_MAP_DELETE_ELEM) failed for cgroup {cgroup_id}: {error}"
+                ))
+            })
+        } else {
+            let value_bytes = remaining.to_ne_bytes();
+            bpf_map_update_elem(
+                self.map_fd.as_raw_fd(),
+                key_bytes.as_ptr(),
+                value_bytes.as_ptr(),
+                BPF_ANY,
+            )
+            .map_err(|error| {
+                ActuatorError::BpfError(format!(
+                    "bpf(BPF_MAP_UPDATE_ELEM) failed while releasing cgroup {cgroup_id}: {error}"
+                ))
+            })
         }
     }
 
@@ -184,11 +233,14 @@ impl BpfLsmActuator {
         }
     }
 
-    /// Opens an in-kernel BPF LSM containment map from a pinned bpffs path.
-    pub fn open_pinned<P: AsRef<Path>>(path: P) -> Result<Self, ActuatorError> {
+    /// Opens a pinned BPF LSM map and its pinned link as one verified pair.
+    pub fn open_pinned<P: AsRef<Path>, Q: AsRef<Path>>(
+        map_path: P,
+        link_path: Q,
+    ) -> Result<Self, ActuatorError> {
         #[cfg(unix)]
         {
-            let backend = BpfLsmKernelBackend::open_pinned(path)?;
+            let backend = BpfLsmKernelBackend::open_pinned(map_path, link_path)?;
             if !backend.verify() {
                 return Self::unavailable();
             }
@@ -198,7 +250,7 @@ impl BpfLsmActuator {
         }
         #[cfg(not(unix))]
         {
-            let _ = path;
+            let _ = (map_path, link_path);
             Self::unavailable()
         }
     }
@@ -232,11 +284,15 @@ impl BpfLsmActuator {
         })
     }
 
-    /// Attaches an existing pinned bpffs map to this actuator.
-    pub fn attach_pinned<P: AsRef<Path>>(&self, path: P) -> Result<(), ActuatorError> {
+    /// Attaches an existing pinned bpffs map/link pair to this actuator.
+    pub fn attach_pinned<P: AsRef<Path>, Q: AsRef<Path>>(
+        &self,
+        map_path: P,
+        link_path: Q,
+    ) -> Result<(), ActuatorError> {
         #[cfg(unix)]
         {
-            let backend = BpfLsmKernelBackend::open_pinned(path)?;
+            let backend = BpfLsmKernelBackend::open_pinned(map_path, link_path)?;
             if !backend.verify() {
                 return Self::unavailable();
             }
@@ -249,7 +305,7 @@ impl BpfLsmActuator {
         }
         #[cfg(not(unix))]
         {
-            let _ = path;
+            let _ = (map_path, link_path);
             Self::unavailable()
         }
     }
@@ -278,11 +334,33 @@ impl BpfLsmActuator {
         ))
     }
 
-    /// Inserts containment policy flags for target cgroup into the kernel map.
+    /// Direct mutation is intentionally unavailable: callers must use the
+    /// canonical target-side PEP pipeline, which holds a short-lived admission
+    /// receipt bound to this exact target and denial set.
     pub fn set_containment_flags(&self, cgroup_id: u64, flags: u32) -> Result<(), ActuatorError> {
+        let _ = (cgroup_id, flags);
+        Err(ActuatorError::BpfError(
+            "canonical target-side admission receipt required for BPF mutation".into(),
+        ))
+    }
+
+    /// Inserts containment flags only for the exact target/action admitted by
+    /// `TargetPepPipeline`. The receipt is unforgeable to downstream crate
+    /// consumers and rechecked immediately before the kernel map update.
+    pub(crate) fn set_containment_flags_after_admission(
+        &self,
+        admission: &AdmittedBpfMutation,
+        cgroup_id: u64,
+        flags: u32,
+    ) -> Result<(), ActuatorError> {
         if flags == 0 || flags & !KARGUS_SUPPORTED_DENY_FLAGS != 0 {
             return Err(ActuatorError::BpfError(
                 "containment flags are empty or contain unsupported bits".into(),
+            ));
+        }
+        if !admission.permits(cgroup_id, flags, false) {
+            return Err(ActuatorError::BpfError(
+                "admission receipt does not authorize this target, action, or live lease".into(),
             ));
         }
         #[cfg(unix)]
@@ -295,30 +373,62 @@ impl BpfLsmActuator {
                 if !backend.verify() {
                     return Self::unavailable();
                 }
-                return backend.update_cgroup_flags(cgroup_id, flags);
+                // Recheck after lock acquisition and backend verification so a
+                // queued writer cannot actuate after the admitted lease expires.
+                if !admission.permits(cgroup_id, flags, false) {
+                    return Err(ActuatorError::BpfError(
+                        "admission receipt expired before kernel map update".into(),
+                    ));
+                }
+                return backend.update_cgroup_flags(cgroup_id, flags, admission);
             }
         }
         let _ = (cgroup_id, flags);
         Self::unavailable()
     }
 
-    /// Removes containment policy flags for target cgroup from the kernel map.
-    pub fn remove_containment(&self, cgroup_id: u64) -> Result<(), ActuatorError> {
+    /// Removes only the exact denial classes in an admitted BPF recovery
+    /// receipt. Other active flags for this cgroup are preserved.
+    pub(crate) fn remove_containment_after_admission(
+        &self,
+        admission: &AdmittedBpfMutation,
+        cgroup_id: u64,
+        flags: u32,
+    ) -> Result<(), ActuatorError> {
+        if flags == 0 || flags & !KARGUS_SUPPORTED_DENY_FLAGS != 0 {
+            return Err(ActuatorError::BpfError(
+                "release flags are empty or contain unsupported bits".into(),
+            ));
+        }
+        if !admission.permits(cgroup_id, flags, true) {
+            return Err(ActuatorError::BpfError(
+                "admission receipt does not authorize this target, release set, or live lease".into(),
+            ));
+        }
         #[cfg(unix)]
         {
             let guard = self
                 .inner
-                .read()
-                .map_err(|e| ActuatorError::BpfError(e.to_string()))?;
+                .write()
+                .map_err(|error| ActuatorError::BpfError(error.to_string()))?;
             if let Some(ref backend) = *guard {
-                if !backend.verify() {
+                if !backend.verify() || !admission.permits(cgroup_id, flags, true) {
                     return Self::unavailable();
                 }
-                return backend.delete_cgroup_flags(cgroup_id);
+                return backend.remove_cgroup_flags(cgroup_id, flags, admission);
             }
         }
-        let _ = cgroup_id;
+        let _ = (cgroup_id, flags);
         Self::unavailable()
+    }
+
+    /// Direct removal remains unavailable; use an explicitly admitted
+    /// BPF_LSM_RELEASE capability through the target PEP.
+    pub fn remove_containment(&self, cgroup_id: u64) -> Result<(), ActuatorError> {
+        let _ = cgroup_id;
+        Err(ActuatorError::BpfError(
+            "containment removal requires a separately admitted recovery action".into(),
+        ))
     }
 
     /// Queries containment policy flags directly from the kernel map.

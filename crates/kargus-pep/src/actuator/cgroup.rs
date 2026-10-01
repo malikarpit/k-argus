@@ -77,27 +77,22 @@ impl CgroupFreezePoller {
 pub struct CgroupFreezerActuator;
 
 impl CgroupFreezerActuator {
-    /// Tier E1 freeze is reachable only inside this crate's admitted pipeline and reconciler.
+    /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
     /// The common resolver supplies the descriptor but does not expose mutation.
     pub(crate) fn freeze_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
-        let child = b"cgroup.freeze\0";
-        let fd = unsafe {
-            libc::openat(
-                handle.as_raw_fd(),
-                child.as_ptr().cast(),
-                libc::O_WRONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut control = unsafe { File::from_raw_fd(fd) };
-        control.write_all(b"1\n")?;
-        control.flush()
+        Self::set_pinned_freeze_state(handle, true)
     }
 
-    /// Rollback / Compensating Saga: Thaw frozen cgroup hierarchy (< 2ms recovery SLA, ADR-0024).
+    /// Reverses a previously authorized freeze through the same pinned cgroup
+    /// handle. Public path-based thaw APIs remain fail-closed.
     pub(crate) fn thaw_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
+        Self::set_pinned_freeze_state(handle, false)
+    }
+
+    fn set_pinned_freeze_state(
+        handle: &kargus_common::PinnedCgroupHandle,
+        frozen: bool,
+    ) -> io::Result<()> {
         let child = b"cgroup.freeze\0";
         let fd = unsafe {
             libc::openat(
@@ -110,7 +105,7 @@ impl CgroupFreezerActuator {
             return Err(io::Error::last_os_error());
         }
         let mut control = unsafe { File::from_raw_fd(fd) };
-        control.write_all(b"0\n")?;
+        control.write_all(if frozen { b"1\n" } else { b"0\n" })?;
         control.flush()
     }
 

@@ -33,31 +33,14 @@ impl PidfdActuator {
         }
     }
 
-    /// Atomically transmits signal to pinned struct pid via Linux SYS_pidfd_send_signal.
-    /// Guarantees that if the original process exited, ESRCH is returned rather than
-    /// signaling an innocent recycled process (P5.6-02).
+    /// Direct process signaling is unavailable because it bypasses the target
+    /// capability gate and this PEP locally prohibits autonomous termination.
+    /// A pidfd prevents PID-reuse races; it does not grant action authority.
     pub fn send_signal(pidfd: RawFd, sig: i32) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        {
-            let res = unsafe {
-                libc::syscall(
-                    libc::SYS_pidfd_send_signal,
-                    pidfd,
-                    sig,
-                    std::ptr::null::<libc::siginfo_t>(),
-                    0,
-                )
-            };
-            if res < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (pidfd, sig);
-            Ok(())
-        }
+        let _ = (pidfd, sig);
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "direct pidfd signaling bypasses canonical admission and is prohibited",
+        ))
     }
 }

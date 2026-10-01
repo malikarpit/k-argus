@@ -52,6 +52,7 @@ fn valid_proposal() -> ActionProposalObject {
         consequence_certificate_hash: "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
+        target_resource: String::new(),
     }
 }
 
@@ -110,6 +111,8 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         actuator_ready: true,
         active_affected_nodes: 0,
         is_essential_service: false,
+        allow_network_release: false,
+        allow_bpf_release: false,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -213,6 +216,8 @@ fn test_dry_run_zero_side_effect() {
         actuator_ready: true,
         active_affected_nodes: 0,
         is_essential_service: false,
+        allow_network_release: false,
+        allow_bpf_release: false,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -365,6 +370,8 @@ fn test_performance_latency_budgets() {
         actuator_ready: true,
         active_affected_nodes: 0,
         is_essential_service: false,
+        allow_network_release: false,
+        allow_bpf_release: false,
     };
 
     let mut tokens = Vec::with_capacity(iterations);

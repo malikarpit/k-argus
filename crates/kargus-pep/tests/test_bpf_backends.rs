@@ -105,7 +105,7 @@ fn test_bpf_lsm_actuator_unattached_fails_closed() {
 #[test]
 fn test_bpf_lsm_actuator_open_pinned_non_existent_fails_closed() {
     let dummy_pin = Path::new("/sys/fs/bpf/kargus/non_existent_test_map");
-    let open_res = BpfLsmActuator::open_pinned(dummy_pin);
+    let open_res = BpfLsmActuator::open_pinned(dummy_pin, dummy_pin);
 
     // Opening non-existent pinned map must fail cleanly with BpfError
     assert!(matches!(open_res, Err(ActuatorError::BpfError(_))));
@@ -147,7 +147,7 @@ fn test_xdp_actuator_unattached_fails_closed() {
 #[test]
 fn test_xdp_actuator_open_pinned_non_existent_fails_closed() {
     let dummy_pin = Path::new("/sys/fs/bpf/kargus/non_existent_xdp_map");
-    let open_res = kargus_pep::actuator::xdp::XdpKernelBackend::open_pinned(dummy_pin, 1);
+    let open_res = kargus_pep::actuator::xdp::XdpKernelBackend::open_pinned(dummy_pin, dummy_pin, 1);
 
     assert!(matches!(open_res, Err(XdpError::AttachmentFailed(_, _))));
 }
