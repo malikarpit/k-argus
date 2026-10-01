@@ -191,10 +191,20 @@ All wire contracts are defined using Protocol Buffers v3 under `contracts/protob
 $$\text{PAE}(type, payload) = \text{"DSSEv1 "} \parallel \text{len}(type) \parallel \text{" "} \parallel type \parallel \text{" "} \parallel \text{len}(payload) \parallel \text{" "} \parallel payload$$
 Payloads are serialized using RFC 8785 deterministic rules prior to hashing. Maximum message size is capped at 64 KB (`MAX_IPC_MESSAGE_SIZE = 65536`).
 
+For capability action digests, the canonical V2 format is domain-separated and
+binds the exact optional `target_resource` bytes (bounded to 64 UTF-8 bytes) in
+addition to action type, subsystem, target PID, and parameter bounds. Network
+datapath operations must use canonical resource identifiers such as normalized
+IPv4 CIDRs; target-side admission independently parses the scope and applies
+local management-network vetoes. V1 action digests are not accepted under the
+V2 verifier, so authority and PEP upgrades must be coordinated.
+
 #### Effects & Changes Produced
 - Created Protobuf specifications: `common.proto`, `observation.proto`, `evidence.proto`, `proposal.proto`, `capability.proto`, `audit.proto`.
 - Generated valid and invalid synthetic test vectors in `contracts/fixtures/`.
 - Enforced fail-closed bounded deserialization (`INV-E06`).
+- Bound concrete action resources into the versioned V2 capability digest so a
+  signed action cannot be redirected to a different XDP prefix.
 
 ---
 

@@ -40,6 +40,7 @@ message CapabilityToken {
   string nonce_uuid = 13;                    // Anti-replay single-shot UUID
   uint32 blast_radius_max_nodes = 14;        // Blast radius ceiling (default 1)
   string undo_saga_id = 15;                  // Saga compensation workflow ID
+  string target_resource = 16;               // Resource scope signed and bound into the canonical action digest
 }
 
 // DSSE-wrapped capability envelope conforming to RFC 8785 / in-toto specs

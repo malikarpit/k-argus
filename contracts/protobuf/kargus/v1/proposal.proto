@@ -12,6 +12,9 @@ enum ContainmentActionType {
   ACTION_TYPE_PROCESS_TERMINATE = 4;   // E4: Hard SIGKILL (Human/Strict gated)
   ACTION_TYPE_NODE_DRAIN = 5;          // E5: Fleet-level node quarantine
   ACTION_TYPE_SAFE_HOLD = 6;           // E0: Observation hold & monitoring
+  ACTION_TYPE_CGROUP_THAW = 7;         // E1: Explicitly authorized reversible recovery
+  ACTION_TYPE_NETWORK_RELEASE = 8;     // E2: Capability-scoped removal of one exact network rule
+  ACTION_TYPE_BPF_LSM_RELEASE = 9;     // E2: Capability-scoped removal of target LSM deny flags
 }
 
 // ActionProposalObject (O4): Emitted by Zone 2 Analytical Assessment.
@@ -26,4 +29,5 @@ message ActionProposalObject {
   string consequence_certificate_hash = 7;   // SHA-256 digest of SCM do(A) cert
   uint64 proposal_time_ns = 8;               // Syscall entry timestamp t_e
   string analytical_model_version = 9;       // e.g. "T1-v2.1.0"
+  string target_resource = 10;                // Exact optional resource scope (for example canonical IPv4 CIDR)
 }

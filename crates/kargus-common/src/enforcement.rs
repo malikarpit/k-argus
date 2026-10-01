@@ -27,6 +27,10 @@ pub enum ContainmentInstruction {
     ForceTerminate = 6,
     /// E2: Re-provision workload following isolated incident (Compensating Deployment).
     Restore = 7,
+    /// E2: Apply a reversible BPF LSM denial policy to the exact cgroup scope.
+    BpfBlock = 8,
+    /// E2: Remove the separately authorized BPF LSM denial policy for the exact cgroup.
+    BpfRelease = 9,
 }
 
 impl ContainmentInstruction {
@@ -39,11 +43,13 @@ impl ContainmentInstruction {
             Self::Terminate => "TERMINATE",
             Self::ForceTerminate => "FORCE_TERMINATE",
             Self::Restore => "RESTORE",
+            Self::BpfBlock => "BPF_BLOCK",
+            Self::BpfRelease => "BPF_RELEASE",
         }
     }
 
     pub fn is_reversible(&self) -> bool {
-        matches!(self, Self::Freeze | Self::Isolate)
+        matches!(self, Self::Freeze | Self::Isolate | Self::BpfBlock)
     }
 
     pub fn is_destructive(&self) -> bool {
@@ -59,6 +65,8 @@ impl ContainmentInstruction {
             5 => Some(Self::Terminate),
             6 => Some(Self::ForceTerminate),
             7 => Some(Self::Restore),
+            8 => Some(Self::BpfBlock),
+            9 => Some(Self::BpfRelease),
             _ => None,
         }
     }
@@ -168,6 +176,24 @@ impl ActionContract {
                 timeout_ms: 1_000,
                 max_blast_radius: 1,
                 conflict_domain: format!("netns:{}", target_scope),
+                undo_saga_instruction: None,
+            },
+            ContainmentInstruction::BpfBlock => Self {
+                instruction,
+                tier: ContainmentTier::E2ManagedWorkload,
+                idempotency: IdempotencyClass::ClassI,
+                timeout_ms: 1_000,
+                max_blast_radius: 1,
+                conflict_domain: format!("cgroup:{}", target_scope),
+                undo_saga_instruction: Some(ContainmentInstruction::BpfRelease),
+            },
+            ContainmentInstruction::BpfRelease => Self {
+                instruction,
+                tier: ContainmentTier::E2ManagedWorkload,
+                idempotency: IdempotencyClass::ClassI,
+                timeout_ms: 1_000,
+                max_blast_radius: 1,
+                conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: None,
             },
             ContainmentInstruction::Terminate => Self {
