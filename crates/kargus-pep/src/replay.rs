@@ -511,6 +511,18 @@ mod tests {
     }
 
     #[test]
+    fn test_single_target_adapter_rejects_a_second_target() {
+        let mut tracker = SlidingBitmaskReplayTracker::new(1);
+        let target_a = [0x11u8; 16];
+        let target_b = [0x22u8; 16];
+        let nonce = [0x33u8; 16];
+
+        assert!(tracker.commit_replay_for_target(&target_a, 1, &nonce));
+        assert!(!tracker.check_replay_for_target(&target_b, 2, &nonce));
+        assert!(!tracker.commit_replay_for_target(&target_b, 2, &nonce));
+    }
+
+    #[test]
     fn test_bounded_bloom_filter_accuracy_and_memory() {
         let capacity_bytes = 2 * 1024 * 1024; // 2 MB
         let mut filter = BoundedBloomFilter::new(capacity_bytes);
