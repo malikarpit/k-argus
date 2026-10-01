@@ -9,7 +9,11 @@ use thiserror::Error;
 pub enum CanonicalError {
     #[error("unspecified or unsupported containment action type")]
     UnsupportedActionType,
+    #[error("canonical target resource exceeds 64 UTF-8 bytes")]
+    ResourceScopeTooLong,
 }
+
+pub const MAX_TARGET_RESOURCE_BYTES: usize = 64;
 
 /// Maps ContainmentActionType to its canonical Linux kernel subsystem identifier.
 /// Returns error if action_type is unspecified or unmapped (INV-AUTH-17).
@@ -21,6 +25,9 @@ pub fn action_type_subsystem(action_type: ContainmentActionType) -> Result<&'sta
         ContainmentActionType::ActionTypeProcessTerminate => Ok("pidfd"),
         ContainmentActionType::ActionTypeNodeDrain => Ok("drain"),
         ContainmentActionType::ActionTypeSafeHold => Ok("telemetry"),
+        ContainmentActionType::ActionTypeCgroupThaw => Ok("cgroup"),
+        ContainmentActionType::ActionTypeNetworkRelease => Ok("network"),
+        ContainmentActionType::ActionTypeBpfLsmRelease => Ok("bpf_lsm"),
         ContainmentActionType::ActionTypeUnspecified => Err(CanonicalError::UnsupportedActionType),
     }
 }
@@ -32,12 +39,19 @@ pub fn compute_canonical_action_digest(
     subsystem: &str,
     target_pid: u32,
     parameter_bounds: &ParameterBounds,
+    target_resource: &str,
 ) -> Result<[u8; 32], CanonicalError> {
     if action_type == ContainmentActionType::ActionTypeUnspecified {
         return Err(CanonicalError::UnsupportedActionType);
     }
+    if target_resource.len() > MAX_TARGET_RESOURCE_BYTES {
+        return Err(CanonicalError::ResourceScopeTooLong);
+    }
 
     let mut hasher = blake3::Hasher::new();
+    // Domain-separate the new digest format: pre-scope capabilities cannot
+    // accidentally authorize an action under the stronger resource semantics.
+    hasher.update(b"KARGUS-CANONICAL-ACTION-V2\0");
     hasher.update(&(action_type as i32).to_be_bytes());
     hasher.update(&(subsystem.len() as u32).to_be_bytes());
     hasher.update(subsystem.as_bytes());
@@ -46,6 +60,8 @@ pub fn compute_canonical_action_digest(
     hasher.update(&(parameter_bounds.allow_kill_signal as u8).to_be_bytes());
     hasher.update(&(parameter_bounds.preserve_volatile_state as u8).to_be_bytes());
     hasher.update(&parameter_bounds.bandwidth_floor_kbps.to_be_bytes());
+    hasher.update(&(target_resource.len() as u32).to_be_bytes());
+    hasher.update(target_resource.as_bytes());
     Ok(*hasher.finalize().as_bytes())
 }
 
@@ -94,6 +110,18 @@ mod tests {
             action_type_subsystem(ContainmentActionType::ActionTypeSafeHold).unwrap(),
             "telemetry"
         );
+        assert_eq!(
+            action_type_subsystem(ContainmentActionType::ActionTypeCgroupThaw).unwrap(),
+            "cgroup"
+        );
+        assert_eq!(
+            action_type_subsystem(ContainmentActionType::ActionTypeNetworkRelease).unwrap(),
+            "network"
+        );
+        assert_eq!(
+            action_type_subsystem(ContainmentActionType::ActionTypeBpfLsmRelease).unwrap(),
+            "bpf_lsm"
+        );
         assert!(action_type_subsystem(ContainmentActionType::ActionTypeUnspecified).is_err());
     }
 
@@ -119,6 +147,7 @@ mod tests {
             "cgroup",
             1234,
             &params,
+            "",
         )
         .unwrap();
         let d2 = compute_canonical_action_digest(
@@ -126,6 +155,7 @@ mod tests {
             "cgroup",
             1234,
             &params,
+            "",
         )
         .unwrap();
         assert_eq!(d1, d2);
@@ -136,8 +166,19 @@ mod tests {
             "cgroup",
             1235,
             &params,
+            "",
         )
         .unwrap();
         assert_ne!(d1, d3);
+
+        let scoped = compute_canonical_action_digest(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cgroup",
+            1234,
+            &params,
+            "/workload/a",
+        )
+        .unwrap();
+        assert_ne!(d1, scoped);
     }
 }

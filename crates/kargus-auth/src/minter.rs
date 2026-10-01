@@ -95,6 +95,7 @@ impl CapabilityMinter {
             subsystem,
             target_process.host_pid,
             &parameter_bounds,
+            &proposal.target_resource,
         )?;
 
         // 3. Bind Presenter DPoP hash (BLAKE3-256 of presenter public key)
@@ -131,6 +132,7 @@ impl CapabilityMinter {
             nonce_uuid: nonce_uuid.to_string(),
             blast_radius_max_nodes: 1,
             undo_saga_id,
+            target_resource: proposal.target_resource.clone(),
         };
 
         // 5. Deterministically serialize token

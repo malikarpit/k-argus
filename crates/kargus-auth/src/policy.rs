@@ -3,6 +3,7 @@
 //! Evaluates incoming ActionProposalObject (O4) against security rules and consequence certificates (INV-AUTH-03, INV-AUTH-09).
 
 use kargus_common::{parse_cgroup_id, parse_uuid_to_bytes, ActionProposalObject, ContainmentActionType};
+use std::net::Ipv4Addr;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -23,6 +24,12 @@ pub enum PolicyEvaluationError {
     InsufficientSecurityBenefit(String, String),
     #[error("proposal timestamp is zero or invalid")]
     InvalidTimestamp,
+    #[error("resource scope is unsupported, non-canonical, or overlaps protected management space")]
+    InvalidResourceScope,
+    #[error("autonomous network rule release is disabled by local policy")]
+    NetworkReleaseDisabled,
+    #[error("autonomous BPF denial release is disabled by local policy")]
+    BpfReleaseDisabled,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +37,9 @@ pub struct PolicyRuleSet {
     pub max_availability_impact: f64,
     pub min_security_benefit: f64,
     pub allow_autonomous_freeze: bool,
+    pub allow_autonomous_thaw: bool,
+    pub allow_autonomous_network_release: bool,
+    pub allow_autonomous_bpf_release: bool,
     pub allow_autonomous_lsm_block: bool,
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
@@ -41,6 +51,11 @@ impl Default for PolicyRuleSet {
             max_availability_impact: 0.20, // Max 20% SLA loss permitted autonomously
             min_security_benefit: 0.70,    // Min 70% threat reduction required
             allow_autonomous_freeze: true,
+            allow_autonomous_thaw: true,
+            // Recovery remains capability-gated and exact-scope; disabling it
+            // by default would strand declarative state after a signed repair.
+            allow_autonomous_network_release: true,
+            allow_autonomous_bpf_release: true,
             allow_autonomous_lsm_block: true,
             min_policy_epoch: 1,
             current_topology_epoch: 1,
@@ -86,6 +101,31 @@ impl PolicyEngine {
             return Err(PolicyEvaluationError::UnspecifiedActionType);
         }
 
+        let network_scope_action = matches!(
+            action,
+            ContainmentActionType::ActionTypeNetworkIsolate
+                | ContainmentActionType::ActionTypeNetworkRelease
+        );
+        if action == ContainmentActionType::ActionTypeNetworkRelease
+            && proposal.target_resource.is_empty()
+        {
+            return Err(PolicyEvaluationError::InvalidResourceScope);
+        }
+        if proposal.target_resource.is_empty() {
+            // Empty scope retains the established cgroup-scoped NETWORK_ISOLATE path.
+        } else if network_scope_action {
+            let may_include_management_scope =
+                action == ContainmentActionType::ActionTypeNetworkRelease;
+            if !is_safe_canonical_ipv4_prefix(
+                &proposal.target_resource,
+                may_include_management_scope,
+            ) {
+                return Err(PolicyEvaluationError::InvalidResourceScope);
+            }
+        } else {
+            return Err(PolicyEvaluationError::InvalidResourceScope);
+        }
+
         // 2. Destructive actions check (INV-AUTH-17)
         if action == ContainmentActionType::ActionTypeProcessTerminate
             || action == ContainmentActionType::ActionTypeNodeDrain
@@ -96,6 +136,19 @@ impl PolicyEngine {
         // 3. Autonomy policy check
         if action == ContainmentActionType::ActionTypeCgroupFreeze && !self.rules.allow_autonomous_freeze {
             return Err(PolicyEvaluationError::DestructiveActionForbidden);
+        }
+        if action == ContainmentActionType::ActionTypeCgroupThaw && !self.rules.allow_autonomous_thaw {
+            return Err(PolicyEvaluationError::DestructiveActionForbidden);
+        }
+        if action == ContainmentActionType::ActionTypeNetworkRelease
+            && !self.rules.allow_autonomous_network_release
+        {
+            return Err(PolicyEvaluationError::NetworkReleaseDisabled);
+        }
+        if action == ContainmentActionType::ActionTypeBpfLsmRelease
+            && !self.rules.allow_autonomous_bpf_release
+        {
+            return Err(PolicyEvaluationError::BpfReleaseDisabled);
         }
         if action == ContainmentActionType::ActionTypeBpfLsmBlock && !self.rules.allow_autonomous_lsm_block {
             return Err(PolicyEvaluationError::DestructiveActionForbidden);
@@ -125,6 +178,55 @@ impl PolicyEngine {
     }
 }
 
+fn is_safe_canonical_ipv4_prefix(value: &str, may_include_management_scope: bool) -> bool {
+    if value.len() > 64 {
+        return false;
+    }
+    let Some((address, length)) = value.split_once('/') else {
+        return false;
+    };
+    if length.contains('/') || address.trim() != address || length.trim() != length {
+        return false;
+    }
+    let Ok(address) = address.parse::<Ipv4Addr>() else {
+        return false;
+    };
+    let Ok(prefix_len) = length.parse::<u32>() else {
+        return false;
+    };
+    if prefix_len > 32 || format!("{address}/{prefix_len}") != value {
+        return false;
+    }
+
+    let mask = if prefix_len == 0 {
+        0
+    } else {
+        !((1u32 << (32 - prefix_len)) - 1)
+    };
+    let address_bits = u32::from(address);
+    if address_bits & mask != address_bits {
+        return false;
+    }
+
+    let requested = (address_bits, prefix_len);
+    let protected = [
+        (u32::from(Ipv4Addr::new(127, 0, 0, 0)), 8),
+        (u32::from(Ipv4Addr::new(10, 0, 0, 1)), 32),
+        (u32::from(Ipv4Addr::new(192, 168, 1, 1)), 32),
+    ];
+    may_include_management_scope || protected.iter().all(|(protected_address, protected_len)| {
+        let overlap_len = requested.1.min(*protected_len);
+        let overlap_mask = if overlap_len == 0 {
+            0
+        } else {
+            !((1u32 << (32 - overlap_len)) - 1)
+        };
+        let requested_network = requested.0 & overlap_mask;
+        let protected_network = *protected_address & overlap_mask;
+        requested_network != protected_network
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,7 +236,7 @@ mod tests {
         ActionProposalObject {
             proposal_id: "test-proposal-uuid".to_string(),
             target_process: Some(ProcessAnchor {
-                host_boot_uuid: "boot-uuid".to_string(),
+                host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
                 cgroup_uuid: "24576".to_string(),
                 pidfd_birth_nsec: 1000,
                 host_pid: 1234,
@@ -147,6 +249,7 @@ mod tests {
             consequence_certificate_hash: cert.to_string(),
             proposal_time_ns: 1_700_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
         }
     }
 
@@ -185,5 +288,44 @@ mod tests {
             engine.evaluate(&p).unwrap_err(),
             PolicyEvaluationError::ExcessiveAvailabilityImpact(_, _)
         ));
+    }
+
+    #[test]
+    fn test_network_resource_scope_is_exact_and_management_safe() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let mut proposal = sample_proposal(
+            ContainmentActionType::ActionTypeNetworkIsolate,
+            "cert-hash",
+            0.05,
+            0.95,
+        );
+        proposal.target_resource = "192.0.2.0/24".to_string();
+        assert!(engine.evaluate(&proposal).is_ok());
+
+        proposal.target_resource = "192.0.2.7/24".to_string();
+        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+
+        proposal.target_resource = "127.0.0.0/8".to_string();
+        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+
+        proposal.action_type = ContainmentActionType::ActionTypeNetworkRelease as i32;
+        let release_engine = PolicyEngine::new(PolicyRuleSet {
+            allow_autonomous_network_release: true,
+            ..PolicyRuleSet::default()
+        });
+        assert!(release_engine.evaluate(&proposal).is_ok());
+    }
+
+    #[test]
+    fn test_resource_scope_rejected_for_unscoped_action_type() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let mut proposal = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.05,
+            0.95,
+        );
+        proposal.target_resource = "192.0.2.0/24".to_string();
+        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
     }
 }

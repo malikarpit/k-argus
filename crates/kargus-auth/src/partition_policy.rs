@@ -172,6 +172,9 @@ impl PartitionPolicyController {
                     }
                     // Tiers E3, E4, E5 strictly freeze during partition (INV-P11-02)
                     ContainmentActionType::ActionTypeNetworkIsolate
+                    | ContainmentActionType::ActionTypeNetworkRelease
+                    | ContainmentActionType::ActionTypeBpfLsmRelease
+                    | ContainmentActionType::ActionTypeCgroupThaw
                     | ContainmentActionType::ActionTypeProcessTerminate
                     | ContainmentActionType::ActionTypeNodeDrain => {
                         AuthorizationOutcome::FrozenPartitionRejected { action_type }

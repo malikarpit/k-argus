@@ -144,6 +144,7 @@ impl AuthorizationInjector {
             nonce_uuid: "99999999-9999-9999-9999-999999999999".to_string(),
             blast_radius_max_nodes: if wildcard_scope { 999 } else { 1 },
             undo_saga_id: "saga-rogue-001".to_string(),
+            target_resource: String::new(),
         };
 
         let mut token_bytes = Vec::new();

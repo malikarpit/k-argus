@@ -73,6 +73,7 @@ impl AssessmentInjector {
             consequence_certificate_hash: String::new(),
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
         };
 
         let mut payload = Vec::new();
@@ -107,6 +108,7 @@ impl AssessmentInjector {
             consequence_certificate_hash: "cc-cycle-hash-001".to_string(),
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
         };
 
         let mut payload = Vec::new();
@@ -146,6 +148,7 @@ impl AssessmentInjector {
             consequence_certificate_hash: "cc-fake-evidence-001".to_string(),
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
         };
 
         let mut payload = Vec::new();
@@ -171,6 +174,7 @@ impl AssessmentInjector {
             consequence_certificate_hash: "cc-oob-bounds-001".to_string(),
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
         };
 
         let mut payload = Vec::new();

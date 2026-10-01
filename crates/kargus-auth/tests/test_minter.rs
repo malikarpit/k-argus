@@ -33,6 +33,7 @@ fn test_mint_capability_roundtrip() {
         consequence_certificate_hash: "blake3-cert-hash-abc".to_string(),
         proposal_time_ns: 1_700_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
+        target_resource: String::new(),
     };
 
     let result = minter.mint_capability(
