@@ -31,6 +31,28 @@ impl ObservationOracle {
         Self::verify_frozen_events_file(&mut file, timeout)
     }
 
+    /// Independently observes release of a pinned cgroup freeze. This is kept
+    /// separate from the path-only compatibility API and reports unknown when
+    /// the target does not transition before the bounded deadline.
+    pub fn verify_thawed_postcondition_handle(
+        handle: &kargus_common::PinnedCgroupHandle,
+        timeout: Duration,
+    ) -> io::Result<OracleObservation> {
+        let start = Instant::now();
+        loop {
+            if !handle.is_frozen()? {
+                return Ok(OracleObservation::EffectObserved {
+                    latency_micros: start.elapsed().as_micros() as u64,
+                });
+            }
+            let remaining = timeout.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Ok(OracleObservation::TimeoutOrUnknown);
+            }
+            std::thread::sleep(Duration::from_millis(5).min(remaining));
+        }
+    }
+
     /// Path-only observation is not an authenticated cgroup identity and may
     /// block on attacker-controlled special or remote files. Production callers
     /// must use `verify_frozen_postcondition_handle` with the admitted handle.

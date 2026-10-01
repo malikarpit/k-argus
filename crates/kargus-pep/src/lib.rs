@@ -27,8 +27,8 @@ pub use admission::{
 pub use audit::AuditLogger;
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{
-    BoundedBloomFilter, SlidingBitmaskReplayTracker, TargetReplayManager, TwoTierReplayStore,
-    MAX_FORWARD_WINDOW,
+    BoundedBloomFilter, PepReplayTracker, SlidingBitmaskReplayTracker, TargetReplayManager,
+    TwoTierReplayStore, MAX_FORWARD_WINDOW,
 };
 
 pub use actuator::{
@@ -36,8 +36,10 @@ pub use actuator::{
     CgroupFreezerActuator, DeclaredSecurityPosture, IpPrefix, KargusLpmKey, KargusXdpActionVal,
     ObservedSecurityState, PepReconciliationActuator, PidfdActuator, ReconciliationAction,
     ReconciliationAuthContext, ReconciliationStatus, ThreatReason, XdpAction, XdpActuator,
-    XdpAttachmentMode, XdpError, DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
-    KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
+    XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
+    DEFAULT_XDP_LINK_PIN_PATH,
+    KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET, DEFAULT_BPF_LSM_LINK_PIN_PATH,
+    DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};

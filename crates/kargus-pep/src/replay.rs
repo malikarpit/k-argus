@@ -11,6 +11,48 @@ pub const MAX_TARGET_REPLAY_TRACKERS: usize = 512;
 pub const MIN_BLOOM_CAPACITY_BYTES: usize = 1024;
 pub const MAX_BLOOM_CAPACITY_BYTES: usize = 4 * 1024 * 1024;
 
+/// Replay state is scoped to ADR-0017's immutable process anchor, not to the
+/// PEP process. Including boot UUID and birth time prevents PID/cgroup reuse
+/// from inheriting another workload's replay window.
+pub(crate) fn target_replay_key(
+    boot_uuid: &[u8; 16],
+    cgroup_id: u64,
+    pidfd_birth_nsec: u64,
+    host_pid: u32,
+    mnt_ns_id: u64,
+) -> [u8; 16] {
+    let mut hasher = blake3::Hasher::new_derive_key("K-ARGUS PEP target replay key v1");
+    hasher.update(boot_uuid);
+    hasher.update(&cgroup_id.to_be_bytes());
+    hasher.update(&pidfd_birth_nsec.to_be_bytes());
+    hasher.update(&host_pid.to_be_bytes());
+    hasher.update(&mnt_ns_id.to_be_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 16];
+    key.copy_from_slice(&digest.as_bytes()[..16]);
+    key
+}
+
+/// Interface used by canonical admission to keep replay checks target-local.
+/// Implementations must make `commit_replay_for_target` atomic with respect to
+/// other callers sharing the backend. Durable implementations must persist the
+/// commit before returning success.
+pub trait PepReplayTracker {
+    fn check_replay_for_target(
+        &self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool;
+
+    fn commit_replay_for_target(
+        &mut self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool;
+}
+
 /// Fixed-size, in-memory sliding-window replay tracker for a single target.
 /// It is not durable across process restarts and must not be the production
 /// replay authority. Storage is a fixed bitset and 1,024-entry nonce ring.
@@ -20,6 +62,7 @@ pub struct SlidingBitmaskReplayTracker {
     bitmask: [u64; 16], // 16 words * 64 bits = 1,024 bits sliding window
     recent_uuids: [Option<[u8; 16]>; 1024],
     uuid_head: usize,
+    bound_target_key: Option<[u8; 16]>,
 }
 
 impl SlidingBitmaskReplayTracker {
@@ -29,6 +72,7 @@ impl SlidingBitmaskReplayTracker {
             bitmask: [0; 16],
             recent_uuids: [None; 1024],
             uuid_head: 0,
+            bound_target_key: None,
         }
     }
 
@@ -124,8 +168,40 @@ impl SlidingBitmaskReplayTracker {
     }
 }
 
-/// Manages a fixed maximum number of per-target replay trackers to prevent
-/// cross-target sequence contamination and attacker-driven map growth.
+// Compatibility adapter for embedded callers and unit fixtures that exercise
+// a single target. The daemon uses a target-indexed store below.
+impl PepReplayTracker for SlidingBitmaskReplayTracker {
+    fn check_replay_for_target(
+        &self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        if self.bound_target_key.map_or(false, |bound| bound != *target_key) {
+            return false;
+        }
+        self.check_replay(seq, nonce_uuid)
+    }
+
+    fn commit_replay_for_target(
+        &mut self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        if self.bound_target_key.map_or(false, |bound| bound != *target_key) {
+            return false;
+        }
+        if !self.commit_replay(seq, nonce_uuid) {
+            return false;
+        }
+        self.bound_target_key = Some(*target_key);
+        true
+    }
+}
+
+/// Manages a fixed maximum number of immutable-target replay trackers to
+/// prevent cross-target sequence contamination and attacker-driven map growth.
 #[derive(Debug)]
 pub struct TargetReplayManager {
     trackers: HashMap<[u8; 16], SlidingBitmaskReplayTracker>,
@@ -153,7 +229,7 @@ impl TargetReplayManager {
         }
     }
 
-    /// Read-only check for a target cgroup UUID. Unknown targets are evaluated
+    /// Read-only check for an immutable target key. Unknown targets are evaluated
     /// against a temporary tracker and never inserted into the target map.
     pub fn check_replay(&self, target_cgroup: &[u8; 16], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         if let Some(tracker) = self.trackers.get(target_cgroup) {
@@ -168,7 +244,7 @@ impl TargetReplayManager {
         true
     }
 
-    /// Commit replay for a specific target cgroup UUID
+    /// Commit replay for one immutable target key.
     pub fn commit_replay(&mut self, target_cgroup: &[u8; 16], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         if !self.check_replay(target_cgroup, seq, uuid_bytes) {
             return false;
@@ -196,6 +272,26 @@ impl TargetReplayManager {
             );
         }
         self.trackers.get_mut(target_cgroup)
+    }
+}
+
+impl PepReplayTracker for TargetReplayManager {
+    fn check_replay_for_target(
+        &self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        self.check_replay(target_key, seq, nonce_uuid)
+    }
+
+    fn commit_replay_for_target(
+        &mut self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        self.commit_replay(target_key, seq, nonce_uuid)
     }
 }
 
@@ -278,7 +374,8 @@ impl TwoTierReplayStore {
     }
 
     pub fn check_replay(&self, target_cgroup: &[u8; 16], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
-        // Tier 2: Global historical bloom check
+        // Tier 2 preserves process-lifetime global nonce uniqueness, while the
+        // sequence window below remains isolated to the selected target.
         if self.tier2_bloom.contains(nonce_uuid) {
             return false;
         }
@@ -304,6 +401,26 @@ impl TwoTierReplayStore {
 
     pub fn bloom_byte_size(&self) -> usize {
         self.tier2_bloom.byte_size()
+    }
+}
+
+impl PepReplayTracker for TwoTierReplayStore {
+    fn check_replay_for_target(
+        &self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        self.check_replay(target_key, seq, nonce_uuid)
+    }
+
+    fn commit_replay_for_target(
+        &mut self,
+        target_key: &[u8; 16],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
+        self.commit_replay(target_key, seq, nonce_uuid)
     }
 }
 
@@ -365,6 +482,32 @@ mod tests {
         // Target B can independently use seq 10 without interference (Safeguard 4)
         assert!(manager.check_replay(&target_b, 10, &uuid_b));
         assert!(manager.commit_replay(&target_b, 10, &uuid_b));
+    }
+
+    #[test]
+    fn test_distinct_targets_can_use_independent_sequence_windows() {
+        let mut manager = TargetReplayManager::new();
+        let target_a = [0x31u8; 16];
+        let target_b = [0x72u8; 16];
+        let nonce_a = [0xA5u8; 16];
+        let nonce_b = [0xB6u8; 16];
+
+        assert!(manager.commit_replay(&target_a, 17, &nonce_a));
+        assert!(manager.check_replay(&target_b, 17, &nonce_b));
+        assert!(manager.commit_replay(&target_b, 17, &nonce_b));
+        assert!(!manager.check_replay(&target_a, 17, &nonce_a));
+        assert!(!manager.check_replay(&target_b, 17, &nonce_b));
+    }
+
+    #[test]
+    fn test_replay_target_key_binds_full_process_anchor() {
+        let boot_uuid = [0xD4u8; 16];
+        let key_a = target_replay_key(&boot_uuid, 31, 100, 400, 9);
+        let key_b = target_replay_key(&boot_uuid, 31, 101, 400, 9);
+        let key_c = target_replay_key(&boot_uuid, 31, 100, 401, 9);
+
+        assert_ne!(key_a, key_b);
+        assert_ne!(key_a, key_c);
     }
 
     #[test]

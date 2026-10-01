@@ -2,17 +2,24 @@
 //! Target-Side Admission Gate evaluating the 10-Point Admission Predicate (Phi_admit).
 //! Conforms to ADR-0004, ADR-0005, ADR-0017, ADR-0020, and Grand Safety Composition Lemma 7.2-A.
 
-use crate::replay::SlidingBitmaskReplayTracker;
+use crate::replay::{target_replay_key, PepReplayTracker};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use kargus_auth::canonical::{action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding};
 use kargus_common::{
     parse_cgroup_id, parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
 };
+use crate::actuator::xdp::IpPrefix;
+use std::net::Ipv4Addr;
 use prost::Message;
 
 pub const MAX_LEASE_DURATION_NS: u64 = 10_000_000_000; // 10 seconds ceiling (INV-AUTH-11)
 pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11)
 pub const CAPABILITY_PAYLOAD_TYPE: &str = "application/vnd.kargus.capability+proto";
+// No crash-consistent replay store is currently wired into the canonical gate.
+// Keep this a code-owned invariant, not a caller-settable AdmissionContext bit.
+// Any future enablement must replace the in-memory commit below with the
+// durable store transaction before changing this constant.
+const DURABLE_REPLAY_BACKEND_INTEGRATED: bool = false;
 
 #[derive(Clone)]
 pub struct AdmissionContext<'a> {
@@ -40,15 +47,20 @@ pub struct AdmissionContext<'a> {
     pub actuator_ready: bool,
     pub active_affected_nodes: u32,
     pub is_essential_service: bool,
+    /// Local PEP veto for weakening an existing XDP policy entry. Authority
+    /// signatures cannot override this target-side opt-in.
+    pub allow_network_release: bool,
+    /// Local PEP veto for removing the target's BPF LSM denial classes.
+    pub allow_bpf_release: bool,
 }
 
 /// Evaluates the 10-point admission predicate Phi_admit on the target PEP.
-pub fn evaluate_admission(
+pub fn evaluate_admission<R: PepReplayTracker>(
     envelope: &CapabilityEnvelope,
     token: &CapabilityToken,
     proof_of_possession_sig: Option<&[u8]>,
     presenter_pubkey: Option<&[u8; 32]>,
-    replay_tracker: &mut SlidingBitmaskReplayTracker,
+    replay_tracker: &mut R,
     ctx: &AdmissionContext,
 ) -> ExecutionOutcome {
     // -------------------------------------------------------------------------
@@ -114,6 +126,7 @@ pub fn evaluate_admission(
         || signed_token.blast_radius_max_nodes != token.blast_radius_max_nodes
         || signed_token.consequence_cert_hash != token.consequence_cert_hash
         || signed_token.undo_saga_id != token.undo_saga_id
+        || signed_token.target_resource != token.target_resource
     {
         return ExecutionOutcome::RejectedSignatureInvalid;
     }
@@ -166,12 +179,17 @@ pub fn evaluate_admission(
     ) else {
         return ExecutionOutcome::RejectedTargetMismatch;
     };
-    if target_boot_uuid != ctx.local_boot_uuid
-        || target_cgroup_id != u64::from_ne_bytes(ctx.local_cgroup_uuid[..8].try_into().unwrap())
-        || target.pidfd_birth_nsec != ctx.local_pidfd_birth_nsec
-        || target.host_pid != ctx.local_host_pid
-        || target.mnt_ns_id != ctx.local_mnt_ns_id
-    {
+    // A node PEP is not itself the workload process. When local_host_pid is
+    // unset, exact per-process fields are authoritatively checked by the
+    // pipeline's live pidfd/procfs/cgroup recheck before this gate commits
+    // replay or any actuator can run. Embedded PEP callers may still provide
+    // a complete local anchor and receive this additional early comparison.
+    let embedded_target_anchor_mismatch = ctx.local_host_pid != 0
+        && (target_cgroup_id != u64::from_ne_bytes(ctx.local_cgroup_uuid[..8].try_into().unwrap())
+            || target.pidfd_birth_nsec != ctx.local_pidfd_birth_nsec
+            || target.host_pid != ctx.local_host_pid
+            || target.mnt_ns_id != ctx.local_mnt_ns_id);
+    if target_boot_uuid != ctx.local_boot_uuid || embedded_target_anchor_mismatch {
         return ExecutionOutcome::RejectedTargetMismatch;
     }
 
@@ -195,6 +213,45 @@ pub fn evaluate_admission(
     if token.action_type() == ContainmentActionType::ActionTypeSafeHold {
         return ExecutionOutcome::RejectedActuatorUnavailable;
     }
+    let action = token.action_type();
+    if action == ContainmentActionType::ActionTypeNetworkRelease && !ctx.allow_network_release {
+        return ExecutionOutcome::RejectedLocalInvariantVeto;
+    }
+    if action == ContainmentActionType::ActionTypeBpfLsmRelease && !ctx.allow_bpf_release {
+        return ExecutionOutcome::RejectedLocalInvariantVeto;
+    }
+    if action == ContainmentActionType::ActionTypeNetworkRelease
+        && token.target_resource.is_empty()
+    {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+    if !token.target_resource.is_empty() {
+        if token.target_resource.len() > 64
+            || !matches!(
+                action,
+                ContainmentActionType::ActionTypeNetworkIsolate
+                    | ContainmentActionType::ActionTypeNetworkRelease
+            )
+        {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+        let Ok(prefix) = IpPrefix::parse(&token.target_resource) else {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        };
+        if format!("{}/{}", prefix.addr, prefix.prefixlen) != token.target_resource {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+        let protected = [
+            IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 1), 32).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(192, 168, 1, 1), 32).unwrap(),
+        ];
+        if action == ContainmentActionType::ActionTypeNetworkIsolate
+            && protected.iter().any(|blocked| prefix.overlaps(blocked))
+        {
+            return ExecutionOutcome::RejectedLocalInvariantVeto;
+        }
+    }
     let Some(params) = &token.parameter_bounds else {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
     };
@@ -206,6 +263,7 @@ pub fn evaluate_admission(
         subsystem,
         target.host_pid,
         params,
+        &token.target_resource,
     ) else {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
     };
@@ -252,7 +310,18 @@ pub fn evaluate_admission(
     let Some(uuid_bytes) = parse_uuid_to_bytes(&token.nonce_uuid) else {
         return ExecutionOutcome::RejectedNonceReplayed;
     };
-    if !replay_tracker.check_replay(token.target_sequence_number, &uuid_bytes) {
+    let replay_target = target_replay_key(
+        &target_boot_uuid,
+        target_cgroup_id,
+        target.pidfd_birth_nsec,
+        target.host_pid,
+        target.mnt_ns_id,
+    );
+    if !replay_tracker.check_replay_for_target(
+        &replay_target,
+        token.target_sequence_number,
+        &uuid_bytes,
+    ) {
         return ExecutionOutcome::RejectedNonceReplayed;
     }
 
@@ -264,16 +333,22 @@ pub fn evaluate_admission(
     }
 
     // -------------------------------------------------------------------------
-    // Phi_9: Actuator Readiness (INV-AUTH-18)
+    // Phi_9: Actuator and Replay-Store Readiness (INV-AUTH-18, INV-AUTH-05)
     // -------------------------------------------------------------------------
-    if !ctx.actuator_ready {
+    // A caller-supplied actuator bit cannot override the code-owned replay
+    // backend invariant. Dry-run remains available because it cannot mutate.
+    if !ctx.dry_run_mode && (!ctx.actuator_ready || !DURABLE_REPLAY_BACKEND_INTEGRATED) {
         return ExecutionOutcome::RejectedActuatorUnavailable;
     }
 
     // -------------------------------------------------------------------------
     // Phi_10: Blast Radius Constraint (INV-AUTH-23)
     // -------------------------------------------------------------------------
-    if ctx.active_affected_nodes + 1 > token.blast_radius_max_nodes {
+    let requested_affected_nodes = match ctx.active_affected_nodes.checked_add(1) {
+        Some(count) => count,
+        None => return ExecutionOutcome::RejectedBlastRadiusExceeded,
+    };
+    if requested_affected_nodes > token.blast_radius_max_nodes {
         return ExecutionOutcome::RejectedBlastRadiusExceeded;
     }
 
@@ -284,10 +359,13 @@ pub fn evaluate_admission(
         // Zero state mutation in dry-run mode
         ExecutionOutcome::DryRunAdmitted
     } else {
-        // Commit sequence number and nonce to the in-memory filter only after
-        // successful admission. The production PEP must remain actuator-disabled
-        // until a durable replay backend is wired into this admission path.
-        if !replay_tracker.commit_replay(token.target_sequence_number, &uuid_bytes) {
+        // Commit sequence number and nonce only after every predicate. This
+        // remains unreachable while only the in-memory backend is available.
+        if !replay_tracker.commit_replay_for_target(
+            &replay_target,
+            token.target_sequence_number,
+            &uuid_bytes,
+        ) {
             return ExecutionOutcome::RejectedNonceReplayed;
         }
         ExecutionOutcome::AdmittedAndEnforced
@@ -340,6 +418,7 @@ pub fn verify_epoch_freshness(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replay::SlidingBitmaskReplayTracker;
 
     #[test]
     fn test_verify_epoch_freshness_anti_resurrection() {
@@ -408,6 +487,8 @@ mod tests {
             actuator_ready: true,
             active_affected_nodes: 0,
             is_essential_service: false,
+            allow_network_release: false,
+            allow_bpf_release: false,
         };
 
         let mut replay_tracker = SlidingBitmaskReplayTracker::new(64);
