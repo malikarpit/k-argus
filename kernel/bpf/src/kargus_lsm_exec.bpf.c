@@ -32,6 +32,9 @@ typedef unsigned long long __u64;
 #ifndef BPF_CORE_READ
 #define BPF_CORE_READ(src, a...) 0
 #endif
+#ifndef BPF_CORE_READ_INTO
+#define BPF_CORE_READ_INTO(dst, src, a...) (0)
+#endif
 
 #define BPF_MAP_TYPE_RINGBUF 27
 #define BPF_MAP_TYPE_HASH 1
@@ -132,38 +135,65 @@ static __always_inline void record_telemetry_drop(__u64 now_ns)
 /*
  * Helper: Hierarchical Cgroup Denial Lookup (CO-RE Ancestor Traversal)
  * Defeats sub-cgroup escape attacks where child processes spawn in nested sub-cgroups.
- * Evaluates immediate leaf cgroup first, then traverses up to 8 ancestor levels via BPF CO-RE.
+ * Unions leaf and ancestor denial bits across up to 8 CO-RE parent levels so
+ * a narrower entry cannot weaken policy inherited from an ancestor.
  */
 static __always_inline __u32 lookup_hierarchical_denied_flags(void)
 {
+    __u32 accumulated_flags = 0;
     __u64 leaf_cgroup_id = bpf_get_current_cgroup_id();
+    const __u32 deny_all = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE;
+    if (leaf_cgroup_id == 0)
+        return deny_all;
+
     __u32 *denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &leaf_cgroup_id);
     if (denied_flags)
-        return *denied_flags;
+        accumulated_flags |= *denied_flags;
 
     struct task_struct *task = (struct task_struct *)bpf_get_current_task();
     if (!task)
-        return 0;
+        return deny_all;
 
     /* Traverse cgroup v2 ancestry via BPF CO-RE (bounded loop passes verifier) */
-    struct cgroup *cg = BPF_CORE_READ(task, cgroups, dfl_cgrp);
+    struct cgroup *cg = 0;
+    if (BPF_CORE_READ_INTO(&cg, task, cgroups, dfl_cgrp) < 0 || !cg)
+        return deny_all;
+
+    int depth = 0;
     #pragma unroll
-    for (int i = 0; i < 8; i++) {
-        if (!cg)
-            break;
-        struct cgroup_subsys_state *parent_css = BPF_CORE_READ(cg, self.parent);
+    for (; depth < 8; depth++) {
+        struct cgroup_subsys_state *parent_css = 0;
+        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0)
+            return deny_all;
         if (!parent_css)
             break;
-        struct cgroup *parent = BPF_CORE_READ(parent_css, cgroup);
-        if (!parent)
-            break;
-        __u64 parent_id = BPF_CORE_READ(parent, kn, id);
+
+        struct cgroup *parent = 0;
+        if (BPF_CORE_READ_INTO(&parent, parent_css, cgroup) < 0 || !parent)
+            return deny_all;
+
+        __u64 parent_id = 0;
+        if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0 || parent_id == 0)
+            return deny_all;
+
         denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
         if (denied_flags)
-            return *denied_flags;
+            accumulated_flags |= *denied_flags;
         cg = parent;
     }
-    return 0;
+
+    /* The 8-parent lookup ceiling is explicit. If a higher ancestor remains,
+     * deny all supported classes rather than silently allowing a deep child to
+     * escape policy that this bounded fast path could not inspect. */
+    if (depth == 8) {
+        struct cgroup_subsys_state *remaining_parent = 0;
+        if (BPF_CORE_READ_INTO(&remaining_parent, cg, self, parent) < 0)
+            return deny_all;
+        if (remaining_parent)
+            return deny_all;
+    }
+
+    return accumulated_flags;
 }
 
 /*
