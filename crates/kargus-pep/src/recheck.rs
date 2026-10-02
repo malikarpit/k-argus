@@ -27,6 +27,26 @@ pub enum RecheckResult {
 pub struct StateRechecker;
 
 impl StateRechecker {
+    #[cfg(target_os = "linux")]
+    fn open_proc_namespace(pid_dir_fd: std::os::unix::io::RawFd, namespace: &str) -> io::Result<File> {
+        // `ns/<name>` is a kernel-generated procfs magic link, not a normal
+        // path to be opened with O_NOFOLLOW. The containing /proc/<pid>
+        // directory is already descriptor-pinned and this name is constant.
+        let path = std::ffi::CString::new(format!("ns/{namespace}"))
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid namespace name"))?;
+        let fd = unsafe { libc::openat(pid_dir_fd, path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        if fd < 0 { return Err(io::Error::last_os_error()); }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let mut fs_type: libc::statfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut fs_type) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if fs_type.f_type as u64 != 0x6e736673 {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "proc namespace descriptor is not an nsfs object"));
+        }
+        Ok(file)
+    }
+
     fn read_bounded_proc_text(file: File, max_bytes: usize) -> io::Result<String> {
         let read_limit = max_bytes.saturating_add(1) as u64;
         let mut bytes = Vec::with_capacity(max_bytes.saturating_add(1));
@@ -61,7 +81,7 @@ impl StateRechecker {
     #[cfg(target_os = "linux")]
     fn verify_time_namespace(proc_root: &Path, pid_dir_fd: std::os::unix::io::RawFd) -> io::Result<()> {
         let self_ns = fs::metadata(proc_root.join("self/ns/time"))?;
-        let target_ns_file = Self::openat_child(pid_dir_fd, "ns/time")?;
+        let target_ns_file = Self::open_proc_namespace(pid_dir_fd, "time")?;
         let target_ns = target_ns_file.metadata()?;
         if self_ns.ino() != target_ns.ino() {
             return Err(io::Error::new(
@@ -221,7 +241,7 @@ impl StateRechecker {
         }
 
         // Step 5: Verify Mount Namespace Inode via pinned directory descriptor
-        let mnt_file = match Self::openat_child(pid_dir_fd, "ns/mnt") {
+        let mnt_file = match Self::open_proc_namespace(pid_dir_fd, "mnt") {
             Ok(f) => f,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(RecheckResult::TargetExited),
             Err(error) => return Err(error),

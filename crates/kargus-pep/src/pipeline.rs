@@ -38,6 +38,71 @@ pub struct PipelineExecutionResult {
     pub latency_ns: u64,
 }
 
+/// Opaque, action-scoped authorization for one pinned cgroup freezer write.
+/// It closes the delay between durable admission and the actual control-file
+/// write without granting the cgroup actuator ambient authority.
+pub(crate) struct AdmittedCgroupMutation {
+    target_cgroup_id: u64,
+    frozen: bool,
+    not_after_monotonic_ns: u64,
+    lease_expiry_boottime_ns: u64,
+}
+
+impl AdmittedCgroupMutation {
+    fn from_admitted_token(
+        token: &CapabilityToken,
+        target_cgroup_id: u64,
+        ctx: &AdmissionContext,
+    ) -> Option<Self> {
+        let frozen = match token.action_type() {
+            ContainmentActionType::ActionTypeCgroupFreeze => true,
+            ContainmentActionType::ActionTypeCgroupThaw => false,
+            _ => return None,
+        };
+        let validity = token.validity.as_ref()?;
+        if target_cgroup_id == 0
+            || ctx.current_time_ns == 0
+            || ctx.current_wall_time_unix_ns == 0
+            || ctx.current_wall_time_unix_ns < validity.not_before_ns
+            || ctx.current_wall_time_unix_ns >= validity.not_after_ns
+            || validity.not_after_ns < validity.not_before_ns
+            || validity.not_after_ns.saturating_sub(validity.not_before_ns)
+                > MAX_LEASE_DURATION_NS
+        {
+            return None;
+        }
+        let remaining_lease_ns = validity
+            .not_after_ns
+            .checked_sub(ctx.current_wall_time_unix_ns)?;
+        let not_after_monotonic_ns = ctx.current_time_ns.checked_add(remaining_lease_ns)?;
+        let lease_expiry_boottime_ns = kargus_common::try_boottime_now_ns()
+            .ok()?
+            .checked_add(remaining_lease_ns)?;
+        if kargus_common::try_monotonic_now_ns().ok()? >= not_after_monotonic_ns
+            || kargus_common::try_boottime_now_ns().ok()? >= lease_expiry_boottime_ns
+        {
+            return None;
+        }
+        Some(Self {
+            target_cgroup_id,
+            frozen,
+            not_after_monotonic_ns,
+            lease_expiry_boottime_ns,
+        })
+    }
+
+    pub(crate) fn permits(&self, target_cgroup_id: u64, frozen: bool) -> bool {
+        target_cgroup_id == self.target_cgroup_id
+            && frozen == self.frozen
+            && kargus_common::try_monotonic_now_ns()
+                .map(|now| now < self.not_after_monotonic_ns)
+                .unwrap_or(false)
+            && kargus_common::try_boottime_now_ns()
+                .map(|now| now < self.lease_expiry_boottime_ns)
+                .unwrap_or(false)
+    }
+}
+
 /// Unforgeable, short-lived proof that the canonical admission gate accepted
 /// this exact BPF action and target. Fields stay private to this module; the
 /// actuator can only inspect the bound mutation and live lease.
@@ -461,17 +526,60 @@ impl<'a> TargetPepPipeline<'a> {
             };
         }
 
-        // Re-run Phi_admit only after live process/cgroup identity and any
-        // required pinned handle have been verified. This is where the
-        // nonce/replay transaction is committed; rejected targets cannot
-        // consume capabilities.
+        // Prepare action-specific receipts before the durable replay commit.
+        // The receipts are still private to this pipeline and do not mutate;
+        // they let admission reject an unavailable backend without consuming
+        // a valid capability. Cgroup freeze/thaw uses the already pinned
+        // handle, while BPF and XDP require a live verified link/map binding.
+        let admitted_bpf_mutation = AdmittedBpfMutation::from_admitted_token(
+            token,
+            target_cgroup_id,
+            admission_ctx,
+        );
+        let admitted_cgroup_mutation = AdmittedCgroupMutation::from_admitted_token(
+            token,
+            target_cgroup_id,
+            admission_ctx,
+        );
+        let admitted_xdp_mutation = AdmittedXdpMutation::from_admitted_token(token, admission_ctx);
+        let action_actuator_ready = match token.action_type() {
+            ContainmentActionType::ActionTypeCgroupFreeze
+            | ContainmentActionType::ActionTypeCgroupThaw => {
+                admitted_cgroup_mutation.is_some()
+                    && pinned_cgroup
+                        .as_ref()
+                        .map(CgroupFreezerActuator::can_write_pinned)
+                        .unwrap_or(false)
+            }
+            ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
+                admitted_bpf_mutation.is_some() && self.bpf_actuator.verify_attachment()
+            }
+            ContainmentActionType::ActionTypeNetworkIsolate
+            | ContainmentActionType::ActionTypeNetworkRelease => {
+                admitted_xdp_mutation.is_some()
+                    && self.xdp_actuator.map(XdpActuator::is_attached).unwrap_or(false)
+            }
+            ContainmentActionType::ActionTypeBpfLsmBlock
+            | ContainmentActionType::ActionTypeBpfLsmRelease => {
+                admitted_bpf_mutation.is_some() && self.bpf_actuator.verify_attachment()
+            }
+            // Process termination and SAFE_HOLD have no authorized backend in
+            // this release; the pipeline does not claim or partially emulate it.
+            _ => false,
+        };
+        let mut final_admission_ctx = admission_ctx.clone();
+        final_admission_ctx.actuator_ready = action_actuator_ready;
+
+        // Re-run Phi_admit only after live process/cgroup identity, lease
+        // receipts, and action-specific backend readiness have been verified.
+        // This is where the durable nonce/replay transaction is committed.
         let admission_outcome = evaluate_admission(
             envelope,
             token,
             proof_of_possession_sig,
             presenter_pubkey,
             replay_tracker,
-            admission_ctx,
+            &final_admission_ctx,
         );
         if admission_outcome != ExecutionOutcome::AdmittedAndEnforced {
             self.conflict_table.release(&domain_id);
@@ -541,22 +649,17 @@ impl<'a> TargetPepPipeline<'a> {
             DedupCheckResult::NewExecution => {}
         }
 
-        // Build the crate-private actuation receipt only after admission,
-        // target identity recheck, and action/target parsing. It also turns the
-        // UTC validity window into a monotonic deadline for the short interval
-        // between gate evaluation and the kernel map update.
-        let admitted_bpf_mutation = AdmittedBpfMutation::from_admitted_token(
-            token,
-            target_cgroup_id,
-            admission_ctx,
-        );
-        let admitted_xdp_mutation = AdmittedXdpMutation::from_admitted_token(token, admission_ctx);
-
+        // The crate-private receipts above were prepared after target recheck
+        // and are used only if final admission succeeds. They turn the UTC
+        // validity window into local monotonic/boottime deadlines so no backend
+        // can actuate after the signed lease expires.
         // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)
         let commit_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze => {
-                if let Some(ref handle) = pinned_cgroup {
-                    CgroupFreezerActuator::freeze_pinned(handle)
+                if let (Some(handle), Some(receipt)) =
+                    (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
+                {
+                    CgroupFreezerActuator::freeze_pinned(handle, receipt)
                 } else {
                     Err(std::io::Error::new(
                         std::io::ErrorKind::NotFound,
@@ -565,8 +668,10 @@ impl<'a> TargetPepPipeline<'a> {
                 }
             }
             ContainmentActionType::ActionTypeCgroupThaw => {
-                if let Some(ref handle) = pinned_cgroup {
-                    CgroupFreezerActuator::thaw_pinned(handle)
+                if let (Some(handle), Some(receipt)) =
+                    (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
+                {
+                    CgroupFreezerActuator::thaw_pinned(handle, receipt)
                 } else {
                     Err(std::io::Error::new(
                         std::io::ErrorKind::NotFound,

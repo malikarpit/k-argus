@@ -11,6 +11,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 use thiserror::Error;
+use crate::pipeline::AdmittedCgroupMutation;
 #[cfg(unix)]
 use std::os::unix::io::{AsRawFd, FromRawFd};
 
@@ -79,20 +80,55 @@ pub struct CgroupFreezerActuator;
 impl CgroupFreezerActuator {
     /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
     /// The common resolver supplies the descriptor but does not expose mutation.
-    pub(crate) fn freeze_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
-        Self::set_pinned_freeze_state(handle, true)
+    pub(crate) fn freeze_pinned(
+        handle: &kargus_common::PinnedCgroupHandle,
+        admission: &AdmittedCgroupMutation,
+    ) -> io::Result<()> {
+        Self::set_pinned_freeze_state(handle, true, admission)
     }
 
     /// Reverses a previously authorized freeze through the same pinned cgroup
     /// handle. Public path-based thaw APIs remain fail-closed.
-    pub(crate) fn thaw_pinned(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
-        Self::set_pinned_freeze_state(handle, false)
+    pub(crate) fn thaw_pinned(
+        handle: &kargus_common::PinnedCgroupHandle,
+        admission: &AdmittedCgroupMutation,
+    ) -> io::Result<()> {
+        Self::set_pinned_freeze_state(handle, false, admission)
     }
 
     fn set_pinned_freeze_state(
         handle: &kargus_common::PinnedCgroupHandle,
         frozen: bool,
+        admission: &AdmittedCgroupMutation,
     ) -> io::Result<()> {
+        if !admission.permits(handle.cgroup_id(), frozen) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cgroup mutation receipt is expired or does not bind this target and operation",
+            ));
+        }
+        let mut control = Self::open_freeze_control(handle)?;
+        // Check again after opening the control file. No userspace work is
+        // allowed between this last lease check and the control write.
+        if !admission.permits(handle.cgroup_id(), frozen) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cgroup mutation receipt expired before the control write",
+            ));
+        }
+        control.write_all(if frozen { b"1\n" } else { b"0\n" })?;
+        control.flush()
+    }
+
+    /// Readiness is action- and target-specific: verify both the writable
+    /// control file and the readable, well-formed completion signal before
+    /// admission. This performs no state change; the later write and fresh
+    /// `cgroup.events` observation remain authoritative.
+    pub(crate) fn can_write_pinned(handle: &kargus_common::PinnedCgroupHandle) -> bool {
+        Self::open_freeze_control(handle).is_ok() && handle.is_frozen().is_ok()
+    }
+
+    fn open_freeze_control(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<File> {
         let child = b"cgroup.freeze\0";
         let fd = unsafe {
             libc::openat(
@@ -104,9 +140,7 @@ impl CgroupFreezerActuator {
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut control = unsafe { File::from_raw_fd(fd) };
-        control.write_all(if frozen { b"1\n" } else { b"0\n" })?;
-        control.flush()
+        Ok(unsafe { File::from_raw_fd(fd) })
     }
 
     /// Resolves an absolute cgroup path beneath the trusted cgroup v2 mount and

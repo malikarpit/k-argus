@@ -7,15 +7,16 @@ StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-User=kargus-pep
+User=_kargus-pep
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-pep.env
-ExecStart=/usr/local/bin/kargus-pep --daemon --socket-path /run/kargus/kargus-pep.sock --auth-pubkey ${KARGUS_AUTH_PUBKEY} --allowed-client-uid ${KARGUS_ASSESS_UID} --cgroup-root /sys/fs/cgroup
+ExecStart=/usr/local/bin/kargus-pep --daemon --socket-path /run/kargus/kargus-pep.sock --state-dir /var/lib/kargus/kargus-pep --auth-pubkey ${KARGUS_AUTH_PUBKEY} --allowed-client-uid ${KARGUS_ASSESS_UID} --cgroup-root /sys/fs/cgroup
 Restart=on-failure
 RestartSec=2s
 
-# The current PEP has no verified cgroup/BPF actuator backend. Keep it
-# unprivileged and fail closed until ENG-10 supplies a kernel-verified backend.
+# The PEP remains unprivileged. Cgroup freeze/thaw is available only for an
+# inode-verified target whose administrator-delegated control and observation
+# files are accessible; BPF/XDP still require a separately verified live link/map.
 AmbientCapabilities=
 CapabilityBoundingSet=
 NoNewPrivileges=true
@@ -23,7 +24,12 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ProtectKernelTunables=true
-ProtectControlGroups=true
+# The PEP does not receive ambient capabilities. This allows only cgroup
+# control files that the administrator explicitly delegates through normal
+# DAC/ACL ownership (for example, cgroup.freeze in the managed workload tree).
+# Do not grant write permissions to root/system slices or the hierarchy root.
+ProtectControlGroups=false
+ReadWritePaths=/sys/fs/cgroup
 RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=true
 LockPersonality=true
@@ -34,6 +40,7 @@ CPUQuota=20%
 LimitNOFILE=65536
 RuntimeDirectory=kargus
 RuntimeDirectoryMode=0750
+ReadWritePaths=/var/lib/kargus/kargus-pep
 
 [Install]
 WantedBy=multi-user.target
