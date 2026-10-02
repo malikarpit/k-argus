@@ -20,6 +20,15 @@
 #define KARGUS_DENY_SOCKET  (1U << 1) /* Drop outbound socket connect in socket_connect (-EACCES) */
 #define KARGUS_DENY_FILE    (1U << 2) /* Drop unauthorized write/trunc in file_open (-EACCES) */
 
+/* ABI v2 LSM policy: each denial class expires independently in CLOCK_BOOTTIME. */
+struct kargus_lsm_policy_value {
+    unsigned int flags;
+    unsigned int reserved;
+    unsigned long long exec_lease_expiry_boot_ns;
+    unsigned long long socket_lease_expiry_boot_ns;
+    unsigned long long file_lease_expiry_boot_ns;
+} __attribute__((aligned(8)));
+
 /* Sizing & Memory Limits */
 #define KARGUS_RINGBUF_SIZE        (4 * 1024 * 1024) /* 4 MB unified lock-free ring buffer */
 #define KARGUS_MAX_DENIED_CGROUPS  1024              /* Max entries for fast-path blocked cgroups */
@@ -57,6 +66,7 @@ struct kargus_event_record {
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(struct kargus_process_anchor_raw) == 56, "kargus_process_anchor_raw must be exactly 56 bytes");
 _Static_assert(sizeof(struct kargus_event_record) == 640, "kargus_event_record must be exactly 640 bytes (10 * 64B cache lines)");
+_Static_assert(sizeof(struct kargus_lsm_policy_value) == 32, "kargus_lsm_policy_value must be exactly 32 bytes");
 #endif
 
 #endif /* __KARGUS_BPF_COMMON_H__ */

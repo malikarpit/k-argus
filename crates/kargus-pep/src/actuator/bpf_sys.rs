@@ -14,6 +14,7 @@ use std::path::Path;
 pub const BPF_MAP_LOOKUP_ELEM: u32 = 1;
 pub const BPF_MAP_UPDATE_ELEM: u32 = 2;
 pub const BPF_MAP_DELETE_ELEM: u32 = 3;
+pub const BPF_MAP_LOOKUP_BATCH: u32 = 24;
 pub const BPF_PROG_GET_FD_BY_ID: u32 = 13;
 pub const BPF_OBJ_PIN: u32 = 6;
 pub const BPF_OBJ_GET: u32 = 7;
@@ -41,6 +42,19 @@ pub struct BpfAttrMapElem {
     pub key: u64,
     pub value: u64,
     pub flags: u64,
+}
+
+#[repr(C, align(8))]
+#[derive(Copy, Clone, Default)]
+struct BpfAttrMapBatch {
+    in_batch: u64,
+    out_batch: u64,
+    keys: u64,
+    values: u64,
+    count: u32,
+    map_fd: u32,
+    elem_flags: u64,
+    flags: u64,
 }
 
 #[repr(C)]
@@ -459,6 +473,58 @@ pub fn bpf_map_lookup_elem(
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "bpf(BPF_MAP_LOOKUP_ELEM) is only supported on Linux",
+        ))
+    }
+}
+
+/// Looks up one bounded batch of map entries. `Ok(false)` means the kernel
+/// returned the final batch (which may still contain entries); callers must
+/// process `count` entries before stopping. LPM tries support the generic batch
+/// operation on the repository's Linux >= 5.15 baseline.
+#[cfg(unix)]
+pub fn bpf_map_lookup_batch(
+    map_fd: RawFd,
+    in_batch: Option<&[u8; 8]>,
+    out_batch: &mut [u8; 8],
+    keys: &mut [u8],
+    values: &mut [u8],
+    count: &mut u32,
+) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut attr = BpfAttrMapBatch {
+            in_batch: in_batch.map_or(0, |cursor| cursor.as_ptr() as u64),
+            out_batch: out_batch.as_mut_ptr() as u64,
+            keys: keys.as_mut_ptr() as u64,
+            values: values.as_mut_ptr() as u64,
+            count: *count,
+            map_fd: map_fd as u32,
+            elem_flags: 0,
+            flags: 0,
+        };
+        let result = unsafe {
+            bpf_syscall(
+                BPF_MAP_LOOKUP_BATCH,
+                &mut attr as *mut _ as *const libc::c_void,
+                std::mem::size_of::<BpfAttrMapBatch>(),
+            )
+        };
+        *count = attr.count;
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ENOENT) {
+                return Ok(false);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (map_fd, in_batch, out_batch, keys, values, count);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "bpf(BPF_MAP_LOOKUP_BATCH) is only supported on Linux",
         ))
     }
 }

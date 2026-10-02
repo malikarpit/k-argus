@@ -321,7 +321,7 @@ pub fn parse_cgroup_uuid(s: &str) -> Option<CgroupUuid> {
 pub mod clock;
 pub use clock::{
     init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, try_monotonic_now_ns,
-    try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
+    try_boottime_now_ns, try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
 };
 
 pub mod cgroup_resolver;

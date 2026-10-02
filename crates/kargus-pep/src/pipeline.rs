@@ -46,6 +46,7 @@ pub(crate) struct AdmittedBpfMutation {
     allowed_flags: u32,
     remove: bool,
     not_after_monotonic_ns: u64,
+    lease_expiry_boottime_ns: u64,
 }
 
 impl AdmittedBpfMutation {
@@ -73,7 +74,7 @@ impl AdmittedBpfMutation {
             || ctx.current_time_ns == 0
             || ctx.current_wall_time_unix_ns == 0
             || ctx.current_wall_time_unix_ns < validity.not_before_ns
-            || ctx.current_wall_time_unix_ns > validity.not_after_ns
+            || ctx.current_wall_time_unix_ns >= validity.not_after_ns
             || validity.not_after_ns.saturating_sub(validity.not_before_ns)
                 > MAX_LEASE_DURATION_NS
         {
@@ -83,7 +84,11 @@ impl AdmittedBpfMutation {
             .not_after_ns
             .checked_sub(ctx.current_wall_time_unix_ns)?;
         let not_after_monotonic_ns = ctx.current_time_ns.checked_add(remaining_lease_ns)?;
-        if kargus_common::try_monotonic_now_ns().ok()? > not_after_monotonic_ns {
+        let now_boottime_ns = kargus_common::try_boottime_now_ns().ok()?;
+        let lease_expiry_boottime_ns = now_boottime_ns.checked_add(remaining_lease_ns)?;
+        if kargus_common::try_monotonic_now_ns().ok()? >= not_after_monotonic_ns
+            || kargus_common::try_boottime_now_ns().ok()? >= lease_expiry_boottime_ns
+        {
             return None;
         }
         Some(Self {
@@ -91,6 +96,7 @@ impl AdmittedBpfMutation {
             allowed_flags,
             remove,
             not_after_monotonic_ns,
+            lease_expiry_boottime_ns,
         })
     }
 
@@ -102,16 +108,24 @@ impl AdmittedBpfMutation {
             return false;
         }
         kargus_common::try_monotonic_now_ns()
-            .map(|now_ns| now_ns <= self.not_after_monotonic_ns)
+            .map(|now_ns| now_ns < self.not_after_monotonic_ns)
             .unwrap_or(false)
+            && kargus_common::try_boottime_now_ns()
+                .map(|now_ns| now_ns < self.lease_expiry_boottime_ns)
+                .unwrap_or(false)
+    }
+
+    pub(crate) fn lease_expiry_boottime_ns(&self) -> u64 {
+        self.lease_expiry_boottime_ns
     }
 }
 
 /// Opaque receipt binding a successful PEP decision to one exact XDP prefix
-/// and its monotonic kernel lease deadline.
+/// and its suspend-aware kernel lease deadline.
 pub(crate) struct AdmittedXdpMutation {
     prefix: IpPrefix,
     lease_expiry_monotonic_ns: u64,
+    lease_expiry_boottime_ns: u64,
     block: bool,
 }
 
@@ -122,9 +136,7 @@ impl AdmittedXdpMutation {
             ContainmentActionType::ActionTypeNetworkRelease if !token.target_resource.is_empty() => false,
             _ => return None,
         };
-        if ctx.current_time_ns == 0
-            || ctx.current_wall_time_unix_ns == 0
-        {
+        if ctx.current_time_ns == 0 || ctx.current_wall_time_unix_ns == 0 {
             return None;
         }
         let prefix = IpPrefix::parse(&token.target_resource).ok()?;
@@ -132,7 +144,8 @@ impl AdmittedXdpMutation {
             return None;
         }
         let validity = token.validity.as_ref()?;
-        if validity.not_after_ns < ctx.current_wall_time_unix_ns
+        if ctx.current_wall_time_unix_ns < validity.not_before_ns
+            || validity.not_after_ns <= ctx.current_wall_time_unix_ns
             || validity.not_after_ns < validity.not_before_ns
             || validity.not_after_ns.saturating_sub(validity.not_before_ns) > MAX_LEASE_DURATION_NS
         {
@@ -140,12 +153,16 @@ impl AdmittedXdpMutation {
         }
         let remaining_lease_ns = validity.not_after_ns.checked_sub(ctx.current_wall_time_unix_ns)?;
         let lease_expiry_monotonic_ns = ctx.current_time_ns.checked_add(remaining_lease_ns)?;
-        if kargus_common::try_monotonic_now_ns().ok()? > lease_expiry_monotonic_ns {
+        let lease_expiry_boottime_ns = kargus_common::try_boottime_now_ns().ok()?.checked_add(remaining_lease_ns)?;
+        if kargus_common::try_monotonic_now_ns().ok()? >= lease_expiry_monotonic_ns
+            || kargus_common::try_boottime_now_ns().ok()? >= lease_expiry_boottime_ns
+        {
             return None;
         }
         Some(Self {
             prefix,
             lease_expiry_monotonic_ns,
+            lease_expiry_boottime_ns,
             block,
         })
     }
@@ -153,7 +170,10 @@ impl AdmittedXdpMutation {
     pub(crate) fn permits(&self, prefix: &IpPrefix) -> bool {
         self.prefix == *prefix
             && kargus_common::try_monotonic_now_ns()
-                .map(|now| now <= self.lease_expiry_monotonic_ns)
+                .map(|now| now < self.lease_expiry_monotonic_ns)
+                .unwrap_or(false)
+            && kargus_common::try_boottime_now_ns()
+            .map(|now| now < self.lease_expiry_boottime_ns)
                 .unwrap_or(false)
     }
 
@@ -162,7 +182,7 @@ impl AdmittedXdpMutation {
     }
 
     pub(crate) fn lease_expiry_ns(&self) -> u64 {
-        self.lease_expiry_monotonic_ns
+        self.lease_expiry_boottime_ns
     }
 
     pub(crate) fn is_block(&self) -> bool {
@@ -693,7 +713,7 @@ impl<'a> TargetPepPipeline<'a> {
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
             ContainmentActionType::ActionTypeNetworkIsolate => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
-                    (Some(actuator), Some(receipt)) => kargus_common::try_monotonic_now_ns()
+                    (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
                         .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
                         .and_then(|now_ns| {
                             actuator
@@ -710,7 +730,7 @@ impl<'a> TargetPepPipeline<'a> {
             }
             ContainmentActionType::ActionTypeNetworkRelease => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
-                    (Some(actuator), Some(receipt)) => kargus_common::try_monotonic_now_ns()
+                    (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
                         .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
                         .and_then(|now_ns| {
                             actuator

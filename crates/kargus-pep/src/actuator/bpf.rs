@@ -23,13 +23,54 @@ use std::sync::{Arc, RwLock};
 #[cfg(unix)]
 use std::os::unix::io::{AsRawFd, OwnedFd};
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+struct BpfLsmPolicyValue {
+    flags: u32,
+    reserved: u32,
+    exec_lease_expiry_boot_ns: u64,
+    socket_lease_expiry_boot_ns: u64,
+    file_lease_expiry_boot_ns: u64,
+}
+
+impl BpfLsmPolicyValue {
+    fn from_ne_bytes(bytes: [u8; 32]) -> Self {
+        Self {
+            flags: u32::from_ne_bytes(bytes[0..4].try_into().unwrap()),
+            reserved: u32::from_ne_bytes(bytes[4..8].try_into().unwrap()),
+            exec_lease_expiry_boot_ns: u64::from_ne_bytes(bytes[8..16].try_into().unwrap()),
+            socket_lease_expiry_boot_ns: u64::from_ne_bytes(bytes[16..24].try_into().unwrap()),
+            file_lease_expiry_boot_ns: u64::from_ne_bytes(bytes[24..32].try_into().unwrap()),
+        }
+    }
+
+    fn to_ne_bytes(self) -> [u8; 32] {
+        let mut bytes = [0u8; 32];
+        bytes[0..4].copy_from_slice(&self.flags.to_ne_bytes());
+        bytes[4..8].copy_from_slice(&self.reserved.to_ne_bytes());
+        bytes[8..16].copy_from_slice(&self.exec_lease_expiry_boot_ns.to_ne_bytes());
+        bytes[16..24].copy_from_slice(&self.socket_lease_expiry_boot_ns.to_ne_bytes());
+        bytes[24..32].copy_from_slice(&self.file_lease_expiry_boot_ns.to_ne_bytes());
+        bytes
+    }
+
+    fn expiry_mut(&mut self, flag: u32) -> Option<&mut u64> {
+        match flag {
+            KARGUS_DENY_EXEC => Some(&mut self.exec_lease_expiry_boot_ns),
+            KARGUS_DENY_SOCKET => Some(&mut self.socket_lease_expiry_boot_ns),
+            KARGUS_DENY_FILE => Some(&mut self.file_lease_expiry_boot_ns),
+            _ => None,
+        }
+    }
+}
+
 pub const KARGUS_DENY_EXEC: u32 = 1 << 0;
 pub const KARGUS_DENY_SOCKET: u32 = 1 << 1;
 pub const KARGUS_DENY_FILE: u32 = 1 << 2;
 const KARGUS_SUPPORTED_DENY_FLAGS: u32 = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE;
 
 /// Default pin path for the in-kernel BPF LSM containment hash map
-pub const DEFAULT_BPF_LSM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_denied_cgroups";
+pub const DEFAULT_BPF_LSM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_denied_cgroups_v2";
 pub const DEFAULT_BPF_LSM_LINK_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_lsm_link";
 
 #[cfg(unix)]
@@ -78,9 +119,9 @@ impl BpfLsmKernelBackend {
                 BPF_MAP_TYPE_HASH
             )));
         }
-        if info.key_size != 8 || info.value_size != 4 || info.max_entries != 1024 {
+        if info.key_size != 8 || info.value_size != 32 || info.max_entries != 1024 {
             return Err(ActuatorError::BpfError(format!(
-                "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={} (expected 8/4/1024)",
+                "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={} (expected 8/32/1024)",
                 map_path_ref.display(),
                 info.key_size,
                 info.value_size,
@@ -100,7 +141,7 @@ impl BpfLsmKernelBackend {
             Ok(info)
                 if info.map_type == BPF_MAP_TYPE_HASH
                     && info.key_size == 8
-                    && info.value_size == 4
+                    && info.value_size == 32
                     && info.max_entries == 1024 => info,
             _ => return false,
         };
@@ -125,11 +166,35 @@ impl BpfLsmKernelBackend {
         admission: &AdmittedBpfMutation,
     ) -> Result<(), ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
-        // Additive containment must not clear a different active denial class.
-        // PEP serializes writers through its actuator lock; recovery uses the
-        // separately authorized removal path.
-        let existing = self.lookup_cgroup_flags(cgroup_id)?.unwrap_or(0);
-        let val_bytes = (existing | flags).to_ne_bytes();
+        // Keep each denial class and its independent lease. Expired bits are
+        // pruned opportunistically so unrelated active classes are preserved.
+        let now_boot_ns = kargus_common::try_boottime_now_ns()
+            .map_err(|error| ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}")))?;
+        let mut policy = self.lookup_cgroup_policy(cgroup_id)?.unwrap_or_default();
+        for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
+            let expired = policy.expiry_mut(flag)
+                .map(|expiry| *expiry != 0 && now_boot_ns >= *expiry)
+                .unwrap_or(false);
+            if expired {
+                policy.flags &= !flag;
+                if let Some(expiry) = policy.expiry_mut(flag) { *expiry = 0; }
+            }
+        }
+        let lease_expiry = admission.lease_expiry_boottime_ns();
+        for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
+            if flags & flag != 0 {
+                let was_active = policy.flags & flag != 0;
+                policy.flags |= flag;
+                if let Some(expiry) = policy.expiry_mut(flag) {
+                    if !was_active {
+                        *expiry = lease_expiry;
+                    } else if *expiry != 0 {
+                        *expiry = (*expiry).max(lease_expiry);
+                    }
+                }
+            }
+        }
+        let val_bytes = policy.to_ne_bytes();
 
         // Revalidate both lease and link/map ownership after the lookup and
         // immediately before the mutating syscall.
@@ -158,9 +223,10 @@ impl BpfLsmKernelBackend {
         flags: u32,
         admission: &AdmittedBpfMutation,
     ) -> Result<(), ActuatorError> {
-        let Some(existing) = self.lookup_cgroup_flags(cgroup_id)? else {
+        let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else {
             return Ok(());
         };
+        let existing = policy.flags;
         let remaining = existing & !flags;
         if !admission.permits(cgroup_id, flags, true) || !self.verify() {
             return Err(ActuatorError::BpfError(
@@ -170,6 +236,12 @@ impl BpfLsmKernelBackend {
         if remaining == existing {
             return Ok(());
         }
+        policy.flags = remaining;
+        for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
+            if flags & flag != 0 {
+                if let Some(expiry) = policy.expiry_mut(flag) { *expiry = 0; }
+            }
+        }
         let key_bytes = cgroup_id.to_ne_bytes();
         if remaining == 0 {
             bpf_map_delete_elem(self.map_fd.as_raw_fd(), key_bytes.as_ptr()).map_err(|error| {
@@ -178,7 +250,7 @@ impl BpfLsmKernelBackend {
                 ))
             })
         } else {
-            let value_bytes = remaining.to_ne_bytes();
+            let value_bytes = policy.to_ne_bytes();
             bpf_map_update_elem(
                 self.map_fd.as_raw_fd(),
                 key_bytes.as_ptr(),
@@ -195,15 +267,28 @@ impl BpfLsmKernelBackend {
 
     /// Queries active containment policy flags directly from the in-kernel map.
     fn lookup_cgroup_flags(&self, cgroup_id: u64) -> Result<Option<u32>, ActuatorError> {
+        let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else { return Ok(None); };
+        let now_boot_ns = kargus_common::try_boottime_now_ns()
+            .map_err(|error| ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}")))?;
+        for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
+            let expired = policy.expiry_mut(flag)
+                .map(|expiry| *expiry != 0 && now_boot_ns >= *expiry)
+                .unwrap_or(false);
+            if expired { policy.flags &= !flag; }
+        }
+        Ok(Some(policy.flags))
+    }
+
+    fn lookup_cgroup_policy(&self, cgroup_id: u64) -> Result<Option<BpfLsmPolicyValue>, ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
-        let mut val_bytes = [0u8; 4];
+        let mut val_bytes = [0u8; 32];
 
         match bpf_map_lookup_elem(
             self.map_fd.as_raw_fd(),
             key_bytes.as_ptr(),
             val_bytes.as_mut_ptr(),
         ) {
-            Ok(true) => Ok(Some(u32::from_ne_bytes(val_bytes))),
+            Ok(true) => Ok(Some(BpfLsmPolicyValue::from_ne_bytes(val_bytes))),
             Ok(false) => Ok(None),
             Err(e) => Err(ActuatorError::BpfError(format!(
                 "bpf(BPF_MAP_LOOKUP_ELEM) failed for cgroup {cgroup_id}: {e}"
@@ -263,11 +348,11 @@ impl BpfLsmActuator {
 
         if info.map_type != BPF_MAP_TYPE_HASH
             || info.key_size != 8
-            || info.value_size != 4
+            || info.value_size != 32
             || info.max_entries != 1024
         {
             return Err(ActuatorError::BpfError(
-                "Provided map descriptor does not match kargus_denied_cgroups schema".into(),
+                "Provided map descriptor does not match kargus_denied_cgroups_v2 schema".into(),
             ));
         }
 

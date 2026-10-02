@@ -19,15 +19,16 @@ use std::os::unix::io::{AsRawFd, OwnedFd};
 
 use super::bpf_sys::{
     self, bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
-    bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get,
+    bpf_map_lookup_batch, bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get,
 };
 use crate::pipeline::AdmittedXdpMutation;
 
 /// Maximum default capacity for the in-kernel LPM trie map
 pub const DEFAULT_MAX_XDP_RULES: usize = 16384;
+const KARGUS_XDP_ABI_VERSION: u64 = 2;
 
 /// Default pinned path for the in-kernel LPM trie map
-pub const DEFAULT_XDP_LPM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_blocked_ips";
+pub const DEFAULT_XDP_LPM_MAP_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_blocked_ips_v2";
 pub const DEFAULT_XDP_LINK_PIN_PATH: &str = "/sys/fs/bpf/kargus/kargus_xdp_link";
 
 /// C-ABI compatible LPM key structure for BPF_MAP_TYPE_LPM_TRIE
@@ -48,10 +49,11 @@ pub struct KargusXdpActionVal {
     pub lease_expiry_ns: u64,
     pub drop_count: u64,
     pub byte_count: u64,
+    pub abi_version: u64,
 }
 
 const _: () = assert!(std::mem::size_of::<KargusLpmKey>() == 8);
-const _: () = assert!(std::mem::size_of::<KargusXdpActionVal>() == 32);
+const _: () = assert!(std::mem::size_of::<KargusXdpActionVal>() == 40);
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum XdpError {
@@ -234,12 +236,12 @@ impl XdpKernelBackend {
         }
 
         if info.key_size != 8
-            || info.value_size != 32
+            || info.value_size != 40
             || info.max_entries != DEFAULT_MAX_XDP_RULES as u32
             || info.map_flags & bpf_sys::BPF_F_NO_PREALLOC == 0
         {
             return Err(XdpError::MapError(format!(
-                "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={}, flags={} (expected 8/32/{}/{})",
+                "BPF map '{}' geometry mismatch: key_size={}, val_size={}, max_entries={}, flags={} (expected 8/40/{}/{})",
                 path_ref.display(),
                 info.key_size,
                 info.value_size,
@@ -265,7 +267,7 @@ impl XdpKernelBackend {
             Ok(info)
                 if info.map_type == bpf_sys::BPF_MAP_TYPE_LPM_TRIE
                     && info.key_size == 8
-                    && info.value_size == 32
+                    && info.value_size == 40
                     && info.max_entries == DEFAULT_MAX_XDP_RULES as u32
                     && info.map_flags & bpf_sys::BPF_F_NO_PREALLOC != 0 => info,
             _ => return false,
@@ -287,18 +289,33 @@ impl XdpKernelBackend {
         &self,
         prefix: &IpPrefix,
         lease_expiry_ns: u64,
-    ) -> Result<(), XdpError> {
+    ) -> Result<u64, XdpError> {
         let key = KargusLpmKey {
             prefixlen: prefix.prefixlen,
             addr: prefix.addr.octets(),
+        };
+        // A second capability may authorize the same exact prefix for a
+        // shorter lease. Replacing the map value with that shorter deadline
+        // would silently weaken an already-active denial. A separately signed
+        // NETWORK_RELEASE is the only operation that may remove the rule.
+        let effective_lease_expiry_ns = match self.lookup_exact_rule(prefix)? {
+            Some(existing) if existing.action == XdpAction::Drop as u32 => {
+                if existing.lease_expiry_ns == 0 || existing.lease_expiry_ns > lease_expiry_ns {
+                    existing.lease_expiry_ns
+                } else {
+                    lease_expiry_ns
+                }
+            }
+            _ => lease_expiry_ns,
         };
         let value = KargusXdpActionVal {
             action: XdpAction::Drop as u32,
             reason_code: ThreatReason::Unknown as u8,
             reserved: [0; 3],
-            lease_expiry_ns,
+            lease_expiry_ns: effective_lease_expiry_ns,
             drop_count: 0,
             byte_count: 0,
+            abi_version: KARGUS_XDP_ABI_VERSION,
         };
         bpf_map_update_elem(
             self.map_fd.as_raw_fd(),
@@ -311,7 +328,8 @@ impl XdpKernelBackend {
                 "bpf(BPF_MAP_UPDATE_ELEM) failed for prefix {}/{}: {error}",
                 prefix.addr, prefix.prefixlen
             ))
-        })
+        })?;
+        Ok(effective_lease_expiry_ns)
     }
 
     fn delete_lpm_rule(&self, prefix: &IpPrefix) -> Result<(), XdpError> {
@@ -343,7 +361,8 @@ impl XdpKernelBackend {
             &key as *const _ as *const u8,
             &mut value as *mut _ as *mut u8,
         ) {
-            Ok(true) => Ok(Some(value)),
+            Ok(true) if value.abi_version == KARGUS_XDP_ABI_VERSION => Ok(Some(value)),
+            Ok(true) => Err(XdpError::MapError("XDP map entry uses an unsupported ABI version".into())),
             Ok(false) => Ok(None),
             Err(e) => Err(XdpError::MapError(format!(
                 "bpf(BPF_MAP_LOOKUP_ELEM) failed for address {ip}: {e}"
@@ -352,22 +371,65 @@ impl XdpKernelBackend {
     }
 
     fn lookup_exact_rule(&self, prefix: &IpPrefix) -> Result<Option<KargusXdpActionVal>, XdpError> {
-        let key = KargusLpmKey {
-            prefixlen: prefix.prefixlen,
-            addr: prefix.addr.octets(),
-        };
-        let mut value = KargusXdpActionVal::default();
-        match bpf_map_lookup_elem(
-            self.map_fd.as_raw_fd(),
-            &key as *const _ as *const u8,
-            &mut value as *mut _ as *mut u8,
-        ) {
-            Ok(true) => Ok(Some(value)),
-            Ok(false) => Ok(None),
-            Err(error) => Err(XdpError::MapError(format!(
-                "bpf(BPF_MAP_LOOKUP_ELEM) failed for exact prefix {}/{}: {error}",
+        // LPM_MAP_LOOKUP returns the best match, which may be a broader
+        // ancestor rather than this exact prefix. Enumerate the bounded map
+        // with the kernel's batch API so release and lease renewal can never
+        // confuse an inherited prefix with an exact stored rule.
+        const BATCH_ENTRIES: usize = 128;
+        let mut wanted_key = [0u8; 8];
+        wanted_key[..4].copy_from_slice(&prefix.prefixlen.to_ne_bytes());
+        wanted_key[4..].copy_from_slice(&prefix.addr.octets());
+        let mut cursor: Option<[u8; 8]> = None;
+        let mut keys = vec![0u8; BATCH_ENTRIES * 8];
+        let mut values = vec![0u8; BATCH_ENTRIES * 40];
+
+        loop {
+            let mut next_cursor = [0u8; 8];
+            let mut count = BATCH_ENTRIES as u32;
+            let has_more = bpf_map_lookup_batch(
+                self.map_fd.as_raw_fd(),
+                cursor.as_ref(),
+                &mut next_cursor,
+                &mut keys,
+                &mut values,
+                &mut count,
+            )
+            .map_err(|error| XdpError::MapError(format!(
+                "bpf(BPF_MAP_LOOKUP_BATCH) failed while locating exact prefix {}/{}: {error}",
                 prefix.addr, prefix.prefixlen
-            ))),
+            )))?;
+            let count = count as usize;
+            if count > BATCH_ENTRIES {
+                return Err(XdpError::MapError("kernel returned more XDP map entries than requested".into()));
+            }
+            for index in 0..count {
+                let key_start = index * 8;
+                if keys[key_start..key_start + 8] != wanted_key {
+                    continue;
+                }
+                let value_start = index * 40;
+                // The value is a fixed-size C ABI record containing only
+                // integer fields; read_unaligned avoids relying on Vec<u8>'s
+                // nominal alignment at each batched value offset.
+                let value = unsafe {
+                    std::ptr::read_unaligned(
+                        values[value_start..value_start + 40]
+                            .as_ptr()
+                            .cast::<KargusXdpActionVal>(),
+                    )
+                };
+                if value.abi_version != KARGUS_XDP_ABI_VERSION {
+                    return Err(XdpError::MapError("XDP map entry uses an unsupported ABI version".into()));
+                }
+                return Ok(Some(value));
+            }
+            if !has_more {
+                return Ok(None);
+            }
+            if count == 0 {
+                return Err(XdpError::MapError("kernel returned an empty non-final XDP map batch".into()));
+            }
+            cursor = Some(next_cursor);
         }
     }
 }
@@ -448,7 +510,7 @@ impl XdpActuator {
 
         if info.map_type != bpf_sys::BPF_MAP_TYPE_LPM_TRIE
             || info.key_size != 8
-            || info.value_size != 32
+            || info.value_size != 40
             || info.max_entries != DEFAULT_MAX_XDP_RULES as u32
             || info.map_flags & bpf_sys::BPF_F_NO_PREALLOC == 0
         {
@@ -652,8 +714,8 @@ impl XdpActuator {
             }
         }
 
-        let now_ns = kargus_common::try_monotonic_now_ns()
-            .map_err(|error| XdpError::MapError(format!("monotonic clock unavailable: {error}")))?;
+        let now_ns = kargus_common::try_boottime_now_ns()
+            .map_err(|error| XdpError::MapError(format!("CLOCK_BOOTTIME unavailable: {error}")))?;
         let lease_expiry_ns = admission.lease_expiry_ns();
         if lease_expiry_ns <= now_ns {
             return Err(XdpError::ExpiredLease {
@@ -718,7 +780,20 @@ impl XdpActuator {
                     "XDP receipt expired or kernel attachment changed at mutation boundary",
                 ));
             }
-            backend.update_lpm_rule(&prefix, lease_expiry_ns)?;
+            let effective_lease_expiry_ns = backend.update_lpm_rule(&prefix, lease_expiry_ns)?;
+            rules.insert(
+                prefix.clone(),
+                XdpRule {
+                    prefix,
+                    action: XdpAction::Drop,
+                    reason: ThreatReason::Unknown,
+                    lease_expiry_ns: effective_lease_expiry_ns,
+                    created_at_ns: now_ns,
+                    drop_count: 0,
+                    byte_count: 0,
+                },
+            );
+            return Ok(());
         }
 
         if let Some(expired_key) = expired_to_evict {
@@ -848,7 +923,7 @@ impl XdpActuator {
         if rule.action != XdpAction::Drop as u32 {
             return Ok(false);
         }
-        Ok(rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns)
+        Ok(rule.lease_expiry_ns == 0 || now_ns < rule.lease_expiry_ns)
     }
 
     /// Confirms an exact map entry for the requested prefix rather than a
@@ -884,7 +959,7 @@ impl XdpActuator {
             return Ok(false);
         };
         Ok(rule.action == XdpAction::Drop as u32
-            && (rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns))
+            && (rule.lease_expiry_ns == 0 || now_ns < rule.lease_expiry_ns))
     }
 
     /// Best-effort compatibility query. Errors collapse to false; security and
@@ -925,7 +1000,7 @@ impl XdpActuator {
         if let Some(p) = best_prefix {
             if let Some(rule) = rules.get_mut(&p) {
                 if rule.action == XdpAction::Drop {
-                    if rule.lease_expiry_ns == 0 || now_ns <= rule.lease_expiry_ns {
+                    if rule.lease_expiry_ns == 0 || now_ns < rule.lease_expiry_ns {
                         rule.drop_count += 1;
                         rule.byte_count += pkt_len;
 
@@ -958,7 +1033,7 @@ impl XdpActuator {
         };
 
         let before_count = rules.len();
-        rules.retain(|_, r| r.lease_expiry_ns == 0 || now_ns <= r.lease_expiry_ns);
+        rules.retain(|_, r| r.lease_expiry_ns == 0 || now_ns < r.lease_expiry_ns);
         before_count - rules.len()
     }
 

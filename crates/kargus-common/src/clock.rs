@@ -3,12 +3,10 @@
 //! Conforms to FIX-002, ADR-0003, ADR-0017, and INV-E03.
 //!
 //! Rationale:
-//! The kernel eBPF probes (Zone 0) sample timestamps via `bpf_ktime_get_ns()`,
-//! which uses the `CLOCK_MONOTONIC` timeline.  Userspace must use that same
-//! timeline for security decisions; `CLOCK_BOOTTIME` differs across suspend.
-//! To avoid causality inversions (INV-E03), NTP time-travel vulnerabilities, and
-//! clock domain mixing, all security-critical pipelines (Zones 1-3) MUST operate
-//! strictly in the monotonic nanosecond domain. Wall-clock (SystemTime / CLOCK_REALTIME)
+//! Event causality uses `bpf_ktime_get_ns()` / `CLOCK_MONOTONIC`; suspend-aware
+//! enforcement leases use `bpf_ktime_get_boot_ns()` / `CLOCK_BOOTTIME`.
+//! To avoid causality inversions (INV-E03) and clock-domain mixing, each value
+//! is compared only in its declared clock domain. Wall-clock (CLOCK_REALTIME)
 //! is anchored once at daemon startup and used exclusively for external human-facing
 //! audit display.
 
@@ -24,25 +22,45 @@ static WALL_CLOCK_OFFSET_NS: AtomicI64 = AtomicI64::new(0);
 /// as a valid coordinate.
 #[inline(always)]
 pub fn try_monotonic_now_ns() -> std::io::Result<u64> {
+    try_clock_ns(libc::CLOCK_MONOTONIC, "CLOCK_MONOTONIC")
+}
+
+/// Returns Linux CLOCK_BOOTTIME nanoseconds, which advances through suspend.
+/// It is used only for kernel-enforced lease deadlines paired with
+/// `bpf_ktime_get_boot_ns`; event causality continues to use CLOCK_MONOTONIC.
+#[inline(always)]
+pub fn try_boottime_now_ns() -> std::io::Result<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        try_clock_ns(libc::CLOCK_BOOTTIME, "CLOCK_BOOTTIME")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // Non-Linux platforms do not load the production XDP/LSM backend.
+        try_monotonic_now_ns()
+    }
+}
+
+fn try_clock_ns(clock_id: libc::clockid_t, clock_name: &str) -> std::io::Result<u64> {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    let result = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    let result = unsafe { libc::clock_gettime(clock_id, &mut ts) };
     if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
     if ts.tv_sec < 0 || !(0..1_000_000_000).contains(&ts.tv_nsec) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            "CLOCK_MONOTONIC returned an invalid timespec",
+            format!("{clock_name} returned an invalid timespec"),
         ));
     }
     let seconds = u64::try_from(ts.tv_sec)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic seconds overflow"))?;
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} seconds overflow")))?;
     let nanoseconds = u64::try_from(ts.tv_nsec)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic nanoseconds invalid"))?;
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} nanoseconds invalid")))?;
     seconds
         .checked_mul(1_000_000_000)
         .and_then(|base| base.checked_add(nanoseconds))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "monotonic timestamp overflow"))
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} timestamp overflow")))
 }
 
 /// Returns fallible Unix-epoch nanoseconds for validity intervals that are

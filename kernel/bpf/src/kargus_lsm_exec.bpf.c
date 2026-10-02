@@ -55,6 +55,7 @@ struct linux_binprm { struct file *file; const char *filename; };
 struct task_struct { unsigned long long start_boottime; void *nsproxy; struct task_struct *real_parent; unsigned int tgid; struct css_set *cgroups; };
 
 static inline __u64 bpf_ktime_get_ns(void) { return 0; }
+static inline __u64 bpf_ktime_get_boot_ns(void) { return 0; }
 static inline __u64 bpf_get_current_cgroup_id(void) { return 0; }
 static inline __u64 bpf_get_current_pid_tgid(void) { return 0; }
 static inline __u64 bpf_get_current_uid_gid(void) { return 0; }
@@ -96,14 +97,14 @@ struct {
 /*
  * BPF Map 2: Fast-Path Inline Denial Hash Map
  * Key: cgroup_id (__u64)
- * Value: policy_flags (__u32)
+ * Value: per-class flags and CLOCK_BOOTTIME lease deadlines.
  * Provides sub-microsecond inline denial before userspace roundtrip (ADR-0015).
  */
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
     __uint(max_entries, KARGUS_MAX_DENIED_CGROUPS);
     __type(key, __u64);
-    __type(value, __u32);
+    __type(value, struct kargus_lsm_policy_value);
 } kargus_denied_cgroups SEC(".maps");
 
 /*
@@ -142,13 +143,22 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
 {
     __u32 accumulated_flags = 0;
     __u64 leaf_cgroup_id = bpf_get_current_cgroup_id();
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
     const __u32 deny_all = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE;
     if (leaf_cgroup_id == 0)
         return deny_all;
 
-    __u32 *denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &leaf_cgroup_id);
-    if (denied_flags)
-        accumulated_flags |= *denied_flags;
+    struct kargus_lsm_policy_value *policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &leaf_cgroup_id);
+    if (policy) {
+        __u32 active = policy->flags;
+        if (policy->exec_lease_expiry_boot_ns && now_boot_ns >= policy->exec_lease_expiry_boot_ns)
+            active &= ~KARGUS_DENY_EXEC;
+        if (policy->socket_lease_expiry_boot_ns && now_boot_ns >= policy->socket_lease_expiry_boot_ns)
+            active &= ~KARGUS_DENY_SOCKET;
+        if (policy->file_lease_expiry_boot_ns && now_boot_ns >= policy->file_lease_expiry_boot_ns)
+            active &= ~KARGUS_DENY_FILE;
+        accumulated_flags |= active;
+    }
 
     struct task_struct *task = (struct task_struct *)bpf_get_current_task();
     if (!task)
@@ -176,9 +186,17 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
         if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0 || parent_id == 0)
             return deny_all;
 
-        denied_flags = (__u32 *)bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
-        if (denied_flags)
-            accumulated_flags |= *denied_flags;
+        policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
+        if (policy) {
+            __u32 active = policy->flags;
+            if (policy->exec_lease_expiry_boot_ns && now_boot_ns >= policy->exec_lease_expiry_boot_ns)
+                active &= ~KARGUS_DENY_EXEC;
+            if (policy->socket_lease_expiry_boot_ns && now_boot_ns >= policy->socket_lease_expiry_boot_ns)
+                active &= ~KARGUS_DENY_SOCKET;
+            if (policy->file_lease_expiry_boot_ns && now_boot_ns >= policy->file_lease_expiry_boot_ns)
+                active &= ~KARGUS_DENY_FILE;
+            accumulated_flags |= active;
+        }
         cg = parent;
     }
 

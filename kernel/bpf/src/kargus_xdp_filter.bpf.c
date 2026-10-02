@@ -12,7 +12,7 @@
  * - Line-rate packet inspection inside network driver ring buffer (< 2µs).
  * - Algorithmic O(W) Longest Prefix Match (LPM) Trie matching.
  * - Zero dynamic heap allocation and zero sk_buff buffer generation on dropped frames.
- * - Ephemeral capability lease validity checks (bpf_ktime_get_ns).
+ * - Suspend-aware capability lease validity checks (bpf_ktime_get_boot_ns).
  * - Target PEP admission boundary verification (Phi_admit).
  */
 
@@ -82,7 +82,7 @@ struct iphdr {
     __u32 daddr;
 } __attribute__((packed));
 
-static inline __u64 bpf_ktime_get_ns(void) { return 0; }
+static inline __u64 bpf_ktime_get_boot_ns(void) { return 0; }
 static inline void *bpf_map_lookup_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
 static inline __u16 bpf_ntohs(__u16 val) { return ((val & 0xFF) << 8) | ((val >> 8) & 0xFF); }
 #endif
@@ -96,7 +96,7 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 /*
  * BPF Map 1: LPM Trie for Blocked IPv4 CIDR Prefixes
  * Key: struct kargus_lpm_key (prefixlen + 4-byte IPv4 addr)
- * Value: struct kargus_xdp_action_val (action, expiry, counters)
+ * Value: ABI-v2 struct kargus_xdp_action_val (action, expiry, counters, version)
  */
 struct {
     __uint(type, BPF_MAP_TYPE_LPM_TRIE);
@@ -153,10 +153,14 @@ int kargus_xdp_filter(struct xdp_md *ctx) {
     *(__u32 *)key.data = ip->saddr;
 
     struct kargus_xdp_action_val *val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
+    if (val && val->abi_version != KARGUS_XDP_ABI_VERSION) {
+        /* A matched but unsupported policy entry is never silently bypassed. */
+        return XDP_DROP;
+    }
     if (val && val->action == KARGUS_XDP_ACT_DROP) {
         /* 4. Ephemeral Lease Validity Check (ADR-0024 & INV-AUTH-03) */
-        __u64 now_ns = bpf_ktime_get_ns();
-        if (val->lease_expiry_ns == 0 || now_ns <= val->lease_expiry_ns) {
+        __u64 now_ns = bpf_ktime_get_boot_ns();
+        if (val->lease_expiry_ns == 0 || now_ns < val->lease_expiry_ns) {
             /* Atomic counter increments on hot datapath */
             __sync_fetch_and_add(&val->drop_count, 1);
             __sync_fetch_and_add(&val->byte_count, pkt_len);

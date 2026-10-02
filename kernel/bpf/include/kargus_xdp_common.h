@@ -19,6 +19,7 @@ typedef unsigned char __u8;
 
 /* Maximum capacity of the in-kernel LPM trie */
 #define KARGUS_XDP_MAX_BLOCKED_PREFIXES 16384
+#define KARGUS_XDP_ABI_VERSION 2ULL
 
 /* Action Codes */
 #define KARGUS_XDP_ACT_PASS 0
@@ -45,15 +46,17 @@ struct kargus_lpm_key {
 /*
  * In-Kernel Action Value Structure
  * Stored in kargus_blocked_ips LPM trie map.
- * Total size: 32 bytes (aligned to 8 bytes).
+ * ABI v2 is 40 bytes. The version prevents old monotonic-clock entries from
+ * being interpreted as CLOCK_BOOTTIME deadlines.
  */
 struct kargus_xdp_action_val {
     __u32 action;           /* 4 bytes: KARGUS_XDP_ACT_DROP or PASS */
     __u8  reason_code;      /* 1 byte: Threat reason code */
     __u8  reserved[3];      /* 3 bytes: Alignment padding */
-    __u64 lease_expiry_ns;  /* 8 bytes: Monotonic raw boottime nanoseconds (0 = permanent) */
+    __u64 lease_expiry_ns;  /* 8 bytes: CLOCK_BOOTTIME deadline; 0 = permanent */
     __u64 drop_count;       /* 8 bytes: In-kernel atomic dropped packets counter */
     __u64 byte_count;       /* 8 bytes: In-kernel atomic dropped bytes counter */
+    __u64 abi_version;      /* 8 bytes: KARGUS_XDP_ABI_VERSION */
 } __attribute__((aligned(8)));
 
 /*
@@ -72,7 +75,7 @@ struct kargus_xdp_stats {
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(struct kargus_lpm_key) == 8, "kargus_lpm_key must be exactly 8 bytes");
-_Static_assert(sizeof(struct kargus_xdp_action_val) == 32, "kargus_xdp_action_val must be exactly 32 bytes");
+_Static_assert(sizeof(struct kargus_xdp_action_val) == 40, "kargus_xdp_action_val must be exactly 40 bytes");
 _Static_assert(sizeof(struct kargus_xdp_stats) == 48, "kargus_xdp_stats must be exactly 48 bytes");
 #endif
 
