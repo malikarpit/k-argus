@@ -1,0 +1,297 @@
+//! Crash-consistent, target-scoped sequence allocation for Zone 3A.
+//! Each reservation is synced before the caller can sign or return a token.
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+
+// Authority sequence state is only 40 bytes per target before HashMap
+// overhead. Keep it bounded, but materially above the PEP's larger per-target
+// replay windows so ordinary process churn cannot exhaust issuance after a few
+// hundred workloads.
+const MAX_TARGETS: usize = 65_536;
+const HEADER_LEN: usize = 64;
+const RECORD_LEN: usize = 80;
+const ENTRY_LEN: usize = 40;
+const WAL_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const SNAPSHOT_MAX_BYTES: u64 = (HEADER_LEN + MAX_TARGETS * ENTRY_LEN) as u64;
+const WAL_MAGIC: &[u8; 8] = b"KGSQWL01";
+const RECORD_MAGIC: &[u8; 8] = b"KGSQRC01";
+const SNAPSHOT_MAGIC: &[u8; 8] = b"KGSQSN01";
+
+/// Exclusive single-writer sequence state. A corrupt store never resets to 1.
+pub struct PersistentTargetSequenceStore {
+    directory: PathBuf,
+    _directory_fd: File,
+    lock_file: File,
+    wal_file: File,
+    last_sequences: HashMap<[u8; 32], u64>,
+    generation: u64,
+    poisoned: bool,
+}
+
+impl std::fmt::Debug for PersistentTargetSequenceStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistentTargetSequenceStore")
+            .field("generation", &self.generation)
+            .field("tracked_targets", &self.last_sequences.len())
+            .field("poisoned", &self.poisoned)
+            .finish()
+    }
+}
+
+impl PersistentTargetSequenceStore {
+    /// Opens a pre-provisioned private state directory; never creates parents.
+    pub fn open(directory: impl AsRef<Path>) -> io::Result<Self> {
+        let directory = directory.as_ref().to_path_buf();
+        let mut options = OpenOptions::new();
+        options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        let directory_fd = options.open(&directory)?;
+        validate_directory(&directory_fd)?;
+
+        let lock_file = open_private(&directory.join("target-sequences.lock"), true, false)?;
+        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "another authority process owns the sequence store"));
+        }
+
+        let (mut last_sequences, snapshot_generation) = load_snapshot(&directory)?;
+        let mut wal_file = open_private(&directory.join("target-sequences.wal"), true, false)?;
+        if wal_file.metadata()?.len() == 0 {
+            write_header(&mut wal_file, snapshot_generation)?;
+            wal_file.sync_all()?;
+            sync_dir(&directory)?;
+        }
+        let wal_len = wal_file.metadata()?.len();
+        if wal_len > WAL_MAX_BYTES {
+            return Err(invalid("target sequence WAL exceeds its configured size"));
+        }
+        wal_file.seek(SeekFrom::Start(0))?;
+        let mut bytes = Vec::with_capacity(wal_len as usize);
+        (&mut wal_file).take(WAL_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > WAL_MAX_BYTES {
+            return Err(invalid("target sequence WAL grew beyond its configured maximum while being read"));
+        }
+        if wal_file.metadata()?.len() != bytes.len() as u64 {
+            return Err(invalid("target sequence WAL changed while being recovered"));
+        }
+        let wal_generation = parse_header(&bytes)?;
+        if wal_generation > snapshot_generation {
+            return Err(invalid("target sequence WAL is newer than its snapshot"));
+        }
+        if wal_generation < snapshot_generation {
+            // Crash after publishing snapshot but before replacing prior WAL:
+            // all earlier committed reservations are already in the snapshot.
+            replace_wal(&directory, snapshot_generation)?;
+            wal_file = open_private(&directory.join("target-sequences.wal"), true, false)?;
+            wal_file.seek(SeekFrom::End(0))?;
+        } else {
+            let complete_end = HEADER_LEN + ((bytes.len() - HEADER_LEN) / RECORD_LEN) * RECORD_LEN;
+            for record in bytes[HEADER_LEN..complete_end].chunks_exact(RECORD_LEN) {
+                let (key, sequence) = parse_record(record)?;
+                apply_recovered_sequence(&mut last_sequences, key, sequence)?;
+            }
+            if complete_end != bytes.len() {
+                // An unsynced partial tail could not have authorized token issue.
+                wal_file.set_len(complete_end as u64)?;
+                wal_file.sync_all()?;
+            }
+            wal_file.seek(SeekFrom::End(0))?;
+        }
+
+        Ok(Self { directory, _directory_fd: directory_fd, lock_file, wal_file,
+            last_sequences, generation: snapshot_generation, poisoned: false })
+    }
+
+    /// Reserves and durably commits the next sequence for the exact target key.
+    pub fn allocate(&mut self, target_key: &[u8; 32]) -> io::Result<u64> {
+        if self.poisoned {
+            return Err(io::Error::new(io::ErrorKind::Other, "sequence store poisoned after uncertain persistence"));
+        }
+        let previous = match self.last_sequences.get(target_key) {
+            Some(value) => *value,
+            None if self.last_sequences.len() < MAX_TARGETS => 0,
+            None => return Err(io::Error::new(io::ErrorKind::Other, "target sequence store reached its bounded capacity")),
+        };
+        let next = previous.checked_add(1).ok_or_else(|| invalid("target sequence exhausted"))?;
+        let projected_len = self.wal_file.metadata()?.len().saturating_add(RECORD_LEN as u64);
+        if projected_len > WAL_MAX_BYTES {
+            if let Err(error) = self.compact() {
+                self.poisoned = true;
+                return Err(error);
+            }
+        }
+        let record = make_record(target_key, next);
+        if let Err(error) = self.wal_file.write_all(&record).and_then(|_| self.wal_file.sync_data()) {
+            self.poisoned = true;
+            return Err(error);
+        }
+        self.last_sequences.insert(*target_key, next);
+        Ok(next)
+    }
+
+    fn compact(&mut self) -> io::Result<()> {
+        let generation = self.generation.checked_add(1).ok_or_else(|| invalid("sequence snapshot generation exhausted"))?;
+        let mut targets: Vec<_> = self.last_sequences.iter().collect();
+        targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        let mut payload = Vec::with_capacity(targets.len() * ENTRY_LEN);
+        for (key, sequence) in targets {
+            payload.extend_from_slice(key);
+            payload.extend_from_slice(&sequence.to_be_bytes());
+        }
+        let mut header = [0u8; HEADER_LEN];
+        header[0..8].copy_from_slice(SNAPSHOT_MAGIC);
+        header[8..12].copy_from_slice(&1u32.to_be_bytes());
+        header[12..16].copy_from_slice(&(self.last_sequences.len() as u32).to_be_bytes());
+        header[16..24].copy_from_slice(&generation.to_be_bytes());
+        header[24..32].copy_from_slice(&(payload.len() as u64).to_be_bytes());
+        header[32..64].copy_from_slice(blake3::hash(&payload).as_bytes());
+        let snapshot_next = self.directory.join("target-sequences.snapshot.next");
+        let mut file = open_private(&snapshot_next, true, true)?;
+        file.write_all(&header)?;
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        fs::rename(&snapshot_next, self.directory.join("target-sequences.snapshot"))?;
+        sync_dir(&self.directory)?;
+        replace_wal(&self.directory, generation)?;
+        self.wal_file = open_private(&self.directory.join("target-sequences.wal"), true, false)?;
+        self.wal_file.seek(SeekFrom::End(0))?;
+        self.generation = generation;
+        Ok(())
+    }
+}
+
+impl Drop for PersistentTargetSequenceStore {
+    fn drop(&mut self) { unsafe { libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN); } }
+}
+
+fn invalid(message: &str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
+
+fn validate_directory(file: &File) -> io::Result<()> {
+    let meta = file.metadata()?;
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "authority state directory must be service-owned and private"));
+    }
+    Ok(())
+}
+
+fn validate_file(file: &File) -> io::Result<()> {
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "authority state file must be private and owner-controlled"));
+    }
+    Ok(())
+}
+
+fn open_private(path: &Path, create: bool, truncate: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(create).truncate(false).mode(0o600)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    let file = options.open(path)?;
+    validate_file(&file)?;
+    if truncate { file.set_len(0)?; }
+    Ok(file)
+}
+
+fn sync_dir(path: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options.open(path)?.sync_all()
+}
+
+fn make_header(generation: u64) -> [u8; HEADER_LEN] {
+    let mut header = [0u8; HEADER_LEN];
+    header[0..8].copy_from_slice(WAL_MAGIC);
+    header[8..12].copy_from_slice(&1u32.to_be_bytes());
+    header[12..16].copy_from_slice(&(HEADER_LEN as u32).to_be_bytes());
+    header[16..24].copy_from_slice(&generation.to_be_bytes());
+    header[24..56].copy_from_slice(blake3::hash(&header[..24]).as_bytes());
+    header
+}
+
+fn write_header(file: &mut File, generation: u64) -> io::Result<()> {
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&make_header(generation))
+}
+
+fn parse_header(bytes: &[u8]) -> io::Result<u64> {
+    if bytes.len() < HEADER_LEN || &bytes[0..8] != WAL_MAGIC
+        || u32::from_be_bytes(bytes[8..12].try_into().unwrap()) != 1
+        || u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize != HEADER_LEN
+        || bytes[56..64].iter().any(|b| *b != 0)
+        || &bytes[24..56] != blake3::hash(&bytes[..24]).as_bytes()
+    { return Err(invalid("target sequence WAL header is corrupt or unsupported")); }
+    Ok(u64::from_be_bytes(bytes[16..24].try_into().unwrap()))
+}
+
+fn make_record(key: &[u8; 32], sequence: u64) -> [u8; RECORD_LEN] {
+    let mut record = [0u8; RECORD_LEN];
+    record[0..8].copy_from_slice(RECORD_MAGIC);
+    record[8..40].copy_from_slice(key);
+    record[40..48].copy_from_slice(&sequence.to_be_bytes());
+    record[48..80].copy_from_slice(blake3::hash(&record[..48]).as_bytes());
+    record
+}
+
+fn parse_record(record: &[u8]) -> io::Result<([u8; 32], u64)> {
+    if record.len() != RECORD_LEN || &record[0..8] != RECORD_MAGIC
+        || &record[48..80] != blake3::hash(&record[..48]).as_bytes()
+    { return Err(invalid("target sequence WAL record is corrupt or unsupported")); }
+    Ok((record[8..40].try_into().unwrap(), u64::from_be_bytes(record[40..48].try_into().unwrap())))
+}
+
+fn apply_recovered_sequence(state: &mut HashMap<[u8; 32], u64>, key: [u8; 32], sequence: u64) -> io::Result<()> {
+    let previous = match state.get(&key) {
+        Some(value) => *value,
+        None if state.len() < MAX_TARGETS => 0,
+        None => return Err(invalid("sequence WAL exceeds target bound")),
+    };
+    if sequence != previous.checked_add(1).ok_or_else(|| invalid("target sequence exhausted"))? {
+        return Err(invalid("target sequence WAL contains a gap, regression, or duplicate"));
+    }
+    state.insert(key, sequence);
+    Ok(())
+}
+
+fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, u64)> {
+    let path = directory.join("target-sequences.snapshot");
+    let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW).open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), 0)),
+        Err(error) => return Err(error),
+    };
+    validate_file(&file)?;
+    let length = file.metadata()?.len();
+    if length < HEADER_LEN as u64 || length > SNAPSHOT_MAX_BYTES { return Err(invalid("sequence snapshot is outside size bounds")); }
+    let mut bytes = Vec::with_capacity(length as usize);
+    (&mut file).take(SNAPSHOT_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != length || file.metadata()?.len() != length {
+        return Err(invalid("sequence snapshot changed while being read"));
+    }
+    let count = u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let generation = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+    let payload = &bytes[HEADER_LEN..];
+    if &bytes[0..8] != SNAPSHOT_MAGIC || u32::from_be_bytes(bytes[8..12].try_into().unwrap()) != 1
+        || count > MAX_TARGETS || u64::from_be_bytes(bytes[24..32].try_into().unwrap()) != payload.len() as u64
+        || payload.len() != count * ENTRY_LEN || &bytes[32..64] != blake3::hash(payload).as_bytes()
+    { return Err(invalid("sequence snapshot header or checksum is invalid")); }
+    let mut state = HashMap::with_capacity(count);
+    for entry in payload.chunks_exact(ENTRY_LEN) {
+        let key: [u8; 32] = entry[..32].try_into().unwrap();
+        let sequence = u64::from_be_bytes(entry[32..40].try_into().unwrap());
+        if sequence == 0 || state.insert(key, sequence).is_some() { return Err(invalid("zero or duplicate sequence snapshot entry")); }
+    }
+    Ok((state, generation))
+}
+
+fn replace_wal(directory: &Path, generation: u64) -> io::Result<()> {
+    let path = directory.join("target-sequences.wal.next");
+    let mut next = open_private(&path, true, true)?;
+    write_header(&mut next, generation)?;
+    next.sync_all()?;
+    fs::rename(&path, directory.join("target-sequences.wal"))?;
+    sync_dir(directory)
+}

@@ -20,7 +20,7 @@ use kargus_common::{
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
-    TargetReplayManager, TargetPepPipeline,
+    DurablePepReplayStore, TargetPepPipeline,
     XdpActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
@@ -34,6 +34,7 @@ fn print_help() {
     println!("  -h, --help               Print this help menu and exit");
     println!("  --socket-path <PATH>     Unix domain socket path (default: /run/kargus/kargus-pep.sock)");
     println!("  --cgroup-root <PATH>     Cgroup v2 unified hierarchy root (default: /sys/fs/cgroup)");
+    println!("  --state-dir <PATH>       Private replay state directory (default: /var/lib/kargus/kargus-pep)");
     println!("  --xdp-interface <IFACE>  Use a verified, pre-attached XDP datapath for signed CIDR scopes");
     println!("  --bpf-map <PATH>         Pinned BPF LSM denial map (pair with --bpf-link)");
     println!("  --bpf-link <PATH>        Pinned BPF LSM link using the selected denial map");
@@ -75,7 +76,7 @@ fn read_local_boot_uuid() -> io::Result<[u8; 16]> {
 fn handle_client(
     mut stream: UnixStream,
     pipeline: &mut TargetPepPipeline,
-    replay_tracker: &mut TargetReplayManager,
+    replay_tracker: &mut DurablePepReplayStore,
     admission_ctx: &AdmissionContext,
     cgroup_root: &Path,
     allowed_uid: u32,
@@ -200,6 +201,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut socket_path = PathBuf::from("/run/kargus/kargus-pep.sock");
     let mut cgroup_root = PathBuf::from("/sys/fs/cgroup");
+    let mut state_dir = PathBuf::from("/var/lib/kargus/kargus-pep");
     let mut xdp_interface: Option<String> = None;
     let mut bpf_map_pin: Option<PathBuf> = None;
     let mut bpf_link_pin: Option<PathBuf> = None;
@@ -226,6 +228,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--cgroup-root" => {
                 if i + 1 < args.len() {
                     cgroup_root = PathBuf::from(&args[i + 1]);
+                    i += 1;
+                }
+            }
+            "--state-dir" => {
+                if i + 1 < args.len() {
+                    state_dir = PathBuf::from(&args[i + 1]);
                     i += 1;
                 }
             }
@@ -340,11 +348,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pipeline = pipeline.with_xdp_actuator(actuator);
     }
 
-    // Replay state is isolated by immutable boot+cgroup target identity. It is
-    // still process-local, so the canonical admission gate remains non-actuating
-    // until a durable, crash-consistent backend is integrated.
-    let mut replay_tracker = TargetReplayManager::new();
-
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
 
@@ -365,8 +368,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         authority_public_key: &trusted_auth_pubkey,
         key_ring: None,
         dry_run_mode: false,
-        // Durable crash-consistent replay is not yet wired, so the admission
-        // gate stays non-actuating even if an XDP interface was verified.
+        // Durable replay alone does not prove an actuator is active and
+        // authorized; readiness is independently established by its backend.
         actuator_ready: false,
         active_affected_nodes: 1,
         is_essential_service: false,
@@ -375,12 +378,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("[PEP] Initialized local admission and audit state.");
-    println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain disabled until durable replay storage is integrated.");
+    println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain gated on a verified runtime actuator.");
 
     if !daemon_mode {
         println!("[PEP] Initialization sanity check passed. To start server, use --daemon");
         return Ok(());
     }
+
+    let mut replay_tracker = DurablePepReplayStore::open(&state_dir)?;
+    println!("[PEP] Durable replay opened at {} with {} target records", state_dir.display(), replay_tracker.tracked_targets());
 
     let allowed_client_uid = allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
 

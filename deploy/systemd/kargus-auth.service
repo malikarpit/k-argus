@@ -7,10 +7,10 @@ StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-User=kargus-auth
+User=_kargus-auth
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-auth.env
-ExecStart=/usr/local/bin/kargus-auth --daemon --socket-path /run/kargus/kargus-auth.sock --key-file ${KARGUS_AUTH_KEY_FILE} --allowed-client-uid ${KARGUS_ASSESS_UID} --presenter-id ${KARGUS_PRESENTER_ID} --presenter-pubkey ${KARGUS_PRESENTER_PUBKEY}
+ExecStart=/usr/local/bin/kargus-auth --daemon --socket-path /run/kargus/kargus-auth.sock --state-dir /var/lib/kargus/kargus-auth --key-file ${KARGUS_AUTH_KEY_FILE} --allowed-client-uid ${KARGUS_ASSESS_UID} --presenter-id ${KARGUS_PRESENTER_ID} --presenter-pubkey ${KARGUS_PRESENTER_PUBKEY}
 Restart=on-failure
 RestartSec=2s
 
@@ -36,6 +36,7 @@ CPUQuota=20%
 LimitNOFILE=65536
 RuntimeDirectory=kargus
 RuntimeDirectoryMode=0750
+ReadWritePaths=/var/lib/kargus/kargus-auth
 
 [Install]
 WantedBy=multi-user.target

@@ -4,6 +4,7 @@
 
 pub mod canonical;
 pub mod minter;
+pub mod sequences;
 pub mod policy;
 pub mod partition_policy;
 pub mod liveness;
@@ -15,6 +16,7 @@ pub use canonical::{
     CanonicalError,
 };
 pub use minter::{CapabilityMinter, MintingError, CAPABILITY_PAYLOAD_TYPE};
+pub use sequences::PersistentTargetSequenceStore;
 pub use policy::{PolicyEngine, PolicyEvaluationError, PolicyRuleSet};
 pub use partition_policy::{
     AuthorizationOutcome, PartitionPolicyController, CLOCK_SKEW_TOLERANCE_NS,

@@ -281,6 +281,25 @@ pub fn parse_cgroup_id(value: &str) -> Option<CgroupId> {
     value.parse::<u64>().ok().filter(|id| *id != 0)
 }
 
+/// Derives a stable, domain-separated key for the full ADR-0017 process anchor.
+/// Authority-side sequence allocation and target-side replay must use this one
+/// implementation so neither side can accidentally omit an identity field.
+pub fn process_anchor_replay_key(
+    boot_uuid: &[u8; 16],
+    cgroup_id: CgroupId,
+    pidfd_birth_nsec: u64,
+    host_pid: u32,
+    mnt_ns_id: u64,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("K-ARGUS ADR-0017 target identity v2");
+    hasher.update(boot_uuid);
+    hasher.update(&cgroup_id.to_be_bytes());
+    hasher.update(&pidfd_birth_nsec.to_be_bytes());
+    hasher.update(&host_pid.to_be_bytes());
+    hasher.update(&mnt_ns_id.to_be_bytes());
+    *hasher.finalize().as_bytes()
+}
+
 /// Compatibility alias retained only for wire-schema migration. New code must
 /// use `CgroupId` rather than treating a numeric kernel identity as a UUID.
 pub type CgroupUuid = [u8; 16];

@@ -11,6 +11,7 @@ serde_json = { workspace = true }
 prost = { workspace = true }
 bytes = { workspace = true }
 libc = { workspace = true }
+blake3 = { workspace = true }
 
 [dev-dependencies]
 

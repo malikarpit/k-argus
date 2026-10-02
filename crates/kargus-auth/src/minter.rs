@@ -8,7 +8,9 @@ use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use kargus_common::{
     ActionProposalObject, CapabilityEnvelope, CapabilityToken, FreshnessEpochs,
     ParameterBounds, SignatureEntry, ValidityWindow,
+    parse_uuid_to_bytes, parse_cgroup_id, process_anchor_replay_key,
 };
+use crate::sequences::PersistentTargetSequenceStore;
 use prost::Message;
 use thiserror::Error;
 
@@ -22,6 +24,10 @@ pub enum MintingError {
     CanonicalFailed(#[from] CanonicalError),
     #[error("target process anchor is missing from proposal")]
     MissingTargetProcess,
+    #[error("target process anchor is invalid or incomplete")]
+    InvalidTargetAnchor,
+    #[error("durable target sequence allocation failed: {0}")]
+    SequenceStoreUnavailable(String),
     #[error("serialization error: {0}")]
     SerializationError(#[from] prost::EncodeError),
 }
@@ -58,6 +64,66 @@ impl CapabilityMinter {
 
     pub fn authority_public_key_bytes(&self) -> [u8; 32] {
         self.verifying_key().to_bytes()
+    }
+
+    /// Evaluates policy and durably reserves a monotonically increasing
+    /// sequence for the exact ADR-0017 target before signing the capability.
+    /// Gaps caused by later signing or IPC errors are safe; reusing a sequence
+    /// after restart is not.
+    pub fn mint_capability_with_persistent_sequence(
+        &self,
+        proposal: &ActionProposalObject,
+        presenter_spiffe_id: &str,
+        presenter_public_key: &[u8; 32],
+        sequence_store: &mut PersistentTargetSequenceStore,
+        nonce_uuid: &str,
+        current_wall_time_unix_ns: u64,
+        lease_duration_ms: u64,
+    ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
+        self.policy_engine.evaluate(proposal)?;
+        let anchor = proposal.target_process.as_ref().ok_or(MintingError::MissingTargetProcess)?;
+        if anchor.host_boot_uuid.len() != 36
+            || anchor.host_boot_uuid.as_bytes().get(8) != Some(&b'-')
+            || anchor.host_boot_uuid.as_bytes().get(13) != Some(&b'-')
+            || anchor.host_boot_uuid.as_bytes().get(18) != Some(&b'-')
+            || anchor.host_boot_uuid.as_bytes().get(23) != Some(&b'-')
+            || anchor.host_boot_uuid.bytes().enumerate().any(|(index, byte)| {
+                matches!(index, 8 | 13 | 18 | 23) != (byte == b'-')
+            })
+        {
+            return Err(MintingError::InvalidTargetAnchor);
+        }
+        let boot_uuid = parse_uuid_to_bytes(&anchor.host_boot_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
+        let cgroup_id = parse_cgroup_id(&anchor.cgroup_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
+        if boot_uuid.iter().all(|byte| *byte == 0)
+            || anchor.pidfd_birth_nsec == 0
+            || anchor.host_pid == 0
+            || anchor.mnt_ns_id == 0
+        {
+            return Err(MintingError::InvalidTargetAnchor);
+        }
+        let target_key = process_anchor_replay_key(
+            &boot_uuid,
+            cgroup_id,
+            anchor.pidfd_birth_nsec,
+            anchor.host_pid,
+            anchor.mnt_ns_id,
+        );
+        let target_sequence = sequence_store.allocate(&target_key)
+            .map_err(|error| MintingError::SequenceStoreUnavailable(error.to_string()))?;
+
+        // The policy engine is deterministic and immutable after construction;
+        // reusing the canonical mint path keeps serialization and signature
+        // semantics identical to the non-daemon API.
+        self.mint_capability(
+            proposal,
+            presenter_spiffe_id,
+            presenter_public_key,
+            target_sequence,
+            nonce_uuid,
+            current_wall_time_unix_ns,
+            lease_duration_ms,
+        )
     }
 
     /// Mints a signed CapabilityEnvelope (O5) from a validated ActionProposalObject (O4).

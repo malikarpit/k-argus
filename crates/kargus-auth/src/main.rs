@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use zeroize::Zeroize;
 
-use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
+use kargus_auth::{CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet};
 use kargus_common::{try_wall_clock_now_ns, ActionProposalObject};
 use prost::Message;
 
@@ -28,6 +28,7 @@ fn print_help() {
     println!("  -h, --help               Print this help menu and exit");
     println!("  --key-file <PATH>        Path to 32-byte Ed25519 signing key seed file (0600 permissions)");
     println!("  --socket-path <PATH>     Unix domain socket path (default: /run/kargus/kargus-auth.sock)");
+    println!("  --state-dir <PATH>       Private durable sequence state directory (default: /var/lib/kargus/kargus-auth)");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --presenter-id <SPIFFE_ID>  Required daemon-mode client identity binding");
     println!("  --presenter-pubkey <HEX>   Required daemon-mode 32-byte presenter verification key");
@@ -175,6 +176,7 @@ fn generate_nonce() -> io::Result<String> {
 fn handle_client(
     mut stream: UnixStream,
     minter: &CapabilityMinter,
+    sequence_store: &mut PersistentTargetSequenceStore,
     allowed_uid: u32,
     presenter_id: &str,
     presenter_pubkey: &[u8; 32],
@@ -207,11 +209,11 @@ fn handle_client(
 
     let nonce = generate_nonce()?;
 
-    match minter.mint_capability(
+    match minter.mint_capability_with_persistent_sequence(
         &proposal,
         presenter_id,
         presenter_pubkey,
-        1,
+        sequence_store,
         &nonce,
         now_unix_ns,
         5000,
@@ -240,6 +242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut key_file: Option<PathBuf> = None;
     let mut socket_path = PathBuf::from("/run/kargus/kargus-auth.sock");
+    let mut state_dir = PathBuf::from("/var/lib/kargus/kargus-auth");
     let mut daemon_mode = false;
     let mut authority_id = "spiffe://kargus.mesh/authority/zone3a".to_string();
     let mut allowed_client_uid: Option<u32> = None;
@@ -262,6 +265,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--socket-path" => {
                 if i + 1 < args.len() {
                     socket_path = PathBuf::from(&args[i + 1]);
+                    i += 1;
+                }
+            }
+            "--state-dir" => {
+                if i + 1 < args.len() {
+                    state_dir = PathBuf::from(&args[i + 1]);
                     i += 1;
                 }
             }
@@ -326,6 +335,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let presenter_id = presenter_id.ok_or("--presenter-id is required in daemon mode")?;
     let presenter_pubkey = presenter_pubkey.ok_or("--presenter-pubkey must be exactly 32 hex bytes")?;
 
+    let mut sequence_store = PersistentTargetSequenceStore::open(&state_dir)?;
+    println!("[AUTH] Durable per-target sequence state opened at {}", state_dir.display());
+
     // Prepare Unix Domain Socket
     let parent = socket_path.parent().ok_or("socket path has no parent")?;
     fs::create_dir_all(parent)?;
@@ -353,7 +365,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);
-                if let Err(error) = handle_client(stream, &minter, allowed_client_uid, &presenter_id, &presenter_pubkey) {
+                if let Err(error) = handle_client(stream, &minter, &mut sequence_store, allowed_client_uid, &presenter_id, &presenter_pubkey) {
                     eprintln!("[AUTH] rejected local authority request: {}", error);
                 }
             }

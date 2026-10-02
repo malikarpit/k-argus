@@ -27,7 +27,7 @@ pub use admission::{
 pub use audit::AuditLogger;
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{
-    BoundedBloomFilter, PepReplayTracker, SlidingBitmaskReplayTracker, TargetReplayManager,
+    BoundedBloomFilter, DurablePepReplayStore, PepReplayTracker, SlidingBitmaskReplayTracker, TargetReplayManager,
     TwoTierReplayStore, MAX_FORWARD_WINDOW,
 };
 

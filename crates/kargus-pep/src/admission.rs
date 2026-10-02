@@ -15,11 +15,6 @@ use prost::Message;
 pub const MAX_LEASE_DURATION_NS: u64 = 10_000_000_000; // 10 seconds ceiling (INV-AUTH-11)
 pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11)
 pub const CAPABILITY_PAYLOAD_TYPE: &str = "application/vnd.kargus.capability+proto";
-// No crash-consistent replay store is currently wired into the canonical gate.
-// Keep this a code-owned invariant, not a caller-settable AdmissionContext bit.
-// Any future enablement must replace the in-memory commit below with the
-// durable store transaction before changing this constant.
-const DURABLE_REPLAY_BACKEND_INTEGRATED: bool = false;
 
 #[derive(Clone)]
 pub struct AdmissionContext<'a> {
@@ -322,6 +317,11 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         token.target_sequence_number,
         &uuid_bytes,
     ) {
+        if !replay_tracker.durable_backend_ready()
+            || !replay_tracker.target_capacity_available(&replay_target)
+        {
+            return ExecutionOutcome::RejectedActuatorUnavailable;
+        }
         return ExecutionOutcome::RejectedNonceReplayed;
     }
 
@@ -337,7 +337,7 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     // -------------------------------------------------------------------------
     // A caller-supplied actuator bit cannot override the code-owned replay
     // backend invariant. Dry-run remains available because it cannot mutate.
-    if !ctx.dry_run_mode && (!ctx.actuator_ready || !DURABLE_REPLAY_BACKEND_INTEGRATED) {
+    if !ctx.dry_run_mode && (!ctx.actuator_ready || !replay_tracker.durable_backend_ready()) {
         return ExecutionOutcome::RejectedActuatorUnavailable;
     }
 
@@ -359,13 +359,17 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         // Zero state mutation in dry-run mode
         ExecutionOutcome::DryRunAdmitted
     } else {
-        // Commit sequence number and nonce only after every predicate. This
-        // remains unreachable while only the in-memory backend is available.
+        // Commit sequence number and nonce only after every predicate. The
+        // daemon's durable backend syncs this transaction before success;
+        // process-local compatibility trackers fail the readiness gate above.
         if !replay_tracker.commit_replay_for_target(
             &replay_target,
             token.target_sequence_number,
             &uuid_bytes,
         ) {
+            if !replay_tracker.durable_backend_ready() {
+                return ExecutionOutcome::RejectedActuatorUnavailable;
+            }
             return ExecutionOutcome::RejectedNonceReplayed;
         }
         ExecutionOutcome::AdmittedAndEnforced
