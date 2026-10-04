@@ -322,6 +322,8 @@ pub mod clock;
 pub use clock::{
     init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, try_monotonic_now_ns,
     try_boottime_now_ns, try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
+    ClockAssessment, ClockQualityAssessor, ClockSyncState, MockClockQualityAssessor,
+    SystemClockQualityAssessor, TargetChallenge,
 };
 
 pub mod cgroup_resolver;
