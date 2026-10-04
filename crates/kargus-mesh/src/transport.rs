@@ -8,13 +8,20 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use std::time::Duration;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::codec::Framed;
-use crate::codec::MeshLengthPrefixedCodec;
+use crate::codec::{MeshLengthPrefixedCodec, MAX_FRAME_SIZE};
 use crate::tls::{parse_certificate, parse_private_key, create_server_config, SpiffeVerifier};
 use crate::types::proto::{MeshAckMessage, MeshStatus};
 use crate::types::AdmittedEvidence;
 use crate::validator::{AckHeaderMetadata, ReceiverValidator, ValidationError, ValidationOutcome};
 
 pub const DEFAULT_MAX_QUEUE_CAPACITY: usize = 1_000;
+/// Bounds admitted evidence retained by the asynchronous ingress queue. The
+/// frame-count ceiling alone permits over 60 MiB of payload at MAX_FRAME_SIZE.
+pub const DEFAULT_MAX_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+const QUEUED_ITEM_METADATA_BUDGET_BYTES: usize = 1024;
+const _: () = assert!(
+    MAX_FRAME_SIZE + QUEUED_ITEM_METADATA_BUDGET_BYTES <= DEFAULT_MAX_QUEUE_BYTES
+);
 pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
 pub const DEFAULT_MAX_CONNECTIONS_PER_PEER: usize = 8;
 const FRAME_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,7 +31,8 @@ pub struct MeshServer {
     listener: TcpListener,
     acceptor: TlsAcceptor,
     validator: Arc<ReceiverValidator>,
-    queue_tx: mpsc::Sender<AdmittedEvidence>,
+    queue_tx: mpsc::Sender<QueuedAdmittedEvidence>,
+    queue_memory_budget: Arc<Semaphore>,
     connection_budget: Arc<Semaphore>,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
 }
@@ -59,7 +67,7 @@ impl MeshServer {
         verifier: Arc<SpiffeVerifier>,
         validator: Arc<ReceiverValidator>,
         max_queue_capacity: usize,
-    ) -> Result<(Self, mpsc::Receiver<AdmittedEvidence>), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<(Self, mpsc::Receiver<QueuedAdmittedEvidence>), Box<dyn std::error::Error + Send + Sync>> {
         if !(1..=DEFAULT_MAX_QUEUE_CAPACITY).contains(&max_queue_capacity) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -90,6 +98,7 @@ impl MeshServer {
                 acceptor,
                 validator,
                 queue_tx,
+                queue_memory_budget: Arc::new(Semaphore::new(DEFAULT_MAX_QUEUE_BYTES)),
                 connection_budget: Arc::new(Semaphore::new(DEFAULT_MAX_CONNECTIONS)),
                 peer_budgets: Arc::new(Mutex::new(HashMap::new())),
             },
@@ -118,6 +127,7 @@ impl MeshServer {
                     let acceptor = self.acceptor.clone();
                     let validator = self.validator.clone();
                     let queue_tx = self.queue_tx.clone();
+                    let queue_memory_budget = Arc::clone(&self.queue_memory_budget);
                     let peer_budgets = Arc::clone(&self.peer_budgets);
                     let permit = match self.connection_budget.clone().try_acquire_owned() {
                         Ok(permit) => permit,
@@ -128,7 +138,7 @@ impl MeshServer {
                     };
 
                     tokio::spawn(async move {
-                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx, permit, peer_budgets).await {
+                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx, queue_memory_budget, permit, peer_budgets).await {
                             eprintln!("[INFO] Peer connection ({}) closed: {}", peer_addr, e);
                         }
                     });
@@ -143,7 +153,8 @@ async fn handle_connection(
     _peer_addr: SocketAddr,
     acceptor: TlsAcceptor,
     validator: Arc<ReceiverValidator>,
-    queue_tx: mpsc::Sender<AdmittedEvidence>,
+    queue_tx: mpsc::Sender<QueuedAdmittedEvidence>,
+    queue_memory_budget: Arc<Semaphore>,
     _connection_permit: OwnedSemaphorePermit,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -198,6 +209,35 @@ async fn handle_connection(
             }
         };
 
+        // Reserve by bytes before validation can commit replay state. This
+        // preserves the complete protocol frame size while bounding retained
+        // admitted output, including fixed per-item metadata overhead.
+        let queue_charge = raw_bytes
+            .len()
+            .checked_add(QUEUED_ITEM_METADATA_BUDGET_BYTES)
+            .and_then(|bytes| u32::try_from(bytes).ok());
+        let memory_permit = match queue_charge
+            .and_then(|bytes| Arc::clone(&queue_memory_budget).try_acquire_many_owned(bytes).ok())
+        {
+            Some(permit) => permit,
+            None => {
+                drop(queue_permit);
+                let ack = MeshAckMessage {
+                    ack_message_id: String::new(),
+                    sequence_dot: 0,
+                    status: MeshStatus::RejectedQueueSaturated as i32,
+                    error_detail: "Ingress queue byte budget full (bounded-memory backpressure)".to_string(),
+                    receive_timestamp_ns: current_time_ns,
+                };
+                let mut ack_bytes = Vec::with_capacity(ack.encoded_len());
+                ack.encode(&mut ack_bytes)?;
+                tokio::time::timeout(ACK_WRITE_TIMEOUT, framed.send(ack_bytes))
+                    .await
+                    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "mesh ACK write deadline exceeded"))??;
+                continue;
+            }
+        };
+
         let validation_peer = client_spiffe_id.clone();
         let delivery = tokio::task::spawn_blocking(move || {
             match validator.validate_frame(&raw_bytes, &validation_peer, current_time_ns) {
@@ -208,11 +248,15 @@ async fn handle_connection(
                     // replay commit + queue delivery cancellation-safe. If the
                     // async connection task is dropped while sync_data is in
                     // progress, successful admission still reaches the queue.
-                    queue_permit.send(admitted);
+                    queue_permit.send(QueuedAdmittedEvidence {
+                        evidence: admitted,
+                        _memory_permit: memory_permit,
+                    });
                     ValidationDelivery::Admitted { message_id, sequence_dot }
                 }
                 ValidationOutcome::Rejected { error, authenticated_header } => {
                     drop(queue_permit);
+                    drop(memory_permit);
                     ValidationDelivery::Rejected { error, authenticated_header }
                 }
             }

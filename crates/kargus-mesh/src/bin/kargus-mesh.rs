@@ -161,7 +161,8 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     // Background task consuming admitted evidence from bounded queue
     tokio::spawn(async move {
-        while let Some(admitted) = queue_rx.recv().await {
+        while let Some(queued) = queue_rx.recv().await {
+            let admitted = queued.evidence();
             eprintln!(
                 "[ADMITTED EVIDENCE] msg_id={} sender={} slot={} payload_len={} trust_status={:?} action_authority={}",
                 admitted.message_id,
