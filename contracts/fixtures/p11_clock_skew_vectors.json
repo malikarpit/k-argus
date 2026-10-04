@@ -213,6 +213,63 @@
       "target_eval_time_unix_ns": 1728640002500000000,
       "expected_outcome": "RejectedHysteresisDwellActive",
       "governing_invariant": "ADR-0026"
+    },
+    {
+      "test_id": "NEG-P11-13",
+      "fault_class": "F4_CLOCK_UNCERTAIN",
+      "description": "Kernel clock synchronization lost (STA_UNSYNC / U_clock = 600ms > 50ms); missing challenge nonce fails closed",
+      "token": {
+        "token_id": "cap-clock-unsync-013",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_challenge_nonce_hex": ""
+      },
+      "clock_uncertainty_ns": 600000000,
+      "clock_sync_status": 2,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedClockUncertain",
+      "governing_invariant": "REQ-TIME-001"
+    },
+    {
+      "test_id": "NEG-P11-14",
+      "fault_class": "F4_CHALLENGE_ADMITTED",
+      "description": "Degraded host clock (U_clock = 600ms); valid target challenge nonce (elapsed = 400ms <= 2000ms) admits without clock dependency",
+      "token": {
+        "token_id": "cap-challenge-ok-014",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_challenge_nonce_hex": "0123456789abcdef0123456789abcdef"
+      },
+      "clock_uncertainty_ns": 600000000,
+      "clock_sync_status": 2,
+      "challenge_issued_boottime_ns": 1000000000,
+      "challenge_eval_boottime_ns": 1400000000,
+      "challenge_ttl_ms": 2000,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "AdmittedAndEnforced",
+      "governing_invariant": "REQ-TIME-002"
+    },
+    {
+      "test_id": "NEG-P11-15",
+      "fault_class": "F4_CHALLENGE_EXPIRED",
+      "description": "Degraded host clock; target challenge nonce elapsed transit time exceeds TTL (elapsed = 2500ms > 2000ms TTL)",
+      "token": {
+        "token_id": "cap-challenge-exp-015",
+        "issued_at_unix_ns": 1728640000000000000,
+        "expires_at_unix_ns": 1728640002000000000,
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_challenge_nonce_hex": "0123456789abcdef0123456789abcdef"
+      },
+      "clock_uncertainty_ns": 600000000,
+      "clock_sync_status": 2,
+      "challenge_issued_boottime_ns": 1000000000,
+      "challenge_eval_boottime_ns": 3500000000,
+      "challenge_ttl_ms": 2000,
+      "target_eval_time_unix_ns": 1728640001000000000,
+      "expected_outcome": "RejectedChallengeExpired",
+      "governing_invariant": "REQ-TIME-002"
     }
   ]
 }
