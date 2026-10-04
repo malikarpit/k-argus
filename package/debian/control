@@ -14,8 +14,9 @@ Description: K-ARGUS Zero-Trust Kernel Invariant Security Engine
  architecture. It integrates in-kernel eBPF LSM interception, declarative
  DAG consequence evaluation, and cryptographic capability-bounded authorization.
  .
- This package provides the four core isolation daemons:
+ This package provides the core isolation daemons and peer gateway:
   - kargus-obs: Zone 1 kernel ring buffer ingestion broker
   - kargus-assess: Zone 2 unprivileged DAG state engine
   - kargus-auth: Zone 3 cryptographic authorization minter
   - kargus-pep: Zone 3 sovereign policy enforcement point
+  - kargus-mesh: authenticated peer evidence gateway with durable replay state

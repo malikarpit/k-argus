@@ -14,7 +14,7 @@ case "$1" in
         fi
 
         # 2. Provision dedicated unprivileged system users without login shell (ADR-0007)
-        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep"
+        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep _kargus-mesh"
         for u in $USERS; do
             if ! id "$u" >/dev/null 2>&1; then
                 useradd --system \
@@ -35,7 +35,8 @@ case "$1" in
         chmod 0700 /etc/kargus/keys
 
         mkdir -p /var/lib/kargus /var/lib/kargus/audit /var/lib/kargus/state \
-                 /var/lib/kargus/kargus-auth /var/lib/kargus/kargus-pep
+                 /var/lib/kargus/kargus-auth /var/lib/kargus/kargus-pep \
+                 /var/lib/kargus/kargus-mesh
         chown root:kargus /var/lib/kargus
         chmod 0750 /var/lib/kargus
         chown _kargus-pep:kargus /var/lib/kargus/audit
@@ -46,6 +47,8 @@ case "$1" in
         chmod 0700 /var/lib/kargus/kargus-auth
         chown _kargus-pep:kargus /var/lib/kargus/kargus-pep
         chmod 0700 /var/lib/kargus/kargus-pep
+        chown _kargus-mesh:kargus /var/lib/kargus/kargus-mesh
+        chmod 0700 /var/lib/kargus/kargus-mesh
 
         # 4. Systemd Daemon Reload & Registration
         if [ -d /run/systemd/system ]; then

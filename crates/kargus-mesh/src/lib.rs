@@ -11,6 +11,8 @@ pub use tls::{
     create_client_config, create_server_config, parse_certificate, parse_private_key, PeerSession,
     SpiffeVerifier,
 };
-pub use transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
+pub use transport::{
+    MeshServer, QueuedAdmittedEvidence, DEFAULT_MAX_QUEUE_BYTES, DEFAULT_MAX_QUEUE_CAPACITY,
+};
 pub use types::*;
 pub use validator::{compute_dsse_pae, ReceiverValidator, ValidationError};

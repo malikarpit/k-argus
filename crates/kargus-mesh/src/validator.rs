@@ -3,7 +3,9 @@ use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use prost::Message;
 use thiserror::Error;
 use crate::codec::MAX_FRAME_SIZE;
-use crate::equivocation::{AntiEquivocationTracker, EquivocationError};
+use crate::equivocation::{
+    mesh_content_digest, mesh_replay_digest, AntiEquivocationTracker, EquivocationError,
+};
 use crate::types::proto::MeshEvidenceMessage;
 use crate::types::*;
 
@@ -29,13 +31,15 @@ pub enum ValidationError {
     QueueSaturated { current: usize, capacity: usize },
     #[error("Equivocation detected: producer={producer_spiffe_id}, dot={sequence_dot} (P6.7-03)")]
     EquivocationDetected { producer_spiffe_id: String, sequence_dot: u64 },
-    #[error("Equivocation digest conflict detected without retained signed proof: producer={producer_spiffe_id}, dot={sequence_dot}, first={first_payload_digest:?}, second={second_payload_digest:?}")]
+    #[error("Equivocation content-digest conflict detected without retained signed proof: producer={producer_spiffe_id}, dot={sequence_dot}, first={first_content_digest:?}, second={second_content_digest:?}")]
     EquivocationEvidenceUnavailable {
         producer_spiffe_id: String,
         sequence_dot: u64,
-        first_payload_digest: [u8; 32],
-        second_payload_digest: [u8; 32],
+        first_content_digest: [u8; 32],
+        second_content_digest: [u8; 32],
     },
+    #[error("Durable mesh replay state is unavailable; frame admission is fail-closed")]
+    ReplayStateUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +129,7 @@ fn signed_delta(value: u64) -> i64 {
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     pub enrolled_keys: HashMap<String, VerifyingKey>,
-    pub equivocation_tracker: AntiEquivocationTracker,
+    equivocation_tracker: AntiEquivocationTracker,
     pub max_drift_ns: u64, // Default: 5,000,000,000 ns (5.0s)
 }
 
@@ -135,12 +139,33 @@ impl ReceiverValidator {
         enrolled_keys: HashMap<String, VerifyingKey>,
         max_drift_ns: u64,
     ) -> Self {
+        Self::new_with_tracker(
+            local_spiffe_id,
+            enrolled_keys,
+            max_drift_ns,
+            AntiEquivocationTracker::default(),
+        )
+    }
+
+    /// Constructs a validator with explicit replay state. The production mesh
+    /// listener requires a durable tracker; `new()` remains useful for direct,
+    /// isolated validation in unit/integration harnesses.
+    pub fn new_with_tracker(
+        local_spiffe_id: String,
+        enrolled_keys: HashMap<String, VerifyingKey>,
+        max_drift_ns: u64,
+        equivocation_tracker: AntiEquivocationTracker,
+    ) -> Self {
         Self {
             local_spiffe_id,
             enrolled_keys,
-            equivocation_tracker: AntiEquivocationTracker::default(),
+            equivocation_tracker,
             max_drift_ns,
         }
+    }
+
+    pub fn durable_replay_ready(&self) -> bool {
+        self.equivocation_tracker.durable_backend_ready()
     }
 
     /// Evaluates the ordered 8-stage receiver admission gate Φ_rx(M).
@@ -390,14 +415,12 @@ impl ReceiverValidator {
         // P6.7-03). The per-peer tracker checks both identities before committing
         // either one. Rejected equivocation, stale, or duplicate frames cannot
         // consume one cache while leaving the other unchanged.
-        let mut replay_hasher = blake3::Hasher::new();
-        replay_hasher.update(b"KARGUS-MESH-REPLAY-v2\0");
-        replay_hasher.update(expected_digest.as_bytes());
-        let replay_digest = *replay_hasher.finalize().as_bytes();
+        let content_digest = mesh_content_digest(&evidence.payload_type, &evidence.payload);
+        let replay_digest = mesh_replay_digest(&content_digest);
         match self.equivocation_tracker.observe_authenticated(
             peer_session_svid,
             header.sequence_dot,
-            expected_digest.into(),
+            content_digest,
             replay_digest,
             &msg,
             current_time_ns,
@@ -415,15 +438,15 @@ impl ReceiverValidator {
             Err(EquivocationError::EquivocationEvidenceUnavailable {
                 producer_spiffe_id,
                 sequence_dot,
-                first_payload_digest,
-                second_payload_digest,
+                first_content_digest,
+                second_content_digest,
             }) => {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::EquivocationEvidenceUnavailable {
                         producer_spiffe_id,
                         sequence_dot,
-                        first_payload_digest,
-                        second_payload_digest,
+                        first_content_digest,
+                        second_content_digest,
                     },
                     authenticated_header: Some(auth_header),
                 };
@@ -461,6 +484,20 @@ impl ReceiverValidator {
             Err(EquivocationError::InvalidSequence) => {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::SchemaViolation("sequence_dot must be nonzero".into()),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::PersistenceUnavailable) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::ReplayStateUnavailable,
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            Err(EquivocationError::PeerIdentityTooLong { max_bytes }) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::SchemaViolation(format!(
+                        "authenticated peer identity exceeds durable bound of {max_bytes} bytes"
+                    )),
                     authenticated_header: Some(auth_header),
                 };
             }

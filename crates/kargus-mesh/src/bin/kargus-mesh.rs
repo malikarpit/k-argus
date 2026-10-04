@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use kargus_mesh::equivocation::AntiEquivocationTracker;
 use kargus_mesh::tls::{parse_certificate, SpiffeVerifier};
 use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
 use kargus_mesh::validator::ReceiverValidator;
@@ -14,6 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut cert_path = "/tmp/kargus-certs/node-b.crt".to_string();
     let mut key_path = "/tmp/kargus-certs/node-b.key".to_string();
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
+    let mut state_dir = "/var/lib/kargus/kargus-mesh".to_string();
     let mut allowed_peers = vec!["spiffe://kargus.mesh/node/node-a".to_string()];
     let mut peer_pubkeys = HashMap::new();
 
@@ -44,6 +46,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 ca_path = args[i + 1].clone();
                 i += 2;
             }
+            "--state-dir" if i + 1 < args.len() => {
+                state_dir = args[i + 1].clone();
+                i += 2;
+            }
             "--allowed-peer" if i + 1 < args.len() => {
                 allowed_peers.push(args[i + 1].clone());
                 i += 2;
@@ -61,6 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  Local SPIFFE ID: {}", local_spiffe_id);
     eprintln!("  Cert File:       {}", cert_path);
     eprintln!("  CA File:         {}", ca_path);
+    eprintln!("  State Directory: {}", state_dir);
     eprintln!("  Allowed Peers:   {:?}", allowed_peers);
 
 use std::fs::OpenOptions;
@@ -130,10 +137,13 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
         ca_der.as_ref().to_vec(),
     ));
 
-    let validator = Arc::new(ReceiverValidator::new(
+    let replay_tracker = AntiEquivocationTracker::open_persistent(&state_dir)?;
+    eprintln!("  Durable Replay:  ready (64 peer identities maximum)");
+    let validator = Arc::new(ReceiverValidator::new_with_tracker(
         local_spiffe_id.clone(),
         peer_pubkeys,
         5_000_000_000,
+        replay_tracker,
     ));
 
     let addr: SocketAddr = listen_addr.parse()?;

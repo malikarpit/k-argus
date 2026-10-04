@@ -16,6 +16,7 @@ enum MeshStatus {
   MESH_STATUS_REJECTED_INVALID_SIGNATURE = 8;
   MESH_STATUS_REJECTED_QUEUE_SATURATED = 9;
   MESH_STATUS_REJECTED_EQUIVOCATION_DETECTED = 10;
+  MESH_STATUS_REJECTED_REPLAY_STATE_UNAVAILABLE = 11;
 }
 
 // MeshHeader: Immutable transport-layer coordinate binding
@@ -47,7 +48,7 @@ message MeshEvidenceMessage {
   // Complete In-Toto DSSE signed evidence envelope (O2)
   EvidenceObject evidence = 2;
 
-  // Cryptographic BLAKE3 digest of the evidence.payload (for anti-equivocation dot binding)
+  // BLAKE3(evidence.payload), checked as wire integrity; replay identity also binds payload_type.
   bytes payload_digest = 3;
 
   // Optional transmission trace context

@@ -14,7 +14,7 @@ case "$1" in
         rm -rf /run/kargus
 
         # Delete system service accounts
-        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep"
+        USERS="_kargus-obs _kargus-assess _kargus-auth _kargus-pep _kargus-mesh"
         for u in $USERS; do
             if id "$u" >/dev/null 2>&1; then
                 userdel "$u" 2>/dev/null || true

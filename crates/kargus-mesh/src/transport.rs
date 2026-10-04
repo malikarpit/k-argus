@@ -12,7 +12,7 @@ use crate::codec::MeshLengthPrefixedCodec;
 use crate::tls::{parse_certificate, parse_private_key, create_server_config, SpiffeVerifier};
 use crate::types::proto::{MeshAckMessage, MeshStatus};
 use crate::types::AdmittedEvidence;
-use crate::validator::{ReceiverValidator, ValidationError, ValidationOutcome};
+use crate::validator::{AckHeaderMetadata, ReceiverValidator, ValidationError, ValidationOutcome};
 
 pub const DEFAULT_MAX_QUEUE_CAPACITY: usize = 1_000;
 pub const DEFAULT_MAX_CONNECTIONS: usize = 64;
@@ -29,6 +29,28 @@ pub struct MeshServer {
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
 }
 
+/// An admitted frame that retains its weighted queue-memory reservation until
+/// the consumer drops the item. Consumers should process `evidence()` by
+/// reference and avoid retaining an unaccounted copy beyond this item's life.
+pub struct QueuedAdmittedEvidence {
+    evidence: AdmittedEvidence,
+    _memory_permit: OwnedSemaphorePermit,
+}
+
+enum ValidationDelivery {
+    Admitted { message_id: String, sequence_dot: u64 },
+    Rejected {
+        error: ValidationError,
+        authenticated_header: Option<AckHeaderMetadata>,
+    },
+}
+
+impl QueuedAdmittedEvidence {
+    pub fn evidence(&self) -> &AdmittedEvidence {
+        &self.evidence
+    }
+}
+
 impl MeshServer {
     pub async fn bind(
         addr: SocketAddr,
@@ -42,6 +64,13 @@ impl MeshServer {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 format!("mesh queue capacity must be between 1 and {DEFAULT_MAX_QUEUE_CAPACITY}"),
+            )
+            .into());
+        }
+        if !validator.durable_replay_ready() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "mesh listener requires a healthy durable replay/equivocation store",
             )
             .into());
         }
@@ -150,7 +179,7 @@ async fn handle_connection(
         // Reserve queue capacity before validation can commit replay or
         // equivocation state. Otherwise a full ingress queue would drop an
         // authenticated frame after permanently consuming its replay slot.
-        let queue_permit = match queue_tx.try_reserve() {
+        let queue_permit = match queue_tx.clone().try_reserve_owned() {
             Ok(permit) => permit,
             Err(_) => {
                 let ack = MeshAckMessage {
@@ -169,30 +198,44 @@ async fn handle_connection(
             }
         };
 
-        let outcome = validator.validate_frame(&raw_bytes, &client_spiffe_id, current_time_ns);
-
-        let ack = match outcome {
-            ValidationOutcome::Admitted(admitted) => {
-                let msg_id = admitted.message_id.clone();
-                let dot = admitted.sequence_dot;
-
-                queue_permit.send(admitted);
-                MeshAckMessage {
-                    ack_message_id: msg_id,
-                    sequence_dot: dot,
-                    status: MeshStatus::Accepted as i32,
-                    error_detail: String::new(),
-                    receive_timestamp_ns: current_time_ns,
+        let validation_peer = client_spiffe_id.clone();
+        let delivery = tokio::task::spawn_blocking(move || {
+            match validator.validate_frame(&raw_bytes, &validation_peer, current_time_ns) {
+                ValidationOutcome::Admitted(admitted) => {
+                    let message_id = admitted.message_id.clone();
+                    let sequence_dot = admitted.sequence_dot;
+                    // Sending from the blocking task makes validation + durable
+                    // replay commit + queue delivery cancellation-safe. If the
+                    // async connection task is dropped while sync_data is in
+                    // progress, successful admission still reaches the queue.
+                    queue_permit.send(admitted);
+                    ValidationDelivery::Admitted { message_id, sequence_dot }
+                }
+                ValidationOutcome::Rejected { error, authenticated_header } => {
+                    drop(queue_permit);
+                    ValidationDelivery::Rejected { error, authenticated_header }
                 }
             }
-            ValidationOutcome::Rejected { error, authenticated_header } => {
-                // A rejected frame did not consume the reserved queue slot.
-                drop(queue_permit);
+        })
+        .await
+        .map_err(|error| std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("mesh validation worker failed: {error}"),
+        ))?;
+
+        let ack = match delivery {
+            ValidationDelivery::Admitted { message_id, sequence_dot } => MeshAckMessage {
+                ack_message_id: message_id,
+                sequence_dot,
+                status: MeshStatus::Accepted as i32,
+                error_detail: String::new(),
+                receive_timestamp_ns: current_time_ns,
+            },
+            ValidationDelivery::Rejected { error, authenticated_header } => {
                 let (ack_message_id, sequence_dot) = match authenticated_header {
-                    Some(hdr) => (hdr.message_id, hdr.sequence_dot),
+                    Some(header) => (header.message_id, header.sequence_dot),
                     None => (String::new(), 0),
                 };
-
                 let status = match error {
                     ValidationError::FrameExceedsCeiling { .. } => MeshStatus::RejectedFrameCeiling,
                     ValidationError::MalformedProtobuf(_) => MeshStatus::RejectedMalformedProtobuf,
@@ -201,6 +244,7 @@ async fn handle_connection(
                     ValidationError::UnauthenticatedPeer(_) => MeshStatus::RejectedUnauthenticatedPeer,
                     ValidationError::TemporalDriftExceeded { .. } => MeshStatus::RejectedTemporalDrift,
                     ValidationError::ReplayDetected { .. } => MeshStatus::RejectedReplayDetected,
+                    ValidationError::ReplayStateUnavailable => MeshStatus::RejectedReplayStateUnavailable,
                     ValidationError::InvalidSignature(_) => MeshStatus::RejectedInvalidSignature,
                     ValidationError::QueueSaturated { .. } => MeshStatus::RejectedQueueSaturated,
                     ValidationError::EquivocationDetected { .. }

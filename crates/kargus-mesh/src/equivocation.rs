@@ -1,5 +1,10 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::RwLock;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
 use crate::types::proto::{EquivocationProofRecord, MeshEvidenceMessage};
 
 pub const DEFAULT_EQUIVOCATION_WINDOW: u64 = 2_048;
@@ -7,6 +12,18 @@ pub const MAX_EQUIVOCATION_WINDOW: u64 = 2_048;
 pub const MAX_FORWARD_JUMP: u64 = 1_000;
 pub const MAX_RECENT_MESSAGES: usize = 4;
 pub const MAX_TRACKED_PEERS: usize = 64;
+const MAX_PEER_ID_BYTES: usize = 512;
+const WAL_MAGIC: &[u8; 8] = b"KGMESH01";
+const WAL_RECORD_MAGIC: &[u8; 8] = b"KGMRCD01";
+const SNAPSHOT_MAGIC: &[u8; 8] = b"KGMSNP01";
+const WAL_HEADER_LEN: usize = 64;
+const SNAPSHOT_HEADER_LEN: usize = 64;
+const SNAPSHOT_ENTRY_LEN: usize = 568;
+const WAL_RECORD_LEN: usize = 608;
+const MAX_DURABLE_DOTS: usize = MAX_TRACKED_PEERS * (MAX_EQUIVOCATION_WINDOW as usize + 1);
+const SNAPSHOT_MAX_BYTES: u64 = SNAPSHOT_HEADER_LEN as u64
+    + MAX_DURABLE_DOTS as u64 * SNAPSHOT_ENTRY_LEN as u64;
+const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 struct PeerEquivocationState {
@@ -38,8 +55,8 @@ pub enum EquivocationError {
     EquivocationEvidenceUnavailable {
         producer_spiffe_id: String,
         sequence_dot: u64,
-        first_payload_digest: [u8; 32],
-        second_payload_digest: [u8; 32],
+        first_content_digest: [u8; 32],
+        second_content_digest: [u8; 32],
     },
     ForwardJumpExceeded {
         slot: u64,
@@ -47,6 +64,8 @@ pub enum EquivocationError {
         max_jump: u64,
     },
     PeerCapacityExceeded { max_peers: usize },
+    PeerIdentityTooLong { max_bytes: usize },
+    PersistenceUnavailable,
 }
 
 #[derive(Debug)]
@@ -54,6 +73,7 @@ pub struct AntiEquivocationTracker {
     peers: RwLock<HashMap<String, PeerEquivocationState>>,
     window_size: u64,
     max_forward_jump: u64,
+    store: Option<Mutex<PersistentEquivocationStore>>,
 }
 
 impl Default for AntiEquivocationTracker {
@@ -68,6 +88,7 @@ impl AntiEquivocationTracker {
             peers: RwLock::new(HashMap::new()),
             window_size: window_size.min(MAX_EQUIVOCATION_WINDOW),
             max_forward_jump: MAX_FORWARD_JUMP,
+            store: None,
         }
     }
 
@@ -76,7 +97,35 @@ impl AntiEquivocationTracker {
             peers: RwLock::new(HashMap::new()),
             window_size: window_size.min(MAX_EQUIVOCATION_WINDOW),
             max_forward_jump: max_forward_jump.min(MAX_FORWARD_JUMP),
+            store: None,
         }
+    }
+
+    /// Opens a crash-consistent replay/equivocation store for the production
+    /// receiver. The directory must already be owned by this service and mode
+    /// 0700; malformed or ambiguous state is rejected, never reset.
+    pub fn open_persistent(directory: impl AsRef<Path>) -> io::Result<Self> {
+        let window_size = DEFAULT_EQUIVOCATION_WINDOW.min(MAX_EQUIVOCATION_WINDOW);
+        let max_forward_jump = MAX_FORWARD_JUMP;
+        let (peers, store) = PersistentEquivocationStore::open(
+            directory.as_ref(),
+            window_size,
+            max_forward_jump,
+        )?;
+        Ok(Self {
+            peers: RwLock::new(peers),
+            window_size,
+            max_forward_jump,
+            store: Some(Mutex::new(store)),
+        })
+    }
+
+    pub fn durable_backend_ready(&self) -> bool {
+        self.store
+            .as_ref()
+            .and_then(|store| store.lock().ok())
+            .map(|store| !store.poisoned)
+            .unwrap_or(false)
     }
 
     /// Observes a sequence dot emitted by a peer.
@@ -88,11 +137,11 @@ impl AntiEquivocationTracker {
         &self,
         peer_id: &str,
         slot: u64,
-        payload_digest: [u8; 32],
+        content_digest: [u8; 32],
         message: &MeshEvidenceMessage,
         detected_timestamp_ns: u64,
     ) -> Result<(), EquivocationError> {
-        self.observe_inner(peer_id, slot, payload_digest, message, detected_timestamp_ns, None)
+        self.observe_inner(peer_id, slot, content_digest, message, detected_timestamp_ns, None)
     }
 
     /// Atomically checks and commits the authenticated replay identity and
@@ -102,7 +151,7 @@ impl AntiEquivocationTracker {
         &self,
         peer_id: &str,
         slot: u64,
-        payload_digest: [u8; 32],
+        content_digest: [u8; 32],
         replay_digest: [u8; 32],
         message: &MeshEvidenceMessage,
         detected_timestamp_ns: u64,
@@ -110,7 +159,7 @@ impl AntiEquivocationTracker {
         self.observe_inner(
             peer_id,
             slot,
-            payload_digest,
+            content_digest,
             message,
             detected_timestamp_ns,
             Some(replay_digest),
@@ -121,7 +170,7 @@ impl AntiEquivocationTracker {
         &self,
         peer_id: &str,
         slot: u64,
-        payload_digest: [u8; 32],
+        content_digest: [u8; 32],
         message: &MeshEvidenceMessage,
         detected_timestamp_ns: u64,
         replay_digest: Option<[u8; 32]>,
@@ -129,34 +178,76 @@ impl AntiEquivocationTracker {
         if slot == 0 {
             return Err(EquivocationError::InvalidSequence);
         }
+        if self.store.is_some() && peer_id.len() > MAX_PEER_ID_BYTES {
+            return Err(EquivocationError::PeerIdentityTooLong {
+                max_bytes: MAX_PEER_ID_BYTES,
+            });
+        }
         let mut map = self.peers.write().unwrap();
+        let mut durable_store = match self.store.as_ref() {
+            Some(store) => {
+                let mut store = match store.lock() {
+                    Ok(store) => store,
+                    Err(poisoned) => {
+                        let mut store = poisoned.into_inner();
+                        store.poisoned = true;
+                        return Err(EquivocationError::PersistenceUnavailable);
+                    }
+                };
+                if store.poisoned {
+                    return Err(EquivocationError::PersistenceUnavailable);
+                }
+                Some(store)
+            }
+            None => None,
+        };
         if !map.contains_key(peer_id) && map.len() >= MAX_TRACKED_PEERS {
             return Err(EquivocationError::PeerCapacityExceeded {
                 max_peers: MAX_TRACKED_PEERS,
             });
         }
-        let state = map.entry(peer_id.to_string()).or_default();
-        self.check_and_commit(
+        let is_new_dot = {
+            let state = map.entry(peer_id.to_string()).or_default();
+            self.check_without_commit(
+                state,
+                peer_id,
+                slot,
+                content_digest,
+                replay_digest,
+                message,
+                detected_timestamp_ns,
+            )?
+        };
+        if is_new_dot {
+            if let Some(store) = durable_store.as_mut() {
+                if store.append(peer_id, slot, content_digest, &map).is_err() {
+                    store.poisoned = true;
+                    return Err(EquivocationError::PersistenceUnavailable);
+                }
+            }
+        }
+        let state = map.get_mut(peer_id).expect("peer state was inserted above");
+        Self::commit_accepted(
             state,
-            peer_id,
             slot,
-            payload_digest,
+            content_digest,
             replay_digest,
             message,
-            detected_timestamp_ns,
-        )
+            self.window_size,
+        );
+        Ok(())
     }
 
-    fn check_and_commit(
+    fn check_without_commit(
         &self,
-        state: &mut PeerEquivocationState,
+        state: &PeerEquivocationState,
         peer_id: &str,
         slot: u64,
-        payload_digest: [u8; 32],
+        content_digest: [u8; 32],
         replay_digest: Option<[u8; 32]>,
         message: &MeshEvidenceMessage,
         detected_timestamp_ns: u64,
-    ) -> Result<(), EquivocationError> {
+    ) -> Result<bool, EquivocationError> {
         if let Some(hash) = replay_digest {
             if state.replay_digests.contains_key(&hash) {
                 return Err(EquivocationError::ReplayDetected(hash));
@@ -180,7 +271,7 @@ impl AntiEquivocationTracker {
         // Detect dot conflicts before committing either replay or equivocation
         // state. The exclusive peer lock makes this validation/commit atomic.
         if let Some(&existing_digest) = state.digests.get(&slot) {
-            if existing_digest != payload_digest {
+            if existing_digest != content_digest {
                 let existing_msg = state
                     .recent_messages
                     .iter()
@@ -194,11 +285,11 @@ impl AntiEquivocationTracker {
                     return Err(EquivocationError::EquivocationEvidenceUnavailable {
                         producer_spiffe_id: peer_id.to_string(),
                         sequence_dot: slot,
-                        first_payload_digest: existing_digest,
-                        second_payload_digest: payload_digest,
+                        first_content_digest: existing_digest,
+                        second_content_digest: content_digest,
                     });
                 };
-                let (message_1, message_2) = if existing_digest < payload_digest {
+                let (message_1, message_2) = if existing_digest < content_digest {
                     (existing_msg, message.clone())
                 } else {
                     (message.clone(), existing_msg)
@@ -213,28 +304,512 @@ impl AntiEquivocationTracker {
             }
         }
 
+        Ok(!state.digests.contains_key(&slot))
+    }
+
+    fn commit_accepted(
+        state: &mut PeerEquivocationState,
+        slot: u64,
+        content_digest: [u8; 32],
+        replay_digest: Option<[u8; 32]>,
+        message: &MeshEvidenceMessage,
+        window_size: u64,
+    ) {
         if !state.digests.contains_key(&slot) {
-            state.digests.insert(slot, payload_digest);
+            state.digests.insert(slot, content_digest);
             if state.recent_messages.len() >= MAX_RECENT_MESSAGES {
                 state.recent_messages.pop_front();
             }
             state.recent_messages.push_back((slot, message.clone()));
             state.high_watermark = state.high_watermark.max(slot);
-            state.insert_count += 1;
+            state.insert_count = state.insert_count.saturating_add(1);
         }
-
         if let Some(hash) = replay_digest {
             state.replay_digests.insert(hash, slot);
         }
 
         // Retain only the active dot window. This both caps memory and ensures
         // a dot pruned from the digest map cannot later be accepted as new.
-        let cutoff = state.high_watermark.saturating_sub(self.window_size);
+        let cutoff = state.high_watermark.saturating_sub(window_size);
         state.digests.retain(|&existing_slot, _| existing_slot >= cutoff);
         state.replay_digests.retain(|_, original_slot| *original_slot >= cutoff);
         state.recent_messages.retain(|(existing_slot, _)| *existing_slot >= cutoff);
-
-        Ok(())
     }
 
+}
+
+/// Stable signed-content identity. The wire `payload_digest` remains
+/// BLAKE3(payload); this separate digest also binds the DSSE payload type so
+/// different signed content types cannot collapse to one replay/equivocation
+/// identity when their payload bytes happen to match.
+pub fn mesh_content_digest(payload_type: &str, payload: &[u8]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"KARGUS-MESH-CONTENT-v1\0");
+    hasher.update(&(payload_type.len() as u64).to_be_bytes());
+    hasher.update(payload_type.as_bytes());
+    hasher.update(&(payload.len() as u64).to_be_bytes());
+    hasher.update(payload);
+    *hasher.finalize().as_bytes()
+}
+
+/// Stable replay identity used by both the live receiver and durable recovery.
+pub fn mesh_replay_digest(content_digest: &[u8; 32]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"KARGUS-MESH-REPLAY-v3\0");
+    hasher.update(content_digest);
+    *hasher.finalize().as_bytes()
+}
+
+/// Private single-writer journal for authenticated peer sequence/digest state.
+/// The WAL is synced before memory state is committed; snapshots are published
+/// atomically and retain only the active bounded replay window, not full frames.
+#[derive(Debug)]
+struct PersistentEquivocationStore {
+    directory: PathBuf,
+    _directory_fd: File,
+    lock_file: File,
+    wal_file: File,
+    generation: u64,
+    poisoned: bool,
+}
+
+impl PersistentEquivocationStore {
+    fn open(
+        directory: &Path,
+        window_size: u64,
+        max_forward_jump: u64,
+    ) -> io::Result<(HashMap<String, PeerEquivocationState>, Self)> {
+        let directory = directory.to_path_buf();
+        let mut directory_options = OpenOptions::new();
+        directory_options
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        let directory_fd = directory_options.open(&directory)?;
+        validate_private_directory(&directory_fd)?;
+
+        let lock_file = open_private_file(&directory.join("mesh-replay.lock"), true, false)?;
+        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another mesh process already owns the durable replay store",
+            ));
+        }
+
+        let (mut peers, snapshot_generation) = load_snapshot(&directory, window_size)?;
+        let mut wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
+        let mut wal_len = wal_file.metadata()?.len();
+        if wal_len == 0 {
+            drop(wal_file);
+            replace_wal(&directory, snapshot_generation)?;
+            wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
+            wal_len = wal_file.metadata()?.len();
+        }
+        if wal_file.metadata()?.len() > WAL_MAX_BYTES {
+            return Err(invalid_store("mesh replay WAL exceeds its configured maximum size"));
+        }
+        wal_file.seek(SeekFrom::Start(0))?;
+        let mut wal_header = [0u8; WAL_HEADER_LEN];
+        wal_file.read_exact(&mut wal_header)?;
+        let wal_generation = parse_wal_header(&wal_header)?;
+        if wal_generation > snapshot_generation {
+            return Err(invalid_store("mesh replay WAL generation is newer than its snapshot"));
+        }
+        if wal_generation < snapshot_generation {
+            replace_wal(&directory, snapshot_generation)?;
+            wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
+            wal_file.seek(SeekFrom::End(0))?;
+        } else {
+            let complete_records = (wal_len - WAL_HEADER_LEN as u64) / WAL_RECORD_LEN as u64;
+            for _ in 0..complete_records {
+                let mut record = [0u8; WAL_RECORD_LEN];
+                wal_file.read_exact(&mut record)?;
+                let (peer_id, slot, digest) = parse_wal_record(&record)?;
+                restore_wal_dot(&mut peers, peer_id, slot, digest, window_size, max_forward_jump)?;
+            }
+            let complete_end = WAL_HEADER_LEN as u64 + complete_records * WAL_RECORD_LEN as u64;
+            if complete_end != wal_len {
+                // An incomplete final append cannot have returned successful
+                // admission. Only this torn suffix is safe to discard.
+                wal_file.set_len(complete_end)?;
+                wal_file.sync_all()?;
+            }
+            if wal_file.metadata()?.len() != complete_end {
+                return Err(invalid_store("mesh replay WAL changed while being recovered"));
+            }
+            wal_file.seek(SeekFrom::End(0))?;
+        }
+
+        Ok((
+            peers,
+            Self {
+                directory,
+                _directory_fd: directory_fd,
+                lock_file,
+                wal_file,
+                generation: snapshot_generation,
+                poisoned: false,
+            },
+        ))
+    }
+
+    fn append(
+        &mut self,
+        peer_id: &str,
+        slot: u64,
+        digest: [u8; 32],
+        peers: &HashMap<String, PeerEquivocationState>,
+    ) -> io::Result<()> {
+        if self.poisoned || peer_id.len() > MAX_PEER_ID_BYTES {
+            return Err(invalid_store("mesh replay store is poisoned or peer identity exceeds its bound"));
+        }
+        let next_len = self
+            .wal_file
+            .metadata()?
+            .len()
+            .checked_add(WAL_RECORD_LEN as u64)
+            .ok_or_else(|| invalid_store("mesh replay WAL length overflow"))?;
+        if next_len > WAL_MAX_BYTES {
+            self.compact(peers)?;
+        }
+        let record = make_wal_record(peer_id, slot, &digest)?;
+        self.wal_file.write_all(&record)?;
+        self.wal_file.sync_data()
+    }
+
+    fn compact(
+        &mut self,
+        peers: &HashMap<String, PeerEquivocationState>,
+    ) -> io::Result<()> {
+        let next_generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| invalid_store("mesh replay snapshot generation exhausted"))?;
+        let snapshot_path = self.directory.join("mesh-replay.snapshot.next");
+        let mut snapshot = open_private_file(&snapshot_path, true, true)?;
+        write_snapshot(&mut snapshot, peers, next_generation)?;
+        if snapshot.metadata()?.len() > SNAPSHOT_MAX_BYTES {
+            return Err(invalid_store("mesh replay snapshot exceeds its configured maximum"));
+        }
+        snapshot.sync_all()?;
+        fs::rename(&snapshot_path, self.directory.join("mesh-replay.snapshot"))?;
+        sync_directory(&self.directory)?;
+
+        replace_wal(&self.directory, next_generation)?;
+        self.wal_file = open_private_file(&self.directory.join("mesh-replay.wal"), true, false)?;
+        self.wal_file.seek(SeekFrom::End(0))?;
+        self.generation = next_generation;
+        Ok(())
+    }
+}
+
+impl Drop for PersistentEquivocationStore {
+    fn drop(&mut self) {
+        unsafe { libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN); }
+    }
+}
+
+fn invalid_store(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn validate_private_directory(directory: &File) -> io::Result<()> {
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.permissions().mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "mesh replay state directory must be service-owned and mode 0700",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_private_file(file: &File) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.permissions().mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "mesh replay files must be private, owner-controlled regular files",
+        ));
+    }
+    Ok(())
+}
+
+fn open_private_file(path: &Path, create: bool, truncate: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    let file = options.open(path)?;
+    validate_private_file(&file)?;
+    if truncate {
+        file.set_len(0)?;
+    }
+    Ok(file)
+}
+
+fn sync_directory(directory: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options.open(directory)?.sync_all()
+}
+
+fn make_wal_header(generation: u64) -> [u8; WAL_HEADER_LEN] {
+    let mut header = [0u8; WAL_HEADER_LEN];
+    header[0..8].copy_from_slice(WAL_MAGIC);
+    header[8..12].copy_from_slice(&1u32.to_be_bytes());
+    header[12..16].copy_from_slice(&(WAL_HEADER_LEN as u32).to_be_bytes());
+    header[16..24].copy_from_slice(&generation.to_be_bytes());
+    header[24..56].copy_from_slice(blake3::hash(&header[..24]).as_bytes());
+    header
+}
+
+fn write_wal_header(file: &mut File, generation: u64) -> io::Result<()> {
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&make_wal_header(generation))
+}
+
+fn parse_wal_header(bytes: &[u8]) -> io::Result<u64> {
+    if bytes.len() != WAL_HEADER_LEN
+        || &bytes[0..8] != WAL_MAGIC
+        || u32::from_be_bytes(bytes[8..12].try_into().unwrap()) != 1
+        || u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize != WAL_HEADER_LEN
+        || bytes[56..64].iter().any(|byte| *byte != 0)
+        || bytes[24..56] != *blake3::hash(&bytes[..24]).as_bytes()
+    {
+        return Err(invalid_store("mesh replay WAL header is corrupt or unsupported"));
+    }
+    Ok(u64::from_be_bytes(bytes[16..24].try_into().unwrap()))
+}
+
+fn encode_snapshot_entry(
+    peer_id: &str,
+    high_watermark: u64,
+    slot: u64,
+    digest: &[u8; 32],
+) -> io::Result<[u8; SNAPSHOT_ENTRY_LEN]> {
+    if peer_id.is_empty() || peer_id.len() > MAX_PEER_ID_BYTES {
+        return Err(invalid_store("mesh peer identity length is outside its durable bound"));
+    }
+    let mut entry = [0u8; SNAPSHOT_ENTRY_LEN];
+    entry[0..2].copy_from_slice(&(peer_id.len() as u16).to_be_bytes());
+    entry[8..8 + peer_id.len()].copy_from_slice(peer_id.as_bytes());
+    entry[520..528].copy_from_slice(&high_watermark.to_be_bytes());
+    entry[528..536].copy_from_slice(&slot.to_be_bytes());
+    entry[536..568].copy_from_slice(digest);
+    Ok(entry)
+}
+
+fn make_wal_record(peer_id: &str, slot: u64, digest: &[u8; 32]) -> io::Result<[u8; WAL_RECORD_LEN]> {
+    let entry = encode_snapshot_entry(peer_id, slot, slot, digest)?;
+    let mut record = [0u8; WAL_RECORD_LEN];
+    record[0..8].copy_from_slice(WAL_RECORD_MAGIC);
+    record[8..576].copy_from_slice(&entry);
+    record[576..608].copy_from_slice(blake3::hash(&record[..576]).as_bytes());
+    Ok(record)
+}
+
+fn parse_entry(entry: &[u8]) -> io::Result<(String, u64, u64, [u8; 32])> {
+    if entry.len() != SNAPSHOT_ENTRY_LEN || entry[2..8].iter().any(|byte| *byte != 0) {
+        return Err(invalid_store("mesh replay entry has an invalid size or reserved field"));
+    }
+    let peer_len = u16::from_be_bytes(entry[0..2].try_into().unwrap()) as usize;
+    if peer_len == 0 || peer_len > MAX_PEER_ID_BYTES || entry[8 + peer_len..520].iter().any(|byte| *byte != 0) {
+        return Err(invalid_store("mesh replay peer identity field is invalid"));
+    }
+    let peer_id = std::str::from_utf8(&entry[8..8 + peer_len])
+        .map_err(|_| invalid_store("mesh replay peer identity is not UTF-8"))?
+        .to_owned();
+    let high_watermark = u64::from_be_bytes(entry[520..528].try_into().unwrap());
+    let slot = u64::from_be_bytes(entry[528..536].try_into().unwrap());
+    let digest = entry[536..568].try_into().unwrap();
+    Ok((peer_id, high_watermark, slot, digest))
+}
+
+fn parse_wal_record(record: &[u8]) -> io::Result<(String, u64, [u8; 32])> {
+    if record.len() != WAL_RECORD_LEN
+        || &record[0..8] != WAL_RECORD_MAGIC
+        || record[576..608] != *blake3::hash(&record[..576]).as_bytes()
+    {
+        return Err(invalid_store("mesh replay WAL record is corrupt or unsupported"));
+    }
+    let (peer_id, _recorded_high_watermark, slot, digest) = parse_entry(&record[8..576])?;
+    if _recorded_high_watermark != slot {
+        return Err(invalid_store("mesh replay WAL record contains an invalid watermark"));
+    }
+    Ok((peer_id, slot, digest))
+}
+
+fn write_snapshot(
+    file: &mut File,
+    peers: &HashMap<String, PeerEquivocationState>,
+    generation: u64,
+) -> io::Result<()> {
+    let entry_count = peers.values().try_fold(0usize, |total, state| {
+        total.checked_add(state.digests.len())
+    }).ok_or_else(|| invalid_store("mesh replay snapshot entry count overflow"))?;
+    if peers.len() > MAX_TRACKED_PEERS || entry_count > MAX_DURABLE_DOTS {
+        return Err(invalid_store("mesh replay snapshot exceeds its configured state bound"));
+    }
+    let payload_len = entry_count.checked_mul(SNAPSHOT_ENTRY_LEN)
+        .ok_or_else(|| invalid_store("mesh replay snapshot payload length overflow"))?;
+    let mut header = [0u8; SNAPSHOT_HEADER_LEN];
+    header[0..8].copy_from_slice(SNAPSHOT_MAGIC);
+    header[8..12].copy_from_slice(&1u32.to_be_bytes());
+    header[12..16].copy_from_slice(&(entry_count as u32).to_be_bytes());
+    header[16..24].copy_from_slice(&generation.to_be_bytes());
+    header[24..32].copy_from_slice(&(payload_len as u64).to_be_bytes());
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(&header)?;
+
+    let mut peer_ids: Vec<&String> = peers.keys().collect();
+    peer_ids.sort_unstable();
+    let mut hasher = blake3::Hasher::new();
+    for peer_id in peer_ids {
+        let state = peers.get(peer_id).expect("peer key came from map");
+        let mut slots: Vec<u64> = state.digests.keys().copied().collect();
+        slots.sort_unstable();
+        for slot in slots {
+            let digest = state.digests.get(&slot).expect("slot came from map");
+            let entry = encode_snapshot_entry(peer_id, state.high_watermark, slot, digest)?;
+            hasher.update(&entry);
+            file.write_all(&entry)?;
+        }
+    }
+    file.seek(SeekFrom::Start(32))?;
+    file.write_all(hasher.finalize().as_bytes())?;
+    file.seek(SeekFrom::End(0))?;
+    Ok(())
+}
+
+fn load_snapshot(
+    directory: &Path,
+    window_size: u64,
+) -> io::Result<(HashMap<String, PeerEquivocationState>, u64)> {
+    let path = directory.join("mesh-replay.snapshot");
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), 0)),
+        Err(error) => return Err(error),
+    };
+    validate_private_file(&file)?;
+    let length = file.metadata()?.len();
+    if length < SNAPSHOT_HEADER_LEN as u64 || length > SNAPSHOT_MAX_BYTES {
+        return Err(invalid_store("mesh replay snapshot length is outside its configured bounds"));
+    }
+    let mut header = [0u8; SNAPSHOT_HEADER_LEN];
+    file.read_exact(&mut header)?;
+    let count = u32::from_be_bytes(header[12..16].try_into().unwrap()) as usize;
+    let generation = u64::from_be_bytes(header[16..24].try_into().unwrap());
+    let payload_len = u64::from_be_bytes(header[24..32].try_into().unwrap());
+    let expected_len = count.checked_mul(SNAPSHOT_ENTRY_LEN)
+        .ok_or_else(|| invalid_store("mesh replay snapshot entry count overflow"))? as u64;
+    if &header[0..8] != SNAPSHOT_MAGIC
+        || u32::from_be_bytes(header[8..12].try_into().unwrap()) != 1
+        || count > MAX_DURABLE_DOTS
+        || payload_len != expected_len
+        || length != SNAPSHOT_HEADER_LEN as u64 + payload_len
+    {
+        return Err(invalid_store("mesh replay snapshot header or length is invalid"));
+    }
+    let mut peers = HashMap::new();
+    let mut hasher = blake3::Hasher::new();
+    let mut entry = [0u8; SNAPSHOT_ENTRY_LEN];
+    for _ in 0..count {
+        file.read_exact(&mut entry)?;
+        hasher.update(&entry);
+        let (peer_id, high_watermark, slot, digest) = parse_entry(&entry)?;
+        let cutoff = high_watermark.saturating_sub(window_size);
+        if high_watermark == 0 || slot < cutoff || slot > high_watermark {
+            return Err(invalid_store("mesh replay snapshot dot is outside its active window"));
+        }
+        let state = peers.entry(peer_id.clone()).or_insert_with(PeerEquivocationState::default);
+        if state.digests.len() == 0 {
+            state.high_watermark = high_watermark;
+        } else if state.high_watermark != high_watermark {
+            return Err(invalid_store("mesh replay snapshot has inconsistent peer watermarks"));
+        }
+        let replay_digest = mesh_replay_digest(&digest);
+        if state.digests.insert(slot, digest).is_some()
+            || state.replay_digests.insert(replay_digest, slot).is_some()
+        {
+            return Err(invalid_store("mesh replay snapshot contains duplicate sequence or digest state"));
+        }
+    }
+    if peers.len() > MAX_TRACKED_PEERS || header[32..64] != *hasher.finalize().as_bytes() {
+        return Err(invalid_store("mesh replay snapshot peer count or checksum is invalid"));
+    }
+    for state in peers.values() {
+        if !state.digests.contains_key(&state.high_watermark) {
+            return Err(invalid_store("mesh replay snapshot omits its high-watermark digest"));
+        }
+        state.insert_count = state.digests.len() as u64;
+    }
+    let mut trailing = [0u8; 1];
+    if file.read(&mut trailing)? != 0 || file.metadata()?.len() != length {
+        return Err(invalid_store("mesh replay snapshot changed while being recovered"));
+    }
+    Ok((peers, generation))
+}
+
+fn restore_wal_dot(
+    peers: &mut HashMap<String, PeerEquivocationState>,
+    peer_id: String,
+    slot: u64,
+    digest: [u8; 32],
+    window_size: u64,
+    max_forward_jump: u64,
+) -> io::Result<()> {
+    if slot == 0 || peer_id.is_empty() || peer_id.len() > MAX_PEER_ID_BYTES {
+        return Err(invalid_store("mesh replay WAL contains an invalid peer or sequence"));
+    }
+    if !peers.contains_key(&peer_id) && peers.len() >= MAX_TRACKED_PEERS {
+        return Err(invalid_store("mesh replay WAL exceeds the peer bound"));
+    }
+    let state = peers.entry(peer_id).or_default();
+    if state.high_watermark > 0
+        && (slot < state.high_watermark.saturating_sub(window_size)
+            || slot > state.high_watermark.saturating_add(max_forward_jump))
+    {
+        return Err(invalid_store("mesh replay WAL contains a stale or impossible sequence transition"));
+    }
+    let replay_digest = mesh_replay_digest(&digest);
+    if state.digests.contains_key(&slot) || state.replay_digests.contains_key(&replay_digest) {
+        return Err(invalid_store("mesh replay WAL contains a duplicate sequence or payload"));
+    }
+    state.digests.insert(slot, digest);
+    state.replay_digests.insert(replay_digest, slot);
+    state.high_watermark = state.high_watermark.max(slot);
+    state.insert_count = state.insert_count.saturating_add(1);
+    let cutoff = state.high_watermark.saturating_sub(window_size);
+    state.digests.retain(|existing_slot, _| *existing_slot >= cutoff);
+    state.replay_digests.retain(|_, original_slot| *original_slot >= cutoff);
+    Ok(())
+}
+
+fn replace_wal(directory: &Path, generation: u64) -> io::Result<()> {
+    let path = directory.join("mesh-replay.wal.next");
+    let mut next = open_private_file(&path, true, true)?;
+    write_wal_header(&mut next, generation)?;
+    next.sync_all()?;
+    fs::rename(&path, directory.join("mesh-replay.wal"))?;
+    sync_directory(directory)
 }
