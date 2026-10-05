@@ -20,6 +20,7 @@ const WAL_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const SNAPSHOT_MAX_BYTES: u64 = (HEADER_LEN + MAX_TARGETS * ENTRY_LEN) as u64;
 const WAL_MAGIC: &[u8; 8] = b"KGSQWL01";
 const RECORD_MAGIC: &[u8; 8] = b"KGSQRC01";
+const TOMBSTONE_RECORD_MAGIC: &[u8; 8] = b"KGSQTM01";
 const SNAPSHOT_MAGIC: &[u8; 8] = b"KGSQSN01";
 
 /// Exclusive single-writer sequence state. A corrupt store never resets to 1.
@@ -29,6 +30,7 @@ pub struct PersistentTargetSequenceStore {
     lock_file: File,
     wal_file: File,
     last_sequences: HashMap<[u8; 32], u64>,
+    tombstones: HashMap<[u8; 32], u64>,
     generation: u64,
     poisoned: bool,
 }
@@ -38,6 +40,7 @@ impl std::fmt::Debug for PersistentTargetSequenceStore {
         f.debug_struct("PersistentTargetSequenceStore")
             .field("generation", &self.generation)
             .field("tracked_targets", &self.last_sequences.len())
+            .field("tombstoned_targets", &self.tombstones.len())
             .field("poisoned", &self.poisoned)
             .finish()
     }
@@ -58,6 +61,7 @@ impl PersistentTargetSequenceStore {
         }
 
         let (mut last_sequences, snapshot_generation) = load_snapshot(&directory)?;
+        let mut tombstones = HashMap::new();
         let mut wal_file = open_private(&directory.join("target-sequences.wal"), true, false)?;
         if wal_file.metadata()?.len() == 0 {
             write_header(&mut wal_file, snapshot_generation)?;
@@ -90,8 +94,14 @@ impl PersistentTargetSequenceStore {
         } else {
             let complete_end = HEADER_LEN + ((bytes.len() - HEADER_LEN) / RECORD_LEN) * RECORD_LEN;
             for record in bytes[HEADER_LEN..complete_end].chunks_exact(RECORD_LEN) {
-                let (key, sequence) = parse_record(record)?;
-                apply_recovered_sequence(&mut last_sequences, key, sequence)?;
+                match parse_wal_entry(record)? {
+                    WalEntry::Allocation(key, sequence) => {
+                        apply_recovered_sequence(&mut last_sequences, key, sequence)?;
+                    }
+                    WalEntry::Tombstone(key, epoch) => {
+                        tombstones.insert(key, epoch);
+                    }
+                }
             }
             if complete_end != bytes.len() {
                 // An unsynced partial tail could not have authorized token issue.
@@ -101,14 +111,26 @@ impl PersistentTargetSequenceStore {
             wal_file.seek(SeekFrom::End(0))?;
         }
 
-        Ok(Self { directory, _directory_fd: directory_fd, lock_file, wal_file,
-            last_sequences, generation: snapshot_generation, poisoned: false })
+        Ok(Self {
+            directory,
+            _directory_fd: directory_fd,
+            lock_file,
+            wal_file,
+            last_sequences,
+            tombstones,
+            generation: snapshot_generation,
+            poisoned: false,
+        })
     }
 
     /// Reserves and durably commits the next sequence for the exact target key.
+    /// Strictly rejects retired/tombstoned targets and refuses LRU eviction.
     pub fn allocate(&mut self, target_key: &[u8; 32]) -> io::Result<u64> {
         if self.poisoned {
             return Err(io::Error::new(io::ErrorKind::Other, "sequence store poisoned after uncertain persistence"));
+        }
+        if self.tombstones.contains_key(target_key) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cannot allocate sequence for retired/tombstoned target"));
         }
         let previous = match self.last_sequences.get(target_key) {
             Some(value) => *value,
@@ -132,8 +154,57 @@ impl PersistentTargetSequenceStore {
         Ok(next)
     }
 
-    fn compact(&mut self) -> io::Result<()> {
+    /// Records an auditable tombstone for a retired target process.
+    /// Once tombstoned, the target cannot be re-allocated, and it becomes
+    /// eligible for pruning during compaction without LRU eviction.
+    pub fn record_tombstone(&mut self, target_key: &[u8; 32], retirement_epoch: u64) -> io::Result<()> {
+        if self.poisoned {
+            return Err(io::Error::new(io::ErrorKind::Other, "sequence store poisoned after uncertain persistence"));
+        }
+        if !self.last_sequences.contains_key(target_key) && !self.tombstones.contains_key(target_key) {
+            return Ok(()); // Unknown target, nothing to retire
+        }
+        let projected_len = self.wal_file.metadata()?.len().saturating_add(RECORD_LEN as u64);
+        if projected_len > WAL_MAX_BYTES {
+            if let Err(error) = self.compact() {
+                self.poisoned = true;
+                return Err(error);
+            }
+        }
+        let record = make_tombstone_record(target_key, retirement_epoch);
+        if let Err(error) = self.wal_file.write_all(&record).and_then(|_| self.wal_file.sync_data()) {
+            self.poisoned = true;
+            return Err(error);
+        }
+        self.tombstones.insert(*target_key, retirement_epoch);
+        Ok(())
+    }
+
+    /// Convenience alias for `record_tombstone`.
+    pub fn retire_target(&mut self, target_key: &[u8; 32], retirement_epoch: u64) -> io::Result<()> {
+        self.record_tombstone(target_key, retirement_epoch)
+    }
+
+    pub fn is_tombstoned(&self, target_key: &[u8; 32]) -> bool {
+        self.tombstones.contains_key(target_key)
+    }
+
+    pub fn tombstone_count(&self) -> usize {
+        self.tombstones.len()
+    }
+
+    pub fn active_target_count(&self) -> usize {
+        self.last_sequences.len()
+    }
+
+    /// Compacts WAL into snapshot. Prunes only tombstoned targets.
+    /// Active targets are strictly preserved (ban on LRU eviction).
+    pub fn compact(&mut self) -> io::Result<()> {
         let generation = self.generation.checked_add(1).ok_or_else(|| invalid("sequence snapshot generation exhausted"))?;
+        // Prune only tombstoned targets during compaction.
+        self.last_sequences.retain(|key, _| !self.tombstones.contains_key(key));
+        self.tombstones.clear();
+
         let mut targets: Vec<_> = self.last_sequences.iter().collect();
         targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut payload = Vec::with_capacity(targets.len() * ENTRY_LEN);
@@ -227,6 +298,11 @@ fn parse_header(bytes: &[u8]) -> io::Result<u64> {
     Ok(u64::from_be_bytes(bytes[16..24].try_into().unwrap()))
 }
 
+enum WalEntry {
+    Allocation([u8; 32], u64),
+    Tombstone([u8; 32], u64),
+}
+
 fn make_record(key: &[u8; 32], sequence: u64) -> [u8; RECORD_LEN] {
     let mut record = [0u8; RECORD_LEN];
     record[0..8].copy_from_slice(RECORD_MAGIC);
@@ -236,11 +312,39 @@ fn make_record(key: &[u8; 32], sequence: u64) -> [u8; RECORD_LEN] {
     record
 }
 
+fn make_tombstone_record(key: &[u8; 32], retirement_epoch: u64) -> [u8; RECORD_LEN] {
+    let mut record = [0u8; RECORD_LEN];
+    record[0..8].copy_from_slice(TOMBSTONE_RECORD_MAGIC);
+    record[8..40].copy_from_slice(key);
+    record[40..48].copy_from_slice(&retirement_epoch.to_be_bytes());
+    record[48..80].copy_from_slice(blake3::hash(&record[..48]).as_bytes());
+    record
+}
+
+fn parse_wal_entry(record: &[u8]) -> io::Result<WalEntry> {
+    if record.len() != RECORD_LEN {
+        return Err(invalid("target sequence WAL record is corrupt or unsupported"));
+    }
+    let magic = &record[0..8];
+    if &record[48..80] != blake3::hash(&record[..48]).as_bytes() {
+        return Err(invalid("target sequence WAL record checksum mismatch"));
+    }
+    let key: [u8; 32] = record[8..40].try_into().unwrap();
+    let value = u64::from_be_bytes(record[40..48].try_into().unwrap());
+    if magic == RECORD_MAGIC {
+        Ok(WalEntry::Allocation(key, value))
+    } else if magic == TOMBSTONE_RECORD_MAGIC {
+        Ok(WalEntry::Tombstone(key, value))
+    } else {
+        Err(invalid("target sequence WAL record magic is corrupt or unsupported"))
+    }
+}
+
 fn parse_record(record: &[u8]) -> io::Result<([u8; 32], u64)> {
-    if record.len() != RECORD_LEN || &record[0..8] != RECORD_MAGIC
-        || &record[48..80] != blake3::hash(&record[..48]).as_bytes()
-    { return Err(invalid("target sequence WAL record is corrupt or unsupported")); }
-    Ok((record[8..40].try_into().unwrap(), u64::from_be_bytes(record[40..48].try_into().unwrap())))
+    match parse_wal_entry(record)? {
+        WalEntry::Allocation(key, seq) => Ok((key, seq)),
+        WalEntry::Tombstone(key, epoch) => Ok((key, epoch)),
+    }
 }
 
 fn apply_recovered_sequence(state: &mut HashMap<[u8; 32], u64>, key: [u8; 32], sequence: u64) -> io::Result<()> {

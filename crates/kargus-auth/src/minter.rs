@@ -199,7 +199,12 @@ impl CapabilityMinter {
             blast_radius_max_nodes: 1,
             undo_saga_id,
             target_resource: proposal.target_resource.clone(),
+            target_challenge_nonce: proposal.target_challenge_nonce.clone(),
+            minter_clock_quality: None,
+            required_target_incarnation: proposal.required_target_incarnation,
+            challenge_coordinate: None,
         };
+
 
         // 5. Deterministically serialize token
         let mut payload = Vec::new();

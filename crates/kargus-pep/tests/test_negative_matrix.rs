@@ -62,6 +62,8 @@ fn valid_proposal() -> ActionProposalObject {
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
+        target_challenge_nonce: Vec::new(),
+        required_target_incarnation: 0,
     }
 }
 
@@ -86,8 +88,14 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         is_essential_service: false,
         allow_network_release: false,
         allow_bpf_release: false,
+        clock_assessment: None,
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: 0,
     }
 }
+
 
 fn sign_dpop(pres_key: &SigningKey, payload: &[u8], t_exec: u64) -> Vec<u8> {
     let mut msg = blake3::hash(payload).as_bytes().to_vec();

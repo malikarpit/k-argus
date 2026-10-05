@@ -53,6 +53,8 @@ fn valid_proposal() -> ActionProposalObject {
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
+        target_challenge_nonce: Vec::new(),
+        required_target_incarnation: 0,
     }
 }
 
@@ -113,6 +115,11 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         is_essential_service: false,
         allow_network_release: false,
         allow_bpf_release: false,
+        clock_assessment: None,
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: 0,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -218,6 +225,11 @@ fn test_dry_run_zero_side_effect() {
         is_essential_service: false,
         allow_network_release: false,
         allow_bpf_release: false,
+        clock_assessment: None,
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: 0,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -372,6 +384,11 @@ fn test_performance_latency_budgets() {
         is_essential_service: false,
         allow_network_release: false,
         allow_bpf_release: false,
+        clock_assessment: None,
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: 0,
     };
 
     let mut tokens = Vec::with_capacity(iterations);

@@ -288,6 +288,18 @@ impl<'a> TargetPepPipeline<'a> {
         self
     }
 
+    /// Generates a fresh 16-byte target challenge nonce bound to the target's current CLOCK_BOOTTIME.
+    /// Conforms to FIX-039, FIX-042, and REQ-TIME-002.
+    pub fn issue_challenge(ttl_ms: u32) -> Result<kargus_common::clock::TargetChallenge, std::io::Error> {
+        let mut nonce = [0u8; 16];
+        let mut f = std::fs::File::open("/dev/urandom")?;
+        use std::io::Read;
+        f.read_exact(&mut nonce)?;
+        let now_boot = kargus_common::try_boottime_now_ns()?;
+        Ok(kargus_common::clock::TargetChallenge::new(nonce, now_boot, ttl_ms))
+    }
+
+
     /// Executes the full target containment pipeline with TOCTOU recheck, handle pinning,
     /// atomic actuation, independent observation verification, and sealed audit chaining.
     pub fn execute_containment<R: PepReplayTracker>(
