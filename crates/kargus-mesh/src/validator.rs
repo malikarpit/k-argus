@@ -128,7 +128,8 @@ fn signed_delta(value: u64) -> i64 {
 
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
-    pub enrolled_keys: HashMap<String, VerifyingKey>,
+    enrolled_keys: HashMap<String, VerifyingKey>,
+    enrolled_key_hash_ids: HashMap<String, String>,
     equivocation_tracker: AntiEquivocationTracker,
     pub max_drift_ns: u64, // Default: 5,000,000,000 ns (5.0s)
 }
@@ -156,9 +157,21 @@ impl ReceiverValidator {
         max_drift_ns: u64,
         equivocation_tracker: AntiEquivocationTracker,
     ) -> Self {
+        // Compute the P1 public-key-hash key-id aliases once at enrollment, not
+        // on every evidence frame in the hot validation path.
+        let enrolled_key_hash_ids = enrolled_keys
+            .iter()
+            .map(|(peer_id, key)| {
+                (
+                    peer_id.clone(),
+                    format!("blake3:{}", blake3::hash(key.as_bytes()).to_hex()),
+                )
+            })
+            .collect();
         Self {
             local_spiffe_id,
             enrolled_keys,
+            enrolled_key_hash_ids,
             equivocation_tracker,
             max_drift_ns,
         }
@@ -374,6 +387,19 @@ impl ReceiverValidator {
                 };
             }
         };
+
+        let enrolled_key_id = self.enrolled_key_hash_ids.get(peer_session_svid);
+        let key_id_matches_peer = sig_entry.key_id.as_str() == peer_session_svid;
+        let key_id_matches_hash = enrolled_key_id
+            .map_or(false, |expected| sig_entry.key_id.as_str() == expected.as_str());
+        if !key_id_matches_peer && !key_id_matches_hash {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::InvalidSignature(
+                    "DSSE key_id does not identify the authenticated peer or its enrolled public key".into(),
+                ),
+                authenticated_header: Some(auth_header),
+            };
+        }
 
         let sig = match Signature::from_slice(&sig_entry.sig) {
             Ok(s) => s,

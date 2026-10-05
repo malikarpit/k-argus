@@ -31,7 +31,7 @@ fn make_valid_frame(
         payload_type: payload_type.to_string(),
         payload: payload.to_vec(),
         signatures: vec![SignatureEntry {
-            key_id: "test-key-01".to_string(),
+            key_id: sender_id.to_string(),
             sig: sig.to_vec(),
         }],
     };
@@ -309,7 +309,7 @@ fn test_cat05_payload_digest_mismatch_rejected() {
             payload_type: payload_type.to_string(),
             payload: payload.to_vec(),
             signatures: vec![SignatureEntry {
-                key_id: "key-01".to_string(),
+                key_id: "spiffe://kargus.mesh/node/node-b".to_string(),
                 sig: sig.to_vec(),
             }],
         }),

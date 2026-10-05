@@ -30,7 +30,7 @@ fn build_signed_mesh_frame(
         payload_type: payload_type.to_string(),
         payload: payload.to_vec(),
         signatures: vec![SignatureEntry {
-            key_id: "node-signing-key".to_string(),
+            key_id: sender_id.to_string(),
             sig: sig.to_vec(),
         }],
     };

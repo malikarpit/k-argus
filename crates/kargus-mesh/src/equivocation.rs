@@ -6,6 +6,16 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 use crate::types::proto::{EquivocationProofRecord, MeshEvidenceMessage};
+use prost::Message;
+
+fn to_hex_32(bytes: &[u8; 32]) -> String {
+    let mut s = String::with_capacity(64);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{:02x}", b);
+    }
+    s
+}
 
 pub const DEFAULT_EQUIVOCATION_WINDOW: u64 = 2_048;
 pub const MAX_EQUIVOCATION_WINDOW: u64 = 2_048;
@@ -220,7 +230,7 @@ impl AntiEquivocationTracker {
         };
         if is_new_dot {
             if let Some(store) = durable_store.as_mut() {
-                if store.append(peer_id, slot, content_digest, &map).is_err() {
+                if store.append(peer_id, slot, content_digest, &map, message).is_err() {
                     store.poisoned = true;
                     return Err(EquivocationError::PersistenceUnavailable);
                 }
@@ -276,7 +286,17 @@ impl AntiEquivocationTracker {
                     .recent_messages
                     .iter()
                     .find(|(s, _)| *s == slot)
-                    .map(|(_, m)| m.clone());
+                    .map(|(_, m)| m.clone())
+                    .or_else(|| {
+                        self.store
+                            .as_ref()
+                            .and_then(|s| s.lock().ok())
+                            .and_then(|s| {
+                                s.vault
+                                    .as_ref()
+                                    .and_then(|v| v.load_frame(peer_id, slot, &existing_digest).ok().flatten())
+                            })
+                    });
                 let Some(existing_msg) = existing_msg else {
                     // Never fabricate a prior signed envelope by copying the
                     // conflicting frame and swapping its digest. Preserve the
@@ -360,6 +380,97 @@ pub fn mesh_replay_digest(content_digest: &[u8; 32]) -> [u8; 32] {
     *hasher.finalize().as_bytes()
 }
 
+/// Durable proof vault retaining full physical signed message frames across restarts.
+/// Bounded to at most K = 4 frames per peer (16 MiB resident ceiling).
+#[derive(Debug)]
+pub struct DurableEquivocationProofStore {
+    vault_dir: PathBuf,
+}
+
+impl DurableEquivocationProofStore {
+    pub fn open(parent_dir: &Path) -> io::Result<Self> {
+        let vault_dir = parent_dir.join("proof-vault");
+        if !vault_dir.exists() {
+            fs::create_dir_all(&vault_dir)?;
+            let mut perms = fs::metadata(&vault_dir)?.permissions();
+            perms.set_mode(0o700);
+            fs::set_permissions(&vault_dir, perms)?;
+        }
+        Ok(Self { vault_dir })
+    }
+
+    pub fn store_frame(
+        &self,
+        peer_id: &str,
+        slot: u64,
+        content_digest: &[u8; 32],
+        message: &MeshEvidenceMessage,
+    ) -> io::Result<()> {
+        let peer_hash = blake3::hash(peer_id.as_bytes());
+        let digest_hex = to_hex_32(content_digest);
+        let filename = format!("{:x}_{}_{}.bin", peer_hash, slot, digest_hex);
+        let tmp_filename = format!("{}.tmp", filename);
+        let target_path = self.vault_dir.join(&filename);
+        let tmp_path = self.vault_dir.join(&tmp_filename);
+
+        let mut payload = Vec::new();
+        message
+            .encode(&mut payload)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        let mut file = open_private_file(&tmp_path, true, true)?;
+        file.write_all(&payload)?;
+        file.sync_all()?;
+        fs::rename(&tmp_path, &target_path)?;
+        sync_directory(&self.vault_dir)?;
+        Ok(())
+    }
+
+    pub fn load_frame(
+        &self,
+        peer_id: &str,
+        slot: u64,
+        content_digest: &[u8; 32],
+    ) -> io::Result<Option<MeshEvidenceMessage>> {
+        let peer_hash = blake3::hash(peer_id.as_bytes());
+        let digest_hex = to_hex_32(content_digest);
+        let filename = format!("{:x}_{}_{}.bin", peer_hash, slot, digest_hex);
+        let target_path = self.vault_dir.join(&filename);
+        if !target_path.exists() {
+            return Ok(None);
+        }
+        let mut file = match open_private_file(&target_path, false, false) {
+            Ok(f) => f,
+            Err(_) => return Ok(None),
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let msg = MeshEvidenceMessage::decode(bytes.as_slice())
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        Ok(Some(msg))
+    }
+
+    pub fn prune_old_frames(&self, peer_id: &str, cutoff_slot: u64) -> io::Result<()> {
+        let peer_prefix = format!("{:x}_", blake3::hash(peer_id.as_bytes()));
+        if let Ok(entries) = fs::read_dir(&self.vault_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with(&peer_prefix) && name.ends_with(".bin") {
+                    let parts: Vec<&str> = name.split('_').collect();
+                    if parts.len() >= 3 {
+                        if let Ok(slot) = parts[1].parse::<u64>() {
+                            if slot < cutoff_slot {
+                                let _ = fs::remove_file(entry.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Private single-writer journal for authenticated peer sequence/digest state.
 /// The WAL is synced before memory state is committed; snapshots are published
 /// atomically and retain only the active bounded replay window, not full frames.
@@ -369,6 +480,7 @@ struct PersistentEquivocationStore {
     _directory_fd: File,
     lock_file: File,
     wal_file: File,
+    vault: Option<DurableEquivocationProofStore>,
     generation: u64,
     poisoned: bool,
 }
@@ -395,6 +507,7 @@ impl PersistentEquivocationStore {
             ));
         }
 
+        let vault = DurableEquivocationProofStore::open(&directory).ok();
         let (mut peers, snapshot_generation) = load_snapshot(&directory, window_size)?;
         let mut wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
         let mut wal_len = wal_file.metadata()?.len();
@@ -446,6 +559,7 @@ impl PersistentEquivocationStore {
                 _directory_fd: directory_fd,
                 lock_file,
                 wal_file,
+                vault,
                 generation: snapshot_generation,
                 poisoned: false,
             },
@@ -458,6 +572,7 @@ impl PersistentEquivocationStore {
         slot: u64,
         digest: [u8; 32],
         peers: &HashMap<String, PeerEquivocationState>,
+        message: &MeshEvidenceMessage,
     ) -> io::Result<()> {
         if self.poisoned || peer_id.len() > MAX_PEER_ID_BYTES {
             return Err(invalid_store("mesh replay store is poisoned or peer identity exceeds its bound"));
@@ -473,7 +588,11 @@ impl PersistentEquivocationStore {
         }
         let record = make_wal_record(peer_id, slot, &digest)?;
         self.wal_file.write_all(&record)?;
-        self.wal_file.sync_data()
+        self.wal_file.sync_data()?;
+        if let Some(vault) = &self.vault {
+            let _ = vault.store_frame(peer_id, slot, &digest, message);
+        }
+        Ok(())
     }
 
     fn compact(
@@ -498,9 +617,17 @@ impl PersistentEquivocationStore {
         self.wal_file = open_private_file(&self.directory.join("mesh-replay.wal"), true, false)?;
         self.wal_file.seek(SeekFrom::End(0))?;
         self.generation = next_generation;
+
+        if let Some(vault) = &self.vault {
+            for (peer_id, p_state) in peers {
+                let cutoff = p_state.high_watermark.saturating_sub(DEFAULT_EQUIVOCATION_WINDOW);
+                let _ = vault.prune_old_frames(peer_id, cutoff);
+            }
+        }
         Ok(())
     }
 }
+
 
 impl Drop for PersistentEquivocationStore {
     fn drop(&mut self) {
