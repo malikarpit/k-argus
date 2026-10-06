@@ -341,9 +341,21 @@ impl SvidValidator {
         for gn in &san.general_names {
             match gn {
                 x509_parser::extensions::GeneralName::URI(uri) => uris.push(uri.to_string()),
-                // SPIFFE permits additional DNS/IP SAN forms. Authentication is
-                // still bound to exactly one SPIFFE URI SAN below.
-                _ => {}
+                x509_parser::extensions::GeneralName::DNSName(_) => {
+                    return Err(SvidValidationError::ChainVerificationFailed(
+                        "DNS SAN is strictly forbidden in RFC 5280 SPIFFE X.509-SVID".into(),
+                    ));
+                }
+                x509_parser::extensions::GeneralName::IPAddress(_) => {
+                    return Err(SvidValidationError::ChainVerificationFailed(
+                        "IP SAN is strictly forbidden in RFC 5280 SPIFFE X.509-SVID".into(),
+                    ));
+                }
+                _ => {
+                    return Err(SvidValidationError::ChainVerificationFailed(
+                        "Non-URI SAN form is strictly forbidden in RFC 5280 SPIFFE X.509-SVID".into(),
+                    ));
+                }
             }
         }
 

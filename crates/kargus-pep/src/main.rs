@@ -375,7 +375,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         is_essential_service: false,
         allow_network_release,
         allow_bpf_release,
+        clock_assessment: kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor).ok(),
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: 1,
     };
+
 
     println!("[PEP] Initialized local admission and audit state.");
     println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain gated on a verified runtime actuator.");

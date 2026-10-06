@@ -117,7 +117,40 @@ impl CgroupFreezerActuator {
             ));
         }
         control.write_all(if frozen { b"1\n" } else { b"0\n" })?;
-        control.flush()
+        control.flush()?;
+
+        // Verified asynchronous completion: poll cgroup.events until expected state is confirmed
+        Self::wait_for_freeze_completion(handle, frozen, Duration::from_millis(50))
+    }
+
+    /// Asynchronous completion state machine (REQ-KERN-003, Section 5.4).
+    /// Polls cgroup.events with bounded deadline to confirm member tasks are stopped.
+    pub fn wait_for_freeze_completion(
+        handle: &kargus_common::PinnedCgroupHandle,
+        expected_frozen: bool,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match handle.is_frozen() {
+                Ok(state) if state == expected_frozen => return Ok(()),
+                Ok(_) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "timed out waiting for cgroup.events frozen transition confirmation",
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(e) => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
     }
 
     /// Readiness is action- and target-specific: verify both the writable
