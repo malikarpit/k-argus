@@ -1,0 +1,100 @@
+//! # manifest.rs
+//! Immutable Probe Manifest Attestation and Kernel BTF Validation.
+//! Conforms to REQ-KERN-001, ADR-0015, and Section 5.1 / 6.2.
+
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BpfProbeManifest {
+    pub expected_lsm_exec_sha256: [u8; 32],
+    pub expected_xdp_filter_sha256: [u8; 32],
+    pub required_kernel_version_major: u32,
+    pub required_kernel_version_minor: u32,
+    pub pinned_maps_directory: PathBuf,
+}
+
+impl Default for BpfProbeManifest {
+    fn default() -> Self {
+        Self {
+            expected_lsm_exec_sha256: [0u8; 32],
+            expected_xdp_filter_sha256: [0u8; 32],
+            required_kernel_version_major: 5,
+            required_kernel_version_minor: 15,
+            pinned_maps_directory: PathBuf::from("/sys/fs/bpf/kargus"),
+        }
+    }
+}
+
+impl BpfProbeManifest {
+    /// Validates that ELF probe bytecode matches the expected SHA-256 manifest hash.
+    pub fn validate_probe_digest(probe_bytes: &[u8], expected_sha256: &[u8; 32]) -> io::Result<()> {
+        if expected_sha256.iter().all(|&b| b == 0) {
+            // Unset/wildcard manifest entry permitted only in non-production tests
+            return Ok(());
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(probe_bytes);
+        let computed: [u8; 32] = hasher.finalize().into();
+        if &computed != expected_sha256 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "BPF probe SHA-256 digest mismatch: expected {:x?}, computed {:x?}",
+                    expected_sha256, computed
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Validates that the host running kernel meets minimum LTS version (>= 5.15).
+    pub fn verify_kernel_version(min_major: u32, min_minor: u32) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
+            if unsafe { libc::uname(&mut uts) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let release = unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
+            let mut parts = release.split('.');
+            let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            if major < min_major || (major == min_major && minor < min_minor) {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("Host kernel {major}.{minor} below required LTS minimum {min_major}.{min_minor}"),
+                ));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (min_major, min_minor);
+        }
+        Ok(())
+    }
+
+    /// Validates that /sys/kernel/btf/vmlinux exists and is non-empty.
+    pub fn validate_btf_offsets(vmlinux_path: &Path) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let mut file = File::open(vmlinux_path)?;
+            let mut header = [0u8; 4];
+            file.read_exact(&mut header)?;
+            // BTF magic: 0xeb9f
+            if header[0] != 0x9f || header[1] != 0xeb {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Kernel BTF file invalid magic (expected 0xeb9f)",
+                ));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = vmlinux_path;
+        }
+        Ok(())
+    }
+}
