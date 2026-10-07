@@ -1,4 +1,5 @@
 #include "kargus/assess/query_window.hpp"
+#include "blake3.h"
 #include <algorithm>
 
 namespace kargus::assess {
@@ -33,11 +34,12 @@ void BoundedQueryWindow::record_tombstone(
     tombstone.prune_timestamp_ns = prune_timestamp_ns;
     tombstone.reason = reason;
 
-    // Simple deterministic 32-byte digest simulation for audit verification
-    tombstone.payload_digest.resize(32, 0);
-    for (size_t i = 0; i < claim_value.size(); ++i) {
-        tombstone.payload_digest[i % 32] ^= static_cast<uint8_t>(claim_value[i]);
-    }
+    // Cryptographic 32-byte BLAKE3 digest replaces XOR simulation (ADR-0005)
+    tombstone.payload_digest.resize(BLAKE3_OUT_LEN, 0);
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    blake3_hasher_update(&hasher, claim_value.data(), claim_value.size());
+    blake3_hasher_finalize(&hasher, tombstone.payload_digest.data(), BLAKE3_OUT_LEN);
 
     tombstones_[tombstone_head_] = std::move(tombstone);
     message_id_to_tombstone_[message_id] = tombstone_head_;

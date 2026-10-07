@@ -47,6 +47,14 @@ void test_epoch_eviction_and_tombstones() {
     assert(tomb->slot_index == h1.slot_index);
     assert(tomb->evicted_generation == h1.generation);
     assert(tomb->reason == "VALIDITY_HORIZON_EXPIRED");
+    // Verify ADR-0005 cryptographic 32-byte BLAKE3 digest
+    assert(tomb->payload_digest.size() == 32);
+    bool non_zero = false;
+    for (uint8_t b : tomb->payload_digest) {
+        if (b != 0) non_zero = true;
+    }
+    assert(non_zero);
+    (void)non_zero;
 
     // Lookup tombstone by handle
     auto tomb_by_handle = window.lookup_tombstone_by_handle(h1);
