@@ -10,7 +10,7 @@ message SignatureEntry {
 
 // EvidenceObject (O2): In-toto DSSE Envelope containing serialized ObservationEvent
 message EvidenceObject {
-  string payload_type = 1; // "application/vnd.kargus.observation.v1+json"
-  bytes payload = 2;       // Serialized Canonical Bytes
+  string payload_type = 1; // "application/vnd.kargus.observation.v1+proto"
+  bytes payload = 2;       // Serialized ObservationEvent protobuf bytes
   repeated SignatureEntry signatures = 3;
 }

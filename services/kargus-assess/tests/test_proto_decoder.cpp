@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+#include "kargus/assess/proto_decoder.hpp"
+#include "blake3.h"
+#include <openssl/evp.h>
+#include <cassert>
+#include <array>
+#include <iostream>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+#include <string>
+
+namespace {
+
+void encode_varint(uint64_t val, std::vector<uint8_t>& buf) {
+    while (val >= 0x80) {
+        buf.push_back(static_cast<uint8_t>((val & 0x7F) | 0x80));
+        val >>= 7;
+    }
+    buf.push_back(static_cast<uint8_t>(val & 0x7F));
+}
+
+void encode_tag(uint32_t tag, uint32_t wire_type, std::vector<uint8_t>& buf) {
+    encode_varint((tag << 3) | wire_type, buf);
+}
+
+void encode_string_field(uint32_t tag, const std::string& str, std::vector<uint8_t>& buf) {
+    encode_tag(tag, 2, buf);
+    encode_varint(str.size(), buf);
+    buf.insert(buf.end(), str.begin(), str.end());
+}
+
+void encode_varint_field(uint32_t tag, uint64_t val, std::vector<uint8_t>& buf) {
+    encode_tag(tag, 0, buf);
+    encode_varint(val, buf);
+}
+
+std::vector<uint8_t> sign_observation_envelope(
+    const std::vector<uint8_t>& payload,
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys& trusted_keys) {
+    const std::array<uint8_t, 32> seed{}; // deterministic test-only seed
+    using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    using MdCtxPtr = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+    PkeyPtr private_key(EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, seed.data(), seed.size()), EVP_PKEY_free);
+    assert(private_key);
+    std::array<uint8_t, 32> public_key{};
+    size_t public_key_len = public_key.size();
+    assert(EVP_PKEY_get_raw_public_key(private_key.get(), public_key.data(), &public_key_len) == 1);
+    assert(public_key_len == public_key.size());
+    (void)public_key_len;
+
+    uint8_t digest[BLAKE3_OUT_LEN]{};
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    blake3_hasher_update(&hasher, public_key.data(), public_key.size());
+    blake3_hasher_finalize(&hasher, digest, sizeof(digest));
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string key_id;
+    for (size_t i = 0; i < 16; ++i) {
+        key_id.push_back(hex[digest[i] >> 4]);
+        key_id.push_back(hex[digest[i] & 0x0f]);
+    }
+    trusted_keys.emplace(key_id, public_key);
+
+    const std::string payload_type = "application/vnd.kargus.observation.v1+proto";
+    const std::string pae = "DSSEv1 " + std::to_string(payload_type.size()) + " " + payload_type + " " +
+                            std::to_string(payload.size()) + " " +
+                            std::string(reinterpret_cast<const char*>(payload.data()), payload.size());
+    MdCtxPtr context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    assert(context);
+    assert(EVP_DigestSignInit(context.get(), nullptr, nullptr, nullptr, private_key.get()) == 1);
+    std::vector<uint8_t> signature(64);
+    size_t signature_len = signature.size();
+    assert(EVP_DigestSign(context.get(), signature.data(), &signature_len,
+                          reinterpret_cast<const uint8_t*>(pae.data()), pae.size()) == 1);
+    assert(signature_len == signature.size());
+    (void)signature_len;
+
+    std::vector<uint8_t> envelope;
+    encode_string_field(1, payload_type, envelope);
+    encode_tag(2, 2, envelope);
+    encode_varint(payload.size(), envelope);
+    envelope.insert(envelope.end(), payload.begin(), payload.end());
+    std::vector<uint8_t> signature_entry;
+    encode_string_field(1, key_id, signature_entry);
+    encode_tag(2, 2, signature_entry);
+    encode_varint(signature.size(), signature_entry);
+    signature_entry.insert(signature_entry.end(), signature.begin(), signature.end());
+    encode_tag(3, 2, envelope);
+    encode_varint(signature_entry.size(), envelope);
+    envelope.insert(envelope.end(), signature_entry.begin(), signature_entry.end());
+    return envelope;
+}
+
+void test_reject_legacy_process_exec_payload() {
+    std::cout << "[TEST] Running test_reject_legacy_process_exec_payload...\n";
+
+    // Build ProcessExecPayload bytes
+    std::vector<uint8_t> exec_bytes;
+    encode_string_field(1, "boot-uuid-1111", exec_bytes);
+    encode_string_field(2, "cgroup-uuid-2222", exec_bytes);
+    encode_varint_field(3, 1000000ULL, exec_bytes); // birth_time_ns
+    encode_varint_field(4, 4242, exec_bytes);        // host_pid
+    encode_varint_field(5, 4026531840ULL, exec_bytes); // mnt_ns_id
+    encode_varint_field(6, 1000, exec_bytes);        // uid
+    encode_varint_field(7, 1000, exec_bytes);        // gid
+    encode_string_field(8, "/usr/bin/curl", exec_bytes);
+    encode_string_field(9, "curl", exec_bytes);
+
+    // Build EvidenceObject bytes
+    std::vector<uint8_t> evidence_bytes;
+    encode_string_field(1, "application/vnd.kargus.process_exec.v1+proto", evidence_bytes);
+
+    // Tag 2: payload (bytes)
+    encode_tag(2, 2, evidence_bytes);
+    encode_varint(exec_bytes.size(), evidence_bytes);
+    evidence_bytes.insert(evidence_bytes.end(), exec_bytes.begin(), exec_bytes.end());
+
+    // Tag 3: SignatureEntry
+    std::vector<uint8_t> sig_bytes;
+    encode_string_field(1, "0123456789abcdef0123456789abcdef", sig_bytes);
+    encode_tag(2, 2, sig_bytes);
+    std::vector<uint8_t> raw_sig(64, 0xAA);
+    encode_varint(raw_sig.size(), sig_bytes);
+    sig_bytes.insert(sig_bytes.end(), raw_sig.begin(), raw_sig.end());
+
+    encode_tag(3, 2, evidence_bytes);
+    encode_varint(sig_bytes.size(), evidence_bytes);
+    evidence_bytes.insert(evidence_bytes.end(), sig_bytes.begin(), sig_bytes.end());
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys no_trusted_keys;
+    auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_bytes.data(), evidence_bytes.size(), no_trusted_keys);
+    assert(!result.has_value());
+    std::cout << "  ✔ PASS: legacy unanchored payload rejected.\n";
+}
+
+void test_parse_observation_event_payload() {
+    std::cout << "[TEST] Running test_parse_observation_event_payload...\n";
+
+    // Build ProcessAnchor bytes
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, "123e4567-e89b-12d3-a456-426614174000", anchor_bytes);
+    encode_string_field(2, "12345", anchor_bytes);
+    encode_varint_field(3, 5000000ULL, anchor_bytes); // pidfd_birth_nsec
+    encode_varint_field(4, 1, anchor_bytes);           // host_pid (systemd/init)
+    encode_varint_field(5, 4026531840ULL, anchor_bytes);
+
+    // Build ProcessExecutionEvent bytes
+    std::vector<uint8_t> exec_event_bytes;
+    encode_tag(1, 2, exec_event_bytes);
+    encode_varint(anchor_bytes.size(), exec_event_bytes);
+    exec_event_bytes.insert(exec_event_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+    encode_string_field(2, "/sbin/init", exec_event_bytes);
+
+    // Build ObservationEvent bytes
+    std::vector<uint8_t> obs_bytes;
+    encode_string_field(1, "evt-001", obs_bytes);
+    encode_tag(2, 2, obs_bytes); // complete five-point temporal coordinate
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000ULL, temporal_bytes);
+    encode_varint_field(2, 1000000ULL, temporal_bytes);
+    encode_varint_field(3, 1100000ULL, temporal_bytes);
+    encode_varint_field(4, 1200000ULL, temporal_bytes);
+    encode_varint_field(5, 12000000ULL, temporal_bytes);
+    encode_varint(temporal_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+    encode_varint_field(3, 1, obs_bytes); // SYSCALL_TYPE_BPRM_EXEC
+    encode_varint_field(4, 1, obs_bytes); // kernel_sequence
+    encode_tag(5, 2, obs_bytes); // exec
+    encode_varint(exec_event_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), exec_event_bytes.begin(), exec_event_bytes.end());
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    const auto evidence_bytes = sign_observation_envelope(obs_bytes, trusted_keys);
+    auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_bytes.data(), evidence_bytes.size(), trusted_keys);
+    assert(result.has_value());
+    assert(result->get().exec_payload.has_value());
+    const auto& exec = result->get().exec_payload.value();
+    assert(exec.host_boot_uuid == "123e4567-e89b-12d3-a456-426614174000");
+    assert(exec.cgroup_uuid == "12345");
+    assert(exec.host_pid == 1);
+    assert(exec.binary_path == "/sbin/init");
+    assert(exec.comm == "init");
+
+    auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
+    assert(node.is_critical_service); // host_pid 1 is critical!
+    assert(node.id == "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:1:4026531840");
+    assert(node.risk_state == kargus::assess::StateRisk::Unassessed);
+
+    std::cout << "  ✔ PASS: test_parse_observation_event_payload passed.\n";
+}
+
+void test_reject_corrupted_and_oversized() {
+    std::cout << "[TEST] Running test_reject_corrupted_and_oversized...\n";
+
+    // 1. Null / zero-length
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys no_trusted_keys;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(nullptr, 10, no_trusted_keys).has_value());
+    const uint8_t dummy = 0;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(&dummy, 0, no_trusted_keys).has_value());
+    (void)dummy;
+
+    // 2. Oversized > 64 KB
+    std::vector<uint8_t> huge_buf(65537, 0x01);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(huge_buf.data(), huge_buf.size(), no_trusted_keys).has_value());
+
+    // 3. Truncated length-delimited field
+    std::vector<uint8_t> truncated;
+    encode_tag(1, 2, truncated);
+    encode_varint(100, truncated); // says 100 bytes, but buffer ends immediately
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(truncated.data(), truncated.size(), no_trusted_keys).has_value());
+
+    // 4. Corrupted incomplete varint
+    std::vector<uint8_t> bad_varint = {0x80, 0x80, 0x80}; // MSB set but EOF
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(bad_varint.data(), bad_varint.size(), no_trusted_keys).has_value());
+
+    std::cout << "  ✔ PASS: test_reject_corrupted_and_oversized passed.\n";
+}
+
+} // namespace
+
+int main() {
+    std::cout << "=== K-ARGUS ProtoDecoder Unit Test Suite ===\n";
+    test_reject_legacy_process_exec_payload();
+    test_parse_observation_event_payload();
+    test_reject_corrupted_and_oversized();
+    std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
+    return 0;
+}

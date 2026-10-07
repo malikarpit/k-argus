@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+#include "kargus/assess/proto_decoder.hpp"
+#include "blake3.h"
+#include <openssl/evp.h>
+#include <algorithm>
+#include <charconv>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+
+namespace kargus::assess {
+
+namespace {
+
+bool read_varint(const uint8_t*& ptr, const uint8_t* end, uint64_t& val) {
+    val = 0;
+    for (unsigned int index = 0; index < 10 && ptr < end; ++index) {
+        uint8_t byte = *ptr++;
+        // A uint64 varint has at most one payload bit in its tenth byte.
+        if (index == 9 && (byte & 0xFE) != 0) return false;
+        val |= static_cast<uint64_t>(byte & 0x7F) << (index * 7);
+        if ((byte & 0x80) == 0) {
+            if (index > 0 && (byte & 0x7F) == 0) return false; // reject non-minimal encodings
+            return true;
+        }
+    }
+    return false;
+}
+
+bool read_tag(const uint8_t*& ptr, const uint8_t* end, uint32_t& tag, uint32_t& wire) {
+    uint64_t tag_wire = 0;
+    if (!read_varint(ptr, end, tag_wire)) return false;
+    const uint64_t field_number = tag_wire >> 3;
+    wire = static_cast<uint32_t>(tag_wire & 0x07);
+    if (field_number == 0 || field_number > 536870911ULL) return false;
+    if (wire != 0 && wire != 1 && wire != 2 && wire != 5) return false;
+    tag = static_cast<uint32_t>(field_number);
+    return true;
+}
+
+bool read_length_delimited(const uint8_t*& ptr, const uint8_t* end, const uint8_t*& slice_ptr, size_t& slice_len) {
+    uint64_t len = 0;
+    if (!read_varint(ptr, end, len)) {
+        return false;
+    }
+    if (len > static_cast<size_t>(end - ptr)) {
+        return false;
+    }
+    slice_ptr = ptr;
+    slice_len = static_cast<size_t>(len);
+    ptr += len;
+    return true;
+}
+
+bool skip_field(uint32_t wire_type, const uint8_t*& ptr, const uint8_t* end) {
+    switch (wire_type) {
+        case 0: { // Varint
+            uint64_t dummy = 0;
+            return read_varint(ptr, end, dummy);
+        }
+        case 1: { // 64-bit
+            if (static_cast<size_t>(end - ptr) < 8) return false;
+            ptr += 8;
+            return true;
+        }
+        case 2: { // Length-delimited
+            uint64_t len = 0;
+            if (!read_varint(ptr, end, len)) return false;
+            if (len > static_cast<size_t>(end - ptr)) return false;
+            ptr += len;
+            return true;
+        }
+        case 5: { // 32-bit
+            if (static_cast<size_t>(end - ptr) < 4) return false;
+            ptr += 4;
+            return true;
+        }
+        default:
+            return false; // Unsupported/invalid wire type (e.g. deprecated groups)
+    }
+}
+
+bool read_bounded_string(const uint8_t*& ptr, const uint8_t* end, std::string& out, size_t max_len) {
+    const uint8_t* value = nullptr;
+    size_t length = 0;
+    if (!read_length_delimited(ptr, end, value, length) || length > max_len) return false;
+    out.assign(reinterpret_cast<const char*>(value), length);
+    return true;
+}
+
+bool is_utf8(const std::string& value) {
+    if (value.find('\0') != std::string::npos) return false;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(value.data());
+    size_t i = 0;
+    while (i < value.size()) {
+        const uint8_t first = bytes[i++];
+        if (first <= 0x7f) continue;
+        uint32_t codepoint = 0;
+        size_t continuation_count = 0;
+        if (first >= 0xc2 && first <= 0xdf) {
+            codepoint = first & 0x1f;
+            continuation_count = 1;
+        } else if (first >= 0xe0 && first <= 0xef) {
+            codepoint = first & 0x0f;
+            continuation_count = 2;
+        } else if (first >= 0xf0 && first <= 0xf4) {
+            codepoint = first & 0x07;
+            continuation_count = 3;
+        } else {
+            return false;
+        }
+        if (continuation_count > value.size() - i) return false;
+        for (size_t j = 0; j < continuation_count; ++j) {
+            const uint8_t next = bytes[i++];
+            if ((next & 0xc0) != 0x80) return false;
+            codepoint = (codepoint << 6) | (next & 0x3f);
+        }
+        if ((continuation_count == 1 && codepoint < 0x80) ||
+            (continuation_count == 2 && codepoint < 0x800) ||
+            (continuation_count == 3 && codepoint < 0x10000) ||
+            (codepoint >= 0xd800 && codepoint <= 0xdfff) || codepoint > 0x10ffff) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_lower_hex_key_id(const std::string& value) {
+    return value.size() == 32 && std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+        return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+    });
+}
+
+bool is_canonical_nonzero_uuid(const std::string& value) {
+    if (value.size() != 36) return false;
+    bool nonzero = false;
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (value[i] != '-') return false;
+            continue;
+        }
+        const unsigned char ch = static_cast<unsigned char>(value[i]);
+        const bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        if (!hex) return false;
+        nonzero = nonzero || ch != '0';
+    }
+    return nonzero;
+}
+
+bool read_utf8_string(const uint8_t*& ptr, const uint8_t* end, std::string& out, size_t max_len) {
+    return read_bounded_string(ptr, end, out, max_len) && is_utf8(out);
+}
+
+bool read_bounded_bytes(const uint8_t*& ptr, const uint8_t* end, std::vector<uint8_t>& out, size_t max_len) {
+    const uint8_t* value = nullptr;
+    size_t length = 0;
+    if (!read_length_delimited(ptr, end, value, length) || length > max_len) return false;
+    out.assign(value, value + length);
+    return true;
+}
+
+void append_decimal(std::string& out, uint64_t value) {
+    char buf[std::numeric_limits<uint64_t>::digits10 + 2];
+    const auto result = std::to_chars(buf, buf + sizeof(buf), value);
+    if (result.ec == std::errc{}) out.append(buf, result.ptr);
+}
+
+std::string extract_comm_from_path(const std::string& path) {
+    if (path.empty()) return "unknown";
+    auto last_slash = path.find_last_of('/');
+    if (last_slash == std::string::npos) return path;
+    if (last_slash + 1 < path.size()) {
+        return path.substr(last_slash + 1);
+    }
+    return path;
+}
+
+} // namespace
+
+bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        if (tag >= 1 && tag <= 6 && wire == 0) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val)) return false;
+            switch (tag) {
+                case 1: out.event_time_ns = val; break;
+                case 2: out.observed_time_ns = val; break;
+                case 3: out.receive_time_ns = val; break;
+                case 4: out.process_time_ns = val; break;
+                case 5: out.validity_time_ns = val; break;
+                case 6:
+                    if (val > std::numeric_limits<uint32_t>::max()) return false;
+                    out.clock_dispersion_ns = static_cast<uint32_t>(val);
+                    break;
+                default: return false;
+            }
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    constexpr uint8_t required = 0x1f; // t_e, t_o, t_r, t_p, t_v
+    return (seen & required) == required && out.event_time_ns != 0 &&
+           out.event_time_ns <= out.observed_time_ns &&
+           out.observed_time_ns <= out.receive_time_ns &&
+           out.receive_time_ns <= out.process_time_ns &&
+           out.process_time_ns < out.validity_time_ns;
+}
+
+bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        if (tag >= 1 && tag <= 5 &&
+            ((tag <= 2 && wire == 2) || (tag >= 3 && wire == 0))) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+            if (tag == 1 || tag == 2) {
+                std::string value;
+                if (!read_utf8_string(ptr, end, value, 64)) return false;
+                if (tag == 1) out.host_boot_uuid = std::move(value);
+                else out.cgroup_uuid = std::move(value);
+            } else {
+                if (wire != 0) return false;
+                uint64_t val = 0;
+                if (!read_varint(ptr, end, val)) return false;
+                if (tag == 3) out.birth_time_ns = val;
+                else if (tag == 4) {
+                    if (val > std::numeric_limits<uint32_t>::max()) return false;
+                    out.host_pid = static_cast<uint32_t>(val);
+                } else out.mnt_ns_id = val;
+            }
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    uint64_t cgroup_id = 0;
+    const auto cgroup_result = std::from_chars(out.cgroup_uuid.data(),
+        out.cgroup_uuid.data() + out.cgroup_uuid.size(), cgroup_id, 10);
+    return seen == 0x1f && is_canonical_nonzero_uuid(out.host_boot_uuid) &&
+           cgroup_result.ec == std::errc{} &&
+           cgroup_result.ptr == out.cgroup_uuid.data() + out.cgroup_uuid.size() && cgroup_id != 0 &&
+           out.birth_time_ns != 0 && out.host_pid != 0 && out.mnt_ns_id != 0;
+}
+
+bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known_field = (tag == 1 || tag == 2 || tag == 3 || tag == 6) ? wire == 2 :
+                                 ((tag == 4 || tag == 5) ? wire == 0 : false);
+        if (tag >= 1 && tag <= 6 && known_field) {
+            const bool repeated_argv = tag == 3;
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if (!repeated_argv && (seen & bit) != 0) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // anchor
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_process_anchor(s_ptr, s_len, out)) return false;
+        } else if (tag == 2 && wire == 2) { // binary_path
+            if (!read_utf8_string(ptr, end, out.binary_path, 4096) || out.binary_path.empty()) return false;
+        } else if (tag == 3 && wire == 2) { // argv
+            if (out.argv.size() >= 128) return false;
+            std::string arg;
+            if (!read_utf8_string(ptr, end, arg, 4096)) return false;
+            out.argv.emplace_back(std::move(arg));
+        } else if (tag == 4 && wire == 0) { // uid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.uid = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // gid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.gid = static_cast<uint32_t>(val);
+        } else if (tag == 6 && wire == 2) { // sha256_binary
+            if (!read_bounded_bytes(ptr, end, out.sha256_digest, 32)) return false;
+            if (!out.sha256_digest.empty() && out.sha256_digest.size() != 32) return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    if ((seen & 0x03) != 0x03) return false; // anchor and binary path are mandatory
+    return true;
+}
+
+bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+    bool exec_payload_seen = false;
+    bool connect_payload_seen = false;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known_field = (tag == 1 || tag == 2 || tag == 5 || tag == 6) ? wire == 2 :
+                                 ((tag == 3 || tag == 4) ? wire == 0 : false);
+        if (tag >= 1 && tag <= 6 && known_field) {
+            const bool repeated_or_oneof = tag == 5 || tag == 6;
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if (!repeated_or_oneof && (seen & bit) != 0) return false;
+            if (repeated_or_oneof && (exec_payload_seen || connect_payload_seen)) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // event_id
+            if (!read_utf8_string(ptr, end, out.event_id, 256) || out.event_id.empty()) return false;
+        } else if (tag == 2 && wire == 2) { // temporal
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_temporal(s_ptr, s_len, out)) return false;
+        } else if (tag == 3 && wire == 0) { // syscall_type
+            uint64_t value = 0;
+            if (!read_varint(ptr, end, value) || value > 3) return false;
+            out.syscall_type = static_cast<uint32_t>(value);
+        } else if (tag == 4 && wire == 0) { // kernel_sequence
+            if (!read_varint(ptr, end, out.kernel_sequence)) return false;
+        } else if (tag == 5 && wire == 2) { // exec (ProcessExecutionEvent)
+            exec_payload_seen = true;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_exec_event(s_ptr, s_len, out)) return false;
+        } else if (tag == 6 && wire == 2) { // connect events are not yet supported in this slice
+            connect_payload_seen = true;
+            return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    if (out.comm.empty() && !out.binary_path.empty()) {
+        out.comm = extract_comm_from_path(out.binary_path);
+    }
+    constexpr uint8_t required = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3);
+    return (seen & required) == required && exec_payload_seen && !connect_payload_seen &&
+           !out.event_id.empty() && out.event_time_ns != 0 && out.validity_time_ns != 0 &&
+           out.syscall_type == 1 && out.kernel_sequence != 0;
+}
+
+std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, size_t len) {
+    if (data == nullptr || len == 0 || len > MAX_FRAME_SIZE) {
+        return std::nullopt;
+    }
+
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+
+    ParsedEvidence evidence;
+    bool payload_type_seen = false;
+    bool payload_seen = false;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return std::nullopt;
+
+        if (tag == 1 && wire == 2) { // payload_type
+            if (payload_type_seen || !read_utf8_string(ptr, end, evidence.payload_type, 128)) return std::nullopt;
+            payload_type_seen = true;
+        } else if (tag == 2 && wire == 2) { // payload
+            if (payload_seen || !read_bounded_bytes(ptr, end, evidence.raw_payload, MAX_FRAME_SIZE)) return std::nullopt;
+            payload_seen = true;
+        } else if (tag == 3 && wire == 2) { // signatures (repeated SignatureEntry)
+            if (evidence.signatures.size() >= 8) return std::nullopt;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return std::nullopt;
+
+            ParsedSignature sig_entry;
+            bool key_id_seen = false;
+            bool signature_seen = false;
+            const uint8_t* sub_ptr = s_ptr;
+            const uint8_t* sub_end = s_ptr + s_len;
+            while (sub_ptr < sub_end) {
+                uint32_t sub_tag = 0, sub_wire = 0;
+                if (!read_tag(sub_ptr, sub_end, sub_tag, sub_wire)) return std::nullopt;
+
+                if (sub_tag == 1 && sub_wire == 2) {
+                    if (key_id_seen || !read_utf8_string(sub_ptr, sub_end, sig_entry.key_id, 32)) return std::nullopt;
+                    key_id_seen = true;
+                } else if (sub_tag == 2 && sub_wire == 2) {
+                    if (signature_seen || !read_bounded_bytes(sub_ptr, sub_end, sig_entry.sig, 64)) return std::nullopt;
+                    signature_seen = true;
+                } else {
+                    if (!skip_field(sub_wire, sub_ptr, sub_end)) return std::nullopt;
+                }
+            }
+            if (!key_id_seen || !signature_seen || !is_lower_hex_key_id(sig_entry.key_id) || sig_entry.sig.size() != 64) {
+                return std::nullopt;
+            }
+            if (std::any_of(evidence.signatures.begin(), evidence.signatures.end(), [&](const ParsedSignature& prior) {
+                    return prior.key_id == sig_entry.key_id;
+                })) return std::nullopt;
+            evidence.signatures.push_back(std::move(sig_entry));
+        } else {
+            if (!skip_field(wire, ptr, end)) return std::nullopt;
+        }
+    }
+
+    if (!payload_type_seen || !payload_seen || evidence.raw_payload.empty() || evidence.signatures.empty() ||
+        evidence.payload_type != "application/vnd.kargus.observation.v1+proto") {
+        return std::nullopt;
+    }
+
+    return evidence;
+}
+
+bool ProtoDecoder::verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys) {
+    if (evidence.payload_type != "application/vnd.kargus.observation.v1+proto" ||
+        evidence.raw_payload.empty() || evidence.raw_payload.size() > MAX_FRAME_SIZE ||
+        evidence.signatures.empty() || evidence.signatures.size() > 8 || trusted_keys.empty()) {
+        return false;
+    }
+
+    std::string pae = "DSSEv1 ";
+    append_decimal(pae, evidence.payload_type.size());
+    pae.push_back(' ');
+    pae.append(evidence.payload_type);
+    pae.push_back(' ');
+    append_decimal(pae, evidence.raw_payload.size());
+    pae.push_back(' ');
+    pae.append(reinterpret_cast<const char*>(evidence.raw_payload.data()), evidence.raw_payload.size());
+
+    for (const auto& signature : evidence.signatures) {
+        const auto key_it = trusted_keys.find(signature.key_id);
+        if (key_it == trusted_keys.end()) continue;
+        if (signature.sig.size() != 64) return false;
+
+        using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+        using MdCtxPtr = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+        PkeyPtr public_key(EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
+                                                       key_it->second.data(), key_it->second.size()),
+                           EVP_PKEY_free);
+        MdCtxPtr context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+        if (!public_key || !context) return false;
+        if (EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, public_key.get()) != 1) return false;
+        const int verify_result = EVP_DigestVerify(context.get(), signature.sig.data(), signature.sig.size(),
+                                                   reinterpret_cast<const unsigned char*>(pae.data()), pae.size());
+        if (verify_result == 1) return true;
+    }
+    return false;
+}
+
+std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
+    const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys) {
+    auto envelope = parse_envelope(data, len);
+    if (!envelope.has_value() || !verify_dsse(envelope.value(), trusted_keys)) return std::nullopt;
+
+    ParsedProcessExec exec;
+    auto& verified_envelope = envelope.value();
+    if (!parse_observation_event(verified_envelope.raw_payload.data(),
+                                 verified_envelope.raw_payload.size(), exec)) {
+        return std::nullopt;
+    }
+    verified_envelope.exec_payload = std::move(exec);
+    return VerifiedEvidence(std::move(verified_envelope));
+}
+
+DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
+    DagNode node;
+    node.id = "proc:v1:" + exec.host_boot_uuid + ":" + exec.cgroup_uuid + ":";
+    append_decimal(node.id, exec.birth_time_ns);
+    node.id.push_back(':');
+    append_decimal(node.id, exec.host_pid);
+    node.id.push_back(':');
+    append_decimal(node.id, exec.mnt_ns_id);
+
+    if (!exec.comm.empty()) {
+        node.label = exec.comm;
+    } else if (!exec.binary_path.empty()) {
+        node.label = extract_comm_from_path(exec.binary_path);
+    } else {
+        node.label = "pid-" + std::to_string(exec.host_pid);
+    }
+
+    node.risk_state = StateRisk::Unassessed;
+    node.birth_boottime_ns = exec.birth_time_ns;
+    node.host_pid = exec.host_pid;
+    node.uid = exec.uid;
+    node.binary_path = exec.binary_path;
+
+    // Critical service detection (INV-ACT-10)
+    node.is_critical_service = (exec.host_pid <= 1 ||
+                                exec.binary_path == "/sbin/init" ||
+                                exec.binary_path == "/usr/lib/systemd/systemd" ||
+                                exec.binary_path == "/usr/bin/kubelet" ||
+                                exec.binary_path == "/usr/sbin/sshd");
+    return node;
+}
+
+} // namespace kargus::assess

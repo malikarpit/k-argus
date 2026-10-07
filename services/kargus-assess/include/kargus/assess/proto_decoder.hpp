@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+#pragma once
+
+#include <cstdint>
+#include <cstddef>
+#include <array>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+#include <optional>
+#include <utility>
+#include "kargus/assess/dag_engine.hpp"
+
+namespace kargus::assess {
+
+/**
+ * Parsed process execution observation extracted from the canonical
+ * ObservationEvent (ProcessExecutionEvent) wire contract.
+ */
+struct ParsedProcessExec {
+    std::string event_id;
+    uint64_t kernel_sequence{0};
+    uint32_t syscall_type{0};
+    std::string host_boot_uuid;
+    std::string cgroup_uuid;
+    uint64_t birth_time_ns{0};
+    uint32_t host_pid{0};
+    uint64_t mnt_ns_id{0};
+    uint32_t uid{0};
+    uint32_t gid{0};
+    std::string binary_path;
+    std::string comm;
+    std::vector<std::string> argv;
+    std::vector<uint8_t> sha256_digest;
+    uint64_t event_time_ns{0};
+    uint64_t observed_time_ns{0};
+    uint64_t receive_time_ns{0};
+    uint64_t process_time_ns{0};
+    uint64_t validity_time_ns{0};
+    uint32_t clock_dispersion_ns{0};
+};
+
+/**
+ * In-toto DSSE signature entry.
+ */
+struct ParsedSignature {
+    std::string key_id;
+    std::vector<uint8_t> sig;
+};
+
+/**
+ * Fully parsed EvidenceObject (O2).
+ */
+struct ParsedEvidence {
+    std::string payload_type;
+    std::vector<uint8_t> raw_payload;
+    std::vector<ParsedSignature> signatures;
+    std::optional<ParsedProcessExec> exec_payload;
+};
+
+/** A parsed evidence object that passed enrolled-key DSSE verification. */
+class VerifiedEvidence {
+public:
+    [[nodiscard]] const ParsedEvidence& get() const noexcept { return evidence_; }
+    [[nodiscard]] const ParsedEvidence* operator->() const noexcept { return &evidence_; }
+    [[nodiscard]] const ParsedEvidence& operator*() const noexcept { return evidence_; }
+
+private:
+    explicit VerifiedEvidence(ParsedEvidence evidence) : evidence_(std::move(evidence)) {}
+    ParsedEvidence evidence_;
+    friend class ProtoDecoder;
+};
+
+/**
+ * Bounded Protobuf wire decoder and DSSE verifier.
+ * Conforms to ADR-0004, ADR-0005, ADR-0006, INV-E01, and INV-E07.
+ * Uses OpenSSL EVP for Ed25519 verification; no cryptographic primitive is
+ * implemented here. Parsing is bounded to the 64 KB envelope ceiling.
+ */
+class ProtoDecoder {
+public:
+    static constexpr size_t MAX_FRAME_SIZE = 65536; // 64 KB (INV-E07)
+    using TrustedEvidenceKeys = std::unordered_map<std::string, std::array<uint8_t, 32>>;
+
+    /**
+     * Parses and verifies an EvidenceObject before exposing its typed observation.
+     * Returns no value for malformed, unsupported, stale-key, or invalidly signed
+     * frames. Uses OpenSSL EVP; no cryptographic primitive is implemented here.
+     */
+    static std::optional<VerifiedEvidence> parse_and_verify_evidence_object(
+        const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys);
+
+    /**
+     * Converts a ParsedProcessExec into a CausalDagEngine DagNode.
+     */
+    static DagNode to_dag_node(const ParsedProcessExec& exec);
+
+private:
+    static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
+    static bool verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
+    static bool parse_temporal(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_process_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_observation_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
+};
+
+} // namespace kargus::assess
