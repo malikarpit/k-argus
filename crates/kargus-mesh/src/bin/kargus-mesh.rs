@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use ed25519_dalek::VerifyingKey;
 use kargus_mesh::equivocation::AntiEquivocationTracker;
 use kargus_mesh::tls::{parse_certificate, SpiffeVerifier};
 use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
@@ -16,12 +17,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut key_path = "/tmp/kargus-certs/node-b.key".to_string();
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
     let mut state_dir = "/var/lib/kargus/kargus-mesh".to_string();
-    let mut allowed_peers = vec!["spiffe://kargus.mesh/node/node-a".to_string()];
+    let mut allowed_peers: Vec<String> = Vec::new();
+    let mut peer_key_paths: Vec<(String, String)> = Vec::new();
     let mut peer_pubkeys = HashMap::new();
-
-    // Default enrolled key for node-a in test environments (matching test key bytes [42u8; 32] or from cert)
-    let default_node_a_vk = ed25519_dalek::SigningKey::from_bytes(&[42u8; 32]).verifying_key();
-    peer_pubkeys.insert("spiffe://kargus.mesh/node/node-a".to_string(), default_node_a_vk);
 
     let mut i = 1;
     while i < args.len() {
@@ -51,13 +49,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--allowed-peer" if i + 1 < args.len() => {
-                allowed_peers.push(args[i + 1].clone());
+                let peer_id = args[i + 1].clone();
+                if allowed_peers.contains(&peer_id) {
+                    return Err(format!("Duplicate --allowed-peer identity: {}", peer_id).into());
+                }
+                allowed_peers.push(peer_id);
                 i += 2;
             }
+            "--peer-key" if i + 1 < args.len() => {
+                let Some((peer_id, key_path)) = args[i + 1].split_once('=') else {
+                    return Err("--peer-key must be supplied as <SPIFFE_ID>=<RAW_ED25519_PUBLIC_KEY_FILE>".into());
+                };
+                if peer_id.is_empty() || key_path.is_empty() {
+                    return Err("--peer-key requires a non-empty SPIFFE_ID and key file path".into());
+                }
+                if peer_key_paths.iter().any(|(existing, _)| existing == peer_id) {
+                    return Err(format!("Duplicate --peer-key identity: {}", peer_id).into());
+                }
+                peer_key_paths.push((peer_id.to_string(), key_path.to_string()));
+                i += 2;
+            }
+            "--help" | "-h" => {
+                eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR]");
+                return Ok(());
+            }
             _ => {
-                i += 1;
+                return Err(format!("Unknown or incomplete argument: {}", args[i]).into());
             }
         }
+    }
+
+    if allowed_peers.is_empty() {
+        return Err("At least one explicitly enrolled --allowed-peer is required".into());
+    }
+    if allowed_peers.len() > 64 {
+        return Err("At most 64 peers may be enrolled in one gateway instance".into());
+    }
+    if peer_key_paths.len() != allowed_peers.len()
+        || allowed_peers.iter().any(|peer| !peer_key_paths.iter().any(|(key_peer, _)| key_peer == peer))
+    {
+        return Err("Every --allowed-peer must have exactly one matching --peer-key enrollment".into());
     }
 
     eprintln!("=================================================================");
@@ -92,10 +123,11 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     if is_secret {
         let mode = metadata.permissions().mode() & 0o777;
-        if mode & 0o077 != 0 {
+        let process_uid = unsafe { libc::geteuid() };
+        if mode != 0o600 || metadata.uid() != process_uid {
             return Err(format!(
-                "Secret file '{}' has insecure group/world permissions ({:o}), require 0600",
-                path, mode
+                "Secret file '{}' must be owned by this service and have exact mode 0600 (owner {}, observed owner {}, mode {:o})",
+                path, process_uid, metadata.uid(), mode
             ));
         }
     }
@@ -127,8 +159,23 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 }
 
     let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
-    let key_bytes = read_secure_file(&key_path, true, 8192)?;
     let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
+    let mut key_bytes = read_secure_file(&key_path, true, 8192)?;
+
+    let key_der_result = parse_private_key(&key_bytes);
+    key_bytes.zeroize();
+    let key_der = key_der_result?;
+
+    for (peer_id, peer_key_path) in &peer_key_paths {
+        let key_bytes = read_secure_file(peer_key_path, false, 32)?;
+        let raw_key: [u8; 32] = key_bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| format!("Peer key for {} must be exactly 32 raw Ed25519 bytes", peer_id))?;
+        let verifying_key = VerifyingKey::from_bytes(&raw_key)
+            .map_err(|_| format!("Peer key for {} is not a valid Ed25519 public key", peer_id))?;
+        peer_pubkeys.insert(peer_id.clone(), verifying_key);
+    }
 
     let ca_der = parse_certificate(&ca_bytes)?;
     let spiffe_verifier = Arc::new(SpiffeVerifier::new(
@@ -150,7 +197,7 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     let (server, mut queue_rx) = MeshServer::bind(
         addr,
         &cert_bytes,
-        &key_bytes,
+        &key_der,
         spiffe_verifier,
         validator,
         DEFAULT_MAX_QUEUE_CAPACITY,

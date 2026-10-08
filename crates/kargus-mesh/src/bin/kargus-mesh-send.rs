@@ -13,6 +13,9 @@ use kargus_mesh::tls::{create_client_config, parse_certificate, parse_private_ke
 use kargus_mesh::types::proto::{EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus, SignatureEntry};
 use kargus_mesh::validator::compute_dsse_pae;
 
+const MAX_MESSAGE_COUNT: usize = 65_536;
+const MAX_EVIDENCE_PAYLOAD_BYTES: usize = 65_536;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<String> = std::env::args().collect();
@@ -23,14 +26,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut cert_path = "/tmp/kargus-certs/node-a.crt".to_string();
     let mut key_path = "/tmp/kargus-certs/node-a.key".to_string();
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
-    let mut fixture_path = "contracts/fixtures/valid_dsse_envelope.json".to_string();
+    let mut evidence_path: Option<String> = None;
+    let mut evidence_key_path: Option<String> = None;
     let mut message_count: usize = 1;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--count" if i + 1 < args.len() => {
-                message_count = args[i + 1].parse().unwrap_or(1);
+                message_count = args[i + 1].parse::<usize>()
+                    .map_err(|_| "--count must be an integer between 1 and 65536")?;
+                if !(1..=MAX_MESSAGE_COUNT).contains(&message_count) {
+                    return Err("--count must be an integer between 1 and 65536".into());
+                }
                 i += 2;
             }
             "--target" if i + 1 < args.len() => {
@@ -57,15 +65,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 ca_path = args[i + 1].clone();
                 i += 2;
             }
-            "--evidence-fixture" if i + 1 < args.len() => {
-                fixture_path = args[i + 1].clone();
+            "--evidence-file" | "--evidence-fixture" if i + 1 < args.len() => {
+                if evidence_path.replace(args[i + 1].clone()).is_some() {
+                    return Err("Specify only one of --evidence-file or --evidence-fixture".into());
+                }
                 i += 2;
             }
+            "--evidence-key" if i + 1 < args.len() => {
+                if evidence_key_path.replace(args[i + 1].clone()).is_some() {
+                    return Err("--evidence-key may be specified only once".into());
+                }
+                i += 2;
+            }
+            "--help" | "-h" => {
+                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536]");
+                return Ok(());
+            }
             _ => {
-                i += 1;
+                return Err(format!("Unknown or incomplete argument: {}", args[i]).into());
             }
         }
     }
+
+    let evidence_path = evidence_path.ok_or("--evidence-file is required; fixture substitution is disabled")?;
+    let evidence_key_path = evidence_key_path.ok_or("--evidence-key is required; built-in signing keys are disabled")?;
 
     eprintln!("=================================================================");
     eprintln!(" K-ARGUS Phase ENG-06: Peer Evidence Sender (kargus-mesh-send)");
@@ -75,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  Recipient SPIFFE:{}", recipient_spiffe_id);
     eprintln!("  Cert File:       {}", cert_path);
     eprintln!("  CA File:         {}", ca_path);
-    eprintln!("  Evidence Fixture:{}", fixture_path);
+    eprintln!("  Evidence File:  {}", evidence_path);
 
 use std::fs::OpenOptions;
 use std::io::Read;
@@ -99,10 +122,11 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     if is_secret {
         let mode = metadata.permissions().mode() & 0o777;
-        if mode & 0o077 != 0 {
+        let process_uid = unsafe { libc::geteuid() };
+        if mode != 0o600 || metadata.uid() != process_uid {
             return Err(format!(
-                "Secret file '{}' has insecure group/world permissions ({:o}), require 0600",
-                path, mode
+                "Secret file '{}' must be owned by this process and have exact mode 0600 (owner {}, observed owner {}, mode {:o})",
+                path, process_uid, metadata.uid(), mode
             ));
         }
     }
@@ -134,11 +158,28 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 }
 
     let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
-    let key_bytes = read_secure_file(&key_path, true, 8192)?;
     let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
+    let payload_bytes = read_secure_file(&evidence_path, false, MAX_EVIDENCE_PAYLOAD_BYTES)?;
+    let mut key_bytes = read_secure_file(&key_path, true, 8192)?;
+
+    let key_der_result = parse_private_key(&key_bytes);
+    key_bytes.zeroize();
+    let key_der = key_der_result?;
+
+    let mut evidence_key_bytes = read_secure_file(&evidence_key_path, true, 32)?;
+
+    if evidence_key_bytes.len() != 32 {
+        evidence_key_bytes.zeroize();
+        return Err("Evidence signing key must be exactly 32 raw Ed25519 bytes".into());
+    }
+
+    let mut evidence_seed = [0u8; 32];
+    evidence_seed.copy_from_slice(&evidence_key_bytes);
+    evidence_key_bytes.zeroize();
+    let signing_key = SigningKey::from_bytes(&evidence_seed);
+    evidence_seed.zeroize();
 
     let cert_der = parse_certificate(&cert_bytes)?;
-    let key_der = parse_private_key(&key_bytes)?;
     let ca_der = parse_certificate(&ca_bytes)?;
 
     let spiffe_verifier = Arc::new(SpiffeVerifier::new(
@@ -165,11 +206,6 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     // Build signed evidence message
     let payload_type = "application/vnd.kargus.observation.v1+json";
-    let payload_bytes = std::fs::read(&fixture_path).unwrap_or_else(|_| {
-        br#"{"timestamp_ns":1700000000,"process":{"host_pid":1234,"comm":"nginx"}}"#.to_vec()
-    });
-
-    let signing_key = SigningKey::from_bytes(&[42u8; 32]);
     let pae = compute_dsse_pae(payload_type, &payload_bytes);
     let sig = signing_key.sign(&pae);
 
@@ -177,31 +213,13 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
         payload_type: payload_type.to_string(),
         payload: payload_bytes.clone(),
         signatures: vec![SignatureEntry {
-            key_id: "node-a-key".to_string(),
+            // P1 permits the authenticated SPIFFE workload ID as the DSSE key ID.
+            key_id: sender_spiffe_id.clone(),
             sig: sig.to_vec(),
         }],
     };
 
     let payload_digest = blake3::hash(&payload_bytes).as_bytes().to_vec();
-
-    // 1 Warmup message to eliminate initial connection allocation & TLS pipeline warmup jitter
-    let warmup_msg = MeshEvidenceMessage {
-        header: Some(MeshHeader {
-            message_id: "550e8400-e29b-41d4-a716-000000000000".to_string(),
-            sender_spiffe_id: sender_spiffe_id.clone(),
-            recipient_spiffe_id: recipient_spiffe_id.clone(),
-            sequence_dot: 0,
-            sender_incarnation: 1,
-            send_timestamp_ns: kargus_common::try_monotonic_now_ns()?,
-        }),
-        evidence: Some(evidence.clone()),
-        payload_digest: payload_digest.clone(),
-        trace_id: "trace-warmup".to_string(),
-    };
-    let mut warmup_bytes = Vec::new();
-    warmup_msg.encode(&mut warmup_bytes)?;
-    framed.send(warmup_bytes).await?;
-    let _ = framed.next().await;
 
     let mut latencies = Vec::with_capacity(message_count);
 
@@ -220,7 +238,7 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
             }),
             evidence: Some(evidence.clone()),
             payload_digest: payload_digest.clone(),
-            trace_id: format!("trace-demo-e2e-{:04}", m_idx),
+            trace_id: format!("trace-mesh-send-{:04}", m_idx),
         };
 
         let mut frame_bytes = Vec::new();
@@ -259,6 +277,6 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
         eprintln!("[PASS] Single-hop distribution latency budget L_dist <= 2ms satisfied! ({:.2} µs)", avg_micros);
     }
 
-    println!("SUCCESS: Two-node evidence exchange verified with peer.");
+    println!("Transport accepted {} explicitly supplied signed evidence message(s); assessment and enforcement were not exercised.", message_count);
     Ok(())
 }
