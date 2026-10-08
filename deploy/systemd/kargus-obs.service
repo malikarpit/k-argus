@@ -1,8 +1,8 @@
 [Unit]
 Description=K-ARGUS Zone 1 Kernel Ingestion Broker & DSSE Normalizer
 Documentation=https://github.com/malikarpit/kargus
-After=network.target local-fs.target
-Wants=network.target
+After=local-fs.target kargus-assess.service
+Requires=kargus-assess.service
 StartLimitBurst=5
 StartLimitIntervalSec=30s
 
@@ -11,7 +11,7 @@ Type=simple
 User=kargus-obs
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-obs.env
-ExecStart=/usr/local/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus/obs.sock --socket-peer-uid ${KARGUS_ASSESS_UID} --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
+ExecStart=/usr/local/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus-assess/obs.sock --socket-peer-uid 65534 --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
 Restart=on-failure
 RestartSec=2s
 
@@ -35,8 +35,6 @@ MemoryDenyWriteExecute=true
 MemoryMax=32M
 CPUQuota=25%
 LimitNOFILE=65536
-RuntimeDirectory=kargus
-RuntimeDirectoryMode=0750
 StateDirectory=kargus-obs
 StateDirectoryMode=0700
 

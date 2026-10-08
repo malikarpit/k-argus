@@ -24,10 +24,14 @@
 namespace kargus::assess {
 
 #ifdef __cpp_lib_hardware_interference_size
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Winterference-size"
+    #if defined(__GNUC__) && !defined(__clang__)
+        #pragma GCC diagnostic push
+        #pragma GCC diagnostic ignored "-Winterference-size"
+    #endif
     constexpr size_t HARDWARE_CACHE_LINE_SIZE = std::hardware_destructive_interference_size >= 64 ? std::hardware_destructive_interference_size : 64;
-    #pragma GCC diagnostic pop
+    #if defined(__GNUC__) && !defined(__clang__)
+        #pragma GCC diagnostic pop
+    #endif
 #else
     constexpr size_t HARDWARE_CACHE_LINE_SIZE = 64;
 #endif

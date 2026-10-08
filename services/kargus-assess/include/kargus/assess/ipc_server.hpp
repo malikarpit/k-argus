@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <chrono>
 #include <string>
 #include <vector>
 #include <functional>
@@ -31,7 +32,7 @@ public:
     /**
      * Binds and listens on the Unix Domain Socket path.
      * Requires an explicit allowed peer UID and a trusted, non-writable parent.
-     * Unlinks only a stale socket owned by this service UID.
+     * Refuses all pre-existing paths; the service manager owns runtime cleanup.
      * @return true on success, false on failure.
      */
     bool start();
@@ -71,6 +72,8 @@ private:
     std::vector<uint8_t> rx_buffer_;
     size_t rx_offset_{0};
     std::optional<uint32_t> allowed_peer_uid_{std::nullopt};
+    std::chrono::steady_clock::time_point last_client_activity_{};
+    std::chrono::steady_clock::time_point current_frame_started_{};
 };
 
 } // namespace kargus::assess

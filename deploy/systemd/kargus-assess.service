@@ -1,20 +1,23 @@
 [Unit]
-Description=K-ARGUS Zone 2 Analytical & State Reconstruction Engine
+Description=K-ARGUS Zone 2 Verified Evidence Ingress (assessment gated)
 Documentation=https://github.com/malikarpit/kargus
-After=kargus-obs.service
-Requires=kargus-obs.service
+After=local-fs.target
+Before=kargus-obs.service
 StartLimitBurst=5
 StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-DynamicUser=yes
-ExecStart=/usr/local/bin/kargus-assess --ipc-socket /run/kargus/obs.sock --proposal-socket /run/kargus/assess.sock
-# The checked-in executable is a library/demo entry point, not the long-running
-# Zone 2 IPC runtime. It intentionally rejects these service arguments and
-# systemd leaves the unit visibly failed instead of restart-looping or claiming
-# a live assessment service.
-Restart=no
+EnvironmentFile=/etc/kargus/kargus-assess.env
+ExecStart=/usr/local/bin/kargus-assess --daemon --ipc-socket /run/kargus-assess/obs.sock --allowed-peer-user kargus-obs --evidence-key-file ${KARGUS_OBS_VERIFY_KEY_FILE}
+# This unit provides authenticated, freshness-checked Zone 1 evidence ingress
+Restart=on-failure
+RestartSec=1s
+
+# Stable, unprivileged UID is shared with Zone 3 clients; `kargus` group grants
+# Zone 1 access only to this owner-controlled runtime directory/socket.
+User=nobody
+Group=kargus
 
 # Extreme Isolation: ZERO Linux Capabilities & ZERO Network Egress (ADR-0007, ADR-0016)
 CapabilityBoundingSet=
@@ -36,13 +39,13 @@ MemoryDenyWriteExecute=true
 
 # Syscall Sandboxing via Seccomp
 SystemCallArchitectures=native
-SystemCallFilter=~@mount @reboot @swap @raw-io @privileged @network-io @debug
+SystemCallFilter=~@mount @reboot @swap @raw-io @privileged @debug
 
 # Resource Ceilings (ADR-0010)
 MemoryMax=64M
 CPUQuota=50%
 LimitNOFILE=65536
-RuntimeDirectory=kargus
+RuntimeDirectory=kargus-assess
 RuntimeDirectoryMode=0750
 
 [Install]

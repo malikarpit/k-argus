@@ -199,9 +199,11 @@ void test_parallel_branch_execution() {
     TemporalCoordinate t{100, 110, 120, 130, 200, 5};
 
     auto nRoot = *graph.add_node("root-fanout", a, t, "p", "E", "v_root", 1.0);
+    (void)nRoot;
     for (size_t i = 0; i < 8; ++i) {
         auto branch = *graph.add_node("branch-" + std::to_string(i), a, t, "p", "E", "v_" + std::to_string(i), 1.0);
         assert(graph.add_edge(nRoot, branch, EdgeRelation::DERIVES_FROM, 1.0));
+        (void)branch;
     }
 
     DeclarativeDAGEngine engine(4);

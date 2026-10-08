@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <algorithm>
 #include <cstring>
 #include <cerrno>
 
@@ -12,7 +13,7 @@ namespace kargus::assess {
 
 UdsStreamListener::UdsStreamListener(std::string socket_path)
     : socket_path_(std::move(socket_path)), server_fd_(-1), client_fd_(-1), rx_offset_(0) {
-    rx_buffer_.reserve(MAX_FRAME_SIZE);
+    rx_buffer_.reserve(MAX_FRAME_SIZE + 4);
 }
 
 UdsStreamListener::~UdsStreamListener() {
@@ -25,11 +26,15 @@ UdsStreamListener::UdsStreamListener(UdsStreamListener&& other) noexcept
       client_fd_(other.client_fd_),
       rx_buffer_(std::move(other.rx_buffer_)),
       rx_offset_(other.rx_offset_),
-      allowed_peer_uid_(other.allowed_peer_uid_) {
+      allowed_peer_uid_(other.allowed_peer_uid_),
+      last_client_activity_(other.last_client_activity_),
+      current_frame_started_(other.current_frame_started_) {
     other.server_fd_ = -1;
     other.client_fd_ = -1;
     other.rx_offset_ = 0;
     other.allowed_peer_uid_ = std::nullopt;
+    other.last_client_activity_ = {};
+    other.current_frame_started_ = {};
 }
 
 UdsStreamListener& UdsStreamListener::operator=(UdsStreamListener&& other) noexcept {
@@ -41,10 +46,14 @@ UdsStreamListener& UdsStreamListener::operator=(UdsStreamListener&& other) noexc
         rx_buffer_ = std::move(other.rx_buffer_);
         rx_offset_ = other.rx_offset_;
         allowed_peer_uid_ = other.allowed_peer_uid_;
+        last_client_activity_ = other.last_client_activity_;
+        current_frame_started_ = other.current_frame_started_;
         other.server_fd_ = -1;
         other.client_fd_ = -1;
         other.rx_offset_ = 0;
         other.allowed_peer_uid_ = std::nullopt;
+        other.last_client_activity_ = {};
+        other.current_frame_started_ = {};
     }
     return *this;
 }
@@ -68,8 +77,30 @@ bool UdsStreamListener::start() {
 
     struct stat existing{};
     if (::lstat(socket_path_.c_str(), &existing) == 0) {
-        if (!S_ISSOCK(existing.st_mode) || existing.st_uid != ::geteuid()) return false;
-        if (::unlink(socket_path_.c_str()) != 0) return false;
+        if (!S_ISSOCK(existing.st_mode) || (existing.st_uid != 0 && existing.st_uid != ::geteuid())) {
+            // Not a socket or not owner/root-controlled: fail closed
+            return false;
+        }
+        // Verify if another live process is actively listening
+        int test_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (test_fd < 0) return false;
+        sockaddr_un test_addr{};
+        test_addr.sun_family = AF_UNIX;
+        std::memcpy(test_addr.sun_path, socket_path_.c_str(), socket_path_.size() + 1);
+        if (::connect(test_fd, reinterpret_cast<struct sockaddr*>(&test_addr), sizeof(test_addr)) == 0) {
+            // Another live instance is actively serving requests
+            ::close(test_fd);
+            return false;
+        }
+        const int connect_err = errno;
+        ::close(test_fd);
+        if (connect_err != ECONNREFUSED && connect_err != ENOENT) {
+            return false;
+        }
+        // Dead orphan socket from prior ungraceful crash: safe to unlink
+        if (::unlink(socket_path_.c_str()) != 0) {
+            return false;
+        }
     } else if (errno != ENOENT) {
         return false;
     }
@@ -78,8 +109,13 @@ bool UdsStreamListener::start() {
     if (server_fd_ < 0) return false;
 
     int flags = ::fcntl(server_fd_, F_GETFL, 0);
-    if (flags >= 0) {
-        ::fcntl(server_fd_, F_SETFL, flags | O_NONBLOCK);
+    int descriptor_flags = ::fcntl(server_fd_, F_GETFD, 0);
+    if (flags < 0 || descriptor_flags < 0 ||
+        ::fcntl(server_fd_, F_SETFL, flags | O_NONBLOCK) < 0 ||
+        ::fcntl(server_fd_, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
+        ::close(server_fd_);
+        server_fd_ = -1;
+        return false;
     }
 
     addr.sun_family = AF_UNIX;
@@ -137,6 +173,23 @@ bool UdsStreamListener::authenticate_peer(int fd) const {
 int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& callback) {
     if (server_fd_ < 0) return -1;
 
+    constexpr auto kClientIdleTimeout = std::chrono::seconds(2);
+    constexpr auto kFrameTotalTimeout = std::chrono::seconds(5);
+    if (client_fd_ >= 0) {
+        const auto now = std::chrono::steady_clock::now();
+        const bool idle_expired = now - last_client_activity_ >= kClientIdleTimeout;
+        const bool frame_expired = !rx_buffer_.empty() &&
+                                   now - current_frame_started_ >= kFrameTotalTimeout;
+        if (idle_expired || frame_expired) {
+            ::close(client_fd_);
+            client_fd_ = -1;
+            rx_buffer_.clear();
+            rx_offset_ = 0;
+            last_client_activity_ = {};
+            current_frame_started_ = {};
+        }
+    }
+
     struct pollfd pfds[2];
     pfds[0].fd = server_fd_;
     pfds[0].events = POLLIN;
@@ -168,79 +221,98 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& ca
                 // to prevent malicious local processes from terminating the broker stream
                 ::close(new_fd);
             } else {
-                client_fd_ = new_fd;
-                int client_flags = ::fcntl(client_fd_, F_GETFL, 0);
-                if (client_flags >= 0) {
-                    ::fcntl(client_fd_, F_SETFL, client_flags | O_NONBLOCK);
+                const int client_flags = ::fcntl(new_fd, F_GETFL, 0);
+                const int descriptor_flags = ::fcntl(new_fd, F_GETFD, 0);
+                if (client_flags < 0 || descriptor_flags < 0 ||
+                    ::fcntl(new_fd, F_SETFL, client_flags | O_NONBLOCK) < 0 ||
+                    ::fcntl(new_fd, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0) {
+                    ::close(new_fd);
+                } else {
+                    client_fd_ = new_fd;
+                    rx_buffer_.clear();
+                    rx_offset_ = 0;
+                    last_client_activity_ = std::chrono::steady_clock::now();
+                    current_frame_started_ = last_client_activity_;
+                    newly_accepted = true;
                 }
-                rx_buffer_.clear();
-                rx_offset_ = 0;
-                newly_accepted = true;
             }
         }
     }
 
     int frames_dispatched = 0;
-    if (client_fd_ >= 0 && nfds == 2 && !newly_accepted) {
-        if ((pfds[1].revents & (POLLHUP | POLLERR)) != 0) {
-            ::close(client_fd_);
-            client_fd_ = -1;
-            rx_buffer_.clear();
-            rx_offset_ = 0;
-            return 0;
-        }
+    if (client_fd_ < 0 || nfds != 2 || newly_accepted) return 0;
 
-        if ((pfds[1].revents & POLLIN) != 0) {
-            uint8_t chunk[4096];
-            ssize_t bytes_read = ::read(client_fd_, chunk, sizeof(chunk));
-            if (bytes_read > 0) {
-                size_t u_read = static_cast<size_t>(bytes_read);
-                rx_buffer_.insert(rx_buffer_.end(), chunk, chunk + u_read);
-
-                while (rx_buffer_.size() - rx_offset_ >= 4) {
-                    const uint8_t* ptr = rx_buffer_.data() + rx_offset_;
-                    uint32_t frame_len = (static_cast<uint32_t>(ptr[0]) << 24) |
-                                         (static_cast<uint32_t>(ptr[1]) << 16) |
-                                         (static_cast<uint32_t>(ptr[2]) << 8)  |
-                                          static_cast<uint32_t>(ptr[3]);
-
-                    if (frame_len > MAX_FRAME_SIZE) {
-                        ::close(client_fd_);
-                        client_fd_ = -1;
-                        rx_buffer_.clear();
-                        rx_offset_ = 0;
-                        break;
-                    }
-
-                    size_t needed = 4 + static_cast<size_t>(frame_len);
-                    if (rx_buffer_.size() - rx_offset_ >= needed) {
-                        callback(ptr + 4, static_cast<size_t>(frame_len));
-                        rx_offset_ += needed;
-                        frames_dispatched++;
-                    } else {
-                        break;
-                    }
+    const short client_events = pfds[1].revents;
+    bool close_after_dispatch = (client_events & (POLLERR | POLLNVAL)) != 0;
+    const bool peer_hung_up = (client_events & POLLHUP) != 0;
+    if ((client_events & POLLIN) != 0 || peer_hung_up) {
+        // Read exactly to the next framing boundary. The retained buffer is
+        // therefore bounded by MAX_FRAME_SIZE + 4 even for a peer that sends
+        // an incomplete header or a slow, never-ending body.
+        constexpr int kMaxFramesPerPoll = 64;
+        while (!close_after_dispatch && frames_dispatched < kMaxFramesPerPoll) {
+            size_t bytes_needed = 0;
+            if (rx_buffer_.size() < 4) {
+                bytes_needed = 4 - rx_buffer_.size();
+            } else {
+                const uint8_t* header = rx_buffer_.data();
+                const uint32_t frame_len = (static_cast<uint32_t>(header[0]) << 24) |
+                                           (static_cast<uint32_t>(header[1]) << 16) |
+                                           (static_cast<uint32_t>(header[2]) << 8) |
+                                           static_cast<uint32_t>(header[3]);
+                if (frame_len == 0 || frame_len > MAX_FRAME_SIZE) {
+                    close_after_dispatch = true;
+                    break;
                 }
-
-                // Compact buffer if fully drained or consumed offset exceeds 16 KB
-                if (rx_offset_ > 0) {
-                    if (rx_offset_ >= rx_buffer_.size()) {
-                        rx_buffer_.clear();
-                        rx_offset_ = 0;
-                    } else if (rx_offset_ > 16384) {
-                        rx_buffer_.erase(rx_buffer_.begin(), rx_buffer_.begin() + static_cast<ptrdiff_t>(rx_offset_));
-                        rx_offset_ = 0;
-                    }
+                const size_t frame_size = 4 + static_cast<size_t>(frame_len);
+                if (rx_buffer_.size() == frame_size) {
+                    callback(rx_buffer_.data() + 4, frame_len);
+                    rx_buffer_.clear();
+                    current_frame_started_ = std::chrono::steady_clock::now();
+                    frames_dispatched++;
+                    continue;
                 }
-            } else if (bytes_read == 0 || (bytes_read < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-                ::close(client_fd_);
-                client_fd_ = -1;
-                rx_buffer_.clear();
-                rx_offset_ = 0;
+                if (rx_buffer_.size() > frame_size) {
+                    close_after_dispatch = true;
+                    break;
+                }
+                bytes_needed = frame_size - rx_buffer_.size();
             }
+
+            uint8_t chunk[4096];
+            const size_t read_limit = std::min(sizeof(chunk), bytes_needed);
+            const ssize_t bytes_read = ::read(client_fd_, chunk, read_limit);
+            if (bytes_read > 0) {
+                const size_t received = static_cast<size_t>(bytes_read);
+                if (received > MAX_FRAME_SIZE + 4 - rx_buffer_.size()) {
+                    close_after_dispatch = true;
+                    break;
+                }
+                rx_buffer_.insert(rx_buffer_.end(), chunk, chunk + received);
+                last_client_activity_ = std::chrono::steady_clock::now();
+                continue;
+            }
+            if (bytes_read == 0) {
+                close_after_dispatch = true;
+                break;
+            }
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (peer_hung_up) close_after_dispatch = true;
+                break;
+            }
+            close_after_dispatch = true;
         }
     }
 
+    if (close_after_dispatch) {
+        ::close(client_fd_);
+        client_fd_ = -1;
+        rx_buffer_.clear();
+        rx_offset_ = 0;
+        last_client_activity_ = {};
+        current_frame_started_ = {};
+    }
     return frames_dispatched;
 }
 
@@ -258,6 +330,8 @@ void UdsStreamListener::stop() {
     }
     rx_buffer_.clear();
     rx_offset_ = 0;
+    last_client_activity_ = {};
+    current_frame_started_ = {};
 }
 
 } // namespace kargus::assess
