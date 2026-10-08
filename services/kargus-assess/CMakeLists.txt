@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.28)
-project(kargus_assess VERSION 1.0.0 LANGUAGES CXX)
+project(kargus_assess VERSION 1.0.0 LANGUAGES CXX C)
 
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
-# ADR-0002 & ADR-0014: C++20 Analytical Core & DAG Engine
+# Provisional C++20 Zone 2 ingress/DAG implementation; ADR-0002 remains open.
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -19,9 +20,16 @@ add_compile_options(
     -Wextra
     -Wpedantic
     -Wshadow
-    -Wconversion
-    -Wsign-conversion
     -Werror=return-type
+)
+
+# Portable BLAKE3 configuration (pure C99, zero architecture-specific asm)
+add_compile_definitions(
+    BLAKE3_USE_NEON=0
+    BLAKE3_NO_AVX512=1
+    BLAKE3_NO_AVX2=1
+    BLAKE3_NO_SSE41=1
+    BLAKE3_NO_SSE2=1
 )
 
 # Optional AddressSanitizer and UndefinedBehaviorSanitizer
@@ -45,12 +53,17 @@ add_library(kargus_assess_core STATIC
     src/ipc_server.cpp
     src/baseline_b0.cpp
     src/reconciler.cpp
+    src/proto_decoder.cpp
+    src/crdt.cpp
+    src/crypto/blake3.c
+    src/crypto/blake3_dispatch.c
+    src/crypto/blake3_portable.c
 )
 target_include_directories(kargus_assess_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(kargus_assess_core PUBLIC Threads::Threads)
+target_link_libraries(kargus_assess_core PUBLIC Threads::Threads OpenSSL::Crypto)
 
 # Zone 2 Daemon Executable (Unprivileged nobody worker)
 add_executable(kargus-assess
@@ -141,6 +154,22 @@ target_link_libraries(test_reconciler PRIVATE
     kargus_assess_core
 )
 
+# ProtoDecoder Protobuf Wire Ingestion Test
+add_executable(test_proto_decoder
+    tests/test_proto_decoder.cpp
+)
+target_link_libraries(test_proto_decoder PRIVATE
+    kargus_assess_core
+)
+
+# Epistemic delta-CRDT (delta-EMVR) and LWW Ban Test
+add_executable(test_crdt
+    tests/test_crdt.cpp
+)
+target_link_libraries(test_crdt PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
@@ -152,4 +181,6 @@ add_test(NAME kargus_independence_tests COMMAND kargus_independence_tests)
 add_test(NAME test_lockfree_queue COMMAND test_lockfree_queue)
 add_test(NAME test_causal_cycle_detector COMMAND test_causal_cycle_detector)
 add_test(NAME test_reconciler COMMAND test_reconciler)
+add_test(NAME test_proto_decoder COMMAND test_proto_decoder)
+add_test(NAME test_crdt COMMAND test_crdt)
 

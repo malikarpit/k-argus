@@ -27,7 +27,8 @@ using NodeId = std::string;
 enum class StateRisk : uint8_t {
     Clean = 0,
     Suspicious = 1,
-    Compromised = 2
+    Compromised = 2,
+    Unassessed = 3
 };
 
 /**

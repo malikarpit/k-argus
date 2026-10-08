@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+#pragma once
+
+#include <cstdint>
+#include <cstddef>
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+#include <algorithm>
+#include <iostream>
+#include <cmath>
+
+namespace kargus::assess {
+
+/**
+ * Causal Dot d = (replica_id, sequence).
+ * Uniquely identifies a single discrete causal mutation in Plane 2 (Problem 6 §7.4.3).
+ */
+struct CausalDot {
+    std::string replica_id;
+    uint64_t sequence{0};
+
+    bool operator==(const CausalDot& other) const noexcept {
+        return sequence == other.sequence && replica_id == other.replica_id;
+    }
+
+    bool operator!=(const CausalDot& other) const noexcept {
+        return !(*this == other);
+    }
+};
+
+struct CausalDotHash {
+    size_t operator()(const CausalDot& dot) const noexcept {
+        return std::hash<std::string>{}(dot.replica_id) ^ (std::hash<uint64_t>{}(dot.sequence) << 1);
+    }
+};
+
+/**
+ * Dotted Version Vector (DVV) representing causal history context D.
+ */
+class DottedVersionVector {
+public:
+    DottedVersionVector() = default;
+
+    /// Checks if dot d is causally dominated by this context: n <= V[replica] or d in detached_dots
+    [[nodiscard]] bool contains(const CausalDot& dot) const noexcept;
+
+    /// Adds a dot into the causal context, updating the vector clock contiguous frontier
+    void add_dot(const CausalDot& dot);
+
+    /// Computes context union D' = D1 \cup D2 (commutative, associative, idempotent)
+    [[nodiscard]] DottedVersionVector union_with(const DottedVersionVector& other) const;
+
+    [[nodiscard]] const std::unordered_map<std::string, uint64_t>& vector_clock() const noexcept {
+        return vector_clock_;
+    }
+
+    [[nodiscard]] const std::unordered_set<CausalDot, CausalDotHash>& detached_dots() const noexcept {
+        return detached_dots_;
+    }
+
+private:
+    std::unordered_map<std::string, uint64_t> vector_clock_;
+    std::unordered_set<CausalDot, CausalDotHash> detached_dots_;
+};
+
+/**
+ * Epistemic Projection Status (Problem 6 §7.4.3).
+ */
+enum class EpistemicStatus : uint8_t {
+    RESOLVED = 0,             ///< Single undisputed assertion or unanimous consensus
+    CONTESTED = 1,            ///< Concurrent competing assertions within sibling bound
+    DEGRADED_UNRESOLVED = 2   ///< Sibling explosion bound exceeded (fail-closed trigger)
+};
+
+/**
+ * Concurrent State Claim within Epistemic Multi-Value Register.
+ */
+struct StateClaim {
+    std::string target_entity;
+    std::string assertion;       ///< e.g. "MALICIOUS", "BENIGN", "SUSPICIOUS"
+    double confidence{1.0};      ///< [0.0, 1.0]
+    uint64_t timestamp_ns{0};    ///< Informational event time (NEVER used for Last-Write-Wins)
+    CausalDot dot;
+
+    bool operator==(const StateClaim& other) const noexcept {
+        return dot == other.dot && target_entity == other.target_entity &&
+               assertion == other.assertion;
+    }
+};
+
+/**
+ * Epistemic Multi-Value Register with Bounded Sibling Cardinality (delta-EMVR).
+ * Implements join-semilattice operator (⊔_delta-EMVR) from Problem 6 §7.4.
+ * 
+ * Invariants Enforced:
+ * - ADR-0019 / P6.1-06: Strict Ban on Last-Write-Wins (LWW).
+ * - Sibling Cardinality bounded to K_MAX_SIBLINGS = 8.
+ * - Quantified conflict mass m_conflict in [0, 1].
+ * - Fail-closed shield triggered when m_conflict > 0.50 (blocking E4-E5 actuation).
+ */
+class EpistemicMultiValueRegister {
+public:
+    static constexpr size_t K_MAX_SIBLINGS = 8;
+    static constexpr double SHIELD_THRESHOLD = 0.50;
+
+    EpistemicMultiValueRegister() = default;
+
+    /// Injects a new local mutation, advancing the causal context
+    void update(const std::string& target,
+                const std::string& assertion,
+                double confidence,
+                uint64_t timestamp_ns,
+                const std::string& replica_id,
+                uint64_t sequence);
+
+    /// Merges another replica state using semilattice operator (⊔_delta-EMVR)
+    [[nodiscard]] EpistemicMultiValueRegister join(const EpistemicMultiValueRegister& other) const;
+
+    [[nodiscard]] const std::vector<StateClaim>& siblings() const noexcept { return siblings_; }
+    [[nodiscard]] const DottedVersionVector& causal_context() const noexcept { return causal_context_; }
+    [[nodiscard]] double conflict_mass() const noexcept { return conflict_mass_; }
+    [[nodiscard]] EpistemicStatus status() const noexcept { return status_; }
+
+    /// Returns true if acute contradiction requires fail-closed SAFE_HOLD (E0)
+    [[nodiscard]] bool is_shield_triggered() const noexcept {
+        return conflict_mass_ > SHIELD_THRESHOLD || status_ == EpistemicStatus::DEGRADED_UNRESOLVED;
+    }
+
+private:
+    void recompute_conflict_mass();
+
+    std::vector<StateClaim> siblings_;
+    DottedVersionVector causal_context_;
+    double conflict_mass_{0.0};
+    EpistemicStatus status_{EpistemicStatus::RESOLVED};
+};
+
+} // namespace kargus::assess
