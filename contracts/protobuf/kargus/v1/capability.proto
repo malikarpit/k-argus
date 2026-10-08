@@ -41,7 +41,12 @@ message CapabilityToken {
   uint32 blast_radius_max_nodes = 14;        // Blast radius ceiling (default 1)
   string undo_saga_id = 15;                  // Saga compensation workflow ID
   string target_resource = 16;               // Resource scope signed and bound into the canonical action digest
+  bytes target_challenge_nonce = 17;         // Optional target-side challenge nonce for zero-clock freshness verification
+  ClockQuality minter_clock_quality = 18;    // Clock quality assertion of the issuing authority minter
+  uint64 required_target_incarnation = 19;   // Target incarnation epoch required for admission
+  ChallengeCoordinate challenge_coordinate = 20; // Full challenge coordinate when challenge-based freshness is used
 }
+
 
 // DSSE-wrapped capability envelope conforming to RFC 8785 / in-toto specs
 message CapabilityEnvelope {
