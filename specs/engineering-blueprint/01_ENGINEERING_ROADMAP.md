@@ -1534,7 +1534,7 @@ graph TD
 
 | ADR | Decision | Blocking Phase | Status |
 |---|---|---|---|
-| ADR-0002 | Assessment implementation language (C++20 Zone 2 daemon + Rust mesh) | ENG-05 (canonical), ENG-12 (P10 generalizability) | **ACCEPTED** |
+| ADR-0002 | Zone 2 assessment-language compartmentalization gate | ENG-05 (canonical), ENG-12 (P10 generalizability) | **OPEN GATE — see the authoritative decision register; owner sign-off required** |
 | ADR-0014 | Declarative DAG state reconciliation engine | ENG-07 (DAG execution) | **ACCEPTED** |
 | ADR-0015 | eBPF LSM in-kernel fast path | ENG-02 (observation), ENG-10 (enforcement) | **ACCEPTED** |
 | ADR-0016 | Confidentiality & air-gapped build policy | ENG-01 (CI) | **ACCEPTED** |

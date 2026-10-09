@@ -74,6 +74,8 @@ impl AssessmentInjector {
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
             target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 0,
         };
 
         let mut payload = Vec::new();
@@ -109,6 +111,8 @@ impl AssessmentInjector {
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
             target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 0,
         };
 
         let mut payload = Vec::new();
@@ -149,6 +153,8 @@ impl AssessmentInjector {
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
             target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 0,
         };
 
         let mut payload = Vec::new();
@@ -175,6 +181,8 @@ impl AssessmentInjector {
             proposal_time_ns: 1_700_000_000_000_000,
             analytical_model_version: "T1-v2.1.0".to_string(),
             target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 0,
         };
 
         let mut payload = Vec::new();

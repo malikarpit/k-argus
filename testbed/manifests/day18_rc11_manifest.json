@@ -13,7 +13,7 @@
   ],
   "artifact_digests": {
     "testbed/results/p11_partition_traces.json": "17fde6de61d56b681adc8993ad4e0c8107a9885ac51bdb186dddeeb037a9a0c7",
-    "contracts/fixtures/p11_clock_skew_vectors.json": "67d44d58ee0c20f88d0a116e87b785e625dd6b3bdd7ac6bf71958806dcf5cfbc"
+    "contracts/fixtures/p11_clock_skew_vectors.json": "0ca3ef57043bea7b1a68e0a4c1fa32250f78a738225e16489e91a9a70fbdd044"
   },
   "metrics": {
     "total_expired_tokens_tested": 100,
