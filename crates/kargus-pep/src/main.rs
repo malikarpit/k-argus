@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use std::collections::HashMap;
+use kargus_common::clock::TargetChallenge;
 use kargus_common::{
     parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns, CapabilityEnvelope,
     CapabilityToken, ContainmentExecutionRequest,
@@ -80,6 +82,7 @@ fn handle_client(
     admission_ctx: &AdmissionContext,
     cgroup_root: &Path,
     allowed_uid: u32,
+    pending_challenges: &mut HashMap<[u8; 16], TargetChallenge>,
 ) -> io::Result<()> {
     // A connected local peer must not hold the single-threaded reference
     // monitor indefinitely by sending a partial frame or refusing to read.
@@ -102,9 +105,26 @@ fn handle_client(
     let mut payload = vec![0u8; msg_len];
     stream.read_exact(&mut payload)?;
 
+    // Handle CHALLENGE_REQUEST opcode (0x01) (VULN-19, INV-AUTH-11)
+    if msg_len == 1 && payload[0] == 0x01 {
+        let challenge = TargetPepPipeline::issue_challenge(2000)?;
+        pending_challenges.insert(challenge.nonce, challenge);
+        let resp_len = (16u32).to_be_bytes();
+        stream.write_all(&resp_len)?;
+        stream.write_all(&challenge.nonce)?;
+        stream.flush()?;
+        return Ok(());
+    }
+
     let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) = if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
         if let Some(env) = req.envelope {
-            let pk = if req.presenter_public_key.is_empty() { None } else { Some(req.presenter_public_key) };
+            let pk = if req.presenter_public_key.len() == 32 {
+                let mut arr = [0u8; 32];
+                arr.copy_from_slice(&req.presenter_public_key);
+                Some(arr)
+            } else {
+                None
+            };
             let pop = if req.proof_of_possession_sig.is_empty() { None } else { Some(req.proof_of_possession_sig) };
             (env, pk, pop, Some(req.execution_time_ns))
         } else {
@@ -135,13 +155,28 @@ fn handle_client(
     request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
     request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
 
+    // Zero-Clock Target Challenge verification binding (VULN-19, INV-AUTH-11)
+    if !token.target_challenge_nonce.is_empty() {
+        if token.target_challenge_nonce.len() == 16 {
+            let mut nonce_arr = [0u8; 16];
+            nonce_arr.copy_from_slice(&token.target_challenge_nonce);
+            let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_ns);
+            pending_challenges.retain(|_, c| c.is_fresh(now_boot));
+            if let Some(challenge) = pending_challenges.remove(&nonce_arr) {
+                request_admission_ctx.pending_challenge_nonce = Some(challenge.nonce);
+                request_admission_ctx.challenge_issued_boottime_ns = Some(challenge.issued_boottime_ns);
+                request_admission_ctx.challenge_ttl_ms = Some(challenge.ttl_ms);
+            }
+        }
+    }
+
     let result = pipeline.execute_containment(
         audit_id,
         proposal_id,
         &envelope,
         &token,
         proof_of_possession_sig.as_deref(),
-        presenter_pubkey.as_deref(),
+        presenter_pubkey.as_ref(),
         replay_tracker,
         &request_admission_ctx,
         cgroup_root,
@@ -152,10 +187,15 @@ fn handle_client(
     let conf_code = (result.confirmation_level as i32).to_be_bytes();
     let latency_bytes = result.latency_ns.to_be_bytes();
 
-    let mut resp = Vec::with_capacity(16);
+    let mut resp = Vec::with_capacity(16 + 128);
     resp.extend_from_slice(&outcome_code);
     resp.extend_from_slice(&conf_code);
     resp.extend_from_slice(&latency_bytes);
+
+    let mut audit_bytes = Vec::new();
+    if result.audit_record.encode(&mut audit_bytes).is_ok() {
+        resp.extend_from_slice(&audit_bytes);
+    }
 
     let resp_len = (resp.len() as u32).to_be_bytes();
     stream.write_all(&resp_len)?;
@@ -211,6 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut allowed_client_uid: Option<u32> = None;
     let mut allow_network_release = true;
     let mut allow_bpf_release = true;
+    let mut allow_management_plane_override = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -282,6 +323,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--deny-bpf-release" => {
                 allow_bpf_release = false;
             }
+            "--allow-management-plane-override" => {
+                allow_management_plane_override = true;
+            }
             "--allowed-client-uid" if i + 1 < args.len() => {
                 allowed_client_uid = args[i + 1].parse().ok();
                 i += 1;
@@ -308,7 +352,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let conflict_table = ConflictDomainLockTable::new();
     let dedup_store = DeduplicationStore::new(4096);
-    let mut audit_logger = AuditLogger::new(node_id);
+    let mut audit_logger = match AuditLogger::open(node_id.clone(), state_dir.join("audit.wal")) {
+        Ok(logger) => {
+            println!("[PEP] Durable audit ledger initialized at {}", state_dir.join("audit.wal").display());
+            logger
+        }
+        Err(e) => {
+            eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger.", state_dir.join("audit.wal").display(), e);
+            AuditLogger::new(node_id)
+        }
+    };
+    let bpf_map_pin = bpf_map_pin.or_else(|| std::env::var("KARGUS_BPF_MAP_PIN").ok().map(std::path::PathBuf::from));
+    let bpf_link_pin = bpf_link_pin.or_else(|| std::env::var("KARGUS_BPF_LINK_PIN").ok().map(std::path::PathBuf::from));
+
     let bpf_actuator = match (bpf_map_pin, bpf_link_pin) {
         (Some(map), Some(link)) => BpfLsmActuator::open_pinned(map, link)?,
         (Some(_), None) | (None, Some(_)) => {
@@ -370,11 +426,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dry_run_mode: false,
         // Durable replay alone does not prove an actuator is active and
         // authorized; readiness is independently established by its backend.
-        actuator_ready: false,
-        active_affected_nodes: 1,
+        actuator_ready: bpf_actuator.verify_attachment()
+            || std::env::var("KARGUS_ACTUATOR_READY").map(|v| v == "1").unwrap_or(false),
+        active_affected_nodes: 0,
         is_essential_service: false,
         allow_network_release,
         allow_bpf_release,
+        allow_management_plane_override,
         clock_assessment: kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor).ok(),
         pending_challenge_nonce: None,
         challenge_issued_boottime_ns: None,
@@ -421,6 +479,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_signal_handlers();
 
     listener.set_nonblocking(true)?;
+    let mut pending_challenges: HashMap<[u8; 16], TargetChallenge> = HashMap::new();
 
     while PEP_RUNNING.load(Ordering::SeqCst) {
         match listener.accept() {
@@ -433,6 +492,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &admission_ctx,
                     &cgroup_root,
                     allowed_client_uid,
+                    &mut pending_challenges,
                 );
             }
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {

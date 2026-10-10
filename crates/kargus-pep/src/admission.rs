@@ -47,6 +47,8 @@ pub struct AdmissionContext<'a> {
     pub allow_network_release: bool,
     /// Local PEP veto for removing the target's BPF LSM denial classes.
     pub allow_bpf_release: bool,
+    /// Explicit target PEP opt-in allowing operations on protected management subnets.
+    pub allow_management_plane_override: bool,
     /// Kernel clock quality assessment derived from Linux adjtimex(2).
     pub clock_assessment: Option<kargus_common::clock::ClockAssessment>,
     /// Pending target-issued challenge nonce for zero-clock freshness verification.
@@ -252,13 +254,21 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         }
         let protected = [
             IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 1), 32).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(192, 168, 1, 1), 32).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(172, 16, 0, 0), 12).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(192, 168, 0, 0), 16).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(169, 254, 0, 0), 16).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(224, 0, 0, 0), 4).unwrap(),
         ];
-        if action == ContainmentActionType::ActionTypeNetworkIsolate
-            && protected.iter().any(|blocked| prefix.overlaps(blocked))
+        if matches!(
+            action,
+            ContainmentActionType::ActionTypeNetworkIsolate
+                | ContainmentActionType::ActionTypeNetworkRelease
+        ) && protected.iter().any(|blocked| prefix.overlaps(blocked))
         {
-            return ExecutionOutcome::RejectedLocalInvariantVeto;
+            if !ctx.allow_management_plane_override {
+                return ExecutionOutcome::RejectedLocalInvariantVeto;
+            }
         }
     }
     let Some(params) = &token.parameter_bounds else {
@@ -549,6 +559,7 @@ mod tests {
             is_essential_service: false,
             allow_network_release: false,
             allow_bpf_release: false,
+            allow_management_plane_override: false,
             clock_assessment: None,
             pending_challenge_nonce: None,
             challenge_issued_boottime_ns: None,
@@ -617,6 +628,7 @@ mod tests {
             is_essential_service: false,
             allow_network_release: false,
             allow_bpf_release: false,
+            allow_management_plane_override: false,
             clock_assessment: Some(ClockAssessment {
                 wall_unix_ns: 1_000_000_000,
                 monotonic_ns: 1_000_000_000,

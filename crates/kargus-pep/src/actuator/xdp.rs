@@ -39,6 +39,14 @@ pub struct KargusLpmKey {
     pub addr: [u8; 4],
 }
 
+/// C-ABI compatible LPM key structure for IPv6 in BPF_MAP_TYPE_LPM_TRIE
+#[repr(C, packed)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct KargusLpmKeyV6 {
+    pub prefixlen: u32,
+    pub addr: [u8; 16],
+}
+
 /// C-ABI compatible action value structure stored in kargus_blocked_ips
 #[repr(C, align(8))]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -53,6 +61,7 @@ pub struct KargusXdpActionVal {
 }
 
 const _: () = assert!(std::mem::size_of::<KargusLpmKey>() == 8);
+const _: () = assert!(std::mem::size_of::<KargusLpmKeyV6>() == 20);
 const _: () = assert!(std::mem::size_of::<KargusXdpActionVal>() == 40);
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -470,8 +479,11 @@ impl XdpActuator {
         // Canonical Protected Management Subnets (ADR-0020 Target PEP Absolute Sovereignty)
         let protected = vec![
             IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 1), 32).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(192, 168, 1, 1), 32).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(172, 16, 0, 0), 12).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(192, 168, 0, 0), 16).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(169, 254, 0, 0), 16).unwrap(),
+            IpPrefix::new(Ipv4Addr::new(224, 0, 0, 0), 4).unwrap(),
         ];
 
         let active_mode = requested_mode;
@@ -832,6 +844,14 @@ impl XdpActuator {
             return Err(XdpError::AdmissionRequired(
                 "XDP release receipt is expired or does not bind this exact prefix and operation",
             ));
+        }
+        for protected in &self.protected_subnets {
+            if prefix.overlaps(protected) {
+                return Err(XdpError::ManagementSubnetVeto(format!(
+                    "{}/{} overlaps protected management subnet {}/{}",
+                    prefix.addr, prefix.prefixlen, protected.addr, protected.prefixlen
+                )));
+            }
         }
         let mut rules = self
             .rules

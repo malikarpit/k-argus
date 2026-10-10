@@ -24,7 +24,7 @@ pub use reconciliation::{
     ReconciliationStatus,
 };
 pub use xdp::{
-    IpPrefix, KargusLpmKey, KargusXdpActionVal, ThreatReason, XdpAction, XdpActuator,
+    IpPrefix, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal, ThreatReason, XdpAction, XdpActuator,
     XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
     DEFAULT_XDP_LPM_MAP_PIN_PATH,
 };

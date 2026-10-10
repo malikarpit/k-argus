@@ -88,6 +88,7 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         is_essential_service: false,
         allow_network_release: false,
         allow_bpf_release: false,
+        allow_management_plane_override: false,
         clock_assessment: None,
         pending_challenge_nonce: None,
         challenge_issued_boottime_ns: None,

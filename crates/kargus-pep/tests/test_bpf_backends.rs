@@ -10,9 +10,9 @@ use std::net::Ipv4Addr;
 use std::path::Path;
 
 use kargus_pep::actuator::{
-    ActuatorError, BpfLsmActuator, IpPrefix, KargusLpmKey, KargusXdpActionVal, ThreatReason,
-    XdpAction, XdpActuator, XdpAttachmentMode, XdpError, KARGUS_DENY_EXEC, KARGUS_DENY_FILE,
-    KARGUS_DENY_SOCKET,
+    ActuatorError, BpfLsmActuator, IpPrefix, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal,
+    ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError, KARGUS_DENY_EXEC,
+    KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 
 #[test]
@@ -52,11 +52,34 @@ fn test_xdp_lpm_key_geometry_matches_c_abi() {
 }
 
 #[test]
+fn test_xdp_lpm_key_v6_geometry_matches_c_abi() {
+    assert_eq!(
+        std::mem::size_of::<KargusLpmKeyV6>(),
+        20,
+        "kargus_lpm_key_v6 must be exactly 20 bytes per C ABI"
+    );
+
+    let key = KargusLpmKeyV6 {
+        prefixlen: 64,
+        addr: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    };
+
+    assert_eq!(key.prefixlen, 64);
+    assert_eq!(key.addr[0], 0x20);
+    assert_eq!(key.addr[15], 1);
+
+    let bytes: [u8; 20] = unsafe { std::mem::transmute(key) };
+    let prefixlen_from_bytes = u32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    assert_eq!(prefixlen_from_bytes, 64);
+    assert_eq!(&bytes[4..8], &[0x20, 0x01, 0x0d, 0xb8]);
+}
+
+#[test]
 fn test_xdp_action_val_geometry_matches_c_abi() {
     assert_eq!(
         std::mem::size_of::<KargusXdpActionVal>(),
-        32,
-        "kargus_xdp_action_val must be exactly 32 bytes per C ABI"
+        40,
+        "kargus_xdp_action_val must be exactly 40 bytes per C ABI v2"
     );
     assert_eq!(
         std::mem::align_of::<KargusXdpActionVal>(),
@@ -71,6 +94,7 @@ fn test_xdp_action_val_geometry_matches_c_abi() {
         lease_expiry_ns: 1_234_567_890,
         drop_count: 42,
         byte_count: 2048,
+        abi_version: 2,
     };
 
     assert_eq!(val.action, 1);
@@ -78,6 +102,7 @@ fn test_xdp_action_val_geometry_matches_c_abi() {
     assert_eq!(val.lease_expiry_ns, 1_234_567_890);
     assert_eq!(val.drop_count, 42);
     assert_eq!(val.byte_count, 2048);
+    assert_eq!(val.abi_version, 2);
 }
 
 #[test]
