@@ -10,6 +10,7 @@ pub mod partition_policy;
 pub mod liveness;
 pub mod rotation;
 pub mod svid;
+pub mod presenter;
 
 pub use canonical::{
     action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding,
@@ -30,3 +31,4 @@ pub use rotation::{
     KeyRotationManager, KeyState, ManagedKey, PublicKeyEntry, RotatablePublicKeyRing,
 };
 pub use svid::{SpiffeId, SvidValidationError, SvidValidator, TrustBundle, X509Svid};
+pub use presenter::{build_execution_request, present_capability_to_pep, sign_dpop};

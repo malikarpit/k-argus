@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use zeroize::Zeroize;
 
-use kargus_auth::{CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet};
+use ed25519_dalek::SigningKey;
+use kargus_auth::{presenter, CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet};
 use kargus_common::{try_wall_clock_now_ns, ActionProposalObject};
 use prost::Message;
 
@@ -32,6 +33,8 @@ fn print_help() {
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --presenter-id <SPIFFE_ID>  Required daemon-mode client identity binding");
     println!("  --presenter-pubkey <HEX>   Required daemon-mode 32-byte presenter verification key");
+    println!("  --pep-socket <PATH>       Target PEP Unix domain socket for autonomous presentation (e.g. /run/kargus/kargus-pep.sock)");
+    println!("  --presenter-key-file <PATH> Path to 32-byte Ed25519 presenter private key for autonomous DPoP presentation");
     println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
     println!("  --authority-id <ID>      Authority SPIFFE ID (default: spiffe://kargus.mesh/authority/zone3a)");
     println!("\nSECURITY PROPERTIES (ADR-0004, ADR-0005, ADR-0007):");
@@ -180,6 +183,8 @@ fn handle_client(
     allowed_uid: u32,
     presenter_id: &str,
     presenter_pubkey: &[u8; 32],
+    pep_socket: Option<&Path>,
+    presenter_signing_key: Option<&SigningKey>,
 ) -> io::Result<()> {
     // Bound time spent serving a connected peer, including a partial frame or
     // a client that stops reading the signed response.
@@ -219,6 +224,22 @@ fn handle_client(
         5000,
     ) {
         Ok((_token, envelope)) => {
+            if let (Some(pep_path), Some(pres_sk)) = (pep_socket, presenter_signing_key) {
+                let now_mono_ns = kargus_common::try_monotonic_now_ns().unwrap_or(0);
+                let req = presenter::build_execution_request(envelope.clone(), pres_sk, now_mono_ns);
+                match presenter::present_capability_to_pep(pep_path, &req) {
+                    Ok((outcome, conf, latency)) => {
+                        println!(
+                            "[AUTH->PEP] Autonomous presenter forwarded capability to PEP: Outcome={:?}, Confirmation={:?}, Latency={}ns",
+                            outcome, conf, latency
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!("[AUTH->PEP] Autonomous presenter dispatch to PEP failed: {}", e);
+                    }
+                }
+            }
+
             let mut out_bytes = Vec::new();
             envelope
                 .encode(&mut out_bytes)
@@ -248,6 +269,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut allowed_client_uid: Option<u32> = None;
     let mut presenter_id: Option<String> = None;
     let mut presenter_pubkey: Option<[u8; 32]> = None;
+    let mut pep_socket: Option<PathBuf> = None;
+    let mut presenter_key_file: Option<PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -295,6 +318,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 presenter_pubkey = decode_hex_32(&args[i + 1]);
                 i += 1;
             }
+            "--pep-socket" if i + 1 < args.len() => {
+                pep_socket = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            "--presenter-key-file" if i + 1 < args.len() => {
+                presenter_key_file = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
             unknown => {
                 eprintln!("[ERROR] Unknown option: {}", unknown);
                 print_help();
@@ -331,9 +362,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
+    let presenter_signing_key = if let Some(ref pk_file) = presenter_key_file {
+        let mut pk_bytes = load_key(pk_file)?;
+        let sk = SigningKey::from_bytes(&pk_bytes);
+        pk_bytes.zeroize();
+        let derived_pub = sk.verifying_key().to_bytes();
+        if let Some(explicit_pub) = presenter_pubkey {
+            if explicit_pub != derived_pub {
+                return Err("Explicit --presenter-pubkey does not match --presenter-key-file verifying key".into());
+            }
+        } else {
+            presenter_pubkey = Some(derived_pub);
+        }
+        println!("[PRESENTER] Loaded presenter signing key from {}", pk_file.display());
+        Some(sk)
+    } else {
+        None
+    };
+
     let allowed_client_uid = allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
     let presenter_id = presenter_id.ok_or("--presenter-id is required in daemon mode")?;
-    let presenter_pubkey = presenter_pubkey.ok_or("--presenter-pubkey must be exactly 32 hex bytes")?;
+    let presenter_pubkey = presenter_pubkey.ok_or("--presenter-pubkey or valid --presenter-key-file must be provided in daemon mode")?;
 
     let mut sequence_store = PersistentTargetSequenceStore::open(&state_dir)?;
     println!("[AUTH] Durable per-target sequence state opened at {}", state_dir.display());
@@ -365,7 +414,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);
-                if let Err(error) = handle_client(stream, &minter, &mut sequence_store, allowed_client_uid, &presenter_id, &presenter_pubkey) {
+                if let Err(error) = handle_client(
+                    stream,
+                    &minter,
+                    &mut sequence_store,
+                    allowed_client_uid,
+                    &presenter_id,
+                    &presenter_pubkey,
+                    pep_socket.as_deref(),
+                    presenter_signing_key.as_ref(),
+                ) {
                     eprintln!("[AUTH] rejected local authority request: {}", error);
                 }
             }

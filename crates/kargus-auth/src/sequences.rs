@@ -17,11 +17,12 @@ const HEADER_LEN: usize = 64;
 const RECORD_LEN: usize = 80;
 const ENTRY_LEN: usize = 40;
 const WAL_MAX_BYTES: u64 = 4 * 1024 * 1024;
-const SNAPSHOT_MAX_BYTES: u64 = (HEADER_LEN + MAX_TARGETS * ENTRY_LEN) as u64;
+const SNAPSHOT_MAX_BYTES: u64 = (HEADER_LEN + 2 * MAX_TARGETS * ENTRY_LEN) as u64;
 const WAL_MAGIC: &[u8; 8] = b"KGSQWL01";
 const RECORD_MAGIC: &[u8; 8] = b"KGSQRC01";
 const TOMBSTONE_RECORD_MAGIC: &[u8; 8] = b"KGSQTM01";
 const SNAPSHOT_MAGIC: &[u8; 8] = b"KGSQSN01";
+const SNAPSHOT_MAGIC_V2: &[u8; 8] = b"KGSQSN02";
 
 /// Exclusive single-writer sequence state. A corrupt store never resets to 1.
 pub struct PersistentTargetSequenceStore {
@@ -60,8 +61,7 @@ impl PersistentTargetSequenceStore {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "another authority process owns the sequence store"));
         }
 
-        let (mut last_sequences, snapshot_generation) = load_snapshot(&directory)?;
-        let mut tombstones = HashMap::new();
+        let (mut last_sequences, mut tombstones, snapshot_generation) = load_snapshot(&directory)?;
         let mut wal_file = open_private(&directory.join("target-sequences.wal"), true, false)?;
         if wal_file.metadata()?.len() == 0 {
             write_header(&mut wal_file, snapshot_generation)?;
@@ -96,9 +96,13 @@ impl PersistentTargetSequenceStore {
             for record in bytes[HEADER_LEN..complete_end].chunks_exact(RECORD_LEN) {
                 match parse_wal_entry(record)? {
                     WalEntry::Allocation(key, sequence) => {
+                        if tombstones.contains_key(&key) {
+                            return Err(invalid("target sequence WAL contains allocation for tombstoned target"));
+                        }
                         apply_recovered_sequence(&mut last_sequences, key, sequence)?;
                     }
                     WalEntry::Tombstone(key, epoch) => {
+                        last_sequences.remove(&key);
                         tombstones.insert(key, epoch);
                     }
                 }
@@ -197,28 +201,35 @@ impl PersistentTargetSequenceStore {
         self.last_sequences.len()
     }
 
-    /// Compacts WAL into snapshot. Prunes only tombstoned targets.
-    /// Active targets are strictly preserved (ban on LRU eviction).
+    /// Compacts WAL into snapshot. Prunes tombstoned targets from active sequences
+    /// while durably persisting tombstones in the snapshot to prevent re-allocation.
     pub fn compact(&mut self) -> io::Result<()> {
         let generation = self.generation.checked_add(1).ok_or_else(|| invalid("sequence snapshot generation exhausted"))?;
-        // Prune only tombstoned targets during compaction.
+        // Prune only tombstoned targets from active sequences during compaction.
         self.last_sequences.retain(|key, _| !self.tombstones.contains_key(key));
-        self.tombstones.clear();
 
-        let mut targets: Vec<_> = self.last_sequences.iter().collect();
-        targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
-        let mut payload = Vec::with_capacity(targets.len() * ENTRY_LEN);
-        for (key, sequence) in targets {
+        let mut active_targets: Vec<_> = self.last_sequences.iter().collect();
+        active_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        let mut tombstone_targets: Vec<_> = self.tombstones.iter().collect();
+        tombstone_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+
+        let mut payload = Vec::with_capacity((active_targets.len() + tombstone_targets.len()) * ENTRY_LEN);
+        for (key, sequence) in &active_targets {
             payload.extend_from_slice(key);
             payload.extend_from_slice(&sequence.to_be_bytes());
         }
+        for (key, epoch) in &tombstone_targets {
+            payload.extend_from_slice(key);
+            payload.extend_from_slice(&epoch.to_be_bytes());
+        }
+
         let mut header = [0u8; HEADER_LEN];
-        header[0..8].copy_from_slice(SNAPSHOT_MAGIC);
-        header[8..12].copy_from_slice(&1u32.to_be_bytes());
-        header[12..16].copy_from_slice(&(self.last_sequences.len() as u32).to_be_bytes());
-        header[16..24].copy_from_slice(&generation.to_be_bytes());
-        header[24..32].copy_from_slice(&(payload.len() as u64).to_be_bytes());
+        header[0..8].copy_from_slice(SNAPSHOT_MAGIC_V2);
+        header[8..16].copy_from_slice(&generation.to_be_bytes());
+        header[16..24].copy_from_slice(&(active_targets.len() as u64).to_be_bytes());
+        header[24..32].copy_from_slice(&(tombstone_targets.len() as u64).to_be_bytes());
         header[32..64].copy_from_slice(blake3::hash(&payload).as_bytes());
+
         let snapshot_next = self.directory.join("target-sequences.snapshot.next");
         let mut file = open_private(&snapshot_next, true, true)?;
         file.write_all(&header)?;
@@ -360,11 +371,11 @@ fn apply_recovered_sequence(state: &mut HashMap<[u8; 32], u64>, key: [u8; 32], s
     Ok(())
 }
 
-fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, u64)> {
+fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, HashMap<[u8; 32], u64>, u64)> {
     let path = directory.join("target-sequences.snapshot");
     let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW).open(&path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), 0)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), HashMap::new(), 0)),
         Err(error) => return Err(error),
     };
     validate_file(&file)?;
@@ -375,20 +386,70 @@ fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, u64)> 
     if bytes.len() as u64 != length || file.metadata()?.len() != length {
         return Err(invalid("sequence snapshot changed while being read"));
     }
-    let count = u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize;
-    let generation = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+    let magic = &bytes[0..8];
     let payload = &bytes[HEADER_LEN..];
-    if &bytes[0..8] != SNAPSHOT_MAGIC || u32::from_be_bytes(bytes[8..12].try_into().unwrap()) != 1
-        || count > MAX_TARGETS || u64::from_be_bytes(bytes[24..32].try_into().unwrap()) != payload.len() as u64
-        || payload.len() != count * ENTRY_LEN || &bytes[32..64] != blake3::hash(payload).as_bytes()
-    { return Err(invalid("sequence snapshot header or checksum is invalid")); }
-    let mut state = HashMap::with_capacity(count);
-    for entry in payload.chunks_exact(ENTRY_LEN) {
-        let key: [u8; 32] = entry[..32].try_into().unwrap();
-        let sequence = u64::from_be_bytes(entry[32..40].try_into().unwrap());
-        if sequence == 0 || state.insert(key, sequence).is_some() { return Err(invalid("zero or duplicate sequence snapshot entry")); }
+
+    if magic == SNAPSHOT_MAGIC_V2 {
+        let generation = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
+        let active_count = u64::from_be_bytes(bytes[16..24].try_into().unwrap()) as usize;
+        let tombstone_count = u64::from_be_bytes(bytes[24..32].try_into().unwrap()) as usize;
+        let total_count = active_count.checked_add(tombstone_count)
+            .ok_or_else(|| invalid("overflow in snapshot target count"))?;
+        let expected_payload_len = total_count.checked_mul(ENTRY_LEN)
+            .ok_or_else(|| invalid("overflow in snapshot payload calculation"))?;
+
+        if active_count > MAX_TARGETS || tombstone_count > MAX_TARGETS
+            || payload.len() != expected_payload_len
+            || &bytes[32..64] != blake3::hash(payload).as_bytes()
+        {
+            return Err(invalid("sequence snapshot header or checksum is invalid"));
+        }
+
+        let mut active_state = HashMap::with_capacity(active_count);
+        let active_payload_len = active_count * ENTRY_LEN;
+        for entry in payload[..active_payload_len].chunks_exact(ENTRY_LEN) {
+            let key: [u8; 32] = entry[..32].try_into().unwrap();
+            let sequence = u64::from_be_bytes(entry[32..40].try_into().unwrap());
+            if sequence == 0 || active_state.insert(key, sequence).is_some() {
+                return Err(invalid("zero or duplicate sequence snapshot entry"));
+            }
+        }
+
+        let mut tombstone_state = HashMap::with_capacity(tombstone_count);
+        for entry in payload[active_payload_len..].chunks_exact(ENTRY_LEN) {
+            let key: [u8; 32] = entry[..32].try_into().unwrap();
+            let epoch = u64::from_be_bytes(entry[32..40].try_into().unwrap());
+            if active_state.contains_key(&key) || tombstone_state.insert(key, epoch).is_some() {
+                return Err(invalid("conflicting or duplicate tombstone snapshot entry"));
+            }
+        }
+
+        Ok((active_state, tombstone_state, generation))
+    } else if magic == SNAPSHOT_MAGIC {
+        let version = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
+        let count = u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let generation = u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+        let payload_len = u64::from_be_bytes(bytes[24..32].try_into().unwrap());
+        if version != 1
+            || count > MAX_TARGETS
+            || payload_len != payload.len() as u64
+            || payload.len() != count * ENTRY_LEN
+            || &bytes[32..64] != blake3::hash(payload).as_bytes()
+        {
+            return Err(invalid("legacy sequence snapshot header or checksum is invalid"));
+        }
+        let mut active_state = HashMap::with_capacity(count);
+        for entry in payload.chunks_exact(ENTRY_LEN) {
+            let key: [u8; 32] = entry[..32].try_into().unwrap();
+            let sequence = u64::from_be_bytes(entry[32..40].try_into().unwrap());
+            if sequence == 0 || active_state.insert(key, sequence).is_some() {
+                return Err(invalid("zero or duplicate sequence snapshot entry"));
+            }
+        }
+        Ok((active_state, HashMap::new(), generation))
+    } else {
+        Err(invalid("unsupported sequence snapshot magic"))
     }
-    Ok((state, generation))
 }
 
 fn replace_wal(directory: &Path, generation: u64) -> io::Result<()> {

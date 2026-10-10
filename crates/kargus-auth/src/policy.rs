@@ -30,6 +30,8 @@ pub enum PolicyEvaluationError {
     NetworkReleaseDisabled,
     #[error("autonomous BPF denial release is disabled by local policy")]
     BpfReleaseDisabled,
+    #[error("proposal impact or benefit score is NaN, infinite, or out of [0.0, 1.0] bounds")]
+    InvalidScoreBounds,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +43,7 @@ pub struct PolicyRuleSet {
     pub allow_autonomous_network_release: bool,
     pub allow_autonomous_bpf_release: bool,
     pub allow_autonomous_lsm_block: bool,
+    pub allow_management_plane_override: bool,
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
 }
@@ -57,6 +60,7 @@ impl Default for PolicyRuleSet {
             allow_autonomous_network_release: true,
             allow_autonomous_bpf_release: true,
             allow_autonomous_lsm_block: true,
+            allow_management_plane_override: false,
             min_policy_epoch: 1,
             current_topology_epoch: 1,
         }
@@ -81,6 +85,19 @@ impl PolicyEngine {
         // 1. Mandatory Consequence Certificate check (INV-AUTH-09)
         if proposal.consequence_certificate_hash.trim().is_empty() {
             return Err(PolicyEvaluationError::MissingConsequenceCertificate);
+        }
+
+        // Validate score bounds (VULN-12, ADR-0005)
+        if proposal.estimated_availability_impact.is_nan()
+            || proposal.estimated_availability_impact.is_infinite()
+            || proposal.estimated_availability_impact < 0.0
+            || proposal.estimated_availability_impact > 1.0
+            || proposal.estimated_security_benefit.is_nan()
+            || proposal.estimated_security_benefit.is_infinite()
+            || proposal.estimated_security_benefit < 0.0
+            || proposal.estimated_security_benefit > 1.0
+        {
+            return Err(PolicyEvaluationError::InvalidScoreBounds);
         }
 
         // 2. Mandatory Target Process Anchor check (INV-AUTH-06)
@@ -114,8 +131,7 @@ impl PolicyEngine {
         if proposal.target_resource.is_empty() {
             // Empty scope retains the established cgroup-scoped NETWORK_ISOLATE path.
         } else if network_scope_action {
-            let may_include_management_scope =
-                action == ContainmentActionType::ActionTypeNetworkRelease;
+            let may_include_management_scope = self.rules.allow_management_plane_override;
             if !is_safe_canonical_ipv4_prefix(
                 &proposal.target_resource,
                 may_include_management_scope,
@@ -211,8 +227,11 @@ fn is_safe_canonical_ipv4_prefix(value: &str, may_include_management_scope: bool
     let requested = (address_bits, prefix_len);
     let protected = [
         (u32::from(Ipv4Addr::new(127, 0, 0, 0)), 8),
-        (u32::from(Ipv4Addr::new(10, 0, 0, 1)), 32),
-        (u32::from(Ipv4Addr::new(192, 168, 1, 1)), 32),
+        (u32::from(Ipv4Addr::new(10, 0, 0, 0)), 8),
+        (u32::from(Ipv4Addr::new(172, 16, 0, 0)), 12),
+        (u32::from(Ipv4Addr::new(192, 168, 0, 0)), 16),
+        (u32::from(Ipv4Addr::new(169, 254, 0, 0)), 16),
+        (u32::from(Ipv4Addr::new(224, 0, 0, 0)), 4),
     ];
     may_include_management_scope || protected.iter().all(|(protected_address, protected_len)| {
         let overlap_len = requested.1.min(*protected_len);
@@ -313,8 +332,25 @@ mod tests {
         proposal.action_type = ContainmentActionType::ActionTypeNetworkRelease as i32;
         let release_engine = PolicyEngine::new(PolicyRuleSet {
             allow_autonomous_network_release: true,
+            allow_management_plane_override: false,
             ..PolicyRuleSet::default()
         });
+        // Management subnets can NEVER be altered via autonomous tokens without override (VULN-14)
+        assert_eq!(
+            release_engine.evaluate(&proposal),
+            Err(PolicyEvaluationError::InvalidResourceScope)
+        );
+
+        // Permitted only with explicit management plane override
+        let override_engine = PolicyEngine::new(PolicyRuleSet {
+            allow_autonomous_network_release: true,
+            allow_management_plane_override: true,
+            ..PolicyRuleSet::default()
+        });
+        assert!(override_engine.evaluate(&proposal).is_ok());
+
+        // Release of non-management subnet is permitted without override
+        proposal.target_resource = "192.0.2.0/24".to_string();
         assert!(release_engine.evaluate(&proposal).is_ok());
     }
 
@@ -329,5 +365,25 @@ mod tests {
         );
         proposal.target_resource = "192.0.2.0/24".to_string();
         assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+    }
+
+    #[test]
+    fn test_score_bounds_validation() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        // Test NaN availability
+        let mut p_nan_avail = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", f64::NAN, 0.95);
+        assert_eq!(engine.evaluate(&p_nan_avail), Err(PolicyEvaluationError::InvalidScoreBounds));
+
+        // Test NaN benefit
+        let mut p_nan_benefit = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, f64::NAN);
+        assert_eq!(engine.evaluate(&p_nan_benefit), Err(PolicyEvaluationError::InvalidScoreBounds));
+
+        // Test Negative availability
+        let mut p_neg = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", -0.1, 0.95);
+        assert_eq!(engine.evaluate(&p_neg), Err(PolicyEvaluationError::InvalidScoreBounds));
+
+        // Test Greater than 1.0 benefit
+        let mut p_gt = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 1.5);
+        assert_eq!(engine.evaluate(&p_gt), Err(PolicyEvaluationError::InvalidScoreBounds));
     }
 }
