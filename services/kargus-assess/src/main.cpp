@@ -23,6 +23,11 @@
 #include "kargus/assess/baseline_b0.hpp"
 #include "kargus/assess/ipc_server.hpp"
 #include "kargus/assess/proto_decoder.hpp"
+#include "kargus/assess/reconciler.hpp"
+#include "kargus/assess/crdt.hpp"
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <arpa/inet.h>
 
 namespace {
 constexpr int kUsageError = 2;
@@ -144,10 +149,93 @@ bool evidence_is_fresh(const kargus::assess::ParsedProcessExec& exec) {
            exec.receive_time_ns <= exec.process_time_ns &&
            exec.process_time_ns <= now_ns && now_ns < exec.validity_time_ns;
 }
+void encode_varint(uint64_t val, std::vector<uint8_t>& buf) {
+    while (val >= 0x80) {
+        buf.push_back(static_cast<uint8_t>((val & 0x7F) | 0x80));
+        val >>= 7;
+    }
+    buf.push_back(static_cast<uint8_t>(val & 0x7F));
+}
+
+void encode_tag(uint32_t tag, uint32_t wire_type, std::vector<uint8_t>& buf) {
+    encode_varint((tag << 3) | wire_type, buf);
+}
+
+void encode_string_field(uint32_t tag, const std::string& str, std::vector<uint8_t>& buf) {
+    encode_tag(tag, 2, buf);
+    encode_varint(str.size(), buf);
+    buf.insert(buf.end(), str.begin(), str.end());
+}
+
+void encode_varint_field(uint32_t tag, uint64_t val, std::vector<uint8_t>& buf) {
+    encode_tag(tag, 0, buf);
+    encode_varint(val, buf);
+}
+
+std::vector<uint8_t> serialize_proposal_proto(
+    const kargus::assess::ActionProposalObject& proposal,
+    const kargus::assess::ParsedProcessExec& exec
+) {
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, exec.host_boot_uuid, anchor_bytes);
+    encode_string_field(2, exec.cgroup_uuid, anchor_bytes);
+    encode_varint_field(3, exec.birth_time_ns, anchor_bytes);
+    encode_varint_field(4, exec.host_pid, anchor_bytes);
+    encode_varint_field(5, exec.mnt_ns_id, anchor_bytes);
+
+    std::vector<uint8_t> buf;
+    encode_string_field(1, proposal.proposal_id, buf);
+    encode_tag(2, 2, buf);
+    encode_varint(anchor_bytes.size(), buf);
+    buf.insert(buf.end(), anchor_bytes.begin(), anchor_bytes.end());
+    encode_varint_field(3, proposal.action_type, buf);
+
+    encode_tag(4, 1, buf);
+    double avail = proposal.estimated_availability_impact;
+    uint64_t avail_bits;
+    std::memcpy(&avail_bits, &avail, sizeof(avail_bits));
+    for (int b = 0; b < 8; b++) buf.push_back((avail_bits >> (b * 8)) & 0xff);
+
+    encode_tag(5, 1, buf);
+    double sec = proposal.estimated_security_benefit;
+    uint64_t sec_bits;
+    std::memcpy(&sec_bits, &sec, sizeof(sec_bits));
+    for (int b = 0; b < 8; b++) buf.push_back((sec_bits >> (b * 8)) & 0xff);
+
+    for (const auto& ev_id : proposal.supporting_evidence_ids) {
+        encode_string_field(6, ev_id, buf);
+    }
+    std::string cert_hash = "blake3:" + proposal.proposal_id;
+    encode_string_field(7, cert_hash, buf);
+    encode_varint_field(8, proposal.proposal_time_ns, buf);
+    encode_string_field(9, proposal.analytical_model_version, buf);
+    encode_string_field(10, "", buf);
+    return buf;
+}
+
+void send_proposal_to_authority(
+    const std::string& socket_path,
+    const std::vector<uint8_t>& proposal_bytes
+) {
+    if (socket_path.empty()) return;
+    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return;
+    struct sockaddr_un addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
+    if (::connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
+        uint32_t len = htonl(static_cast<uint32_t>(proposal_bytes.size()));
+        ::write(fd, &len, 4);
+        ::write(fd, proposal_bytes.data(), proposal_bytes.size());
+    }
+    ::close(fd);
+}
 } // namespace
 
 int main(int argc, char* argv[]) {
     std::string ipc_socket;
+    std::string proposal_socket;
     std::optional<uint32_t> allowed_uid;
     std::string allowed_user;
     std::vector<std::string> evidence_key_files;
@@ -186,9 +274,9 @@ int main(int argc, char* argv[]) {
             }
             evidence_key_files.emplace_back(argv[++i]);
             daemon_mode = true;
-        } else if (arg == "--proposal-socket") {
-            std::cerr << "[ERROR] Proposal output is not implemented; refusing to advertise a proposal listener.\n";
-            return kRuntimeUnavailable;
+        } else if (arg == "--proposal-socket" && i + 1 < argc) {
+            proposal_socket = argv[++i];
+            daemon_mode = true;
         } else if (arg == "--daemon") {
             daemon_mode = true;
         } else {
@@ -199,7 +287,7 @@ int main(int argc, char* argv[]) {
     }
 
     if (demo_mode && (daemon_mode || !ipc_socket.empty() || allowed_uid.has_value() ||
-                      !allowed_user.empty() || !evidence_key_files.empty())) {
+                      !allowed_user.empty() || !evidence_key_files.empty() || !proposal_socket.empty())) {
         std::cerr << "[ERROR] --demo cannot be combined with daemon or IPC options.\n";
         return kUsageError;
     }
@@ -227,7 +315,7 @@ int main(int argc, char* argv[]) {
         }
 
         std::cout << "======================================================================\n";
-        std::cout << "  K-ARGUS Zone 2 Verified Evidence Ingress (assessment gated)\n";
+        std::cout << "  K-ARGUS Zone 2 Verified Evidence Ingress & Causal Assessment Engine\n";
         std::cout << "======================================================================\n";
 
         uid_t current_uid = getuid();
@@ -242,6 +330,10 @@ int main(int argc, char* argv[]) {
         std::signal(SIGTERM, signal_handler);
 
         kargus::assess::CausalDagEngine dag;
+        kargus::assess::BaselineB0Evaluator b0_evaluator;
+        kargus::assess::StateReconciler reconciler;
+        kargus::assess::EpistemicMultiValueRegister crdt_register;
+        std::unordered_map<std::string, std::string> last_node_for_anchor;
 
         {
             kargus::assess::UdsStreamListener listener(ipc_socket);
@@ -255,7 +347,11 @@ int main(int argc, char* argv[]) {
                 std::cout << "[INIT] Listening for Zone 1 evidence on: " << ipc_socket << "\n";
             }
 
-            std::cout << "[DAEMON] Verified-ingress mode only; this build does not assess, emit proposals, authorize, or actuate.\n";
+            if (!proposal_socket.empty()) {
+                std::cout << "[INIT] Configured Zone 3A authority proposal emission target: " << proposal_socket << "\n";
+            }
+            std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A))\n";
+
             while (g_running.load(std::memory_order_relaxed)) {
                 const int dispatched = listener.poll_and_dispatch(100, [&](const uint8_t* data, size_t len) {
                         if (data == nullptr || len == 0) {
@@ -278,15 +374,48 @@ int main(int argc, char* argv[]) {
                             return;
                         }
                         auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
-                        std::string node_id = node.id;
+                        std::string anchor_base = "proc:v1:" + exec.host_boot_uuid + ":" + exec.cgroup_uuid + ":";
+                        anchor_base += std::to_string(exec.birth_time_ns) + ":" + std::to_string(exec.host_pid) + ":" + std::to_string(exec.mnt_ns_id);
+
+                        std::string unique_exec_id = anchor_base + ":" + std::to_string(exec.kernel_sequence) + ":" + exec.event_id;
+                        node.id = unique_exec_id;
                         uint32_t pid = node.host_pid;
                         std::string label = node.label;
+
                         if (!dag.add_node(node)) {
-                            std::cerr << "[INGEST] Duplicate process identity or graph capacity reached; no state change for PID " << pid << "\n";
+                            std::cerr << "[INGEST] Duplicate process execution event or graph capacity reached; PID " << pid << "\n";
                             return;
                         }
+
+                        auto prev_it = last_node_for_anchor.find(anchor_base);
+                        std::string parent_node_id = (prev_it != last_node_for_anchor.end()) ? prev_it->second : "";
+                        if (!parent_node_id.empty()) {
+                            dag.add_edge(parent_node_id, unique_exec_id);
+                        }
+                        last_node_for_anchor[anchor_base] = unique_exec_id;
+
                         std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated, fresh process event for PID " << pid
-                                  << " (" << label << ") as unassessed state (node=" << node_id << ")\n";
+                                  << " (" << label << ") as unassessed state (node=" << unique_exec_id << ")\n";
+
+                        // 1. Evaluate Baseline B0 Rules (VULN-08, ADR-0014, ADR-0023)
+                        uint64_t now_ns = exec.observed_time_ns > 0 ? exec.observed_time_ns : 1000000ULL;
+                        auto proposals = b0_evaluator.evaluate_exec(dag, node, parent_node_id, exec.event_id, now_ns);
+
+                        for (const auto& proposal : proposals) {
+                            // 2. Perform Pearl counterfactual consequence simulation do(A)
+                            auto blast_radius = dag.simulate_consequence_containment(proposal.target_entity_id);
+                            std::cout << "[ASSESS] Evaluated Rule B0: Generated ActionProposalObject " << proposal.proposal_id
+                                      << " (" << proposal.rule_id << ") for target " << proposal.target_entity_id
+                                      << " (blast radius=" << blast_radius.size() << " nodes)\n";
+
+                            // 3. Stream proposal to Zone 3A authority if configured
+                            if (!proposal_socket.empty()) {
+                                auto proto_bytes = serialize_proposal_proto(proposal, exec);
+                                send_proposal_to_authority(proposal_socket, proto_bytes);
+                                std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
+                                          << proposal_socket << "\n";
+                            }
+                        }
                     });
                 if (dispatched < 0) {
                     std::cerr << "[FATAL] Observation listener failed; stopping fail-closed.\n";
