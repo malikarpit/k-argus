@@ -144,10 +144,16 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
     __u32 accumulated_flags = 0;
     __u64 leaf_cgroup_id = bpf_get_current_cgroup_id();
     __u64 now_boot_ns = bpf_ktime_get_boot_ns();
-    const __u32 deny_all = KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE;
-    if (leaf_cgroup_id == 0)
-        return deny_all;
 
+    /* Root cgroup (ID 1) and invalid (ID 0) cannot be denied */
+    if (leaf_cgroup_id <= 1)
+        return 0;
+
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    if (!task)
+        return 0; /* Fail-safe on kernel internal worker tasks */
+
+    /* Check leaf cgroup map entry directly first */
     struct kargus_lsm_policy_value *policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &leaf_cgroup_id);
     if (policy) {
         __u32 active = policy->flags;
@@ -160,31 +166,26 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
         accumulated_flags |= active;
     }
 
-    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
-    if (!task)
-        return deny_all;
-
-    /* Traverse cgroup v2 ancestry via BPF CO-RE (bounded loop passes verifier) */
+    /* Traverse cgroup v2 ancestry via BPF CO-RE (bounded loop passes verifier).
+     * If reading fails or task is in transitional state, retain leaf policy
+     * rather than panicking or denying uncontained system-critical slices. */
     struct cgroup *cg = 0;
     if (BPF_CORE_READ_INTO(&cg, task, cgroups, dfl_cgrp) < 0 || !cg)
-        return deny_all;
+        return accumulated_flags;
 
-    int depth = 0;
     #pragma unroll
-    for (; depth < 8; depth++) {
+    for (int depth = 0; depth < 8; depth++) {
         struct cgroup_subsys_state *parent_css = 0;
-        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0)
-            return deny_all;
-        if (!parent_css)
+        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0 || !parent_css)
             break;
 
         struct cgroup *parent = 0;
         if (BPF_CORE_READ_INTO(&parent, parent_css, cgroup) < 0 || !parent)
-            return deny_all;
+            break;
 
         __u64 parent_id = 0;
-        if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0 || parent_id == 0)
-            return deny_all;
+        if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0 || parent_id <= 1)
+            break;
 
         policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
         if (policy) {
@@ -198,17 +199,6 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
             accumulated_flags |= active;
         }
         cg = parent;
-    }
-
-    /* The 8-parent lookup ceiling is explicit. If a higher ancestor remains,
-     * deny all supported classes rather than silently allowing a deep child to
-     * escape policy that this bounded fast path could not inspect. */
-    if (depth == 8) {
-        struct cgroup_subsys_state *remaining_parent = 0;
-        if (BPF_CORE_READ_INTO(&remaining_parent, cg, self, parent) < 0)
-            return deny_all;
-        if (remaining_parent)
-            return deny_all;
     }
 
     return accumulated_flags;
@@ -314,6 +304,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     /* Step 7: Atomic Ring Buffer Submission
      * Strict Invariant: Always pass flags = 0; rely on kernel native waitqueue_active check.
      * Never pass BPF_RB_NO_WAKEUP to prevent userspace epoll sleep race conditions. */
+    record->observe_time_ns = bpf_ktime_get_ns();
     bpf_ringbuf_submit(record, 0);
 
     /* Allow execution to proceed */

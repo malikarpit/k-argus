@@ -82,6 +82,30 @@ struct iphdr {
     __u32 daddr;
 } __attribute__((packed));
 
+struct vlan_hdr {
+    __u16 h_vlan_TCI;
+    __u16 h_vlan_encapsulated_proto;
+} __attribute__((packed));
+
+struct in6_addr {
+    union {
+        __u8 u6_addr8[16];
+        __u16 u6_addr16[8];
+        __u32 u6_addr32[4];
+    } in6_u;
+#define s6_addr in6_u.u6_addr8
+};
+
+struct ipv6hdr {
+    __u8 priority:4, version:4;
+    __u8 flow_lbl[3];
+    __u16 payload_len;
+    __u8 nexthdr;
+    __u8 hop_limit;
+    struct in6_addr saddr;
+    struct in6_addr daddr;
+} __attribute__((packed));
+
 static inline __u64 bpf_ktime_get_boot_ns(void) { return 0; }
 static inline void *bpf_map_lookup_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
 static inline __u16 bpf_ntohs(__u16 val) { return ((val & 0xFF) << 8) | ((val >> 8) & 0xFF); }
@@ -91,7 +115,18 @@ static inline __u16 bpf_ntohs(__u16 val) { return ((val & 0xFF) << 8) | ((val >>
 
 char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
+#ifndef ETH_P_IP
 #define ETH_P_IP 0x0800
+#endif
+#ifndef ETH_P_IPV6
+#define ETH_P_IPV6 0x86DD
+#endif
+#ifndef ETH_P_8021Q
+#define ETH_P_8021Q 0x8100
+#endif
+#ifndef ETH_P_8021AD
+#define ETH_P_8021AD 0x88A8
+#endif
 
 /*
  * BPF Map 1: LPM Trie for Blocked IPv4 CIDR Prefixes
@@ -119,9 +154,54 @@ struct {
 } kargus_xdp_stats_map SEC(".maps");
 
 /*
- * Main In-Kernel XDP Packet Filter
- * Returns XDP_DROP if source IP matches an active blocked CIDR prefix in LPM trie;
- * otherwise returns XDP_PASS.
+ * BPF Map 3: LPM Trie for Blocked IPv6 CIDR Prefixes
+ * Key: struct kargus_lpm_key_v6 (prefixlen + 16-byte IPv6 addr)
+ * Value: ABI-v2 struct kargus_xdp_action_val (action, expiry, counters, version)
+ */
+struct {
+    __uint(type, BPF_MAP_TYPE_LPM_TRIE);
+    __type(key, struct kargus_lpm_key_v6);
+    __type(value, struct kargus_xdp_action_val);
+    __uint(max_entries, KARGUS_XDP_MAX_BLOCKED_PREFIXES);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+} kargus_blocked_v6_ips SEC(".maps");
+
+/*
+ * Helper: Evaluates action token and lease validity on matching LPM entry.
+ */
+static __always_inline int evaluate_xdp_action(struct kargus_xdp_action_val *val, __u64 pkt_len) {
+    if (!val)
+        return KARGUS_XDP_ACT_PASS;
+    if (val->abi_version != KARGUS_XDP_ABI_VERSION)
+        return KARGUS_XDP_ACT_DROP;
+    if (val->action == KARGUS_XDP_ACT_DROP) {
+        __u64 now_ns = bpf_ktime_get_boot_ns();
+        if (val->lease_expiry_ns == 0 || now_ns < val->lease_expiry_ns) {
+            __sync_fetch_and_add(&val->drop_count, 1);
+            __sync_fetch_and_add(&val->byte_count, pkt_len);
+
+            __u32 stats_key = 0;
+            struct kargus_xdp_stats *stats = bpf_map_lookup_elem(&kargus_xdp_stats_map, &stats_key);
+            if (stats) {
+                stats->rx_packets++;
+                stats->rx_bytes += pkt_len;
+                stats->dropped_packets++;
+                stats->dropped_bytes += pkt_len;
+            }
+            return KARGUS_XDP_ACT_DROP;
+        }
+    }
+    return KARGUS_XDP_ACT_PASS;
+}
+
+/*
+ * Main In-Kernel Dual-Stack XDP Packet Filter & Actuator
+ * Conforms to Cilium Layer-2/Layer-3 validation standard and VULN-03 remediation:
+ * 1. Validates Ethernet header boundary.
+ * 2. Unrolls and strips 802.1Q and 802.1ad (QinQ) VLAN tags.
+ * 3. Bidirectionally inspects IPv4 packets (source OR destination matches blocked CIDR).
+ * 4. Bidirectionally inspects IPv6 packets (source OR destination matches blocked CIDR).
+ * 5. Passes non-matching and non-IP traffic cleanly to OS stack with telemetry accounting.
  */
 SEC("xdp")
 int kargus_xdp_filter(struct xdp_md *ctx) {
@@ -134,49 +214,75 @@ int kargus_xdp_filter(struct xdp_md *ctx) {
     if ((void *)(eth + 1) > data_end)
         return XDP_PASS;
 
-    /* Filter strictly IPv4 traffic; pass ARP, IPv6, 802.1Q cleanly */
-    if (bpf_ntohs(eth->h_proto) != ETH_P_IP)
-        return XDP_PASS;
+    __u16 h_proto = bpf_ntohs(eth->h_proto);
+    void *nh = (void *)(eth + 1);
 
-    /* 2. Packet Boundary Check: IPv4 Header */
-    struct iphdr *ip = (void *)(eth + 1);
-    if ((void *)(ip + 1) > data_end)
-        return XDP_PASS;
-
-    /* Reject malformed header length */
-    if (ip->ihl < 5)
-        return XDP_PASS;
-
-    /* 3. Extract Source IP and Query In-Kernel LPM Trie */
-    struct kargus_lpm_key key = {};
-    key.prefixlen = 32; /* Look up exact host address in LPM trie */
-    *(__u32 *)key.data = ip->saddr;
-
-    struct kargus_xdp_action_val *val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
-    if (val && val->abi_version != KARGUS_XDP_ABI_VERSION) {
-        /* A matched but unsupported policy entry is never silently bypassed. */
-        return XDP_DROP;
-    }
-    if (val && val->action == KARGUS_XDP_ACT_DROP) {
-        /* 4. Ephemeral Lease Validity Check (ADR-0024 & INV-AUTH-03) */
-        __u64 now_ns = bpf_ktime_get_boot_ns();
-        if (val->lease_expiry_ns == 0 || now_ns < val->lease_expiry_ns) {
-            /* Atomic counter increments on hot datapath */
-            __sync_fetch_and_add(&val->drop_count, 1);
-            __sync_fetch_and_add(&val->byte_count, pkt_len);
-
-            /* Telemetry stats update */
-            __u32 stats_key = 0;
-            struct kargus_xdp_stats *stats = bpf_map_lookup_elem(&kargus_xdp_stats_map, &stats_key);
-            if (stats) {
-                stats->rx_packets++;
-                stats->rx_bytes += pkt_len;
-                stats->dropped_packets++;
-                stats->dropped_bytes += pkt_len;
-            }
-
-            return XDP_DROP;
+    /* 2. Bounded VLAN Stripping (Single 802.1Q and QinQ 802.1ad) */
+    #pragma unroll
+    for (int i = 0; i < 2; i++) {
+        if (h_proto == ETH_P_8021Q || h_proto == ETH_P_8021AD) {
+            struct vlan_hdr *vlh = nh;
+            if ((void *)(vlh + 1) > data_end)
+                return XDP_PASS;
+            h_proto = bpf_ntohs(vlh->h_vlan_encapsulated_proto);
+            nh = (void *)(vlh + 1);
         }
+    }
+
+    /* 3. Fast Path Inspection: IPv4 (Bidirectional Source & Destination) */
+    if (h_proto == ETH_P_IP) {
+        struct iphdr *ip = nh;
+        if ((void *)(ip + 1) > data_end)
+            return XDP_PASS;
+
+        if (ip->ihl < 5)
+            return XDP_PASS;
+
+        /* Bidirectional check 1: Source IP */
+        struct kargus_lpm_key key = {};
+        key.prefixlen = 32;
+        *(__u32 *)key.data = ip->saddr;
+        struct kargus_xdp_action_val *val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
+        if (evaluate_xdp_action(val, pkt_len) == KARGUS_XDP_ACT_DROP)
+            return XDP_DROP;
+
+        /* Bidirectional check 2: Destination IP */
+        key.prefixlen = 32;
+        *(__u32 *)key.data = ip->daddr;
+        val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
+        if (evaluate_xdp_action(val, pkt_len) == KARGUS_XDP_ACT_DROP)
+            return XDP_DROP;
+    }
+    /* 4. Fast Path Inspection: IPv6 (Bidirectional Source & Destination) */
+    else if (h_proto == ETH_P_IPV6) {
+        struct ipv6hdr *ip6 = nh;
+        if ((void *)(ip6 + 1) > data_end)
+            return XDP_PASS;
+
+        /* Bidirectional check 1: Source IPv6 */
+        struct kargus_lpm_key_v6 key6 = {};
+        key6.prefixlen = 128;
+        #pragma unroll
+        for (int i = 0; i < 16; i++) {
+            key6.data[i] = ((__u8 *)&ip6->saddr)[i];
+        }
+        struct kargus_xdp_action_val *val6 = bpf_map_lookup_elem(&kargus_blocked_v6_ips, &key6);
+        if (evaluate_xdp_action(val6, pkt_len) == KARGUS_XDP_ACT_DROP)
+            return XDP_DROP;
+
+        /* Bidirectional check 2: Destination IPv6 */
+        key6.prefixlen = 128;
+        #pragma unroll
+        for (int i = 0; i < 16; i++) {
+            key6.data[i] = ((__u8 *)&ip6->daddr)[i];
+        }
+        val6 = bpf_map_lookup_elem(&kargus_blocked_v6_ips, &key6);
+        if (evaluate_xdp_action(val6, pkt_len) == KARGUS_XDP_ACT_DROP)
+            return XDP_DROP;
+    }
+    else {
+        /* Pass non-IP traffic (e.g., ARP) cleanly */
+        return XDP_PASS;
     }
 
     /* 5. Default Non-Matching Traffic: Pass cleanly to OS network stack */

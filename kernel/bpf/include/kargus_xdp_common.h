@@ -44,6 +44,17 @@ struct kargus_lpm_key {
 } __attribute__((packed));
 
 /*
+ * In-Kernel LPM Trie Key Structure for IPv6
+ * Compatible with BPF_MAP_TYPE_LPM_TRIE requirements:
+ * The first 4 bytes MUST be prefixlen (in bits: 0 to 128 for IPv6).
+ * Total size: 20 bytes.
+ */
+struct kargus_lpm_key_v6 {
+    __u32 prefixlen;   /* 4 bytes: Prefix length in bits (0..128) */
+    __u8  data[16];    /* 16 bytes: IPv6 address bytes in network byte order */
+} __attribute__((packed));
+
+/*
  * In-Kernel Action Value Structure
  * Stored in kargus_blocked_ips LPM trie map.
  * ABI v2 is 40 bytes. The version prevents old monotonic-clock entries from
@@ -75,6 +86,7 @@ struct kargus_xdp_stats {
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(struct kargus_lpm_key) == 8, "kargus_lpm_key must be exactly 8 bytes");
+_Static_assert(sizeof(struct kargus_lpm_key_v6) == 20, "kargus_lpm_key_v6 must be exactly 20 bytes");
 _Static_assert(sizeof(struct kargus_xdp_action_val) == 40, "kargus_xdp_action_val must be exactly 40 bytes");
 _Static_assert(sizeof(struct kargus_xdp_stats) == 48, "kargus_xdp_stats must be exactly 48 bytes");
 #endif

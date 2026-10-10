@@ -32,9 +32,23 @@ impl BpfProbeManifest {
     /// Validates that ELF probe bytecode matches the expected SHA-256 manifest hash.
     pub fn validate_probe_digest(probe_bytes: &[u8], expected_sha256: &[u8; 32]) -> io::Result<()> {
         if expected_sha256.iter().all(|&b| b == 0) {
-            // Unset/wildcard manifest entry permitted only in non-production tests
-            return Ok(());
+            #[cfg(test)]
+            {
+                return Ok(());
+            }
+            #[cfg(not(test))]
+            {
+                if std::env::var("KARGUS_ALLOW_UNVERIFIED_BPF").map(|v| v == "1").unwrap_or(false) {
+                    eprintln!("[LOADER-SECURITY-WARN] Wildcard BPF digest permitted via KARGUS_ALLOW_UNVERIFIED_BPF=1 override");
+                    return Ok(());
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "BPF probe SHA-256 digest is all-zero wildcard; unverified bytecode is prohibited in production (VULN-04, REQ-KERN-001)"
+                ));
+            }
         }
+
         let mut hasher = Sha256::new();
         hasher.update(probe_bytes);
         let computed: [u8; 32] = hasher.finalize().into();

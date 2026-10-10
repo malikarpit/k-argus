@@ -25,6 +25,10 @@ pub enum BpfObserverError {
 // C ABI extern declarations
 extern "C" {
     fn kargus_bpf_init(obj_path: *const std::os::raw::c_char) -> *mut std::ffi::c_void;
+    fn kargus_bpf_init_with_pins(
+        obj_path: *const std::os::raw::c_char,
+        pin_dir: *const std::os::raw::c_char,
+    ) -> *mut std::ffi::c_void;
     fn kargus_bpf_set_callback(
         ctx: *mut std::ffi::c_void,
         cb: extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize) -> std::os::raw::c_int,
@@ -33,8 +37,10 @@ extern "C" {
     fn kargus_bpf_poll(ctx: *mut std::ffi::c_void, timeout_ms: std::os::raw::c_int) -> std::os::raw::c_int;
     fn kargus_bpf_consume(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_get_drops(ctx: *mut std::ffi::c_void) -> u64;
+    fn kargus_bpf_get_denied_map_fd(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_close(ctx: *mut std::ffi::c_void);
 }
+
 
 /// Trampoline context passed to libbpf C callbacks
 struct TrampolineContext<'a, F> {
@@ -126,6 +132,70 @@ impl BpfObserver {
             })
         }
     }
+
+    /// Loads the compiled BPF object, attaches all three LSM hooks, and pins maps into bpffs.
+    pub fn load_and_attach_with_pins<P: AsRef<Path>, Q: AsRef<Path>>(
+        bpf_obj_path: P,
+        pin_dir: Option<Q>,
+    ) -> Result<Self, BpfObserverError> {
+        #[cfg(target_os = "linux")]
+        {
+            let path_str = bpf_obj_path
+                .as_ref()
+                .to_str()
+                .ok_or_else(|| BpfObserverError::InitFailed("Invalid path UTF-8".to_string()))?;
+            let c_path = CString::new(path_str)
+                .map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
+
+            let c_pin_dir = match pin_dir {
+                Some(ref p) => {
+                    let s = p.as_ref().to_str().ok_or_else(|| BpfObserverError::InitFailed("Invalid pin dir UTF-8".to_string()))?;
+                    Some(CString::new(s).map_err(|e| BpfObserverError::InitFailed(e.to_string()))?)
+                }
+                None => None,
+            };
+
+            let pin_ptr = c_pin_dir.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
+            let raw = unsafe { kargus_bpf_init_with_pins(c_path.as_ptr(), pin_ptr) };
+
+            if raw.is_null() {
+                return Err(BpfObserverError::InitFailed(format!(
+                    "kargus_bpf_init_with_pins failed for {}",
+                    path_str
+                )));
+            }
+
+            Ok(Self {
+                raw_ctx: raw,
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            })
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (bpf_obj_path, pin_dir);
+            Ok(Self {
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            })
+        }
+    }
+
+    /// Returns the file descriptor of the pinned denied cgroups hash map if available.
+    pub fn get_denied_map_fd(&self) -> Option<i32> {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.raw_ctx.is_null() {
+                let fd = unsafe { kargus_bpf_get_denied_map_fd(self.raw_ctx) };
+                if fd >= 0 {
+                    return Some(fd);
+                }
+            }
+        }
+        None
+    }
+
 
     /// Creates a mock observer for unit and integration testing without attaching to the kernel.
     pub fn new_mock() -> Self {

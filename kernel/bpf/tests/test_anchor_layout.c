@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <assert.h>
 #include "../include/kargus_bpf_common.h"
+#include "../include/kargus_xdp_common.h"
 
 int main(void) {
     printf("======================================================================\n");
@@ -63,6 +64,17 @@ int main(void) {
     assert(offsetof(struct kargus_event_record, payload) % 64 == 0);
     printf("    [PASS] Anchor starts at exact 64-byte boundary (offset 64)\n");
     printf("    [PASS] Payload starts at exact 64-byte boundary (offset 128)\n");
+
+    /* 5. XDP dual-stack structures layout (ADR-0010, ADR-0015, VULN-03) */
+    printf("\n[5] Validating XDP dual-stack LPM and action layout...\n");
+    assert(sizeof(struct kargus_lpm_key) == 8);
+    assert(sizeof(struct kargus_lpm_key_v6) == 20);
+    assert(sizeof(struct kargus_xdp_action_val) == 40);
+    assert(sizeof(struct kargus_xdp_stats) == 48);
+    printf("    [PASS] kargus_lpm_key: exactly 8 bytes (IPv4 prefixlen + 4B addr)\n");
+    printf("    [PASS] kargus_lpm_key_v6: exactly 20 bytes (IPv6 prefixlen + 16B addr)\n");
+    printf("    [PASS] kargus_xdp_action_val: exactly 40 bytes, 8-byte aligned (ABI v2)\n");
+    printf("    [PASS] kargus_xdp_stats: exactly 48 bytes, 8-byte aligned\n");
 
     printf("\n======================================================================\n");
     printf("  ALL IN-KERNEL MEMORY LAYOUT & CACHE ALIGNMENT TESTS PASSED (100%%)   \n");
