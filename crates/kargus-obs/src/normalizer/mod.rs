@@ -84,9 +84,57 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
+use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
+
+/// Thread-safe bounded LRU-style cache for executable binary SHA-256 digests.
+#[derive(Debug)]
+pub struct HashStore {
+    cache: RwLock<HashMap<String, Vec<u8>>>,
+}
+
+impl Default for HashStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HashStore {
+    pub fn new() -> Self {
+        Self {
+            cache: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn get(&self, path: &str) -> Option<Vec<u8>> {
+        self.cache.read().ok()?.get(path).cloned()
+    }
+
+    pub fn insert(&self, path: &str, hash: Vec<u8>) {
+        if let Ok(mut lock) = self.cache.write() {
+            if lock.len() >= 1024 {
+                lock.clear();
+            }
+            lock.insert(path.to_string(), hash);
+        }
+    }
+
+    pub fn get_or_compute(&self, path: &str) -> Vec<u8> {
+        if path.is_empty() {
+            return Vec::new();
+        }
+        if let Some(h) = self.get(path) {
+            return h;
+        }
+        let h = hash_binary_file(path);
+        if !h.is_empty() {
+            self.insert(path, h.clone());
+        }
+        h
+    }
+}
 
 /// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012).
 #[derive(Debug, Clone)]
@@ -101,6 +149,7 @@ pub struct AsyncHashEnricher {
     sender: SyncSender<HashJob>,
     worker_count: usize,
     capacity: usize,
+    hash_store: Arc<HashStore>,
 }
 
 impl AsyncHashEnricher {
@@ -109,16 +158,25 @@ impl AsyncHashEnricher {
 
     /// Creates an enricher with standard bounded queue capacity (256) and 4 worker threads.
     pub fn new() -> Self {
-        Self::with_config(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS)
+        Self::with_config_and_store(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()))
+    }
+
+    pub fn with_store(hash_store: Arc<HashStore>) -> Self {
+        Self::with_config_and_store(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, hash_store)
     }
 
     /// Creates an enricher with configurable capacity and worker thread count.
     pub fn with_config(capacity: usize, worker_count: usize) -> Self {
+        Self::with_config_and_store(capacity, worker_count, Arc::new(HashStore::new()))
+    }
+
+    pub fn with_config_and_store(capacity: usize, worker_count: usize, hash_store: Arc<HashStore>) -> Self {
         let (tx, rx) = sync_channel::<HashJob>(capacity);
         let rx_arc = Arc::new(Mutex::new(rx));
 
         for i in 0..worker_count {
             let rx_worker = Arc::clone(&rx_arc);
+            let store = Arc::clone(&hash_store);
             let _ = thread::Builder::new()
                 .name(format!("kargus-hash-{}", i))
                 .spawn(move || {
@@ -126,7 +184,10 @@ impl AsyncHashEnricher {
                         let lock = rx_worker.lock().unwrap();
                         lock.recv()
                     } {
-                        let _hash = hash_binary_file(&job.binary_path);
+                        let hash = hash_binary_file(&job.binary_path);
+                        if !hash.is_empty() {
+                            store.insert(&job.binary_path, hash);
+                        }
                     }
                 });
         }
@@ -135,6 +196,7 @@ impl AsyncHashEnricher {
             sender: tx,
             worker_count,
             capacity,
+            hash_store,
         }
     }
 
@@ -143,6 +205,10 @@ impl AsyncHashEnricher {
     /// to preserve the sub-50µs ring buffer consumption SLA.
     pub fn try_submit(&self, job: HashJob) -> Result<(), TrySendError<HashJob>> {
         self.sender.try_send(job)
+    }
+
+    pub fn hash_store(&self) -> Arc<HashStore> {
+        Arc::clone(&self.hash_store)
     }
 
     pub fn capacity(&self) -> usize {
@@ -176,6 +242,7 @@ pub struct ReusableNormalizer {
     frame_buf: Vec<u8>,
     cached_boot_uuid: Option<String>,
     seq_counter: std::sync::atomic::AtomicU64,
+    hash_store: Arc<HashStore>,
 }
 
 impl Default for ReusableNormalizer {
@@ -186,6 +253,10 @@ impl Default for ReusableNormalizer {
 
 impl ReusableNormalizer {
     pub fn new() -> Self {
+        Self::with_hash_store(Arc::new(HashStore::new()))
+    }
+
+    pub fn with_hash_store(hash_store: Arc<HashStore>) -> Self {
         let cached_boot_uuid = read_system_boot_uuid();
         Self {
             // Pre-allocate 64 KB capacity (INV-E07 ceiling)
@@ -193,7 +264,12 @@ impl ReusableNormalizer {
             frame_buf: Vec::with_capacity(65536 + 4),
             cached_boot_uuid,
             seq_counter: std::sync::atomic::AtomicU64::new(1),
+            hash_store,
         }
+    }
+
+    pub fn hash_store(&self) -> Arc<HashStore> {
+        Arc::clone(&self.hash_store)
     }
 
     /// Normalizes a raw 640-byte in-kernel event record into a typed ObservationEvent ($O_1$).
@@ -225,13 +301,31 @@ impl ReusableNormalizer {
             mnt_ns_id: record.anchor.mnt_ns_id,
         };
 
-        // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017)
+        let event_time_ns = record.timestamp_ns;
+        let observe_time_ns = if record.observe_time_ns >= event_time_ns {
+            record.observe_time_ns
+        } else {
+            event_time_ns
+        };
+        let receive_time_ns = if receive_time_ns >= observe_time_ns {
+            receive_time_ns
+        } else {
+            observe_time_ns
+        };
+        let process_time_ns = if now_ns >= receive_time_ns {
+            now_ns
+        } else {
+            receive_time_ns
+        };
+        let validity_time_ns = receive_time_ns.saturating_add(10_000_000_000);
+
+        // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017, VULN-07)
         let temporal = TemporalCoordinate {
-            event_time_ns: record.timestamp_ns,
-            observe_time_ns: record.timestamp_ns,
+            event_time_ns,
+            observe_time_ns,
             receive_time_ns,
-            process_time_ns: now_ns,
-            validity_time_ns: receive_time_ns.saturating_add(10_000_000_000), // 10s deadline
+            process_time_ns,
+            validity_time_ns,
             clock_dispersion_ns: 0,
         };
 
@@ -245,14 +339,8 @@ impl ReusableNormalizer {
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
-            // Do not resolve and read an attacker-controlled path on the
-            // latency-sensitive event callback. The event currently carries
-            // no pinned executable file identity, so synchronous path hashing
-            // can both stall ring-buffer draining and bind a replacement file
-            // rather than the object that was executed. Keep the optional
-            // digest absent until an inode-bound, bounded off-path enricher is
-            // integrated; an absent digest must never be treated as trust.
-            let sha256_binary = Vec::new();
+            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05)
+            let sha256_binary = self.hash_store.get_or_compute(&binary_path);
 
             let exec = ProcessExecutionEvent {
                 anchor: Some(anchor),

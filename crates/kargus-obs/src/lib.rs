@@ -8,7 +8,7 @@ pub mod backpressure;
 pub mod timing;
 
 pub use normalizer::{
-    AsyncHashEnricher, FramingError, HashJob, ObservationEvent, ReusableNormalizer,
+    AsyncHashEnricher, FramingError, HashJob, HashStore, ObservationEvent, ReusableNormalizer,
 };
 pub use validator::{ObservationValidator, ValidationError};
 pub use evidence::{

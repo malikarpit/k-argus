@@ -59,7 +59,10 @@ struct kargus_event_record {
     unsigned int flags;                          /* 4 bytes: KARGUS_EXEC_FLAG_* */
     char comm[16];                               /* 16 bytes: Task command name */
     struct kargus_process_anchor_raw anchor;     /* 56 bytes: Canonical 5-tuple process anchor (bytes 64..119) */
-    unsigned char _reserved_pad[8];              /* 8 bytes: Padding to 128-byte cache line boundary (bytes 120..127) */
+    union {
+        unsigned char _reserved_pad[8];          /* 8 bytes: Padding to 128-byte cache line boundary (bytes 120..127) */
+        unsigned long long observe_time_ns;      /* 8 bytes: Kernel ringbuf commit stamp (bytes 120..127) - t_o */
+    };
     unsigned char payload[KARGUS_MAX_PATH_LEN];  /* 512 bytes: Null-terminated executable path (bytes 128..639) */
 } __attribute__((aligned(8)));
 

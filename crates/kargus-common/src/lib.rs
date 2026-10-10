@@ -82,7 +82,7 @@ pub struct KargusEventRecord {
     pub flags: u32,
     pub comm: [u8; 16],
     pub anchor: CanonicalProcessAnchor,
-    pub _reserved_pad: [u8; 8],
+    pub observe_time_ns: u64,
     pub payload: [u8; KARGUS_MAX_PATH_LEN],
 }
 
@@ -101,7 +101,7 @@ impl Default for KargusEventRecord {
             flags: 0,
             comm: [0u8; 16],
             anchor: CanonicalProcessAnchor::empty(),
-            _reserved_pad: [0u8; 8],
+            observe_time_ns: 0,
             payload: [0u8; KARGUS_MAX_PATH_LEN],
         }
     }

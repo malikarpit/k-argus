@@ -14,18 +14,20 @@ use kargus_obs::evidence::{
     EvidenceObject, EvidenceSigner, ShardedReplayCache,
     DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO,
 };
-use kargus_obs::normalizer::ReusableNormalizer;
+use kargus_obs::normalizer::{AsyncHashEnricher, ReusableNormalizer};
 use kargus_obs::validator::ObservationValidator;
 use prost::Message;
 use std::env;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, TrySendError};
+use std::time::Duration;
 use zeroize::Zeroize;
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
+static EGRESS_DROPS: AtomicU64 = AtomicU64::new(0);
 
 extern "C" fn sig_handler(_sig: std::os::raw::c_int) {
     RUNNING.store(false, Ordering::SeqCst);
@@ -352,9 +354,10 @@ fn main() {
         }
         obs
     } else {
-        match BpfObserver::load_and_attach(&config.bpf_obj_path) {
+        let pin_dir = std::env::var("KARGUS_BPF_PIN_DIR").unwrap_or_else(|_| "/sys/fs/bpf/kargus".to_string());
+        match BpfObserver::load_and_attach_with_pins(&config.bpf_obj_path, Some(&pin_dir)) {
             Ok(obs) => {
-                eprintln!("  Mode: NATIVE KERNEL BPF (Attached successfully)");
+                eprintln!("  Mode: NATIVE KERNEL BPF (Attached all LSM hooks and pinned maps successfully)");
                 obs
             }
             Err(e) => {
@@ -365,7 +368,8 @@ fn main() {
         }
     };
 
-    let normalizer = ReusableNormalizer::new();
+    let hash_enricher = AsyncHashEnricher::new();
+    let normalizer = ReusableNormalizer::with_hash_store(hash_enricher.hash_store());
     let mut ipc_stream: Option<UnixStream> = None;
 
     if config.socket_path.is_some() && config.socket_peer_uid.is_none() {
@@ -389,6 +393,26 @@ fn main() {
             }
         }
     }
+
+    let (egress_tx, egress_rx) = sync_channel::<Vec<u8>>(16384);
+    let egress_thread = if let Some(mut stream) = ipc_stream {
+        Some(
+            std::thread::Builder::new()
+                .name("kargus-obs-egress".to_string())
+                .spawn(move || {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    while let Ok(frame) = egress_rx.recv() {
+                        if let Err(e) = stream.write_all(&frame) {
+                            eprintln!("[OBS-EGRESS] Dropped frame or error writing to Zone 2 UDS: {}", e);
+                            break;
+                        }
+                    }
+                })
+                .expect("Failed to spawn egress worker thread"),
+        )
+    } else {
+        None
+    };
 
     let mut total_processed = 0;
     let mut total_rejected = 0;
@@ -450,12 +474,18 @@ fn main() {
             // 5. Wrap in in-toto DSSE Signed EvidenceObject (Phase ENG-04-B03)
             let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, proto_encode_buf.clone());
 
-            // 6. Uniform 4-byte length-prefixed Protobuf streaming to UDS (Option A, ADR-0006)
-            if let Some(ref mut stream) = ipc_stream {
+            // 6. Decoupled asynchronous IPC streaming to UDS (Option A, ADR-0006, VULN-06)
+            if egress_thread.is_some() {
                 if let Ok(()) = evidence.serialize_framed(&mut framed_evidence_buf) {
-                    if let Err(e) = stream.write_all(&framed_evidence_buf) {
-                        eprintln!("[FATAL] IPC evidence delivery failed: {}. Stopping broker rather than silently dropping the stream.", e);
-                        std::process::exit(1);
+                    match egress_tx.try_send(framed_evidence_buf.clone()) {
+                        Ok(()) => {}
+                        Err(TrySendError::Full(_)) => {
+                            eprintln!("[DROP VULN-06] Egress buffer saturated; dropping frame to protect kernel ring buffer drain SLA");
+                            EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(TrySendError::Disconnected(_)) => {
+                            eprintln!("[ERROR] Egress worker disconnected");
+                        }
                     }
                 }
             }
@@ -500,11 +530,20 @@ fn main() {
         }
     }
 
+    drop(egress_tx);
+    if let Some(handle) = egress_thread {
+        let _ = handle.join();
+    }
+
     let drop_count = observer.query_drop_count().unwrap_or(0);
+    let egress_drops = EGRESS_DROPS.load(Ordering::Relaxed);
     eprintln!("=== K-ARGUS Observation Broker Terminated Cleanly ===");
     eprintln!("  Total Events Processed: {}", total_processed);
     eprintln!("  Total Rejected Invalid: {}", total_rejected);
     eprintln!("  Total Dropped Records: {}", drop_count);
+    if egress_drops > 0 {
+        eprintln!("  Total Egress Drops (Saturated IPC): {}", egress_drops);
+    }
 
     if drop_count > 0 {
         eprintln!("[WARN INV-E06] Observable drop threshold breached: {} drops detected!", drop_count);
