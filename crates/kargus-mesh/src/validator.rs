@@ -122,6 +122,30 @@ struct TemporalEnvelope {
     temporal: Option<TemporalFields>,
 }
 
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ObservationTemporalProto {
+    #[prost(string, tag = "1")]
+    pub event_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub temporal: Option<TemporalCoordinateProto>,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TemporalCoordinateProto {
+    #[prost(uint64, tag = "1")]
+    pub event_time_ns: u64,
+    #[prost(uint64, tag = "2")]
+    pub observe_time_ns: u64,
+    #[prost(uint64, tag = "3")]
+    pub receive_time_ns: u64,
+    #[prost(uint64, tag = "4")]
+    pub process_time_ns: u64,
+    #[prost(uint64, tag = "5")]
+    pub validity_time_ns: u64,
+    #[prost(uint32, tag = "6")]
+    pub clock_dispersion_ns: u32,
+}
+
 fn signed_delta(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
@@ -320,40 +344,92 @@ impl ReceiverValidator {
         // Check event/observation/transmit ordering only within the sender's
         // single monotonic domain. Receiver-side age requires a challenge or a
         // separately specified synchronized-clock uncertainty contract.
-        if let Ok(temporal_env) = serde_json::from_slice::<TemporalEnvelope>(&evidence.payload) {
-            let t_e = temporal_env
+        let mut t_e: Option<u64> = None;
+        let mut t_o: Option<u64> = None;
+        let mut t_v: Option<u64> = None;
+
+        if evidence.payload_type == "application/vnd.kargus.observation.v1+proto" {
+            match ObservationTemporalProto::decode(&evidence.payload[..]) {
+                Ok(obs_proto) => {
+                    if let Some(temp) = obs_proto.temporal {
+                        t_e = Some(temp.event_time_ns);
+                        t_o = Some(temp.observe_time_ns);
+                        if temp.validity_time_ns > 0 {
+                            t_v = Some(temp.validity_time_ns);
+                        }
+                    } else if let Ok(temp) = TemporalCoordinateProto::decode(&evidence.payload[..]) {
+                        t_e = Some(temp.event_time_ns);
+                        t_o = Some(temp.observe_time_ns);
+                        if temp.validity_time_ns > 0 {
+                            t_v = Some(temp.validity_time_ns);
+                        }
+                    } else {
+                        return ValidationOutcome::Rejected {
+                            error: ValidationError::SchemaViolation("Protobuf observation payload missing temporal coordinate".into()),
+                            authenticated_header: Some(auth_header),
+                        };
+                    }
+                }
+                Err(e) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::MalformedProtobuf(format!("Failed to decode Protobuf observation payload: {e}")),
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+            }
+        } else if let Ok(temporal_env) = serde_json::from_slice::<TemporalEnvelope>(&evidence.payload) {
+            t_e = temporal_env
                 .event_time_ns
                 .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.event_time_ns));
-            let t_o = temporal_env
+            t_o = temporal_env
                 .observe_time_ns
                 .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.observe_time_ns));
+        } else if let Ok(obs_proto) = ObservationTemporalProto::decode(&evidence.payload[..]) {
+            if let Some(temp) = obs_proto.temporal {
+                t_e = Some(temp.event_time_ns);
+                t_o = Some(temp.observe_time_ns);
+                if temp.validity_time_ns > 0 {
+                    t_v = Some(temp.validity_time_ns);
+                }
+            }
+        }
 
-            if let (Some(te), Some(to)) = (t_e, t_o) {
-                if te > to {
+        if let (Some(te), Some(to)) = (t_e, t_o) {
+            if te > to {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(te - to),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            // Observation must not postdate transmission. A sender may also
+            // not forward evidence that was already stale in its own clock
+            // domain by more than the configured bound.
+            if to > send_time {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(to - send_time),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            if send_time - to > self.max_drift_ns {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(send_time - to),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            if let Some(tv) = t_v {
+                if send_time > tv {
                     return ValidationOutcome::Rejected {
                         error: ValidationError::TemporalDriftExceeded {
-                            diff_ns: signed_delta(te - to),
-                            max_drift_ns: self.max_drift_ns,
-                        },
-                        authenticated_header: Some(auth_header),
-                    };
-                }
-                // Observation must not postdate transmission. A sender may also
-                // not forward evidence that was already stale in its own clock
-                // domain by more than the configured bound.
-                if to > send_time {
-                    return ValidationOutcome::Rejected {
-                        error: ValidationError::TemporalDriftExceeded {
-                            diff_ns: signed_delta(to - send_time),
-                            max_drift_ns: self.max_drift_ns,
-                        },
-                        authenticated_header: Some(auth_header),
-                    };
-                }
-                if send_time - to > self.max_drift_ns {
-                    return ValidationOutcome::Rejected {
-                        error: ValidationError::TemporalDriftExceeded {
-                            diff_ns: signed_delta(send_time - to),
+                            diff_ns: signed_delta(send_time - tv),
                             max_drift_ns: self.max_drift_ns,
                         },
                         authenticated_header: Some(auth_header),

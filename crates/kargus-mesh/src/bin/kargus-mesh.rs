@@ -20,6 +20,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut allowed_peers: Vec<String> = Vec::new();
     let mut peer_key_paths: Vec<(String, String)> = Vec::new();
     let mut peer_pubkeys = HashMap::new();
+    let mut egress_socket: Option<String> = std::env::var("KARGUS_ASSESS_SOCKET").ok();
 
     let mut i = 1;
     while i < args.len() {
@@ -46,6 +47,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--state-dir" if i + 1 < args.len() => {
                 state_dir = args[i + 1].clone();
+                i += 2;
+            }
+            "--egress-socket" if i + 1 < args.len() => {
+                egress_socket = Some(args[i + 1].clone());
                 i += 2;
             }
             "--allowed-peer" if i + 1 < args.len() => {
@@ -219,6 +224,18 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                 admitted.trust_status,
                 admitted.grants_local_action_authority
             );
+
+            if let Some(ref sock_path) = egress_socket {
+                if let Ok(mut stream) = tokio::net::UnixStream::connect(sock_path).await {
+                    use tokio::io::AsyncWriteExt;
+                    let len_prefix = (admitted.payload.len() as u32).to_be_bytes();
+                    if stream.write_all(&len_prefix).await.is_ok() && stream.write_all(&admitted.payload).await.is_ok() {
+                        eprintln!("[MESH-EGRESS] Forwarded admitted evidence {} to Zone 2 at {}", admitted.message_id, sock_path);
+                    }
+                } else {
+                    eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}", sock_path);
+                }
+            }
         }
     });
 
