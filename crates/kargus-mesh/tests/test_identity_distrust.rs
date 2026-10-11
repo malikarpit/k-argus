@@ -23,19 +23,36 @@ fn build_signed_mesh_frame(
     send_time_ns: u64,
 ) -> Vec<u8> {
     let payload_type = "application/vnd.kargus.observation.v1+json";
-    let pae = compute_dsse_pae(payload_type, payload);
+    let formatted_payload = if payload.starts_with(b"{") {
+        payload.to_vec()
+    } else {
+        let to = send_time_ns.saturating_sub(10_000);
+        let te = to.saturating_sub(10_000);
+        let tv = send_time_ns + 10_000_000_000;
+        let s = String::from_utf8_lossy(payload);
+        serde_json::json!({
+            "event_id": s,
+            "event_time_ns": te,
+            "observe_time_ns": to,
+            "validity_time_ns": tv,
+            "data": s,
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let pae = compute_dsse_pae(payload_type, &formatted_payload);
     let sig = signing_key.sign(&pae);
 
     let evidence = EvidenceObject {
         payload_type: payload_type.to_string(),
-        payload: payload.to_vec(),
+        payload: formatted_payload.clone(),
         signatures: vec![SignatureEntry {
             key_id: sender_id.to_string(),
             sig: sig.to_vec(),
         }],
     };
 
-    let payload_digest = blake3::hash(payload).as_bytes().to_vec();
+    let payload_digest = blake3::hash(&formatted_payload).as_bytes().to_vec();
 
     let msg = MeshEvidenceMessage {
         header: Some(MeshHeader {
@@ -68,14 +85,19 @@ fn test_req_id_001_authenticated_peer_signed_lie_has_zero_action_authority() {
     let validator = ReceiverValidator::new(node_a_id.to_string(), enrolled_keys, 5_000_000_000);
 
     // Node B signs a false claim asserting that Node A's core systemd daemon was hijacked
-    let false_claim_payload = br#"{"action":"compromise","target":"systemd","evil_score":1.0}"#;
     let current_time_ns = 1_700_000_000_000_000_000;
+    let false_claim_payload = format!(
+        r#"{{"action":"compromise","target":"systemd","evil_score":1.0,"event_time_ns":{},"observe_time_ns":{},"validity_time_ns":{}}}"#,
+        current_time_ns - 2_000_000,
+        current_time_ns - 1_000_000,
+        current_time_ns + 10_000_000_000
+    );
     let raw_frame = build_signed_mesh_frame(
         peer_b_id,
         node_a_id,
         1,
         &signing_key,
-        false_claim_payload,
+        false_claim_payload.as_bytes(),
         current_time_ns - 1_000_000,
     );
 

@@ -27,7 +27,7 @@ def audit_vuln_22():
         "Missing UnixStream connection to Zone 2 Assessor socket"
     assert "stream.write_all(&len_prefix)" in content, \
         "Missing 4-byte length prefix serialization for Zone 2 IPC framing"
-    assert "stream.write_all(&admitted.payload)" in content, \
+    assert "stream.write_all(forward_bytes)" in content or "stream.write_all(&admitted.payload)" in content, \
         "Missing payload transmission to Zone 2 Assessor"
     print("  [PASS] Length-prefixed Unix Domain Socket forwarding pipeline to Zone 2 verified")
 

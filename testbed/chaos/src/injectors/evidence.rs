@@ -68,6 +68,10 @@ impl EvidenceInjector {
                 uid: 0,
                 gid: 0,
                 sha256_binary: vec![0xEE; 32],
+                exec_flags: 0,
+                traversal_uncertainty: false,
+                parent_pid: 0,
+                parent_anchor: None,
             })),
         };
 
@@ -108,6 +112,10 @@ impl EvidenceInjector {
                 uid: 1000,
                 gid: 1000,
                 sha256_binary: vec![0x11; 32],
+                exec_flags: 0,
+                traversal_uncertainty: false,
+                parent_pid: 0,
+                parent_anchor: None,
             })),
         };
 
@@ -148,6 +156,10 @@ impl EvidenceInjector {
                     uid: 1000,
                     gid: 1000,
                     sha256_binary: vec![0xAA; 32],
+                    exec_flags: 0,
+                    traversal_uncertainty: false,
+                    parent_pid: 0,
+                    parent_anchor: None,
                 })),
             };
             let mut buf = Vec::new();
@@ -184,6 +196,10 @@ impl EvidenceInjector {
                 uid: 1000,
                 gid: 1000,
                 sha256_binary: vec![0x00; 32],
+                exec_flags: 0,
+                traversal_uncertainty: false,
+                parent_pid: 0,
+                parent_anchor: None,
             })),
         };
 

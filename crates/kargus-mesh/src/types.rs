@@ -16,6 +16,7 @@ pub struct AdmittedEvidence {
     pub sender_spiffe_id: String,
     pub sequence_dot: u64,
     pub payload: Vec<u8>,
+    pub dsse_envelope: Vec<u8>,
     pub trust_status: TrustStatus,
     pub grants_local_action_authority: bool,
 }

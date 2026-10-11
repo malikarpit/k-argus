@@ -226,14 +226,37 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
             );
 
             if let Some(ref sock_path) = egress_socket {
-                if let Ok(mut stream) = tokio::net::UnixStream::connect(sock_path).await {
-                    use tokio::io::AsyncWriteExt;
-                    let len_prefix = (admitted.payload.len() as u32).to_be_bytes();
-                    if stream.write_all(&len_prefix).await.is_ok() && stream.write_all(&admitted.payload).await.is_ok() {
-                        eprintln!("[MESH-EGRESS] Forwarded admitted evidence {} to Zone 2 at {}", admitted.message_id, sock_path);
-                    }
+                let forward_bytes = if !admitted.dsse_envelope.is_empty() {
+                    &admitted.dsse_envelope
                 } else {
-                    eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}", sock_path);
+                    &admitted.payload
+                };
+                use tokio::io::AsyncWriteExt;
+                let len_prefix = (forward_bytes.len() as u32).to_be_bytes();
+                let mut delivered = false;
+                for attempt in 1..=3 {
+                    match tokio::net::UnixStream::connect(sock_path).await {
+                        Ok(mut stream) => {
+                            if stream.write_all(&len_prefix).await.is_ok() && stream.write_all(forward_bytes).await.is_ok() {
+                                eprintln!(
+                                    "[MESH-EGRESS] Forwarded authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
+                                    admitted.message_id, forward_bytes.len(), sock_path
+                                );
+                                delivered = true;
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            if attempt < 3 {
+                                tokio::time::sleep(tokio::time::Duration::from_millis(50 * attempt)).await;
+                            } else {
+                                eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}: {e}", sock_path);
+                            }
+                        }
+                    }
+                }
+                if !delivered {
+                    eprintln!("[MESH-EGRESS] Warning: Egress delivery failed for message {} to {}", admitted.message_id, sock_path);
                 }
             }
         }

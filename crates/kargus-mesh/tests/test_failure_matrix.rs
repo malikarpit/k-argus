@@ -24,19 +24,36 @@ fn make_valid_frame(
     send_time_ns: u64,
 ) -> Vec<u8> {
     let payload_type = "application/vnd.kargus.observation.v1+json";
-    let pae = compute_dsse_pae(payload_type, payload);
+    let formatted_payload = if payload.starts_with(b"{") {
+        payload.to_vec()
+    } else {
+        let to = send_time_ns.saturating_sub(10_000);
+        let te = to.saturating_sub(10_000);
+        let tv = send_time_ns + 10_000_000_000;
+        let s = String::from_utf8_lossy(payload);
+        serde_json::json!({
+            "event_id": s,
+            "event_time_ns": te,
+            "observe_time_ns": to,
+            "validity_time_ns": tv,
+            "data": s,
+        })
+        .to_string()
+        .into_bytes()
+    };
+    let pae = compute_dsse_pae(payload_type, &formatted_payload);
     let sig = signing_key.sign(&pae);
 
     let evidence = EvidenceObject {
         payload_type: payload_type.to_string(),
-        payload: payload.to_vec(),
+        payload: formatted_payload.clone(),
         signatures: vec![SignatureEntry {
             key_id: sender_id.to_string(),
             sig: sig.to_vec(),
         }],
     };
 
-    let payload_digest = blake3::hash(payload).as_bytes().to_vec();
+    let payload_digest = blake3::hash(&formatted_payload).as_bytes().to_vec();
 
     let msg = MeshEvidenceMessage {
         header: Some(MeshHeader {
@@ -290,7 +307,7 @@ fn test_cat05_payload_digest_mismatch_rejected() {
     let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
 
     let payload_type = "application/vnd.kargus.observation.v1+json";
-    let payload = b"actual_content";
+    let payload = br#"{"event_id":"ev-01","event_time_ns":999800000,"observe_time_ns":999900000,"validity_time_ns":2000000000,"data":"actual_content"}"#;
     let pae = compute_dsse_pae(payload_type, payload);
     let sig = sk.sign(&pae);
 
@@ -462,6 +479,7 @@ async fn test_cat06_queue_saturation_backpressure_inv_p11() {
         sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".into(),
         sequence_dot: 1,
         payload: vec![1, 2, 3],
+        dsse_envelope: vec![1, 2, 3],
         trust_status: kargus_mesh::types::TrustStatus::RemoteObservationOnly,
         grants_local_action_authority: false,
     };
@@ -475,4 +493,82 @@ async fn test_cat06_queue_saturation_backpressure_inv_p11() {
 
     let drained = rx.recv().await;
     assert!(drained.is_some());
+}
+
+// ====================================================================
+// CAT-07: R-07 JSON Temporal Coordinates & Validity Expiry Tests
+// ====================================================================
+
+#[test]
+fn test_cat07_json_observation_missing_temporal_rejected_r07() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    // Missing event_time_ns and observe_time_ns
+    let missing_temporal_payload = br#"{"event_id":"ev-no-temp","data":"missing_temporal"}"#;
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440071",
+        1,
+        &sk,
+        missing_temporal_payload,
+        now_ns - 100_000,
+    );
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::SchemaViolation(msg)) if msg.contains("mandatory temporal coordinates")));
+}
+
+#[test]
+fn test_cat07_json_observation_expired_validity_rejected_r07() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    let send_time = now_ns - 100_000;
+    // validity_time_ns (send_time - 50_000) has expired before transmission
+    let expired_payload = format!(
+        r#"{{"event_id":"ev-expired","event_time_ns":{},"observe_time_ns":{},"validity_time_ns":{}}}"#,
+        send_time - 200_000,
+        send_time - 150_000,
+        send_time - 50_000,
+    );
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440072",
+        1,
+        &sk,
+        expired_payload.as_bytes(),
+        send_time,
+    );
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::TemporalDriftExceeded { .. })));
+}
+
+#[test]
+fn test_cat07_json_observation_valid_fresh_admitted_r07() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    let send_time = now_ns - 100_000;
+    let valid_payload = format!(
+        r#"{{"event_id":"ev-valid","event_time_ns":{},"observe_time_ns":{},"validity_time_ns":{}}}"#,
+        send_time - 200_000,
+        send_time - 150_000,
+        send_time + 10_000_000_000,
+    );
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440073",
+        1,
+        &sk,
+        valid_payload.as_bytes(),
+        send_time,
+    );
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
+    assert!(res.is_admitted());
 }
