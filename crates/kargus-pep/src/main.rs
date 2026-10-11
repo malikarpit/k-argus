@@ -22,7 +22,7 @@ use kargus_common::{
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
-    DurablePepReplayStore, TargetPepPipeline,
+    DurablePepReplayStore, PendingChallenges, TargetPepPipeline,
     XdpActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
@@ -45,6 +45,9 @@ fn print_help() {
     println!("  --auth-pubkey <HEX>      32-byte hex-encoded Ed25519 authority public key");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --node-id <ID>           Node identifier for audit logging (default: kargus-node-local)");
+    println!("  --is-essential-service   Declare local node as critical infrastructure (enables local veto)");
+    println!("  --target-incarnation-epoch <N> Target incarnation epoch for monotonic replay fencing (default: 1)");
+    println!("  --allow-in-memory-audit  Permit ephemeral in-memory audit ledger (TESTING ONLY)");
     println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
     println!("\nSECURITY INVARIANTS (ADR-0020, ADR-0024, Lemma 7.2-A):");
     println!("  - Target-Side Absolute Sovereignty (Phi_admit): Target PEP independently evaluates all 10 admission gates");
@@ -82,7 +85,7 @@ fn handle_client(
     admission_ctx: &AdmissionContext,
     cgroup_root: &Path,
     allowed_uid: u32,
-    pending_challenges: &mut HashMap<[u8; 16], TargetChallenge>,
+    pending_challenges: &mut PendingChallenges,
 ) -> io::Result<()> {
     // A connected local peer must not hold the single-threaded reference
     // monitor indefinitely by sending a partial frame or refusing to read.
@@ -154,6 +157,17 @@ fn handle_client(
     request_admission_ctx.presenter_execution_time_ns = presenter_execution_time_ns;
     request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
     request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
+    if let Ok(fresh_clock) = kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor) {
+        request_admission_ctx.clock_assessment = Some(fresh_clock);
+    } else {
+        request_admission_ctx.clock_assessment = Some(kargus_common::clock::ClockAssessment {
+            mono_now_ns: now_ns,
+            boot_now_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
+            wall_now_ns: now_wall_unix_ns,
+            uncertainty_ns: u64::MAX,
+            sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
+        });
+    }
 
     // Zero-Clock Target Challenge verification binding (VULN-19, INV-AUTH-11)
     if !token.target_challenge_nonce.is_empty() {
@@ -252,6 +266,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut allow_network_release = true;
     let mut allow_bpf_release = true;
     let mut allow_management_plane_override = false;
+    let mut allow_in_memory_audit = false;
+    let mut is_essential_service = false;
+    let mut target_incarnation_epoch: u64 = 1;
 
     let mut i = 1;
     while i < args.len() {
@@ -278,7 +295,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     i += 1;
                 }
             }
-            "--xdp-interface" => {
+            "--xdp-interface" | "--xdp-iface" => {
                 if i + 1 < args.len() {
                     xdp_interface = Some(args[i + 1].clone());
                     i += 1;
@@ -311,6 +328,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--daemon" => {
                 daemon_mode = true;
             }
+            "--allow-in-memory-audit" => {
+                allow_in_memory_audit = true;
+            }
             "--allow-network-release" => {
                 allow_network_release = true;
             }
@@ -326,6 +346,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--allow-management-plane-override" => {
                 allow_management_plane_override = true;
             }
+            "--is-essential-service" | "--essential-service" => {
+                is_essential_service = true;
+            }
+            "--target-incarnation-epoch" if i + 1 < args.len() => {
+                if let Ok(ep) = args[i + 1].parse() {
+                    target_incarnation_epoch = ep;
+                }
+                i += 1;
+            }
             "--allowed-client-uid" if i + 1 < args.len() => {
                 allowed_client_uid = args[i + 1].parse().ok();
                 i += 1;
@@ -339,12 +368,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         i += 1;
     }
 
+    // Fallback to environment variables if not passed via CLI (R-11)
+    if !is_essential_service {
+        if let Ok(v) = std::env::var("KARGUS_IS_ESSENTIAL_SERVICE") {
+            if v == "1" || v.eq_ignore_ascii_case("true") {
+                is_essential_service = true;
+            }
+        }
+    }
+    if target_incarnation_epoch == 1 {
+        if let Ok(v) = std::env::var("KARGUS_TARGET_INCARNATION_EPOCH") {
+            if let Ok(ep) = v.parse() {
+                target_incarnation_epoch = ep;
+            }
+        }
+    }
+    if xdp_interface.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_XDP_INTERFACE") {
+            if !v.trim().is_empty() {
+                xdp_interface = Some(v);
+            }
+        }
+    }
+    if bpf_map_pin.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_BPF_MAP_PIN") {
+            if !v.trim().is_empty() {
+                bpf_map_pin = Some(PathBuf::from(v));
+            }
+        }
+    }
+    if bpf_link_pin.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_BPF_LINK_PIN") {
+            if !v.trim().is_empty() {
+                bpf_link_pin = Some(PathBuf::from(v));
+            }
+        }
+    }
+
     println!("======================================================================");
     println!("  K-ARGUS Zone 3E Target Policy Enforcement Point Daemon (v1.0.0)");
     println!("  Node Identity: {}", node_id);
     println!("  Cgroup Hierarchy Root: {}", cgroup_root.display());
     println!("  Governing ADRs: ADR-0007, ADR-0015, ADR-0020, ADR-0024");
     println!("======================================================================");
+
+    if auth_pubkey_bytes.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_AUTH_PUBKEY") {
+            auth_pubkey_bytes = decode_hex_32(&v);
+        }
+    }
+    if allowed_client_uid.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_AUTH_UID") {
+            allowed_client_uid = v.trim().parse().ok();
+        }
+    }
 
     let trusted_auth_pubkey = auth_pubkey_bytes.ok_or("--auth-pubkey is required; built-in authority keys are forbidden")?;
     let hex_pubkey: String = trusted_auth_pubkey.iter().map(|b| format!("{:02x}", b)).collect();
@@ -358,8 +435,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             logger
         }
         Err(e) => {
-            eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger.", state_dir.join("audit.wal").display(), e);
-            AuditLogger::new(node_id)
+            if allow_in_memory_audit {
+                eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger (--allow-in-memory-audit enabled).", state_dir.join("audit.wal").display(), e);
+                AuditLogger::new(node_id)
+            } else {
+                return Err(format!(
+                    "FATAL: Failed to open durable audit ledger at {}: {}. Refusing to start in fail-open audit state. (Specify --allow-in-memory-audit only in synthetic testing environments)",
+                    state_dir.join("audit.wal").display(),
+                    e
+                ).into());
+            }
         }
     };
     let bpf_map_pin = bpf_map_pin.or_else(|| std::env::var("KARGUS_BPF_MAP_PIN").ok().map(std::path::PathBuf::from));
@@ -407,6 +492,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
 
+    let clock_assessment = match kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor) {
+        Ok(assessment) => Some(assessment),
+        Err(e) => {
+            eprintln!("[PEP] Warning: System clock quality assessment failed: {}. Defaulting to unsynchronized state (fail-closed under uncertainty).", e);
+            Some(kargus_common::clock::ClockAssessment {
+                mono_now_ns: now_ns,
+                boot_now_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
+                wall_now_ns: now_wall_unix_ns,
+                uncertainty_ns: u64::MAX,
+                sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
+            })
+        }
+    };
+
     let admission_ctx = AdmissionContext {
         local_boot_uuid,
         local_cgroup_uuid: [0u8; 16],
@@ -429,15 +528,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         actuator_ready: bpf_actuator.verify_attachment()
             || std::env::var("KARGUS_ACTUATOR_READY").map(|v| v == "1").unwrap_or(false),
         active_affected_nodes: 0,
-        is_essential_service: false,
+        is_essential_service,
         allow_network_release,
         allow_bpf_release,
         allow_management_plane_override,
-        clock_assessment: kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor).ok(),
+        clock_assessment,
         pending_challenge_nonce: None,
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
-        local_target_incarnation_epoch: 1,
+        local_target_incarnation_epoch: target_incarnation_epoch,
     };
 
 
@@ -479,9 +578,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_signal_handlers();
 
     listener.set_nonblocking(true)?;
-    let mut pending_challenges: HashMap<[u8; 16], TargetChallenge> = HashMap::new();
+    let mut pending_challenges = PendingChallenges::new(1024);
 
     while PEP_RUNNING.load(Ordering::SeqCst) {
+        if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
+            pending_challenges.prune_stale(now_boot);
+        }
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);

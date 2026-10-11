@@ -300,6 +300,52 @@ impl<'a> TargetPepPipeline<'a> {
     }
 
 
+    fn record_audit(
+        &mut self,
+        audit_id: String,
+        capability_id: String,
+        proposal_id: String,
+        outcome: ExecutionOutcome,
+        admission_time_ns: u64,
+        latency_ns: u64,
+        confirmation_level: ConfirmationLevel,
+        fencing_token: u64,
+    ) -> (ExecutionOutcome, ConfirmationLevel, ActionAuditRecord) {
+        match self.audit_logger.emit_audit_record(
+            audit_id.clone(),
+            capability_id.clone(),
+            proposal_id.clone(),
+            outcome,
+            admission_time_ns,
+            latency_ns,
+            confirmation_level,
+            fencing_token,
+        ) {
+            Ok(record) => (outcome, confirmation_level, record),
+            Err(e) => {
+                eprintln!("[PEP-AUDIT] CRITICAL: Durable audit WAL append failed: {}", e);
+                // FAIL-CLOSED: If durable WAL append fails, high-impact actuation outcomes
+                // are strictly downgraded to SafeHold to prevent unaccountable execution.
+                let safe_outcome = ExecutionOutcome::SafeHold;
+                let safe_level = ConfirmationLevel::Unspecified;
+                let emergency_record = ActionAuditRecord {
+                    audit_id: format!("{}-wal-err", audit_id),
+                    capability_id,
+                    proposal_id,
+                    outcome: safe_outcome as i32,
+                    admission_time_ns,
+                    actuation_latency_ns: latency_ns,
+                    executing_pep_id: self.audit_logger.pep_id().to_string(),
+                    prev_audit_record_hash: self.audit_logger.last_hash().to_vec(),
+                    current_audit_record_hash: vec![0u8; 32],
+                    confirmation_level: safe_level as i32,
+                    fencing_token,
+                };
+                (safe_outcome, safe_level, emergency_record)
+            }
+        }
+    }
+
     /// Executes the full target containment pipeline with TOCTOU recheck, handle pinning,
     /// atomic actuation, independent observation verification, and sealed audit chaining.
     pub fn execute_containment<R: PepReplayTracker>(
@@ -354,7 +400,7 @@ impl<'a> TargetPepPipeline<'a> {
 
         if preflight_outcome != ExecutionOutcome::DryRunAdmitted {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -365,15 +411,15 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: preflight_outcome,
-                confirmation_level: ConfirmationLevel::Unspecified,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
         }
         if admission_ctx.dry_run_mode {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -384,8 +430,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::DryRunAdmitted,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -399,7 +445,7 @@ impl<'a> TargetPepPipeline<'a> {
         };
         if let Err(_fence_err) = self.conflict_table.try_acquire(&domain_id, fencing_token) {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -410,8 +456,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedStalePolicyEpoch,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -421,7 +467,7 @@ impl<'a> TargetPepPipeline<'a> {
         let Some(target) = &token.target_process else {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -432,8 +478,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedTargetMismatch,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -444,7 +490,7 @@ impl<'a> TargetPepPipeline<'a> {
             Ok(RecheckResult::TargetExited) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
+                let (outcome, confirmation_level, audit) = self.record_audit(
                     audit_id,
                     token.capability_id.clone(),
                     proposal_id,
@@ -455,8 +501,8 @@ impl<'a> TargetPepPipeline<'a> {
                     fencing_token,
                 );
                 return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::RejectedTargetMismatch,
-                    confirmation_level: ConfirmationLevel::Accepted,
+                    outcome,
+                    confirmation_level,
                     audit_record: audit,
                     latency_ns,
                 };
@@ -464,7 +510,7 @@ impl<'a> TargetPepPipeline<'a> {
             Ok(RecheckResult::StateDiverged(_)) | Err(_) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
+                let (outcome, confirmation_level, audit) = self.record_audit(
                     audit_id,
                     token.capability_id.clone(),
                     proposal_id,
@@ -475,8 +521,8 @@ impl<'a> TargetPepPipeline<'a> {
                     fencing_token,
                 );
                 return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::RejectedTargetMismatch,
-                    confirmation_level: ConfirmationLevel::Accepted,
+                    outcome,
+                    confirmation_level,
                     audit_record: audit,
                     latency_ns,
                 };
@@ -491,7 +537,7 @@ impl<'a> TargetPepPipeline<'a> {
             // Never substitute host_pid, preventing BPF map key corruption.
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -502,8 +548,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedParameterOutOfBounds,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -520,7 +566,7 @@ impl<'a> TargetPepPipeline<'a> {
         ) && pinned_cgroup.is_none() {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -531,8 +577,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedActuatorUnavailable,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -596,7 +642,7 @@ impl<'a> TargetPepPipeline<'a> {
         if admission_outcome != ExecutionOutcome::AdmittedAndEnforced {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -607,8 +653,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: admission_outcome,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -621,7 +667,7 @@ impl<'a> TargetPepPipeline<'a> {
             DedupCheckResult::CachedReceipt(_receipt) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
+                let (outcome, confirmation_level, audit) = self.record_audit(
                     audit_id,
                     token.capability_id.clone(),
                     proposal_id,
@@ -632,8 +678,8 @@ impl<'a> TargetPepPipeline<'a> {
                     fencing_token,
                 );
                 return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::AdmittedAndEnforced,
-                    confirmation_level: ConfirmationLevel::Committed,
+                    outcome,
+                    confirmation_level,
                     audit_record: audit,
                     latency_ns,
                 };
@@ -641,7 +687,7 @@ impl<'a> TargetPepPipeline<'a> {
             DedupCheckResult::RejectedDuplicateClassIII => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let audit = self.audit_logger.emit_audit_record(
+                let (outcome, confirmation_level, audit) = self.record_audit(
                     audit_id,
                     token.capability_id.clone(),
                     proposal_id,
@@ -652,8 +698,8 @@ impl<'a> TargetPepPipeline<'a> {
                     fencing_token,
                 );
                 return PipelineExecutionResult {
-                    outcome: ExecutionOutcome::RejectedNonceReplayed,
-                    confirmation_level: ConfirmationLevel::Accepted,
+                    outcome,
+                    confirmation_level,
                     audit_record: audit,
                     latency_ns,
                 };
@@ -780,7 +826,7 @@ impl<'a> TargetPepPipeline<'a> {
         if let Err(_act_err) = commit_res {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let audit = self.audit_logger.emit_audit_record(
+            let (outcome, confirmation_level, audit) = self.record_audit(
                 audit_id,
                 token.capability_id.clone(),
                 proposal_id,
@@ -791,8 +837,8 @@ impl<'a> TargetPepPipeline<'a> {
                 fencing_token,
             );
             return PipelineExecutionResult {
-                outcome: ExecutionOutcome::RejectedActuatorUnavailable,
-                confirmation_level: ConfirmationLevel::Accepted,
+                outcome,
+                confirmation_level,
                 audit_record: audit,
                 latency_ns,
             };
@@ -904,24 +950,12 @@ impl<'a> TargetPepPipeline<'a> {
             }
         };
 
-        // Stage 7: Record Deduplication Receipt ONLY on successful enforcement
-        if final_outcome == ExecutionOutcome::AdmittedAndEnforced {
-            let receipt = ExecutionReceipt {
-                execution_id: audit_id.clone(),
-                capability_id: token.capability_id.clone(),
-                timestamp_ns: admission_time_ns,
-                outcome_code: final_outcome as u32,
-                message: format!("{:?}", final_level),
-            };
-            self.dedup_store.record(dedup_key, contract.idempotency, receipt);
-        }
-
         // Stage 8: Release Conflict Domain Lock
         self.conflict_table.release(&domain_id);
 
         // Stage 9: Emit Sealed Action Audit Record (O6) with BLAKE3 Hash Chaining
         let latency_ns = t_start.elapsed().as_nanos() as u64;
-        let audit = self.audit_logger.emit_audit_record(
+        let (final_outcome, final_level, audit) = self.record_audit(
             audit_id,
             token.capability_id.clone(),
             proposal_id,
@@ -931,6 +965,18 @@ impl<'a> TargetPepPipeline<'a> {
             final_level,
             fencing_token,
         );
+
+        // Stage 7: Record Deduplication Receipt ONLY on successful enforcement and durable audit
+        if final_outcome == ExecutionOutcome::AdmittedAndEnforced {
+            let receipt = ExecutionReceipt {
+                execution_id: audit.audit_id.clone(),
+                capability_id: token.capability_id.clone(),
+                timestamp_ns: admission_time_ns,
+                outcome_code: final_outcome as u32,
+                message: format!("{:?}", final_level),
+            };
+            self.dedup_store.record(dedup_key, contract.idempotency, receipt);
+        }
 
         PipelineExecutionResult {
             outcome: final_outcome,

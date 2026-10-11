@@ -7,6 +7,7 @@ pub mod admission;
 // source; it is deliberately not compiled or exported.  All callers use the
 // canonical `admission::evaluate_admission` predicate.
 pub mod audit;
+pub mod challenge;
 pub mod dry_run;
 pub mod replay;
 
@@ -24,7 +25,8 @@ pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
     MAX_LEASE_DURATION_NS,
 };
-pub use audit::AuditLogger;
+pub use audit::{compute_audit_record_hash, AuditLogger, AUDIT_HEAD_MAGIC, AUDIT_WAL_MAGIC};
+pub use challenge::{ChallengeStore, PendingChallenges, TrackedChallenge, DEFAULT_MAX_CHALLENGES};
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{
     BoundedBloomFilter, DurablePepReplayStore, PepReplayTracker, SlidingBitmaskReplayTracker, TargetReplayManager,

@@ -7,16 +7,47 @@ use prost::Message;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const AUDIT_WAL_MAGIC: &[u8; 8] = b"KGAUDT01";
+pub const AUDIT_HEAD_MAGIC: &[u8; 8] = b"KGAUDH01";
 pub const AUDIT_HEADER_LEN: usize = 84;
+pub const AUDIT_HEAD_LEN: usize = 48;
+
+/// Deterministically computes the BLAKE3 hash of an ActionAuditRecord binding
+/// all security outcome fields and chaining to the previous record hash.
+pub fn compute_audit_record_hash(
+    audit_id: &str,
+    capability_id: &str,
+    proposal_id: &str,
+    outcome: i32,
+    admission_time_ns: u64,
+    actuation_latency_ns: u64,
+    pep_id: &str,
+    prev_record_hash: &[u8; 32],
+    confirmation_level: i32,
+    fencing_token: u64,
+) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(audit_id.as_bytes());
+    hasher.update(capability_id.as_bytes());
+    hasher.update(proposal_id.as_bytes());
+    hasher.update(&outcome.to_be_bytes());
+    hasher.update(&admission_time_ns.to_be_bytes());
+    hasher.update(&actuation_latency_ns.to_be_bytes());
+    hasher.update(pep_id.as_bytes());
+    hasher.update(prev_record_hash);
+    hasher.update(&confirmation_level.to_be_bytes());
+    hasher.update(&fencing_token.to_be_bytes());
+    *hasher.finalize().as_bytes()
+}
 
 pub struct AuditLogger {
     pep_id: String,
     prev_record_hash: [u8; 32],
     record_count: usize,
     wal_file: Option<File>,
+    head_path: Option<PathBuf>,
 }
 
 impl AuditLogger {
@@ -27,6 +58,7 @@ impl AuditLogger {
             prev_record_hash: [0u8; 32], // Genesis initial hash
             record_count: 0,
             wal_file: None,
+            head_path: None,
         }
     }
 
@@ -37,16 +69,60 @@ impl AuditLogger {
             prev_record_hash: genesis_hash,
             record_count: 0,
             wal_file: None,
+            head_path: None,
         }
+    }
+
+    pub fn pep_id(&self) -> &str {
+        &self.pep_id
+    }
+
+    fn sync_anchor_head(path: &Path, count: usize, hash: &[u8; 32]) -> io::Result<()> {
+        let tmp_path = path.with_extension("head.tmp");
+        let mut buf = [0u8; AUDIT_HEAD_LEN];
+        buf[0..8].copy_from_slice(AUDIT_HEAD_MAGIC);
+        buf[8..16].copy_from_slice(&(count as u64).to_be_bytes());
+        buf[16..48].copy_from_slice(hash);
+
+        let mut f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+            .open(&tmp_path)?;
+        f.write_all(&buf)?;
+        f.sync_data()?;
+        drop(f);
+        std::fs::rename(tmp_path, path)?;
+        Ok(())
     }
 
     /// Opens or creates a durable append-only audit ledger file, recovering
     /// the cryptographic chain from disk and truncating any incomplete tail write.
+    /// Strictly recomputes every record hash on recovery and verifies against external head anchor.
     pub fn open(pep_id: String, path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        let head_path = path.with_extension("head");
+
+        // Read anchor head if present to detect truncation or rollback attacks
+        let expected_head = if head_path.exists() {
+            let mut head_file = File::open(&head_path)?;
+            let mut buf = [0u8; AUDIT_HEAD_LEN];
+            if head_file.read_exact(&mut buf).is_ok() && &buf[0..8] == AUDIT_HEAD_MAGIC {
+                let count = u64::from_be_bytes(buf[8..16].try_into().unwrap()) as usize;
+                let hash: [u8; 32] = buf[16..48].try_into().unwrap();
+                Some((count, hash))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -89,8 +165,33 @@ impl AuditLogger {
                 break;
             }
 
+            // Decode and strictly recompute cryptographic record hash from decoded fields
             if let Ok(record) = ActionAuditRecord::decode(&payload[..]) {
                 if record.current_audit_record_hash.as_slice() != record_curr_hash {
+                    break;
+                }
+                if record.prev_audit_record_hash.as_slice() != prev_hash {
+                    break;
+                }
+                // Verify executing PEP identity
+                if record.executing_pep_id != pep_id {
+                    break;
+                }
+                // Recompute the BLAKE3 digest from all record fields to verify payload integrity
+                let recomputed_hash = compute_audit_record_hash(
+                    &record.audit_id,
+                    &record.capability_id,
+                    &record.proposal_id,
+                    record.outcome,
+                    record.admission_time_ns,
+                    record.actuation_latency_ns,
+                    &record.executing_pep_id,
+                    &prev_hash,
+                    record.confirmation_level,
+                    record.fencing_token,
+                );
+                if recomputed_hash != record_curr_hash {
+                    // Record payload tampered or corrupt
                     break;
                 }
             } else {
@@ -109,16 +210,41 @@ impl AuditLogger {
         }
         file.seek(SeekFrom::End(0))?;
 
+        // Verify recovered chain against external anchor head (detecting rollback/truncation attacks)
+        if let Some((expected_count, expected_hash)) = expected_head {
+            if count < expected_count {
+                if count + 1 < expected_count {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Audit WAL rollback attack detected! Anchor head expected {} records, but only {} valid records found.",
+                            expected_count, count
+                        ),
+                    ));
+                }
+            } else if count == expected_count && prev_hash != expected_hash {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Audit WAL hash mismatch against external anchor head!",
+                ));
+            }
+        }
+
+        // Synchronize anchor head with current valid state
+        Self::sync_anchor_head(&head_path, count, &prev_hash)?;
+
         Ok(Self {
             pep_id,
             prev_record_hash: prev_hash,
             record_count: count,
             wal_file: Some(file),
+            head_path: Some(head_path),
         })
     }
 
     /// Emits a sealed ActionAuditRecord (O6) binding outcome, latency, confirmation level, and BLAKE3 hash chaining.
-    /// If durable WAL is enabled, atomically appends and syncs with fdatasync().
+    /// If durable WAL is enabled, atomically appends, syncs with fdatasync(), and updates external anchor head.
+    /// Strictly fails closed on any write/sync error and does not advance the in-memory hash chain.
     pub fn emit_audit_record(
         &mut self,
         audit_id: String,
@@ -129,20 +255,19 @@ impl AuditLogger {
         actuation_latency_ns: u64,
         confirmation_level: ConfirmationLevel,
         fencing_token: u64,
-    ) -> ActionAuditRecord {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(audit_id.as_bytes());
-        hasher.update(capability_id.as_bytes());
-        hasher.update(proposal_id.as_bytes());
-        hasher.update(&(outcome as i32).to_be_bytes());
-        hasher.update(&admission_time_ns.to_be_bytes());
-        hasher.update(&actuation_latency_ns.to_be_bytes());
-        hasher.update(self.pep_id.as_bytes());
-        hasher.update(&self.prev_record_hash);
-        hasher.update(&(confirmation_level as i32).to_be_bytes());
-        hasher.update(&fencing_token.to_be_bytes());
-
-        let current_hash = *hasher.finalize().as_bytes();
+    ) -> io::Result<ActionAuditRecord> {
+        let current_hash = compute_audit_record_hash(
+            &audit_id,
+            &capability_id,
+            &proposal_id,
+            outcome as i32,
+            admission_time_ns,
+            actuation_latency_ns,
+            &self.pep_id,
+            &self.prev_record_hash,
+            confirmation_level as i32,
+            fencing_token,
+        );
 
         let record = ActionAuditRecord {
             audit_id,
@@ -159,25 +284,41 @@ impl AuditLogger {
         };
 
         if let Some(file) = &mut self.wal_file {
+            let start_pos = file.seek(SeekFrom::Current(0))?;
             let mut payload = Vec::new();
-            if record.encode(&mut payload).is_ok() {
-                let mut header = [0u8; AUDIT_HEADER_LEN];
-                header[0..8].copy_from_slice(AUDIT_WAL_MAGIC);
-                header[8..40].copy_from_slice(&self.prev_record_hash);
-                header[40..72].copy_from_slice(&current_hash);
-                header[72..80].copy_from_slice(&admission_time_ns.to_be_bytes());
-                header[80..84].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+            record.encode(&mut payload).map_err(|e| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("Failed to encode audit record: {}", e))
+            })?;
 
-                let _ = file.write_all(&header);
-                let _ = file.write_all(&payload);
-                let _ = file.sync_data();
+            let mut header = [0u8; AUDIT_HEADER_LEN];
+            header[0..8].copy_from_slice(AUDIT_WAL_MAGIC);
+            header[8..40].copy_from_slice(&self.prev_record_hash);
+            header[40..72].copy_from_slice(&current_hash);
+            header[72..80].copy_from_slice(&admission_time_ns.to_be_bytes());
+            header[80..84].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+
+            // Atomically write and sync; fail closed and truncate on write error
+            if let Err(e) = (|| -> io::Result<()> {
+                file.write_all(&header)?;
+                file.write_all(&payload)?;
+                file.sync_data()?;
+                Ok(())
+            })() {
+                let _ = file.seek(SeekFrom::Start(start_pos));
+                let _ = file.set_len(start_pos);
+                return Err(e);
+            }
+
+            // Sync anchor head outside writable WAL
+            if let Some(ref head_path) = self.head_path {
+                Self::sync_anchor_head(head_path, self.record_count + 1, &current_hash)?;
             }
         }
 
-        // Advance hash chain
+        // Advance hash chain ONLY after durable write and external head anchor succeed
         self.record_count += 1;
         self.prev_record_hash = current_hash;
-        record
+        Ok(record)
     }
 
     pub fn last_hash(&self) -> [u8; 32] {
@@ -209,7 +350,7 @@ mod tests {
             150,
             ConfirmationLevel::Committed,
             1,
-        );
+        ).expect("emit r1 failed");
         assert_eq!(r1.prev_audit_record_hash, vec![0u8; 32]);
         assert_ne!(r1.current_audit_record_hash, vec![0u8; 32]);
 
@@ -222,7 +363,7 @@ mod tests {
             20,
             ConfirmationLevel::Accepted,
             1,
-        );
+        ).expect("emit r2 failed");
         assert_eq!(r2.prev_audit_record_hash, r1.current_audit_record_hash);
         assert_ne!(r2.current_audit_record_hash, r1.current_audit_record_hash);
         assert_eq!(logger.record_count(), 2);
@@ -232,6 +373,7 @@ mod tests {
     fn test_durable_audit_ledger_recovery() {
         let wal_path = std::env::temp_dir().join(format!("kargus_test_audit_{}.wal", std::process::id()));
         let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_file(wal_path.with_extension("head"));
 
         let r1_hash;
         let r2_hash;
@@ -250,7 +392,7 @@ mod tests {
                 250,
                 ConfirmationLevel::Committed,
                 1,
-            );
+            ).expect("emit r1 failed");
             r1_hash = r1.current_audit_record_hash.clone();
 
             let r2 = logger.emit_audit_record(
@@ -262,7 +404,7 @@ mod tests {
                 300,
                 ConfirmationLevel::Committed,
                 1,
-            );
+            ).expect("emit r2 failed");
             r2_hash = r2.current_audit_record_hash.clone();
             assert_eq!(logger.record_count(), 2);
         }
@@ -284,11 +426,12 @@ mod tests {
                 180,
                 ConfirmationLevel::Committed,
                 1,
-            );
+            ).expect("emit r3 failed");
             assert_eq!(r3.prev_audit_record_hash, r2_hash);
             assert_ne!(r3.current_audit_record_hash, r2_hash);
             assert_eq!(recovered.record_count(), 3);
         }
         let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_file(wal_path.with_extension("head"));
     }
 }

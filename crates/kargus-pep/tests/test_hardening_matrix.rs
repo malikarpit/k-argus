@@ -85,12 +85,13 @@ fn valid_proposal() -> ActionProposalObject {
         estimated_availability_impact: 0.05,
         estimated_security_benefit: 0.90,
         supporting_evidence_ids: vec!["ev-hard-1".to_string()],
-        consequence_certificate_hash: "cert-hash-valid".to_string(),
+        consequence_certificate_hash: "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
         target_challenge_nonce: Vec::new(),
         required_target_incarnation: 0,
+        require_human_override: false,
     }
 }
 

@@ -55,6 +55,7 @@ fn valid_proposal() -> ActionProposalObject {
         target_resource: String::new(),
         target_challenge_nonce: Vec::new(),
         required_target_incarnation: 0,
+        require_human_override: false,
     }
 }
 
@@ -149,7 +150,7 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         18_500, // 18.5 us actuation latency
         ConfirmationLevel::Committed,
         1,
-    );
+    ).expect("emit audit_record failed");
 
     assert_eq!(audit_record.outcome, ExecutionOutcome::AdmittedAndEnforced as i32);
     assert_eq!(audit_record.executing_pep_id, "pep-node-target-01");
@@ -167,7 +168,7 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         15_000,
         ConfirmationLevel::Committed,
         2,
-    );
+    ).expect("emit audit_record_2 failed");
 
     assert_eq!(
         audit_record_2.prev_audit_record_hash,
