@@ -29,6 +29,41 @@ impl Default for BpfProbeManifest {
 }
 
 impl BpfProbeManifest {
+    /// Loads manifest configuration, parsing hex digest overrides from environment variables
+    /// (KARGUS_EXPECTED_LSM_SHA256, KARGUS_EXPECTED_XDP_SHA256) if provided.
+    pub fn from_env_or_default() -> Self {
+        let mut manifest = Self::default();
+        if let Ok(hex_str) = std::env::var("KARGUS_EXPECTED_LSM_SHA256") {
+            if let Some(bytes) = Self::parse_hex_digest(&hex_str) {
+                manifest.expected_lsm_exec_sha256 = bytes;
+            }
+        }
+        if let Ok(hex_str) = std::env::var("KARGUS_EXPECTED_XDP_SHA256") {
+            if let Some(bytes) = Self::parse_hex_digest(&hex_str) {
+                manifest.expected_xdp_filter_sha256 = bytes;
+            }
+        }
+        manifest
+    }
+
+    /// Parses a 64-character hexadecimal SHA-256 string into a 32-byte array.
+    pub fn parse_hex_digest(hex_str: &str) -> Option<[u8; 32]> {
+        let clean = hex_str.trim();
+        if clean.len() != 64 {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&clean[i * 2..i * 2 + 2], 16).ok()?;
+        }
+        Some(out)
+    }
+
+    /// Returns the expected SHA-256 digest for the execution LSM probe.
+    pub fn expected_lsm_digest(&self) -> &[u8; 32] {
+        &self.expected_lsm_exec_sha256
+    }
+
     /// Validates that ELF probe bytecode matches the expected SHA-256 manifest hash.
     pub fn validate_probe_digest(probe_bytes: &[u8], expected_sha256: &[u8; 32]) -> io::Result<()> {
         if expected_sha256.iter().all(|&b| b == 0) {

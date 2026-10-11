@@ -38,7 +38,7 @@ pkg-deb:
 	chmod 0755 $(BUILD_DIR)/deb/DEBIAN/preinst $(BUILD_DIR)/deb/DEBIAN/postinst $(BUILD_DIR)/deb/DEBIAN/prerm $(BUILD_DIR)/deb/DEBIAN/postrm
 	
 	# Stage compiled executables (from target/release or target/debug)
-	@for bin in kargus-obs kargus-auth kargus-pep; do \
+	@for bin in kargus-loader kargus-obs kargus-auth kargus-pep; do \
 		if [ -f $(REPO_ROOT)/target/release/$$bin ]; then \
 			cp $(REPO_ROOT)/target/release/$$bin $(BUILD_DIR)/deb/usr/bin/; \
 		elif [ -f $(REPO_ROOT)/target/debug/$$bin ]; then \

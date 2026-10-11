@@ -15,6 +15,7 @@ Description: K-ARGUS Zero-Trust Kernel Invariant Security Engine
  DAG consequence evaluation, and cryptographic capability-bounded authorization.
  .
  This package provides the core isolation daemons and peer gateway:
+  - kargus-loader: Zone 0 privileged trusted BPF probe loader and map pin provisioner
   - kargus-obs: Zone 1 kernel ring buffer ingestion broker
   - kargus-assess: Zone 2 unprivileged DAG state engine
   - kargus-auth: Zone 3 cryptographic authorization minter

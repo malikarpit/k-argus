@@ -8,7 +8,7 @@ StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-User=kargus-obs
+User=_kargus-obs
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-obs.env
 ExecStart=/usr/local/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus-assess/obs.sock --socket-peer-uid 65534 --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
