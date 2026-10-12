@@ -11,9 +11,10 @@
 #define KARGUS_EVENT_FILE    3
 
 /* Execution Attribute Flags */
-#define KARGUS_EXEC_FLAG_FILELESS       (1U << 0) /* Anonymous in-memory execution (memfd_create) */
-#define KARGUS_EXEC_FLAG_PATH_TRUNCATED (1U << 1) /* Path exceeded KARGUS_MAX_PATH_LEN */
-#define KARGUS_EXEC_FLAG_INTERPRETER    (1U << 2) /* Script shebang / dynamic linker execution */
+#define KARGUS_EXEC_FLAG_FILELESS           (1U << 0) /* Anonymous in-memory execution (memfd_create) */
+#define KARGUS_EXEC_FLAG_PATH_TRUNCATED     (1U << 1) /* Path exceeded KARGUS_MAX_PATH_LEN */
+#define KARGUS_EXEC_FLAG_INTERPRETER        (1U << 2) /* Script shebang / dynamic linker execution */
+#define KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN (1U << 3) /* Cgroup ancestor traversal uncertain/failed (R-04) */
 
 /* In-Kernel Containment Policy Flags (ADR-0015, Phase ENG-10) */
 #define KARGUS_DENY_EXEC    (1U << 0) /* Drop binary execution in bprm_check_security (-EPERM) */

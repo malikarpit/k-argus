@@ -10,6 +10,7 @@ pub const KARGUS_EVENT_FILE: u32 = 3;
 pub const KARGUS_EXEC_FLAG_FILELESS: u32 = 1 << 0;
 pub const KARGUS_EXEC_FLAG_PATH_TRUNCATED: u32 = 1 << 1;
 pub const KARGUS_EXEC_FLAG_INTERPRETER: u32 = 1 << 2;
+pub const KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN: u32 = 1 << 3;
 
 pub const KARGUS_MAX_PATH_LEN: usize = 512;
 

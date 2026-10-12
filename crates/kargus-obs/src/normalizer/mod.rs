@@ -36,8 +36,13 @@ pub fn read_system_boot_uuid() -> Option<String> {
 /// arbitrarily large executable into memory. A skipped or unavailable digest is
 /// represented as empty, matching the existing protobuf contract.
 pub fn hash_binary_file(path: &str) -> Vec<u8> {
+    hash_binary_file_with_inode(path).0
+}
+
+/// Computes SHA-256 and retrieves the opened inode to prevent TOCTOU race conditions (R-10).
+pub fn hash_binary_file_with_inode(path: &str) -> (Vec<u8>, u64) {
     if path.is_empty() {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
 
     const MAX_BINARY_HASH_BYTES: u64 = 16 * 1024 * 1024;
@@ -49,11 +54,23 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
         .open(path)
     {
         Ok(file) => file,
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), 0),
     };
     let metadata = match file.metadata() {
         Ok(metadata) if metadata.is_file() && metadata.len() <= MAX_BINARY_HASH_BYTES => metadata,
-        _ => return Vec::new(),
+        _ => return (Vec::new(), 0),
+    };
+
+    let inode = {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            metadata.ino()
+        }
+        #[cfg(not(unix))]
+        {
+            0u64
+        }
     };
 
     // Hash exactly the opened inode using fixed-size reads. Stop at the byte
@@ -65,26 +82,27 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
         let read = match file.read(&mut buffer) {
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return Vec::new(),
+            Err(_) => return (Vec::new(), inode),
         };
         if read == 0 {
             break;
         }
         total = total.saturating_add(read as u64);
         if total > MAX_BINARY_HASH_BYTES {
-            return Vec::new();
+            return (Vec::new(), inode);
         }
         hasher.update(&buffer[..read]);
     }
 
     // Detect a truncated or unexpectedly replaced-on-write content snapshot.
     if total != metadata.len() {
-        return Vec::new();
+        return (Vec::new(), inode);
     }
-    hasher.finalize().to_vec()
+    (hasher.finalize().to_vec(), inode)
 }
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
@@ -93,6 +111,8 @@ use std::thread;
 #[derive(Debug)]
 pub struct HashStore {
     cache: RwLock<HashMap<String, Vec<u8>>>,
+    inode_cache: RwLock<HashMap<u64, Vec<u8>>>,
+    async_mode: AtomicBool,
 }
 
 impl Default for HashStore {
@@ -105,11 +125,28 @@ impl HashStore {
     pub fn new() -> Self {
         Self {
             cache: RwLock::new(HashMap::new()),
+            inode_cache: RwLock::new(HashMap::new()),
+            async_mode: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_async_mode(&self, enabled: bool) {
+        self.async_mode.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn is_async_enabled(&self) -> bool {
+        self.async_mode.load(Ordering::SeqCst)
     }
 
     pub fn get(&self, path: &str) -> Option<Vec<u8>> {
         self.cache.read().ok()?.get(path).cloned()
+    }
+
+    pub fn get_by_inode(&self, inode: u64) -> Option<Vec<u8>> {
+        if inode == 0 {
+            return None;
+        }
+        self.inode_cache.read().ok()?.get(&inode).cloned()
     }
 
     pub fn insert(&self, path: &str, hash: Vec<u8>) {
@@ -121,12 +158,30 @@ impl HashStore {
         }
     }
 
+    pub fn insert_by_inode(&self, inode: u64, hash: Vec<u8>) {
+        if inode == 0 {
+            return;
+        }
+        if let Ok(mut lock) = self.inode_cache.write() {
+            if lock.len() >= 1024 {
+                lock.clear();
+            }
+            lock.insert(inode, hash);
+        }
+    }
+
     pub fn get_or_compute(&self, path: &str) -> Vec<u8> {
         if path.is_empty() {
             return Vec::new();
         }
         if let Some(h) = self.get(path) {
             return h;
+        }
+        if self.is_async_enabled() {
+            // Asynchronous off-path mode (R-10):
+            // Emit an empty (pending) digest on cache miss to avoid stalling the
+            // ring buffer callback. The background worker computes and populates the store.
+            return Vec::new();
         }
         let h = hash_binary_file(path);
         if !h.is_empty() {
@@ -136,15 +191,38 @@ impl HashStore {
     }
 }
 
-/// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012).
-#[derive(Debug, Clone)]
+/// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012, R-10).
+#[derive(Debug, Clone, Default)]
 pub struct HashJob {
     pub event_id: String,
     pub binary_path: String,
+    pub host_pid: u32,
+    pub inode: u64,
+}
+
+impl HashJob {
+    pub fn new(event_id: impl Into<String>, binary_path: impl Into<String>) -> Self {
+        Self {
+            event_id: event_id.into(),
+            binary_path: binary_path.into(),
+            host_pid: 0,
+            inode: 0,
+        }
+    }
+
+    pub fn with_host_pid(mut self, host_pid: u32) -> Self {
+        self.host_pid = host_pid;
+        self
+    }
+
+    pub fn with_inode(mut self, inode: u64) -> Self {
+        self.inode = inode;
+        self
+    }
 }
 
 /// Asynchronous, bounded worker pool for off-path executable binary hashing.
-/// Defends against ring-buffer stalls and packet loss (INV-E02, FIX-012).
+/// Defends against ring-buffer stalls and packet loss (INV-E02, FIX-012, R-10).
 pub struct AsyncHashEnricher {
     sender: SyncSender<HashJob>,
     worker_count: usize,
@@ -171,6 +249,7 @@ impl AsyncHashEnricher {
     }
 
     pub fn with_config_and_store(capacity: usize, worker_count: usize, hash_store: Arc<HashStore>) -> Self {
+        hash_store.set_async_mode(true);
         let (tx, rx) = sync_channel::<HashJob>(capacity);
         let rx_arc = Arc::new(Mutex::new(rx));
 
@@ -184,8 +263,12 @@ impl AsyncHashEnricher {
                         let lock = rx_worker.lock().unwrap();
                         lock.recv()
                     } {
-                        let hash = hash_binary_file(&job.binary_path);
+                        let (hash, inode) = hash_binary_file_with_inode(&job.binary_path);
                         if !hash.is_empty() {
+                            let effective_inode = if job.inode > 0 { job.inode } else { inode };
+                            if effective_inode > 0 {
+                                store.insert_by_inode(effective_inode, hash.clone());
+                            }
                             store.insert(&job.binary_path, hash);
                         }
                     }
@@ -243,6 +326,7 @@ pub struct ReusableNormalizer {
     cached_boot_uuid: Option<String>,
     seq_counter: std::sync::atomic::AtomicU64,
     hash_store: Arc<HashStore>,
+    hash_enricher: Option<Arc<AsyncHashEnricher>>,
 }
 
 impl Default for ReusableNormalizer {
@@ -265,7 +349,21 @@ impl ReusableNormalizer {
             cached_boot_uuid,
             seq_counter: std::sync::atomic::AtomicU64::new(1),
             hash_store,
+            hash_enricher: None,
         }
+    }
+
+    pub fn with_enricher(mut self, enricher: Arc<AsyncHashEnricher>) -> Self {
+        self.hash_store = enricher.hash_store();
+        self.hash_store.set_async_mode(true);
+        self.hash_enricher = Some(enricher);
+        self
+    }
+
+    pub fn set_enricher(&mut self, enricher: Arc<AsyncHashEnricher>) {
+        self.hash_store = enricher.hash_store();
+        self.hash_store.set_async_mode(true);
+        self.hash_enricher = Some(enricher);
     }
 
     pub fn hash_store(&self) -> Arc<HashStore> {
@@ -339,8 +437,35 @@ impl ReusableNormalizer {
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
-            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05)
+            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05, R-10)
             let sha256_binary = self.hash_store.get_or_compute(&binary_path);
+
+            if sha256_binary.is_empty() && !binary_path.is_empty() {
+                if let Some(ref enricher) = self.hash_enricher {
+                    let job = HashJob {
+                        event_id: event_id.clone(),
+                        binary_path: binary_path.clone(),
+                        host_pid: record.anchor.host_pid,
+                        inode: 0,
+                    };
+                    let _ = enricher.try_submit(job);
+                }
+            }
+
+            let traversal_uncertainty =
+                (record.flags & kargus_common::KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN) != 0;
+
+            let parent_anchor = if record.ppid > 0 && record.ppid != record.anchor.host_pid {
+                Some(ProcessAnchor {
+                    host_boot_uuid: anchor.host_boot_uuid.clone(),
+                    cgroup_uuid: anchor.cgroup_uuid.clone(),
+                    pidfd_birth_nsec: 0,
+                    host_pid: record.ppid,
+                    mnt_ns_id: record.anchor.mnt_ns_id,
+                })
+            } else {
+                None
+            };
 
             let exec = ProcessExecutionEvent {
                 anchor: Some(anchor),
@@ -349,6 +474,10 @@ impl ReusableNormalizer {
                 uid: record.uid,
                 gid: record.gid,
                 sha256_binary,
+                exec_flags: record.flags,
+                traversal_uncertainty,
+                parent_pid: record.ppid,
+                parent_anchor,
             };
 
             Ok(ObservationEvent {
@@ -526,6 +655,10 @@ mod tests {
                 uid: 0,
                 gid: 0,
                 sha256_binary: vec![],
+                exec_flags: 0,
+                traversal_uncertainty: false,
+                parent_pid: 0,
+                parent_anchor: None,
             })),
         };
 
@@ -542,9 +675,40 @@ mod tests {
         let job = HashJob {
             event_id: "ev-test-1".to_string(),
             binary_path: "/bin/sh".to_string(),
+            host_pid: 1234,
+            inode: 0,
         };
 
         let submit_res = enricher.try_submit(job);
         assert!(submit_res.is_ok(), "Job submission should succeed on unsaturated queue");
+    }
+
+    #[test]
+    fn test_async_hash_enricher_off_path_behavior() {
+        let enricher = Arc::new(AsyncHashEnricher::with_config(32, 2));
+        let store = enricher.hash_store();
+        assert!(store.is_async_enabled(), "Store should be in async mode");
+
+        // Cache miss in async mode must return empty without blocking
+        let initial_hash = store.get_or_compute("/bin/sh");
+        assert!(initial_hash.is_empty(), "Cache miss under async mode must return empty pending digest");
+
+        // Submit job to background enricher
+        let job = HashJob::new("test-ev-02", "/bin/sh").with_host_pid(42);
+        assert!(enricher.try_submit(job).is_ok());
+
+        // Wait briefly for background worker thread to compute and populate cache
+        let mut cached_hash = Vec::new();
+        for _ in 0..100 {
+            if let Some(h) = store.get("/bin/sh") {
+                cached_hash = h;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        assert_eq!(cached_hash.len(), 32, "Background worker must compute 32-byte SHA-256");
+        // Next get_or_compute hits the cache
+        assert_eq!(store.get_or_compute("/bin/sh"), cached_hash);
     }
 }

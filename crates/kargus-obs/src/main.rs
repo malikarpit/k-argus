@@ -14,7 +14,7 @@ use kargus_obs::evidence::{
     EvidenceObject, EvidenceSigner, ShardedReplayCache,
     DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO,
 };
-use kargus_obs::normalizer::{AsyncHashEnricher, ReusableNormalizer};
+use kargus_obs::normalizer::{AsyncHashEnricher, HashJob, ReusableNormalizer};
 use kargus_obs::validator::ObservationValidator;
 use prost::Message;
 use std::env;
@@ -23,6 +23,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
+use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroize;
 
@@ -368,8 +369,9 @@ fn main() {
         }
     };
 
-    let hash_enricher = AsyncHashEnricher::new();
-    let normalizer = ReusableNormalizer::with_hash_store(hash_enricher.hash_store());
+    let hash_enricher = Arc::new(AsyncHashEnricher::new());
+    let normalizer = ReusableNormalizer::with_hash_store(hash_enricher.hash_store())
+        .with_enricher(Arc::clone(&hash_enricher));
     let mut ipc_stream: Option<UnixStream> = None;
 
     if config.socket_path.is_some() && config.socket_peer_uid.is_none() {
@@ -439,6 +441,23 @@ fn main() {
                     std::process::exit(1);
                 }
             };
+
+            // 0. Off-path asynchronous binary hash enrichment (R-10, FIX-012, INV-E02)
+            // On cache miss, normalize emits an empty/pending digest without stalling the callback.
+            // Submit bounded background hashing job to worker pool off the hot path.
+            if let Some(kargus_obs::normalizer::ObservationPayload::Exec(ref exec)) = obs.payload {
+                if exec.sha256_binary.is_empty() && !exec.binary_path.is_empty() {
+                    let job = HashJob {
+                        event_id: obs.event_id.clone(),
+                        binary_path: exec.binary_path.clone(),
+                        host_pid: record.anchor.host_pid,
+                        inode: 0,
+                    };
+                    if let Err(e) = hash_enricher.try_submit(job) {
+                        eprintln!("[OBS-HASH] Async hash worker queue saturated or dropped: {}", e);
+                    }
+                }
+            }
 
             // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
             if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {

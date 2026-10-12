@@ -138,12 +138,17 @@ static __always_inline void record_telemetry_drop(__u64 now_ns)
  * Defeats sub-cgroup escape attacks where child processes spawn in nested sub-cgroups.
  * Unions leaf and ancestor denial bits across up to 8 CO-RE parent levels so
  * a narrower entry cannot weaken policy inherited from an ancestor.
+ * Populates out_uncertainty with KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN on CO-RE read
+ * failures to enable fail-closed scoped safe-hold in Zone 2/3 (R-04).
  */
-static __always_inline __u32 lookup_hierarchical_denied_flags(void)
+static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncertainty)
 {
     __u32 accumulated_flags = 0;
     __u64 leaf_cgroup_id = bpf_get_current_cgroup_id();
     __u64 now_boot_ns = bpf_ktime_get_boot_ns();
+
+    if (out_uncertainty)
+        *out_uncertainty = 0;
 
     /* Root cgroup (ID 1) and invalid (ID 0) cannot be denied */
     if (leaf_cgroup_id <= 1)
@@ -167,24 +172,40 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(void)
     }
 
     /* Traverse cgroup v2 ancestry via BPF CO-RE (bounded loop passes verifier).
-     * If reading fails or task is in transitional state, retain leaf policy
-     * rather than panicking or denying uncontained system-critical slices. */
+     * If reading fails or task is in transitional state, mark uncertainty for
+     * downstream scoped safe-hold while retaining leaf policy (R-04). */
     struct cgroup *cg = 0;
-    if (BPF_CORE_READ_INTO(&cg, task, cgroups, dfl_cgrp) < 0 || !cg)
+    if (BPF_CORE_READ_INTO(&cg, task, cgroups, dfl_cgrp) < 0 || !cg) {
+        if (out_uncertainty)
+            *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
         return accumulated_flags;
+    }
 
     #pragma unroll
     for (int depth = 0; depth < 8; depth++) {
         struct cgroup_subsys_state *parent_css = 0;
-        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0 || !parent_css)
+        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0) {
+            if (out_uncertainty)
+                *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
+            break;
+        }
+        if (!parent_css)
             break;
 
         struct cgroup *parent = 0;
-        if (BPF_CORE_READ_INTO(&parent, parent_css, cgroup) < 0 || !parent)
+        if (BPF_CORE_READ_INTO(&parent, parent_css, cgroup) < 0 || !parent) {
+            if (out_uncertainty)
+                *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
             break;
+        }
 
         __u64 parent_id = 0;
-        if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0 || parent_id <= 1)
+        if (BPF_CORE_READ_INTO(&parent_id, parent, kn, id) < 0) {
+            if (out_uncertainty)
+                *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
+            break;
+        }
+        if (parent_id <= 1)
             break;
 
         policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
@@ -224,7 +245,8 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     __u64 cgroup_id = bpf_get_current_cgroup_id();
 
     /* Step 2: In-Kernel Fast-Path Denial (ADR-0015, Phase ENG-10) */
-    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    __u32 traversal_uncertainty = 0;
+    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
     if (denied_flags & KARGUS_DENY_EXEC) {
         /* Workload cgroup or ancestor is marked contained: deny immediately with -EPERM */
         return -1; /* -EPERM */
@@ -257,7 +279,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     __u64 uid_gid = bpf_get_current_uid_gid();
     record->uid = (__u32)uid_gid;
     record->gid = (__u32)(uid_gid >> 32);
-    record->flags = 0;
+    record->flags = traversal_uncertainty;
 
     bpf_get_current_comm(record->comm, sizeof(record->comm));
 
@@ -325,7 +347,7 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
     (void)address;
     (void)addrlen;
 
-    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    __u32 denied_flags = lookup_hierarchical_denied_flags(0);
     if (denied_flags & KARGUS_DENY_SOCKET) {
         return -13; /* -EACCES: Block outbound C2 / exfiltration immediately */
     }
@@ -344,7 +366,7 @@ int BPF_PROG(kargus_file_open, struct file *file)
     if (!file)
         return 0;
 
-    __u32 denied_flags = lookup_hierarchical_denied_flags();
+    __u32 denied_flags = lookup_hierarchical_denied_flags(0);
     if (denied_flags & KARGUS_DENY_FILE) {
         /* Deny write/truncate operations on contained workload */
         if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {

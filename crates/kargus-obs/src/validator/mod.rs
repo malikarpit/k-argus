@@ -197,6 +197,10 @@ mod tests {
                 uid: 1000,
                 gid: 1000,
                 sha256_binary: vec![],
+                exec_flags: 0,
+                traversal_uncertainty: false,
+                parent_pid: 0,
+                parent_anchor: None,
             })),
         }
     }
