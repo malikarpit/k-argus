@@ -170,6 +170,22 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
     Ok(())
 }
 
+fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
+    let c_user = std::ffi::CString::new(user_name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid username"))?;
+    unsafe {
+        let pwd = libc::getpwnam(c_user.as_ptr());
+        if pwd.is_null() {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("User '{}' not found on system", user_name),
+            ))
+        } else {
+            Ok((*pwd).pw_uid)
+        }
+    }
+}
+
 fn generate_nonce() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -213,6 +229,29 @@ fn handle_client(
     let now_unix_ns = try_wall_clock_now_ns()?;
 
     let nonce = generate_nonce()?;
+
+    let mut proposal = proposal;
+    if proposal.target_challenge_nonce.is_empty() {
+        if let Some(pep_path) = pep_socket {
+            match presenter::request_target_challenge(pep_path) {
+                Ok(nonce) => {
+                    println!(
+                        "[AUTH] Acquired fresh 16-byte target challenge nonce from PEP for proposal {}",
+                        proposal.proposal_id
+                    );
+                    proposal.target_challenge_nonce = nonce.to_vec();
+                    proposal.consequence_certificate_hash = kargus_auth::compute_consequence_certificate_hash(&proposal);
+                }
+                Err(e) => {
+                    eprintln!("[AUTH] Failed to acquire target challenge from PEP: {}", e);
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionRefused,
+                        format!("Failed to acquire target challenge from PEP: {}", e),
+                    ));
+                }
+            }
+        }
+    }
 
     match minter.mint_capability_with_persistent_sequence(
         &proposal,
@@ -267,6 +306,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut daemon_mode = false;
     let mut authority_id = "spiffe://kargus.mesh/authority/zone3a".to_string();
     let mut allowed_client_uid: Option<u32> = None;
+    let mut allowed_client_user: Option<String> = None;
     let mut presenter_id: Option<String> = None;
     let mut presenter_pubkey: Option<[u8; 32]> = None;
     let mut pep_socket: Option<PathBuf> = None;
@@ -310,6 +350,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allowed_client_uid = args[i + 1].parse().ok();
                 i += 1;
             }
+            "--allowed-client-user" if i + 1 < args.len() => {
+                allowed_client_user = Some(args[i + 1].clone());
+                i += 1;
+            }
             "--presenter-id" if i + 1 < args.len() => {
                 presenter_id = Some(args[i + 1].clone());
                 i += 1;
@@ -347,6 +391,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let trimmed = v.trim();
             if !trimmed.is_empty() {
                 key_file = Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    if allowed_client_user.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_ASSESS_USER") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                allowed_client_user = Some(trimmed.to_string());
+            }
+        }
+    }
+    if allowed_client_uid.is_none() {
+        if let Some(ref username) = allowed_client_user {
+            match resolve_user_uid(username) {
+                Ok(uid) => {
+                    println!("[AUTH] Resolved allowed client user '{}' -> UID {}", username, uid);
+                    allowed_client_uid = Some(uid);
+                }
+                Err(e) => {
+                    eprintln!("[AUTH] Dynamic user resolution for '{}' ({}); checking UID fallback", username, e);
+                }
             }
         }
     }

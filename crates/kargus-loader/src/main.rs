@@ -8,6 +8,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[LOADER] Initializing privileged trusted BPF provisioner (kargus-loader)...");
 
     let manifest = BpfProbeManifest::from_env_or_default();
+    BpfProbeManifest::verify_kernel_version(
+        manifest.required_kernel_version_major,
+        manifest.required_kernel_version_minor,
+    )?;
     println!(
         "[LOADER] Verified kernel baseline requirement: >= {}.{}",
         manifest.required_kernel_version_major, manifest.required_kernel_version_minor

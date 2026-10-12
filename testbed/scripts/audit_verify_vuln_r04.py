@@ -55,15 +55,14 @@ def run_audit():
     # Verify uncertainty assignments
     assert "*out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;" in bpf_c, \
         "lookup_hierarchical_denied_flags must assign KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN on read faults"
-    # Verify bprm_check_security passes traversal_uncertainty and stores to record->flags
-    assert "lookup_hierarchical_denied_flags(&traversal_uncertainty)" in bpf_c, \
-        "bprm_check_security must pass &traversal_uncertainty"
+    # Verify bprm_check_security, socket_connect, and file_open pass &traversal_uncertainty
+    assert bpf_c.count("lookup_hierarchical_denied_flags(&traversal_uncertainty)") >= 3, \
+        "bprm_check_security, socket_connect, and file_open hooks must all pass &traversal_uncertainty"
     assert "record->flags = traversal_uncertainty;" in bpf_c, \
         "record->flags must store traversal_uncertainty in bprm_check_security"
-    # Verify socket and file hooks pass 0 to lookup_hierarchical_denied_flags
-    assert "lookup_hierarchical_denied_flags(0)" in bpf_c, \
-        "socket_connect and file_open hooks must pass 0 as out_uncertainty"
-    print("  [PASS] eBPF LSM source tracks ancestor traversal uncertainty and populates record->flags")
+    assert "if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1)" in bpf_c, \
+        "socket_connect and file_open must enforce scoped safe-hold on non-root cgroups under uncertainty"
+    print("  [PASS] eBPF LSM source tracks ancestor traversal uncertainty across all hooks and enforces fail-closed containment")
 
     # 4. Verify Protobuf contracts
     for proto_rel in ["contracts/protobuf/kargus/v1/observation.proto", "proto/kargus/v1/observation.proto"]:

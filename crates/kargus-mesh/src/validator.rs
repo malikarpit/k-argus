@@ -365,18 +365,24 @@ impl ReceiverValidator {
         if evidence.payload_type == "application/vnd.kargus.observation.v1+proto" {
             match ObservationTemporalProto::decode(&evidence.payload[..]) {
                 Ok(obs_proto) => {
-                    if let Some(temp) = obs_proto.temporal {
+                    let temp_coord = obs_proto.temporal
+                        .or_else(|| TemporalCoordinateProto::decode(&evidence.payload[..]).ok());
+                    if let Some(temp) = temp_coord {
+                        if temp.event_time_ns == 0 || temp.observe_time_ns == 0 {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation("Protobuf observation payload missing mandatory temporal coordinates (event_time_ns, observe_time_ns)".into()),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
+                        if temp.validity_time_ns == 0 {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation("Protobuf observation payload missing mandatory validity_time_ns (validity expiry omission forbidden)".into()),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
                         t_e = Some(temp.event_time_ns);
                         t_o = Some(temp.observe_time_ns);
-                        if temp.validity_time_ns > 0 {
-                            t_v = Some(temp.validity_time_ns);
-                        }
-                    } else if let Ok(temp) = TemporalCoordinateProto::decode(&evidence.payload[..]) {
-                        t_e = Some(temp.event_time_ns);
-                        t_o = Some(temp.observe_time_ns);
-                        if temp.validity_time_ns > 0 {
-                            t_v = Some(temp.validity_time_ns);
-                        }
+                        t_v = Some(temp.validity_time_ns);
                     } else {
                         return ValidationOutcome::Rejected {
                             error: ValidationError::SchemaViolation("Protobuf observation payload missing temporal coordinate".into()),
@@ -404,20 +410,24 @@ impl ReceiverValidator {
                         .validity_time_ns
                         .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.validity_time_ns));
 
-                    match (te_cand, to_cand) {
-                        (Some(te_val), Some(to_val)) => {
+                    match (te_cand, to_cand, tv_cand) {
+                        (Some(te_val), Some(to_val), Some(tv_val)) if te_val > 0 && to_val > 0 && tv_val > 0 => {
                             t_e = Some(te_val);
                             t_o = Some(to_val);
-                            if let Some(tv_val) = tv_cand {
-                                if tv_val > 0 {
-                                    t_v = Some(tv_val);
-                                }
-                            }
+                            t_v = Some(tv_val);
+                        }
+                        (Some(_), Some(_), None) | (Some(_), Some(_), Some(0)) => {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation(
+                                    "JSON observation payload missing mandatory validity_time_ns (validity expiry omission forbidden)".into()
+                                ),
+                                authenticated_header: Some(auth_header),
+                            };
                         }
                         _ => {
                             return ValidationOutcome::Rejected {
                                 error: ValidationError::SchemaViolation(
-                                    "JSON observation payload missing mandatory temporal coordinates (event_time_ns, observe_time_ns)".into()
+                                    "JSON observation payload missing mandatory temporal coordinates (event_time_ns, observe_time_ns, validity_time_ns)".into()
                                 ),
                                 authenticated_header: Some(auth_header),
                             };
@@ -486,6 +496,15 @@ impl ReceiverValidator {
             };
         }
         if let Some(tv) = t_v {
+            if to > tv {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(to - tv),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
             if send_time > tv {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::TemporalDriftExceeded {
@@ -495,6 +514,13 @@ impl ReceiverValidator {
                     authenticated_header: Some(auth_header),
                 };
             }
+        } else {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::SchemaViolation(
+                    "Observation payload missing mandatory validity_time_ns (validity expiry omission forbidden)".into(),
+                ),
+                authenticated_header: Some(auth_header),
+            };
         }
 
         // Stage 6: In-Toto DSSE Signature Verification O(Crypto) [ADR-0005, INV-E01]

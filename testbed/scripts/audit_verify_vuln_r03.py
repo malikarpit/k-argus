@@ -20,6 +20,10 @@ LOADER_SERVICE = WORKSPACE / "deploy/systemd/kargus-loader.service"
 PKG_MAKEFILE = WORKSPACE / "package/Makefile"
 PKG_CONTROL = WORKSPACE / "package/debian/control"
 
+LOADER_ENV_EXAMPLE = WORKSPACE / "deploy/systemd/kargus-loader.env.example"
+OBS_SERVICE = WORKSPACE / "deploy/systemd/kargus-obs.service"
+PEP_SERVICE = WORKSPACE / "deploy/systemd/kargus-pep.service"
+
 def verify_field_alignment():
     print("[*] 1. Verifying manifest field name alignment...")
     main_src = LOADER_MAIN.read_text(encoding="utf-8")
@@ -34,7 +38,10 @@ def verify_field_alignment():
     assert "pub expected_lsm_exec_sha256: [u8; 32]" in manifest_src, (
         "FAIL: manifest.rs missing definition of expected_lsm_exec_sha256"
     )
-    print("    [PASS] Field naming aligned to canonical expected_lsm_exec_sha256.")
+    assert "BpfProbeManifest::verify_kernel_version" in main_src, (
+        "FAIL: main.rs must invoke BpfProbeManifest::verify_kernel_version"
+    )
+    print("    [PASS] Field naming aligned and kernel version check invoked.")
 
 def verify_fail_closed_propagation():
     print("[*] 2. Verifying fail-closed error propagation in kargus-loader main.rs...")
@@ -57,7 +64,7 @@ def verify_fail_closed_propagation():
     print("    [PASS] Loader fails closed on map init, missing probe, digest mismatch, or attach failure.")
 
 def verify_secure_digest_parsing():
-    print("[*] 3. Verifying secure non-zero digest loading in manifest.rs...")
+    print("[*] 3. Verifying secure non-zero digest loading and defaults in manifest.rs...")
     manifest_src = LOADER_MANIFEST.read_text(encoding="utf-8")
 
     assert "pub fn from_env_or_default()" in manifest_src, (
@@ -66,13 +73,18 @@ def verify_secure_digest_parsing():
     assert "KARGUS_EXPECTED_LSM_SHA256" in manifest_src, (
         "FAIL: missing KARGUS_EXPECTED_LSM_SHA256 environment digest override"
     )
-    assert "pub fn parse_hex_digest" in manifest_src, (
-        "FAIL: missing parse_hex_digest helper"
+    assert "CANONICAL_LSM_EXEC_SHA256" in manifest_src, (
+        "FAIL: manifest.rs missing CANONICAL_LSM_EXEC_SHA256 reference hash"
     )
-    print("    [PASS] Environment-based non-zero SHA-256 manifest digest override verified.")
+    assert LOADER_ENV_EXAMPLE.is_file(), f"FAIL: missing {LOADER_ENV_EXAMPLE}"
+    loader_env_txt = LOADER_ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert "KARGUS_EXPECTED_LSM_SHA256=" in loader_env_txt, (
+        "FAIL: kargus-loader.env.example must specify KARGUS_EXPECTED_LSM_SHA256"
+    )
+    print("    [PASS] Environment-based and canonical precomputed SHA-256 manifest digests verified.")
 
 def verify_service_and_packaging():
-    print("[*] 4. Verifying privileged loader service unit and package integration...")
+    print("[*] 4. Verifying privileged loader service unit, dependencies, and package integration...")
     assert LOADER_SERVICE.is_file(), f"FAIL: missing {LOADER_SERVICE}"
     svc_text = LOADER_SERVICE.read_text(encoding="utf-8")
 
@@ -83,12 +95,22 @@ def verify_service_and_packaging():
         "FAIL: kargus-loader.service missing CAP_BPF / CAP_SYS_ADMIN capabilities"
     )
 
+    obs_svc_text = OBS_SERVICE.read_text(encoding="utf-8")
+    assert "kargus-loader.service" in obs_svc_text, (
+        "FAIL: kargus-obs.service must declare ordering/dependency on kargus-loader.service"
+    )
+
+    pep_svc_text = PEP_SERVICE.read_text(encoding="utf-8")
+    assert "kargus-loader.service" in pep_svc_text, (
+        "FAIL: kargus-pep.service must declare ordering/dependency on kargus-loader.service"
+    )
+
     pkg_mk = PKG_MAKEFILE.read_text(encoding="utf-8")
     assert "kargus-loader" in pkg_mk, "FAIL: package/Makefile missing kargus-loader binary staging"
 
     pkg_ctrl = PKG_CONTROL.read_text(encoding="utf-8")
     assert "kargus-loader" in pkg_ctrl, "FAIL: package/debian/control missing kargus-loader description"
-    print("    [PASS] Systemd service and packaging manifests verified.")
+    print("    [PASS] Systemd service, ordering dependencies, and packaging manifests verified.")
 
 if __name__ == "__main__":
     try:

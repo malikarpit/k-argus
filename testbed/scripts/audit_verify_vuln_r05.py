@@ -16,6 +16,8 @@ TYPES_RS = WORKSPACE / "crates/kargus-mesh/src/types.rs"
 VALIDATOR_RS = WORKSPACE / "crates/kargus-mesh/src/validator.rs"
 MESH_BIN_RS = WORKSPACE / "crates/kargus-mesh/src/bin/kargus-mesh.rs"
 
+OUTBOX_RS = WORKSPACE / "crates/kargus-mesh/src/outbox.rs"
+
 def verify_types_admitted_evidence():
     print("[*] 1. Verifying AdmittedEvidence struct fields...")
     types_txt = TYPES_RS.read_text(encoding="utf-8")
@@ -58,11 +60,42 @@ def verify_egress_forwarding_and_retries():
     )
     print("    [PASS] Egress worker transmits complete DSSE frame with connection retry logic.")
 
+def verify_durable_outbox_spooling():
+    print("[*] 4. Verifying durable egress outbox spool and background drain worker...")
+    assert OUTBOX_RS.is_file(), f"FAIL: missing {OUTBOX_RS}"
+    outbox_txt = OUTBOX_RS.read_text(encoding="utf-8")
+
+    assert "pub struct DurableEgressOutbox" in outbox_txt, (
+        "FAIL: outbox.rs missing DurableEgressOutbox struct"
+    )
+    assert "pub fn enqueue" in outbox_txt, (
+        "FAIL: DurableEgressOutbox missing enqueue method"
+    )
+    assert "pub async fn drain_to_socket" in outbox_txt, (
+        "FAIL: DurableEgressOutbox missing drain_to_socket method"
+    )
+
+    bin_txt = MESH_BIN_RS.read_text(encoding="utf-8")
+    assert "DurableEgressOutbox::open" in bin_txt, (
+        "FAIL: kargus-mesh binary must open DurableEgressOutbox"
+    )
+    assert "outbox.spool" in bin_txt, (
+        "FAIL: kargus-mesh binary must maintain outbox.spool"
+    )
+    assert "ob.enqueue(forward_bytes)" in bin_txt, (
+        "FAIL: kargus-mesh binary must enqueue failed egress writes to durable outbox"
+    )
+    assert "ob.drain_to_socket" in bin_txt, (
+        "FAIL: kargus-mesh binary must run background loop draining outbox to Zone 2 UDS"
+    )
+    print("    [PASS] Durable outbox spooling and persistent background drain loop verified.")
+
 if __name__ == "__main__":
     try:
         verify_types_admitted_evidence()
         verify_validator_dsse_serialization()
         verify_egress_forwarding_and_retries()
+        verify_durable_outbox_spooling()
         print("\n=======================================================")
         print("  ✔ R-05 AUDIT VERIFICATION PASSED (100%)")
         print("=======================================================")

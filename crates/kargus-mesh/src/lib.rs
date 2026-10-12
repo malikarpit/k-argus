@@ -1,6 +1,7 @@
 pub mod codec;
 pub mod crdt;
 pub mod equivocation;
+pub mod outbox;
 pub mod tls;
 pub mod transport;
 pub mod types;
@@ -12,6 +13,7 @@ pub use crdt::{
     K_MAX_SIBLINGS, SHIELD_CONFLICT_THRESHOLD,
 };
 pub use equivocation::{AntiEquivocationTracker, DEFAULT_EQUIVOCATION_WINDOW};
+pub use outbox::{DurableEgressOutbox, DEFAULT_MAX_OUTBOX_BYTES};
 pub use tls::{
     create_client_config, create_server_config, parse_certificate, parse_private_key, PeerSession,
     SpiffeVerifier,

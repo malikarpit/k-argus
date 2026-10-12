@@ -343,6 +343,20 @@ pub fn compute_consequence_certificate_hash(proposal: &ActionProposalObject) -> 
         hasher.update(model);
     }
 
+    // Cryptographically bind target resource scope (R-02)
+    let target_res = proposal.target_resource.as_bytes();
+    hasher.update(&(target_res.len() as u32).to_be_bytes());
+    if !target_res.is_empty() {
+        hasher.update(target_res);
+    }
+
+    // Cryptographically bind target challenge nonce (R-02)
+    let challenge = &proposal.target_challenge_nonce;
+    hasher.update(&(challenge.len() as u32).to_be_bytes());
+    if !challenge.is_empty() {
+        hasher.update(challenge);
+    }
+
     let incarnation = if proposal.required_target_incarnation > 0 {
         proposal.required_target_incarnation
     } else {

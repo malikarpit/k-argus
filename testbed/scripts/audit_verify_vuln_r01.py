@@ -40,12 +40,18 @@ def verify_assessor_roundtrip():
     print("    [PASS] Assessor implements bidirectional proposal submission and response readback.")
 
 def verify_auth_presenter():
-    print("[*] 2. Verifying kargus-auth autonomous presenter dispatch...")
+    print("[*] 2. Verifying kargus-auth autonomous presenter dispatch and target challenge binding...")
     auth_txt = AUTH_MAIN.read_text(encoding="utf-8")
     assert "--pep-socket" in auth_txt, "FAIL: missing --pep-socket in kargus-auth"
     assert "--presenter-key-file" in auth_txt, "FAIL: missing --presenter-key-file in kargus-auth"
     assert "presenter::present_capability_to_pep" in auth_txt, (
         "FAIL: kargus-auth must invoke presenter::present_capability_to_pep"
+    )
+    assert "presenter::request_target_challenge" in auth_txt, (
+        "FAIL: kargus-auth must invoke presenter::request_target_challenge when target challenge is empty"
+    )
+    assert "compute_consequence_certificate_hash" in auth_txt, (
+        "FAIL: kargus-auth must recompute consequence certificate hash when binding fresh target challenge"
     )
     assert "KARGUS_PEP_SOCKET" in auth_txt, (
         "FAIL: kargus-auth must support KARGUS_PEP_SOCKET env fallback"
@@ -53,10 +59,24 @@ def verify_auth_presenter():
     assert "KARGUS_PRESENTER_KEY_FILE" in auth_txt, (
         "FAIL: kargus-auth must support KARGUS_PRESENTER_KEY_FILE env fallback"
     )
-    print("    [PASS] kargus-auth implements autonomous DPoP capability presentation to PEP.")
+    assert "--allowed-client-user" in auth_txt, (
+        "FAIL: kargus-auth must support --allowed-client-user for dynamic username resolution"
+    )
+    print("    [PASS] kargus-auth implements autonomous DPoP capability presentation and target challenge binding.")
 
 def verify_pep_credential_alignment():
-    print("[*] 3. Verifying PEP peer credential alignment...")
+    print("[*] 3. Verifying PEP peer credential alignment and dynamic account resolution...")
+    pep_txt = PEP_MAIN.read_text(encoding="utf-8")
+    assert "--allowed-client-user" in pep_txt, (
+        "FAIL: kargus-pep must support --allowed-client-user for dynamic username resolution"
+    )
+    assert "resolve_user_uid" in pep_txt, (
+        "FAIL: kargus-pep must implement resolve_user_uid via getpwnam"
+    )
+    assert "KARGUS_AUTH_USER" in pep_txt, (
+        "FAIL: kargus-pep must support KARGUS_AUTH_USER env fallback"
+    )
+
     pep_srv_txt = PEP_SERVICE.read_text(encoding="utf-8")
     assert "--allowed-client-uid ${KARGUS_AUTH_UID}" in pep_srv_txt, (
         "FAIL: kargus-pep.service must authorize KARGUS_AUTH_UID, not KARGUS_ASSESS_UID"
@@ -66,10 +86,13 @@ def verify_pep_credential_alignment():
     )
 
     pep_env_txt = PEP_ENV.read_text(encoding="utf-8")
-    assert "KARGUS_AUTH_UID=10002" in pep_env_txt, (
-        "FAIL: kargus-pep.env.example must define KARGUS_AUTH_UID matching _kargus-auth"
+    assert "KARGUS_AUTH_USER=_kargus-auth" in pep_env_txt, (
+        "FAIL: kargus-pep.env.example must define KARGUS_AUTH_USER=_kargus-auth"
     )
-    print("    [PASS] PEP peer credential check matches _kargus-auth (UID 10002).")
+    assert "KARGUS_AUTH_UID=10002" in pep_env_txt, (
+        "FAIL: kargus-pep.env.example must define KARGUS_AUTH_UID matching _kargus-auth fallback"
+    )
+    print("    [PASS] PEP peer credential check matches _kargus-auth with dynamic getpwnam resolution.")
 
 def verify_ipc_graph():
     print("[*] 4. Verifying closed-loop IPC graph definitions...")

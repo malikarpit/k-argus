@@ -50,10 +50,10 @@ def verify_cpp_serializer():
     assert "encode_string_field(10, target_res, buf);" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 10 target_resource"
     )
-    assert "encode_string_field(11, \"\", buf);" in cpp_txt, (
+    assert "encode_string_field(11, target_challenge_nonce, buf);" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 11 target_challenge_nonce"
     )
-    assert "encode_varint_field(12, 1, buf);" in cpp_txt, (
+    assert "encode_varint_field(12," in cpp_txt and "required_target_incarnation" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 12 required_target_incarnation"
     )
     assert "encode_varint_field(13, proposal.require_human_override ? 1 : 0, buf);" in cpp_txt, (

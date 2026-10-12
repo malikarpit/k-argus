@@ -16,11 +16,16 @@ pub struct BpfProbeManifest {
     pub pinned_maps_directory: PathBuf,
 }
 
+pub const CANONICAL_LSM_EXEC_SHA256: &str =
+    "dcd380102dc84a59edfa3865d7a4b410bbb47cbf8285e0699317ade98052a611";
+pub const CANONICAL_XDP_FILTER_SHA256: &str =
+    "dc5f4a78327efd05734ddc81027d474a14c86c5024fc2424277dd3085a8cfdb4";
+
 impl Default for BpfProbeManifest {
     fn default() -> Self {
         Self {
-            expected_lsm_exec_sha256: [0u8; 32],
-            expected_xdp_filter_sha256: [0u8; 32],
+            expected_lsm_exec_sha256: Self::parse_hex_digest(CANONICAL_LSM_EXEC_SHA256).unwrap_or([0u8; 32]),
+            expected_xdp_filter_sha256: Self::parse_hex_digest(CANONICAL_XDP_FILTER_SHA256).unwrap_or([0u8; 32]),
             required_kernel_version_major: 5,
             required_kernel_version_minor: 15,
             pinned_maps_directory: PathBuf::from("/sys/fs/bpf/kargus"),

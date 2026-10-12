@@ -26,7 +26,7 @@ message ActionProposalObject {
   double estimated_availability_impact = 4;  // Predicted SLA loss in [0.0, 1.0]
   double estimated_security_benefit = 5;     // Threat containment gain in [0.0, 1.0]
   repeated string supporting_evidence_ids = 6;// Upstream evidence references
-  string consequence_certificate_hash = 7;   // SHA-256 digest of SCM do(A) cert
+  string consequence_certificate_hash = 7;   // Canonical consequence certificate digest (blake3:<hex> or sha256:<hex>)
   uint64 proposal_time_ns = 8;               // Syscall entry timestamp t_e
   string analytical_model_version = 9;       // e.g. "T1-v2.1.0"
   string target_resource = 10;                // Exact optional resource scope (for example canonical IPv4 CIDR)

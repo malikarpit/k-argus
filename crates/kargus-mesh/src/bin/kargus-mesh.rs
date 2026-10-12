@@ -209,9 +209,17 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     )
     .await?;
 
+    let outbox_path = std::path::PathBuf::from(&state_dir).join("outbox.spool");
+    let outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
+        kargus_mesh::DurableEgressOutbox::open(&outbox_path, kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES)?
+    ));
+    eprintln!("  Durable Outbox:  ready ({})", outbox_path.display());
+
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     // Background task consuming admitted evidence from bounded queue
+    let outbox_consumer = outbox.clone();
+    let egress_socket_for_drain = egress_socket.clone();
     tokio::spawn(async move {
         while let Some(queued) = queue_rx.recv().await {
             let admitted = queued.evidence();
@@ -256,11 +264,43 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                     }
                 }
                 if !delivered {
-                    eprintln!("[MESH-EGRESS] Warning: Egress delivery failed for message {} to {}", admitted.message_id, sock_path);
+                    eprintln!(
+                        "[MESH-EGRESS] Immediate delivery failed for message {} to {}; spooling to durable outbox (R-05)",
+                        admitted.message_id, sock_path
+                    );
+                    let mut ob = outbox_consumer.lock().await;
+                    if let Err(e) = ob.enqueue(forward_bytes) {
+                        eprintln!("[MESH-OUTBOX] Failed to enqueue to durable outbox: {e}");
+                    } else {
+                        eprintln!("[MESH-OUTBOX] Persisted message {} to outbox spool for background retry", admitted.message_id);
+                    }
                 }
             }
         }
     });
+
+    // Background drain loop: periodically retries flushing spooled outbox records to Zone 2 UDS
+    if let Some(sock_path) = egress_socket_for_drain {
+        let drain_outbox = outbox.clone();
+        tokio::spawn(async move {
+            let mut backoff_ms = 500u64;
+            loop {
+                tokio::time::sleep(tokio::time::Duration::from_millis(backoff_ms)).await;
+                let mut ob = drain_outbox.lock().await;
+                match ob.drain_to_socket(&sock_path).await {
+                    Ok(count) => {
+                        if count > 0 {
+                            eprintln!("[MESH-OUTBOX] Drained {} spooled evidence records to Zone 2 at {}", count, sock_path);
+                            backoff_ms = 500;
+                        }
+                    }
+                    Err(_) => {
+                        backoff_ms = std::cmp::min(backoff_ms * 2, 5000);
+                    }
+                }
+            }
+        });
+    }
 
     // Handle OS signals (SIGINT / SIGTERM)
     tokio::spawn(async move {
