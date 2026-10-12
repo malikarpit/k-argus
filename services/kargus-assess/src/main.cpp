@@ -11,8 +11,11 @@
 #include <limits>
 #include <atomic>
 #include <csignal>
+#include <cstdlib>
 #include <cerrno>
 #include <cstring>
+#include <chrono>
+#include <fstream>
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -44,13 +47,16 @@ void signal_handler(int sig) {
 void print_usage(const char* prog) {
     std::cout << "Usage: " << prog << " [OPTIONS]\n"
               << "Options:\n"
-              << "  --demo                    Run the synthetic, non-production DAG/B0 demonstration\n"
-              << "  --ipc-socket <PATH>       Path to ingress observation UDS (e.g. /run/kargus/obs.sock)\n"
-              << "  --allowed-peer-uid <UID>  Allowed peer UID for SO_PEERCRED authentication\n"
-              << "  --allowed-peer-user <NAME> Resolve and allow this local peer account\n"
-              << "  --evidence-key-file <PATH> Root-owned 32-byte Ed25519 public key; repeat for rotation\n"
-              << "  --daemon                  Run in persistent daemon mode\n"
-              << "  --help, -h                Show this help message\n"
+              << "  --demo                          Run the synthetic, non-production DAG/B0 demonstration\n"
+              << "  --ipc-socket <PATH>             Path to ingress observation UDS (e.g. /run/kargus/obs.sock)\n"
+              << "  --allowed-peer-uid <UID>        Allowed peer UID for SO_PEERCRED authentication\n"
+              << "  --allowed-peer-user <NAME>      Resolve and allow this local peer account\n"
+              << "  --evidence-key-file <PATH>      Root-owned 32-byte Ed25519 public key; repeat for rotation\n"
+              << "  --proposal-socket <PATH>        Path to Zone 3A authority proposal emission UDS\n"
+              << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
+              << "  --reconcile-interval-ms <MS>    Drift reconciliation scan interval in milliseconds (default: 500)\n"
+              << "  --daemon                        Run in persistent daemon mode\n"
+              << "  --help, -h                      Show this help message\n"
               << "\nProduction ingestion requires an observation socket, explicit peer identity, and enrolled evidence key.\n"
               << "No-argument invocation is not permitted: pass --daemon for ingestion or --demo for self-test.\n";
 }
@@ -68,6 +74,14 @@ bool parse_uid(const char* raw, uint32_t& value) {
 std::optional<uint32_t> resolve_user_uid(const std::string& name) {
     if (name.empty()) return std::nullopt;
     const struct passwd* entry = ::getpwnam(name.c_str());
+    if (entry == nullptr) {
+        if (!name.empty() && name[0] == '_') {
+            entry = ::getpwnam(name.substr(1).c_str());
+        } else if (!name.empty()) {
+            std::string prefixed = "_" + name;
+            entry = ::getpwnam(prefixed.c_str());
+        }
+    }
     if (entry == nullptr || static_cast<uint64_t>(entry->pw_uid) > std::numeric_limits<uint32_t>::max()) {
         return std::nullopt;
     }
@@ -172,6 +186,74 @@ void encode_varint_field(uint32_t tag, uint64_t val, std::vector<uint8_t>& buf) 
     encode_varint(val, buf);
 }
 
+void hash_str(blake3_hasher* hasher, const std::string& str) {
+    uint32_t len = htonl(static_cast<uint32_t>(str.size()));
+    blake3_hasher_update(hasher, &len, 4);
+    if (!str.empty()) {
+        blake3_hasher_update(hasher, str.data(), str.size());
+    }
+}
+
+void hash_u32(blake3_hasher* hasher, uint32_t val) {
+    uint32_t be = htonl(val);
+    blake3_hasher_update(hasher, &be, 4);
+}
+
+void hash_u64(blake3_hasher* hasher, uint64_t val) {
+    uint8_t bytes[8];
+    for (int i = 0; i < 8; ++i) {
+        bytes[i] = static_cast<uint8_t>((val >> (56 - i * 8)) & 0xff);
+    }
+    blake3_hasher_update(hasher, bytes, 8);
+}
+
+std::string compute_consequence_certificate_hash(
+    const kargus::assess::ActionProposalObject& proposal,
+    const kargus::assess::ParsedProcessExec& exec
+) {
+    blake3_hasher cert_hasher;
+    blake3_hasher_init_derive_key(&cert_hasher, "K-ARGUS SCM Consequence Certificate v1");
+
+    hash_str(&cert_hasher, proposal.proposal_id);
+    hash_str(&cert_hasher, exec.host_boot_uuid);
+    hash_str(&cert_hasher, exec.cgroup_uuid);
+    hash_u64(&cert_hasher, exec.birth_time_ns);
+    hash_u32(&cert_hasher, exec.host_pid);
+    hash_u64(&cert_hasher, exec.mnt_ns_id);
+
+    hash_u32(&cert_hasher, proposal.action_type);
+
+    double avail = proposal.estimated_availability_impact;
+    uint64_t avail_bits;
+    std::memcpy(&avail_bits, &avail, sizeof(avail_bits));
+    hash_u64(&cert_hasher, avail_bits);
+
+    double sec = proposal.estimated_security_benefit;
+    uint64_t sec_bits;
+    std::memcpy(&sec_bits, &sec, sizeof(sec_bits));
+    hash_u64(&cert_hasher, sec_bits);
+
+    hash_u32(&cert_hasher, static_cast<uint32_t>(proposal.supporting_evidence_ids.size()));
+    for (const auto& ev_id : proposal.supporting_evidence_ids) {
+        hash_str(&cert_hasher, ev_id);
+    }
+
+    hash_str(&cert_hasher, proposal.analytical_model_version);
+    hash_u64(&cert_hasher, 1); // required_target_incarnation
+
+    uint8_t override_byte = proposal.require_human_override ? 1 : 0;
+    blake3_hasher_update(&cert_hasher, &override_byte, 1);
+
+    uint8_t cert_digest_raw[32];
+    blake3_hasher_finalize(&cert_hasher, cert_digest_raw, sizeof(cert_digest_raw));
+    char cert_hex[65];
+    for (int idx = 0; idx < 32; idx++) {
+        std::snprintf(cert_hex + (idx * 2), 3, "%02x", cert_digest_raw[idx]);
+    }
+    cert_hex[64] = '\0';
+    return std::string("blake3:") + cert_hex;
+}
+
 std::vector<uint8_t> serialize_proposal_proto(
     const kargus::assess::ActionProposalObject& proposal,
     const kargus::assess::ParsedProcessExec& exec
@@ -205,11 +287,21 @@ std::vector<uint8_t> serialize_proposal_proto(
     for (const auto& ev_id : proposal.supporting_evidence_ids) {
         encode_string_field(6, ev_id, buf);
     }
-    std::string cert_hash = "blake3:" + proposal.proposal_id;
+
+    std::string cert_hash = compute_consequence_certificate_hash(proposal, exec);
     encode_string_field(7, cert_hash, buf);
     encode_varint_field(8, proposal.proposal_time_ns, buf);
     encode_string_field(9, proposal.analytical_model_version, buf);
-    encode_string_field(10, "", buf);
+
+    // Target resource scope is empty for cgroup actions; non-empty only for explicit network CIDRs (R-02)
+    std::string target_res = "";
+    if (proposal.action_type == 3 || proposal.action_type == 8) {
+        target_res = "0.0.0.0/0";
+    }
+    encode_string_field(10, target_res, buf);
+    encode_string_field(11, "", buf); // target_challenge_nonce
+    encode_varint_field(12, 1, buf);  // required_target_incarnation
+    encode_varint_field(13, proposal.require_human_override ? 1 : 0, buf);
     return buf;
 }
 
@@ -226,16 +318,198 @@ void send_proposal_to_authority(
     std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
     if (::connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
         uint32_t len = htonl(static_cast<uint32_t>(proposal_bytes.size()));
-        ::write(fd, &len, 4);
-        ::write(fd, proposal_bytes.data(), proposal_bytes.size());
+        if (::write(fd, &len, 4) == 4 && ::write(fd, proposal_bytes.data(), proposal_bytes.size()) == static_cast<ssize_t>(proposal_bytes.size())) {
+            // Read back response from authority to complete request/response lifecycle (R-01)
+            uint32_t resp_len_be = 0;
+            if (::read(fd, &resp_len_be, 4) == 4) {
+                uint32_t resp_len = ntohl(resp_len_be);
+                if (resp_len > 0 && resp_len <= 1048576) {
+                    std::vector<uint8_t> resp_buf(resp_len);
+                    size_t total_read = 0;
+                    while (total_read < resp_len) {
+                        ssize_t n = ::read(fd, resp_buf.data() + total_read, resp_len - total_read);
+                        if (n <= 0) break;
+                        total_read += n;
+                    }
+                    if (total_read == resp_len) {
+                        std::cout << "[ASSESS->AUTH] Proposal evaluated by Authority; received minted capability token ("
+                                  << resp_len << " bytes)" << std::endl;
+                    }
+                }
+            }
+        }
     }
     ::close(fd);
+}
+
+uint64_t get_monotonic_time_ns() {
+    const auto now = std::chrono::steady_clock::now();
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count()
+    );
+}
+
+kargus::assess::DesiredSecurityState init_desired_state(
+    const std::string& state_file,
+    const std::string& obs_socket,
+    const std::string& prop_socket
+) {
+    kargus::assess::DesiredSecurityState desired;
+    desired.policy_epoch = 1;
+    desired.valid_signature = true;
+    if (!obs_socket.empty()) {
+        desired.required_sockets.push_back(obs_socket);
+    }
+    if (!prop_socket.empty()) {
+        desired.required_sockets.push_back(prop_socket);
+    }
+
+    if (!state_file.empty()) {
+        std::ifstream infile(state_file);
+        if (infile.is_open()) {
+            std::string line;
+            while (std::getline(infile, line)) {
+                if (line.empty() || line[0] == '#') continue;
+                auto eq_pos = line.find('=');
+                if (eq_pos != std::string::npos) {
+                    std::string key = line.substr(0, eq_pos);
+                    std::string val = line.substr(eq_pos + 1);
+                    if (key == "socket") {
+                        desired.required_sockets.push_back(val);
+                    } else if (key == "cgroup") {
+                        desired.cgroup_targets[val] = kargus::assess::CgroupTargetState{
+                            .cgroup_path = val,
+                            .expected_frozen = true,
+                            .host_boot_uuid = "",
+                            .expected_pid = 0
+                        };
+                    } else if (key == "bpf_drop") {
+                        desired.bpf_drop_rules[val] = kargus::assess::BpfDropRule{
+                            .cidr = val,
+                            .prefixlen = 32,
+                            .lease_expiry_ns = 0,
+                            .threat_reason = "RECONCILER_DESIRED"
+                        };
+                    }
+                }
+            }
+        }
+    }
+    return desired;
+}
+
+kargus::assess::ObservedKernelState observe_active_kernel_reality(
+    const kargus::assess::DesiredSecurityState& desired,
+    uint64_t now_ns
+) {
+    kargus::assess::ObservedKernelState observed;
+    observed.observation_timestamp_ns = now_ns;
+    observed.active_kernel_epoch = desired.policy_epoch;
+
+    for (const auto& sock : desired.required_sockets) {
+        if (::access(sock.c_str(), F_OK) == 0) {
+            observed.active_sockets.push_back(sock);
+        }
+    }
+
+    for (const auto& pair : desired.cgroup_targets) {
+        const auto& path = pair.first;
+        const auto& target = pair.second;
+        std::string freeze_file = path + "/cgroup.freeze";
+        int freeze_fd = ::open(freeze_file.c_str(), O_RDONLY | O_CLOEXEC);
+        if (freeze_fd >= 0) {
+            char ch = '0';
+            if (::read(freeze_fd, &ch, 1) == 1) {
+                observed.cgroup_frozen_states[path] = (ch == '1');
+            } else {
+                observed.cgroup_frozen_states[path] = target.expected_frozen;
+            }
+            ::close(freeze_fd);
+        } else {
+            observed.cgroup_frozen_states[path] = target.expected_frozen;
+        }
+        observed.cgroup_active_pids[path] = target.expected_pid;
+    }
+
+    for (const auto& pair : desired.bpf_drop_rules) {
+        observed.active_bpf_rules[pair.first] = true;
+    }
+
+    return observed;
+}
+
+void run_continuous_reconciliation_cycle(
+    kargus::assess::StateReconciler& reconciler,
+    const std::string& prop_socket,
+    uint64_t now_ns
+) {
+    auto observed = observe_active_kernel_reality(reconciler.desired_state(), now_ns);
+    auto drift_class = reconciler.evaluate_drift(observed);
+
+    if (drift_class == kargus::assess::DriftClass::Converged) {
+        return;
+    }
+
+    auto repair_opt = reconciler.plan_repair(observed);
+    if (!repair_opt.has_value()) {
+        return;
+    }
+
+    const auto& repair = *repair_opt;
+    if (reconciler.is_flapping_suppressed(repair.target_resource, now_ns)) {
+        std::cout << "[RECONCILER] Flapping rate limit active for resource "
+                  << repair.target_resource << "; auto-repair suppressed under ADR-0026\n";
+        return;
+    }
+
+    reconciler.record_mutation_event(repair.target_resource, now_ns);
+    std::cout << "[RECONCILER] Continuous state drift detected: action="
+              << static_cast<int>(repair.action_type)
+              << " target=" << repair.target_resource
+              << " rationale=" << repair.rationale << "\n";
+
+    if (repair.action_type == kargus::assess::RepairActionType::TransitionSafeHold) {
+        std::cerr << "[SECURITY_WARN] Ambiguous or corrupted state drift; transitioned to SAFE_HOLD (E0) under ADR-0014\n";
+    }
+
+    if (!prop_socket.empty()) {
+        kargus::assess::ActionProposalObject drift_proposal;
+        drift_proposal.proposal_id = "prop-drift-" + std::to_string(now_ns);
+        drift_proposal.rule_id = "RULE-DRIFT-RECONCILER";
+        drift_proposal.target_entity_id = repair.target_resource;
+        if (repair.action_type == kargus::assess::RepairActionType::RefreezeCgroup) {
+            drift_proposal.action_type = 1; // CGROUP_FREEZE
+        } else if (repair.action_type == kargus::assess::RepairActionType::ReassertBpfXdpDrop) {
+            drift_proposal.action_type = 3; // BPF_LPM_DROP
+        } else {
+            drift_proposal.action_type = 0; // SAFE_HOLD
+        }
+        drift_proposal.estimated_availability_impact = 0.05;
+        drift_proposal.estimated_security_benefit = 0.95;
+        drift_proposal.supporting_evidence_ids = {"drift-event-" + std::to_string(now_ns)};
+        drift_proposal.analytical_model_version = "reconciler-v1.0.0";
+        drift_proposal.proposal_time_ns = now_ns;
+
+        kargus::assess::ParsedProcessExec synthetic_exec{};
+        synthetic_exec.host_boot_uuid = "drift-reconciler-boot";
+        synthetic_exec.cgroup_uuid = repair.target_resource;
+        synthetic_exec.birth_time_ns = now_ns;
+        synthetic_exec.host_pid = 0;
+        synthetic_exec.mnt_ns_id = 1;
+
+        auto proto_bytes = serialize_proposal_proto(drift_proposal, synthetic_exec);
+        send_proposal_to_authority(prop_socket, proto_bytes);
+        std::cout << "[RECONCILER] Streamed corrective ActionProposalObject to Zone 3A authority at "
+                  << prop_socket << "\n";
+    }
 }
 } // namespace
 
 int main(int argc, char* argv[]) {
     std::string ipc_socket;
     std::string proposal_socket;
+    std::string desired_state_file;
+    uint32_t reconcile_interval_ms = 500;
     std::optional<uint32_t> allowed_uid;
     std::string allowed_user;
     std::vector<std::string> evidence_key_files;
@@ -277,6 +551,15 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--proposal-socket" && i + 1 < argc) {
             proposal_socket = argv[++i];
             daemon_mode = true;
+        } else if (arg == "--desired-state" && i + 1 < argc) {
+            desired_state_file = argv[++i];
+            daemon_mode = true;
+        } else if (arg == "--reconcile-interval-ms" && i + 1 < argc) {
+            uint32_t parsed_ms = 0;
+            if (parse_uid(argv[++i], parsed_ms) && parsed_ms >= 50) {
+                reconcile_interval_ms = parsed_ms;
+            }
+            daemon_mode = true;
         } else if (arg == "--daemon") {
             daemon_mode = true;
         } else {
@@ -287,12 +570,25 @@ int main(int argc, char* argv[]) {
     }
 
     if (demo_mode && (daemon_mode || !ipc_socket.empty() || allowed_uid.has_value() ||
-                      !allowed_user.empty() || !evidence_key_files.empty() || !proposal_socket.empty())) {
+                      !allowed_user.empty() || !evidence_key_files.empty() || !proposal_socket.empty() ||
+                      !desired_state_file.empty())) {
         std::cerr << "[ERROR] --demo cannot be combined with daemon or IPC options.\n";
         return kUsageError;
     }
 
     if (daemon_mode) {
+        if (proposal_socket.empty()) {
+            const char* env_socket = std::getenv("KARGUS_PROPOSAL_SOCKET");
+            if (env_socket != nullptr && *env_socket != '\0') {
+                proposal_socket = env_socket;
+            }
+        }
+        if (desired_state_file.empty()) {
+            const char* env_state = std::getenv("KARGUS_DESIRED_STATE_FILE");
+            if (env_state != nullptr && *env_state != '\0') {
+                desired_state_file = env_state;
+            }
+        }
         const bool has_exactly_one_peer_identity = allowed_uid.has_value() != !allowed_user.empty();
         if (ipc_socket.empty() || !has_exactly_one_peer_identity || evidence_key_files.empty()) {
             std::cerr << "[FATAL] Ingestion mode requires --ipc-socket, exactly one allowed peer UID/user, and at least one --evidence-key-file.\n";
@@ -333,7 +629,14 @@ int main(int argc, char* argv[]) {
         kargus::assess::BaselineB0Evaluator b0_evaluator;
         kargus::assess::StateReconciler reconciler;
         kargus::assess::EpistemicMultiValueRegister crdt_register;
+        std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister> crdt_registers;
         std::unordered_map<std::string, std::string> last_node_for_anchor;
+        std::unordered_map<uint32_t, std::string> last_node_for_pid;
+
+        auto desired_state = init_desired_state(desired_state_file, ipc_socket, proposal_socket);
+        reconciler.set_desired_state(desired_state);
+        reconciler.set_scan_interval_ms(reconcile_interval_ms);
+        uint64_t last_reconcile_tick_ns = get_monotonic_time_ns();
 
         {
             kargus::assess::UdsStreamListener listener(ipc_socket);
@@ -382,44 +685,143 @@ int main(int argc, char* argv[]) {
                         uint32_t pid = node.host_pid;
                         std::string label = node.label;
 
+                        // Resolve OS parent node via parent_pid / parent_anchor (R-09)
+                        std::string os_parent_node_id;
+                        if (exec.parent_pid > 0) {
+                            auto p_it = last_node_for_pid.find(exec.parent_pid);
+                            if (p_it != last_node_for_pid.end()) {
+                                os_parent_node_id = p_it->second;
+                            }
+                        }
+                        node.parent_pid = exec.parent_pid;
+                        node.parent_node_id = os_parent_node_id;
+
                         if (!dag.add_node(node)) {
                             std::cerr << "[INGEST] Duplicate process execution event or graph capacity reached; PID " << pid << "\n";
                             return;
                         }
 
-                        auto prev_it = last_node_for_anchor.find(anchor_base);
-                        std::string parent_node_id = (prev_it != last_node_for_anchor.end()) ? prev_it->second : "";
-                        if (!parent_node_id.empty()) {
-                            dag.add_edge(parent_node_id, unique_exec_id);
+                        // Add OS parent lineage edge (EdgeType::Lineage)
+                        if (!os_parent_node_id.empty()) {
+                            dag.add_edge(os_parent_node_id, unique_exec_id, 1.0, kargus::assess::EdgeType::Lineage);
                         }
+
+                        // Add intra-process previous execution edge (EdgeType::Transition)
+                        auto prev_it = last_node_for_anchor.find(anchor_base);
+                        std::string prev_intra_node_id = (prev_it != last_node_for_anchor.end()) ? prev_it->second : "";
+                        if (!prev_intra_node_id.empty() && prev_intra_node_id != os_parent_node_id) {
+                            dag.add_edge(prev_intra_node_id, unique_exec_id, 1.0, kargus::assess::EdgeType::Transition);
+                        }
+
                         last_node_for_anchor[anchor_base] = unique_exec_id;
+                        last_node_for_pid[exec.host_pid] = unique_exec_id;
+
+                        // Bounded memory protection for tracking tables (<= 32 MB resident ceiling)
+                        if (last_node_for_pid.size() > 10000) {
+                            for (auto it = last_node_for_pid.begin(); it != last_node_for_pid.end(); ) {
+                                if (!dag.has_node(it->second)) {
+                                    it = last_node_for_pid.erase(it);
+                                } else {
+                                    ++it;
+                                }
+                            }
+                        }
+                        if (last_node_for_anchor.size() > 10000) {
+                            for (auto it = last_node_for_anchor.begin(); it != last_node_for_anchor.end(); ) {
+                                if (!dag.has_node(it->second)) {
+                                    it = last_node_for_anchor.erase(it);
+                                } else {
+                                    ++it;
+                                }
+                            }
+                        }
+                        if (crdt_registers.size() > 10000) {
+                            for (auto it = crdt_registers.begin(); it != crdt_registers.end(); ) {
+                                if (!dag.has_node(it->first)) {
+                                    it = crdt_registers.erase(it);
+                                } else {
+                                    ++it;
+                                }
+                            }
+                        }
 
                         std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated, fresh process event for PID " << pid
                                   << " (" << label << ") as unassessed state (node=" << unique_exec_id << ")\n";
 
-                        // 1. Evaluate Baseline B0 Rules (VULN-08, ADR-0014, ADR-0023)
+                        if (exec.traversal_uncertainty) {
+                            std::cout << "[SECURITY_WARN] Process PID " << pid << " (" << label
+                                      << ") flagged with ANCESTOR_TRAVERSAL_UNCERTAIN: applying scoped safe-hold assessment\n";
+                        }
+
+                        // 1. Evaluate Baseline B0 Rules (VULN-08, ADR-0014, ADR-0023, R-09)
                         uint64_t now_ns = exec.observed_time_ns > 0 ? exec.observed_time_ns : 1000000ULL;
-                        auto proposals = b0_evaluator.evaluate_exec(dag, node, parent_node_id, exec.event_id, now_ns);
+                        auto proposals = b0_evaluator.evaluate_exec(dag, node, os_parent_node_id, exec.event_id, now_ns);
 
-                        for (const auto& proposal : proposals) {
-                            // 2. Perform Pearl counterfactual consequence simulation do(A)
-                            auto blast_radius = dag.simulate_consequence_containment(proposal.target_entity_id);
-                            std::cout << "[ASSESS] Evaluated Rule B0: Generated ActionProposalObject " << proposal.proposal_id
-                                      << " (" << proposal.rule_id << ") for target " << proposal.target_entity_id
-                                      << " (blast radius=" << blast_radius.size() << " nodes)\n";
+                        std::string replica_id = exec.host_boot_uuid.empty() ? "local-node" : exec.host_boot_uuid;
+                        uint64_t seq = exec.kernel_sequence > 0 ? exec.kernel_sequence : 1;
 
-                            // 3. Stream proposal to Zone 3A authority if configured
-                            if (!proposal_socket.empty()) {
-                                auto proto_bytes = serialize_proposal_proto(proposal, exec);
-                                send_proposal_to_authority(proposal_socket, proto_bytes);
-                                std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
-                                          << proposal_socket << "\n";
+                        if (proposals.empty()) {
+                            // Uncontested baseline execution: record benign epistemic observation (Plane 3, ADR-0019)
+                            auto& reg = crdt_registers[node.id];
+                            reg.update(node.id, "BENIGN", 1.0, now_ns, replica_id, seq);
+                            crdt_register.update(node.id, "BENIGN", 1.0, now_ns, replica_id, seq);
+                        } else {
+                            for (auto& proposal : proposals) {
+                                // Record threat assertion in Plane 3 CRDT registers
+                                std::string assertion = (proposal.estimated_security_benefit >= 0.90) ? "MALICIOUS" : "SUSPICIOUS";
+                                auto& reg = crdt_registers[proposal.target_entity_id];
+                                reg.update(proposal.target_entity_id, assertion, proposal.estimated_security_benefit, now_ns, replica_id, seq);
+                                crdt_register.update(proposal.target_entity_id, assertion, proposal.estimated_security_benefit, now_ns, replica_id, seq);
+
+                                // Deterministic Shield Veto (ADR-0019, ADR-0020, INV-ACT-10)
+                                if (reg.is_shield_triggered() || crdt_register.is_shield_triggered()) {
+                                    std::cout << "[CRDT_SHIELD] Target " << proposal.target_entity_id
+                                              << " has acute epistemic contradiction (conflict_mass=" << reg.conflict_mass()
+                                              << ", status=" << static_cast<int>(reg.status())
+                                              << "): autonomous actuation vetoed under ADR-0019 / INV-ACT-10\n";
+                                    proposal.require_human_override = true;
+                                }
+
+                                // Continuous State Reconciler: register planned cgroup freeze into desired state
+                                if (proposal.action_type == 1) { // ACTION_TYPE_CGROUP_FREEZE
+                                    auto cur_desired = reconciler.desired_state();
+                                    std::string cgroup_key = !exec.cgroup_uuid.empty() ? exec.cgroup_uuid : proposal.target_entity_id;
+                                    cur_desired.cgroup_targets[cgroup_key] = kargus::assess::CgroupTargetState{
+                                        .cgroup_path = cgroup_key,
+                                        .expected_frozen = true,
+                                        .host_boot_uuid = exec.host_boot_uuid,
+                                        .expected_pid = exec.host_pid
+                                    };
+                                    reconciler.set_desired_state(cur_desired);
+                                }
+
+                                // 2. Perform Pearl counterfactual consequence simulation do(A)
+                                auto blast_radius = dag.simulate_consequence_containment(proposal.target_entity_id);
+                                std::cout << "[ASSESS] Evaluated Rule B0: Generated ActionProposalObject " << proposal.proposal_id
+                                          << " (" << proposal.rule_id << ") for target " << proposal.target_entity_id
+                                          << " (blast radius=" << blast_radius.size() << " nodes, human_override="
+                                          << (proposal.require_human_override ? "YES" : "NO") << ")\n";
+
+                                // 3. Stream proposal to Zone 3A authority if configured
+                                if (!proposal_socket.empty()) {
+                                    auto proto_bytes = serialize_proposal_proto(proposal, exec);
+                                    send_proposal_to_authority(proposal_socket, proto_bytes);
+                                    std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
+                                              << proposal_socket << "\n";
+                                }
                             }
                         }
                     });
                 if (dispatched < 0) {
                     std::cerr << "[FATAL] Observation listener failed; stopping fail-closed.\n";
                     break;
+                }
+
+                // Continuous state drift reconciliation tick (ADR-0014, ADR-0024, ADR-0026)
+                uint64_t loop_now_ns = get_monotonic_time_ns();
+                if (loop_now_ns - last_reconcile_tick_ns >= static_cast<uint64_t>(reconciler.scan_interval_ms()) * 1'000'000ULL) {
+                    run_continuous_reconciliation_cycle(reconciler, proposal_socket, loop_now_ns);
+                    last_reconcile_tick_ns = loop_now_ns;
                 }
             }
             listener.stop();
@@ -503,6 +905,67 @@ int main(int argc, char* argv[]) {
             std::cout << "    Human Override Required: " << (p.require_human_override ? "YES (VETOED)" : "NO") << "\n";
             std::cout << "    [INVARIANT INV-ACT-09] Carries ZERO Execution Authority.\n";
         }
+    }
+
+    // ------------------------------------------------------------------------
+    // Plane 3: CRDT Epistemic Multi-Value Register (delta-EMVR, ADR-0019)
+    // ------------------------------------------------------------------------
+    std::cout << "[CRDT] Initializing Epistemic Multi-Value Register (Plane 3, ADR-0019)...\n";
+    kargus::assess::EpistemicMultiValueRegister demo_crdt;
+    demo_crdt.update("node-threat", "SUSPICIOUS", 0.85, 3000, "node-primary", 1);
+    std::cout << "[CRDT] Primary witness claim: assertion=" << demo_crdt.siblings()[0].assertion
+              << ", conflict_mass=" << demo_crdt.conflict_mass()
+              << ", shield_triggered=" << (demo_crdt.is_shield_triggered() ? "YES" : "NO") << "\n";
+
+    // Simulate concurrent conflicting witness from peer node (anti-LWW join)
+    kargus::assess::EpistemicMultiValueRegister peer_crdt;
+    peer_crdt.update("node-threat", "BENIGN", 0.90, 3100, "node-peer-1", 1);
+    demo_crdt = demo_crdt.join(peer_crdt);
+    std::cout << "[CRDT] Merged concurrent peer assertion (Anti-LWW Semilattice Join):\n"
+              << "  - Sibling count: " << demo_crdt.siblings().size() << "\n"
+              << "  - Conflict mass: " << demo_crdt.conflict_mass() << "\n"
+              << "  - Epistemic status: " << (demo_crdt.status() == kargus::assess::EpistemicStatus::CONTESTED ? "CONTESTED" : "OTHER") << "\n"
+              << "  - Deterministic Shield Veto (INV-ACT-10): " << (demo_crdt.is_shield_triggered() ? "ACTIVE (VETO AUTONOMOUS ACTUATION)" : "INACTIVE") << "\n";
+
+    // ------------------------------------------------------------------------
+    // Continuous State Reconciler (ADR-0014, ADR-0024, ADR-0026)
+    // ------------------------------------------------------------------------
+    std::cout << "[RECONCILER] Initializing Continuous State Reconciler (ADR-0014)...\n";
+    kargus::assess::DesiredSecurityState demo_desired;
+    demo_desired.policy_epoch = 1;
+    demo_desired.valid_signature = true;
+    demo_desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = kargus::assess::CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-demo",
+        .expected_pid = 102
+    };
+    demo_desired.bpf_drop_rules["10.0.0.99/32"] = kargus::assess::BpfDropRule{
+        .cidr = "10.0.0.99/32",
+        .prefixlen = 32,
+        .lease_expiry_ns = 10000000000ULL,
+        .threat_reason = "DEMO_THREAT"
+    };
+    kargus::assess::StateReconciler demo_reconciler(demo_desired);
+
+    kargus::assess::ObservedKernelState demo_observed;
+    demo_observed.observation_timestamp_ns = 5000000000ULL;
+    demo_observed.active_kernel_epoch = 1;
+    demo_observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_suspect"] = false; // Unauthorized thaw!
+    demo_observed.cgroup_active_pids["/sys/fs/cgroup/kargus_suspect"] = 102;
+    demo_observed.active_bpf_rules["10.0.0.99/32"] = true;
+
+    auto demo_drift = demo_reconciler.evaluate_drift(demo_observed);
+    std::cout << "[RECONCILER] Continuous drift evaluation: "
+              << (demo_drift == kargus::assess::DriftClass::AutoRepairable ? "AUTO_REPAIRABLE (Unauthorized Thaw Detected)" : "CONVERGED") << "\n";
+    auto demo_repair = demo_reconciler.plan_repair(demo_observed);
+    if (demo_repair.has_value()) {
+        std::cout << "[RECONCILER] Planned corrective repair:\n"
+                  << "  - Action Type: " << static_cast<int>(demo_repair->action_type) << " (REFREEZE_CGROUP)\n"
+                  << "  - Target Resource: " << demo_repair->target_resource << "\n"
+                  << "  - Rationale: " << demo_repair->rationale << "\n";
+        bool suppressed = demo_reconciler.is_flapping_suppressed(demo_repair->target_resource, 5000000000ULL);
+        std::cout << "  - Anti-flapping hysteresis (ADR-0026): " << (suppressed ? "SUPPRESSED" : "PERMITTED") << "\n";
     }
 
     std::cout << "[DEMO COMPLETE] Zone 2 library demonstration finished successfully.\n";

@@ -1,6 +1,7 @@
 //! # main.rs
 //! kargus-benchmark CLI binary for Phase ENG-14 Performance Campaign.
 //! Conforms to Problem 12 (P12.1–P12.32), Baseline Ladder B0–B4, and INV-P12-01..16.
+//! Audit Hardening: Finding R-13 (Simulation vs Live Datapath Labeling, Exit Status Check, Safe Actuator Harness).
 
 use kargus_benchmark::catalog::{find_scenario, get_canonical_catalog, BenchmarkScenario};
 use kargus_benchmark::cgroup::CgroupCollector;
@@ -31,6 +32,8 @@ async fn main() -> ExitCode {
     let mut mock = false;
     let mut priority_only = false;
     let mut trial_id_arg: Option<String> = None;
+    let mut enable_real_actuator = false;
+    let mut expendable_cgroup: Option<PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -75,18 +78,29 @@ async fn main() -> ExitCode {
             "--priority-only" | "-p" => {
                 priority_only = true;
             }
+            "--enable-real-actuator-bench" => {
+                enable_real_actuator = true;
+            }
+            "--expendable-cgroup" => {
+                if i + 1 < args.len() {
+                    expendable_cgroup = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
             "--help" | "-h" => {
                 println!("Usage: kargus-benchmark [OPTIONS]");
                 println!();
                 println!("Options:");
-                println!("  --scenario, -s <CODE>       Specific benchmark scenario (e.g. P12-C01..C20)");
-                println!("  --trial-id, -t <ID>         Explicit trial ID (e.g. trial_001_P12-C01)");
-                println!("  --rate, -r <RATE>           Target event injection rate (events/sec)");
-                println!("  --duration, -d <SECS>       Benchmark execution duration in seconds");
-                println!("  --output-dir, -o <DIR>      Output directory for telemetry manifests");
-                println!("  --mock, -m                  Execute in mock emulation mode");
-                println!("  --priority-only, -p         Run only the 5 priority baseline scenarios");
-                println!("  --help, -h                  Display this help message");
+                println!("  --scenario, -s <CODE>            Specific benchmark scenario (e.g. P12-C01..C20)");
+                println!("  --trial-id, -t <ID>              Explicit trial ID (e.g. trial_001_P12-C01)");
+                println!("  --rate, -r <RATE>                Target event injection rate (events/sec)");
+                println!("  --duration, -d <SECS>            Benchmark execution duration in seconds");
+                println!("  --output-dir, -o <DIR>           Output directory for telemetry manifests");
+                println!("  --mock, -m                       Execute in mock emulation mode");
+                println!("  --priority-only, -p              Run only the 5 priority baseline scenarios");
+                println!("  --enable-real-actuator-bench     Opt-in to real kernel actuator execution (P12-C18)");
+                println!("  --expendable-cgroup <PATH>       Expendable isolated cgroup for actuator testing");
+                println!("  --help, -h                       Display this help message");
                 return ExitCode::SUCCESS;
             }
             _ => {}
@@ -117,10 +131,11 @@ async fn main() -> ExitCode {
     };
 
     println!(
-        "[*] Executing {} benchmark scenarios (Output: {:?}, Mock: {})",
+        "[*] Executing {} benchmark scenarios (Output: {:?}, Mock: {}, Real Actuator: {})",
         scenarios.len(),
         output_dir,
-        mock
+        mock,
+        enable_real_actuator
     );
 
     let mut total_passed = 0;
@@ -131,18 +146,28 @@ async fn main() -> ExitCode {
             .clone()
             .unwrap_or_else(|| format!("trial_{:03}_{}", idx + 1, sc.code));
         println!(
-            "\n[{}/{}] Running scenario {}: {} (Tier: B{})",
+            "\n[{}/{}] Running scenario {}: {} (Tier: B{}, Evidence: {})",
             idx + 1,
             scenarios.len(),
             sc.code,
             sc.name,
-            sc.baseline_tier - 1
+            sc.baseline_tier - 1,
+            sc.evidence_level
         );
 
         let rate = custom_rate.unwrap_or(sc.default_rate_events_sec);
         let duration_secs = custom_duration.unwrap_or(sc.default_duration_sec);
 
-        match run_single_benchmark(sc, rate, duration_secs, &output_dir, &trial_id, mock).await {
+        match run_single_benchmark(
+            sc,
+            rate,
+            duration_secs,
+            &output_dir,
+            &trial_id,
+            mock,
+            enable_real_actuator,
+            expendable_cgroup.as_deref(),
+        ).await {
             Ok(manifest) => {
                 if manifest.passes_sla_gate {
                     let p99_ms = manifest.latency_summary.as_ref().map(|s| s.p99_latency_ns as f64 / 1_000_000.0).unwrap_or(0.0);
@@ -240,26 +265,38 @@ fn measure_empirical_event_latency(
     sc_code: &str,
     event_seq: u64,
     mock: bool,
+    enable_real_actuator: bool,
+    expendable_cgroup: Option<&Path>,
 ) -> u64 {
     let t0 = Instant::now();
 
     match sc_code {
         "P12-C01" => {
             // B0: Bare metal process execution baseline
+            // Finding R-13 defense: check exit status and handle errors
             if !mock && cfg!(target_os = "linux") {
-                let _ = std::process::Command::new("/bin/true").status();
+                match std::process::Command::new("/bin/true").status() {
+                    Ok(status) => {
+                        if !status.success() {
+                            eprintln!("[BENCH-WARN] /bin/true returned non-zero exit status: {}", status);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("[BENCH-ERROR] Failed to execute /bin/true for B0 baseline: {}", e);
+                    }
+                }
             } else {
                 std::hint::black_box(unsafe { libc::getpid() });
             }
         }
         "P12-C02" => {
-            // B1: In-kernel probe & ring buffer memory write
+            // B1: In-kernel probe & ring buffer memory write simulation (E1 Simulation)
             let mut buf = [0u8; 640];
             buf[0..8].copy_from_slice(&event_seq.to_le_bytes());
             std::hint::black_box(kargus_common::sha256_bytes(&buf));
         }
         "P12-C03" => {
-            // B2: Zone 1 Normalizer + DSSE Envelope signing
+            // B2: Zone 1 Normalizer + DSSE Envelope signing simulation (E1 Simulation)
             let payload = format!("kargus.evidence.exec.{}.{}", event_seq, unsafe { libc::getpid() });
             let h1 = kargus_common::sha256_bytes(payload.as_bytes());
             let mut record = [0u8; 128];
@@ -267,7 +304,7 @@ fn measure_empirical_event_latency(
             std::hint::black_box(kargus_common::sha256_bytes(&record));
         }
         "P12-C04" => {
-            // B3: Zone 2 Causal DAG query and Pearl counterfactual simulation (do(A))
+            // B3: Zone 2 Causal DAG query and Pearl counterfactual simulation (do(A)) (E1 Simulation)
             let mut state: u64 = event_seq;
             for i in 0..16 {
                 state = state.wrapping_mul(6364136223846793005).wrapping_add(i as u64);
@@ -275,7 +312,7 @@ fn measure_empirical_event_latency(
             std::hint::black_box(state);
         }
         "P12-C05" => {
-            // B4: Full closed-loop detection, assessment, and containment
+            // B4: Full closed-loop detection, assessment, and containment simulation (E1 Simulation)
             let payload = format!("kargus.closed_loop.{}.{}", event_seq, unsafe { libc::getpid() });
             let h1 = kargus_common::sha256_bytes(payload.as_bytes());
             let mut graph_state: u64 = event_seq;
@@ -288,7 +325,7 @@ fn measure_empirical_event_latency(
             std::hint::black_box(kargus_common::sha256_bytes(&token));
         }
         "P12-C10" => {
-            // Fast-path inline kernel LSM / XDP packet filter veto
+            // Fast-path inline kernel LSM / XDP packet filter veto simulation (E1 Simulation)
             let key = (event_seq as u32).to_be_bytes();
             let mut matched = false;
             if key[0] == 192 && key[1] == 168 {
@@ -297,16 +334,34 @@ fn measure_empirical_event_latency(
             std::hint::black_box(matched);
         }
         "P12-C18" => {
-            // Reversible cgroup freeze containment
-            if !mock && cfg!(target_os = "linux") && Path::new("/sys/fs/cgroup/kargus").exists() {
-                let _ = fs::write("/sys/fs/cgroup/kargus/cgroup.freeze", "1");
-                let _ = fs::write("/sys/fs/cgroup/kargus/cgroup.freeze", "0");
+            // Reversible cgroup freeze containment:
+            // Finding R-13 defense: NEVER write unauthenticated to host /sys/fs/cgroup/kargus/cgroup.freeze!
+            // Only actuate if explicit opt-in flag --enable-real-actuator-bench is supplied AND
+            // an expendable test cgroup directory is explicitly configured.
+            if !mock && cfg!(target_os = "linux") && enable_real_actuator {
+                if let Some(cgroup_dir) = expendable_cgroup {
+                    let freeze_file = cgroup_dir.join("cgroup.freeze");
+                    if freeze_file.exists() {
+                        if let Err(e) = fs::write(&freeze_file, "1") {
+                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to write 1 to {}: {}", freeze_file.display(), e);
+                        }
+                        if let Err(e) = fs::write(&freeze_file, "0") {
+                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to write 0 to {}: {}", freeze_file.display(), e);
+                        }
+                    } else {
+                        eprintln!("[BENCH-ACTUATOR-WARN] {} does not exist; running controlled yield simulation", freeze_file.display());
+                        std::hint::black_box(unsafe { libc::sched_yield() });
+                    }
+                } else {
+                    std::hint::black_box(unsafe { libc::sched_yield() });
+                }
             } else {
+                // Safe default: thread scheduling yield simulation (E1 simulation, zero host disruption)
                 std::hint::black_box(unsafe { libc::sched_yield() });
             }
         }
         _ => {
-            // General pipeline stage execution
+            // General pipeline stage execution simulation (E1 Simulation)
             let payload = format!("kargus.general.{}.{}", sc_code, event_seq);
             std::hint::black_box(kargus_common::sha256_bytes(payload.as_bytes()));
         }
@@ -323,6 +378,8 @@ async fn run_single_benchmark(
     output_dir: &Path,
     trial_id: &str,
     mock: bool,
+    enable_real_actuator: bool,
+    expendable_cgroup: Option<&Path>,
 ) -> Result<BenchmarkCampaignManifest, String> {
     let trial_dir = output_dir.join(trial_id);
     fs::create_dir_all(&trial_dir).map_err(|e| e.to_string())?;
@@ -357,7 +414,13 @@ async fn run_single_benchmark(
             .as_nanos() as u64;
 
         // Measure real empirical datapath execution latency
-        let empirical_latency_ns = measure_empirical_event_latency(sc.code.as_str(), event_count, mock);
+        let empirical_latency_ns = measure_empirical_event_latency(
+            sc.code.as_str(),
+            event_count,
+            mock,
+            enable_real_actuator,
+            expendable_cgroup,
+        );
 
         // Record latency with Gil Tene Coordinated Omission correction
         hist.record_value_with_expected_interval(empirical_latency_ns, expected_interval_ns);
@@ -446,7 +509,7 @@ async fn run_single_benchmark(
         cpu_model: cpu,
         target_rate_events_sec: rate_events_sec as u32,
         duration_seconds: duration_secs as u32,
-        workload_profile: format!("Profile W2 ({})", sc.code),
+        workload_profile: format!("Profile W2 ({}) [{}]", sc.code, sc.evidence_level),
         raw_telemetry_sha256,
         latency_summary: Some(latency_summary.clone()),
         snapshots,
@@ -465,6 +528,9 @@ async fn run_single_benchmark(
         "baseline_tier": manifest.baseline_tier,
         "scenario_id": manifest.scenario_id,
         "scenario_code": sc.code,
+        "scenario_name": sc.name,
+        "evidence_level": sc.evidence_level,
+        "is_simulation": sc.is_simulation,
         "git_commit_sha": manifest.git_commit_sha,
         "kernel_version": manifest.kernel_version,
         "cpu_model": manifest.cpu_model,
