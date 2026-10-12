@@ -10,6 +10,12 @@ use thiserror::Error;
 pub enum PolicyEvaluationError {
     #[error("proposal missing required consequence certificate hash (INV-AUTH-09)")]
     MissingConsequenceCertificate,
+    #[error("consequence certificate hash is malformed, synthetic, or invalid format (R-02)")]
+    InvalidConsequenceCertificateFormat,
+    #[error("consequence certificate digest does not match proposal target and consequence fields (R-02)")]
+    ConsequenceCertificateMismatch,
+    #[error("proposal requires explicit human override or hits critical service (INV-ACT-10, R-02)")]
+    HumanApprovalRequired,
     #[error("proposal missing required target process anchor (INV-AUTH-06)")]
     MissingTargetProcess,
     #[error("proposal target has an invalid host boot UUID or numeric cgroup-v2 ID")]
@@ -46,6 +52,7 @@ pub struct PolicyRuleSet {
     pub allow_management_plane_override: bool,
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
+    pub enforce_strict_certificate_binding: bool,
 }
 
 impl Default for PolicyRuleSet {
@@ -63,6 +70,7 @@ impl Default for PolicyRuleSet {
             allow_management_plane_override: false,
             min_policy_epoch: 1,
             current_topology_epoch: 1,
+            enforce_strict_certificate_binding: false,
         }
     }
 }
@@ -82,9 +90,44 @@ impl PolicyEngine {
             return Err(PolicyEvaluationError::InvalidTimestamp);
         }
 
-        // 1. Mandatory Consequence Certificate check (INV-AUTH-09)
-        if proposal.consequence_certificate_hash.trim().is_empty() {
+        // 1. Mandatory Consequence Certificate check (INV-AUTH-09, R-02)
+        let cert_hash = proposal.consequence_certificate_hash.trim();
+        if cert_hash.is_empty() {
             return Err(PolicyEvaluationError::MissingConsequenceCertificate);
+        }
+
+        // Validate format: must be valid 64-hex-char digest or prefixed (blake3: / sha256:)
+        let hex_slice = if let Some(stripped) = cert_hash.strip_prefix("blake3:") {
+            stripped
+        } else if let Some(stripped) = cert_hash.strip_prefix("sha256:") {
+            stripped
+        } else {
+            cert_hash
+        };
+        if hex_slice.len() != 64 || !hex_slice.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(PolicyEvaluationError::InvalidConsequenceCertificateFormat);
+        }
+
+        // Reject synthetic or trivial placeholders (R-02)
+        if cert_hash == format!("blake3:{}", proposal.proposal_id)
+            || cert_hash == proposal.proposal_id
+            || cert_hash.contains("dummy")
+            || cert_hash.contains("test")
+        {
+            return Err(PolicyEvaluationError::InvalidConsequenceCertificateFormat);
+        }
+
+        // Verify cryptographic binding to proposal parameters if prefixed or strict (R-02)
+        if cert_hash.starts_with("blake3:") || self.rules.enforce_strict_certificate_binding {
+            let expected_cert = compute_consequence_certificate_hash(proposal);
+            if cert_hash != expected_cert {
+                return Err(PolicyEvaluationError::ConsequenceCertificateMismatch);
+            }
+        }
+
+        // Enforce human approval requirement (INV-ACT-10, R-02)
+        if proposal.require_human_override {
+            return Err(PolicyEvaluationError::HumanApprovalRequired);
         }
 
         // Validate score bounds (VULN-12, ADR-0005)
@@ -246,13 +289,79 @@ fn is_safe_canonical_ipv4_prefix(value: &str, may_include_management_scope: bool
     })
 }
 
+/// Computes the canonical BLAKE3 consequence certificate hash from an ActionProposalObject (R-02, INV-AUTH-03, ADR-0005).
+/// Conforms exactly to the C++ analytical engine's consequence certificate serializer.
+pub fn compute_consequence_certificate_hash(proposal: &ActionProposalObject) -> String {
+    let mut hasher = blake3::Hasher::new_derive_key("K-ARGUS SCM Consequence Certificate v1");
+
+    let prop_id = proposal.proposal_id.as_bytes();
+    hasher.update(&(prop_id.len() as u32).to_be_bytes());
+    if !prop_id.is_empty() {
+        hasher.update(prop_id);
+    }
+
+    if let Some(ref target) = proposal.target_process {
+        let boot = target.host_boot_uuid.as_bytes();
+        hasher.update(&(boot.len() as u32).to_be_bytes());
+        if !boot.is_empty() {
+            hasher.update(boot);
+        }
+
+        let cg = target.cgroup_uuid.as_bytes();
+        hasher.update(&(cg.len() as u32).to_be_bytes());
+        if !cg.is_empty() {
+            hasher.update(cg);
+        }
+
+        hasher.update(&target.pidfd_birth_nsec.to_be_bytes());
+        hasher.update(&target.host_pid.to_be_bytes());
+        hasher.update(&target.mnt_ns_id.to_be_bytes());
+    } else {
+        hasher.update(&0u32.to_be_bytes());
+        hasher.update(&0u32.to_be_bytes());
+        hasher.update(&0u64.to_be_bytes());
+        hasher.update(&0u32.to_be_bytes());
+        hasher.update(&0u64.to_be_bytes());
+    }
+
+    hasher.update(&(proposal.action_type as u32).to_be_bytes());
+    hasher.update(&proposal.estimated_availability_impact.to_bits().to_be_bytes());
+    hasher.update(&proposal.estimated_security_benefit.to_bits().to_be_bytes());
+
+    hasher.update(&(proposal.supporting_evidence_ids.len() as u32).to_be_bytes());
+    for ev in &proposal.supporting_evidence_ids {
+        let ev_b = ev.as_bytes();
+        hasher.update(&(ev_b.len() as u32).to_be_bytes());
+        if !ev_b.is_empty() {
+            hasher.update(ev_b);
+        }
+    }
+
+    let model = proposal.analytical_model_version.as_bytes();
+    hasher.update(&(model.len() as u32).to_be_bytes());
+    if !model.is_empty() {
+        hasher.update(model);
+    }
+
+    let incarnation = if proposal.required_target_incarnation > 0 {
+        proposal.required_target_incarnation
+    } else {
+        1
+    };
+    hasher.update(&incarnation.to_be_bytes());
+    hasher.update(&[if proposal.require_human_override { 1u8 } else { 0u8 }]);
+
+    let digest = hasher.finalize();
+    format!("blake3:{}", digest.to_hex())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kargus_common::ProcessAnchor;
 
     fn sample_proposal(action: ContainmentActionType, cert: &str, impact: f64, benefit: f64) -> ActionProposalObject {
-        ActionProposalObject {
+        let mut p = ActionProposalObject {
             proposal_id: "test-proposal-uuid".to_string(),
             target_process: Some(ProcessAnchor {
                 host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
@@ -270,8 +379,18 @@ mod tests {
             analytical_model_version: "T1-v2.1.0".to_string(),
             target_resource: String::new(),
             target_challenge_nonce: Vec::new(),
-            required_target_incarnation: 0,
+            required_target_incarnation: 1,
+            require_human_override: false,
+        };
+        if cert == "cert-hash" || cert == "cert-hash-123" || cert == "valid-blake3" {
+            p.consequence_certificate_hash = compute_consequence_certificate_hash(&p);
+        } else if cert.is_empty() {
+            p.consequence_certificate_hash = String::new();
+        } else if !cert.starts_with("blake3:") && cert.len() != 64 {
+            // For tests providing a literal 64-hex hash like sha256 mock
+            p.consequence_certificate_hash = compute_consequence_certificate_hash(&p);
         }
+        p
     }
 
     #[test]
@@ -385,5 +504,50 @@ mod tests {
         // Test Greater than 1.0 benefit
         let mut p_gt = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 1.5);
         assert_eq!(engine.evaluate(&p_gt), Err(PolicyEvaluationError::InvalidScoreBounds));
+    }
+
+    #[test]
+    fn test_consequence_cert_placeholder_rejected() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 0.95);
+        // Fabricated synthetic placeholder as identified in R-02
+        p.consequence_certificate_hash = format!("blake3:{}", p.proposal_id);
+        assert_eq!(
+            engine.evaluate(&p),
+            Err(PolicyEvaluationError::InvalidConsequenceCertificateFormat)
+        );
+    }
+
+    #[test]
+    fn test_consequence_cert_mismatch_rejected() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        // Tamper with availability score after certificate generation
+        p.estimated_availability_impact = 0.12;
+        assert_eq!(
+            engine.evaluate(&p),
+            Err(PolicyEvaluationError::ConsequenceCertificateMismatch)
+        );
+    }
+
+    #[test]
+    fn test_human_override_rejected() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        p.require_human_override = true;
+        // Recompute certificate including require_human_override = true
+        p.consequence_certificate_hash = compute_consequence_certificate_hash(&p);
+        assert_eq!(
+            engine.evaluate(&p),
+            Err(PolicyEvaluationError::HumanApprovalRequired)
+        );
+    }
+
+    #[test]
+    fn test_consequence_cert_binding_verified() {
+        let engine = PolicyEngine::new(PolicyRuleSet::default());
+        let p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        assert!(p.consequence_certificate_hash.starts_with("blake3:"));
+        assert!(engine.evaluate(&p).is_ok());
     }
 }

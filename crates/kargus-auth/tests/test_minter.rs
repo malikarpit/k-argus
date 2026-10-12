@@ -17,7 +17,7 @@ fn test_mint_capability_roundtrip() {
         PolicyEngine::new(PolicyRuleSet::default()),
     );
 
-    let proposal = ActionProposalObject {
+    let mut proposal = ActionProposalObject {
         proposal_id: "prop-4a7b-8c9d".to_string(),
         target_process: Some(ProcessAnchor {
             host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
@@ -30,13 +30,15 @@ fn test_mint_capability_roundtrip() {
         estimated_availability_impact: 0.05,
         estimated_security_benefit: 0.90,
         supporting_evidence_ids: vec!["ev-001".to_string()],
-        consequence_certificate_hash: "blake3-cert-hash-abc".to_string(),
+        consequence_certificate_hash: String::new(),
         proposal_time_ns: 1_700_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
         target_challenge_nonce: Vec::new(),
-        required_target_incarnation: 0,
+        required_target_incarnation: 1,
+        require_human_override: false,
     };
+    proposal.consequence_certificate_hash = kargus_auth::compute_consequence_certificate_hash(&proposal);
 
     let result = minter.mint_capability(
         &proposal,

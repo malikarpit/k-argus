@@ -18,7 +18,7 @@ pub use canonical::{
 };
 pub use minter::{CapabilityMinter, MintingError, CAPABILITY_PAYLOAD_TYPE};
 pub use sequences::PersistentTargetSequenceStore;
-pub use policy::{PolicyEngine, PolicyEvaluationError, PolicyRuleSet};
+pub use policy::{compute_consequence_certificate_hash, PolicyEngine, PolicyEvaluationError, PolicyRuleSet};
 pub use partition_policy::{
     AuthorizationOutcome, PartitionPolicyController, CLOCK_SKEW_TOLERANCE_NS,
     DEFAULT_MAX_STALE_LEASE_NS, DEFAULT_RECOVERY_DWELL_NS,

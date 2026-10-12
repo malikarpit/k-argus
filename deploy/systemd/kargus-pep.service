@@ -10,7 +10,7 @@ Type=simple
 User=_kargus-pep
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-pep.env
-ExecStart=/usr/local/bin/kargus-pep --daemon --socket-path /run/kargus/kargus-pep.sock --state-dir /var/lib/kargus/kargus-pep --auth-pubkey ${KARGUS_AUTH_PUBKEY} --allowed-client-uid ${KARGUS_ASSESS_UID} --cgroup-root /sys/fs/cgroup
+ExecStart=/usr/local/bin/kargus-pep --daemon --socket-path /run/kargus/kargus-pep.sock --state-dir /var/lib/kargus/kargus-pep --auth-pubkey ${KARGUS_AUTH_PUBKEY} --allowed-client-uid ${KARGUS_AUTH_UID} --cgroup-root /sys/fs/cgroup
 Restart=on-failure
 RestartSec=2s
 

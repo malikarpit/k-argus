@@ -341,6 +341,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  Governing ADRs: ADR-0004, ADR-0005, ADR-0007, ADR-0016");
     println!("======================================================================");
 
+    // Fallback to environment variables if not passed via CLI (R-01)
+    if key_file.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_AUTH_KEY_FILE") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                key_file = Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    if allowed_client_uid.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_ASSESS_UID") {
+            if let Ok(uid) = v.trim().parse() {
+                allowed_client_uid = Some(uid);
+            }
+        }
+    }
+    if presenter_id.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_PRESENTER_ID") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                presenter_id = Some(trimmed.to_string());
+            }
+        }
+    }
+    if presenter_pubkey.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_PRESENTER_PUBKEY") {
+            presenter_pubkey = decode_hex_32(&v);
+        }
+    }
+    if pep_socket.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_PEP_SOCKET") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                pep_socket = Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+    if presenter_key_file.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_PRESENTER_KEY_FILE") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                presenter_key_file = Some(PathBuf::from(trimmed));
+            }
+        }
+    }
+
     let key_file = key_file.as_deref().ok_or("--key-file is required; ephemeral authority identities are forbidden")?;
     let mut key_bytes = load_key(key_file)?;
     let policy_rules = PolicyRuleSet::default();

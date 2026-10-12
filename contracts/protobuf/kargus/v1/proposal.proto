@@ -32,4 +32,5 @@ message ActionProposalObject {
   string target_resource = 10;                // Exact optional resource scope (for example canonical IPv4 CIDR)
   bytes target_challenge_nonce = 11;         // Target challenge nonce forwarded to authority minter
   uint64 required_target_incarnation = 12;   // Target incarnation epoch required for admission (REQ-REPLAY-003)
+  bool require_human_override = 13;          // High blast radius or critical service requires human quorum (INV-ACT-10)
 }
