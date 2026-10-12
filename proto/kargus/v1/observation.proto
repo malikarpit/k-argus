@@ -18,6 +18,10 @@ message ProcessExecutionEvent {
   uint32 uid = 4;
   uint32 gid = 5;
   bytes sha256_binary = 6;
+  uint32 exec_flags = 7;
+  bool traversal_uncertainty = 8;
+  uint32 parent_pid = 9;
+  ProcessAnchor parent_anchor = 10;
 }
 
 message SocketConnectEvent {

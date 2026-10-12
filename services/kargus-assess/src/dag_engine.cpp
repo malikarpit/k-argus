@@ -65,7 +65,7 @@ bool CausalDagEngine::is_ancestor(const NodeId& ancestor, const NodeId& descenda
     return false;
 }
 
-bool CausalDagEngine::add_edge(const NodeId& from, const NodeId& to, double weight) {
+bool CausalDagEngine::add_edge(const NodeId& from, const NodeId& to, double weight, EdgeType edge_type) {
     if (from == to) return false; // Self-cycles rejected (P4.2)
     if (nodes_.find(from) == nodes_.end() || nodes_.find(to) == nodes_.end()) return false;
 
@@ -79,7 +79,7 @@ bool CausalDagEngine::add_edge(const NodeId& from, const NodeId& to, double weig
         return false; // Cycle prevented!
     }
 
-    edges_.push_back(DagEdge{from, to, weight});
+    edges_.push_back(DagEdge{from, to, weight, edge_type});
     adj_[from].push_back(to);
     rev_adj_[to].push_back(from);
     in_degree_[to]++;
@@ -213,6 +213,25 @@ std::vector<NodeId> CausalDagEngine::get_children(const NodeId& id) const {
     auto it = adj_.find(id);
     if (it != adj_.end()) return it->second;
     return {};
+}
+
+std::vector<DagEdge> CausalDagEngine::get_incoming_edges(const NodeId& id) const {
+    std::vector<DagEdge> incoming;
+    for (const auto& edge : edges_) {
+        if (edge.target == id) {
+            incoming.push_back(edge);
+        }
+    }
+    return incoming;
+}
+
+std::optional<NodeId> CausalDagEngine::get_lineage_parent(const NodeId& id) const {
+    for (const auto& edge : edges_) {
+        if (edge.target == id && edge.edge_type == EdgeType::Lineage) {
+            return edge.source;
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<DagNode> CausalDagEngine::get_node(const NodeId& id) const {

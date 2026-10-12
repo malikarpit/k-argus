@@ -54,6 +54,14 @@ pub struct ProcessExecutionEvent {
     pub gid: u32,
     #[prost(bytes = "vec", tag = "6")]
     pub sha256_binary: Vec<u8>,
+    #[prost(uint32, tag = "7")]
+    pub exec_flags: u32,
+    #[prost(bool, tag = "8")]
+    pub traversal_uncertainty: bool,
+    #[prost(uint32, tag = "9")]
+    pub parent_pid: u32,
+    #[prost(message, optional, tag = "10")]
+    pub parent_anchor: Option<ProcessAnchor>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]

@@ -181,6 +181,45 @@ void test_b0_permits_node_exporter() {
     std::cout << "  [PASS] Precision Filter: node_exporter not false-positived as node.js web daemon\n";
 }
 
+void test_b0_detects_traversal_uncertainty() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode uncertain_proc{"node-uncertain", "app", StateRisk::Clean, 1000, 0, 777, 1000, "/opt/app/bin", false, true};
+    dag.add_node(uncertain_proc);
+
+    auto proposals = evaluator.evaluate_exec(dag, uncertain_proc, "", "evid-007-uncertain", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].rule_id == "RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN");
+    assert(proposals[0].action_type == 1); // CGROUP_FREEZE
+    assert(proposals[0].certificate.proposed_action == "CGROUP_FREEZE");
+    assert(proposals[0].certificate.predicted_security_gain == 0.85);
+    std::cout << "  [PASS] Rule B0-04: Detected ancestor traversal uncertainty, generated scoped safe-hold proposal\n";
+}
+
+void test_b0_detects_spawning_os_parent_lineage() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1000, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1001, 1000, "/bin/sh", false, false, 1000, "node-web"};
+    dag.add_node(shell);
+    assert(dag.add_edge("node-web", "node-shell", 1.0, EdgeType::Lineage));
+
+    // Verify DAG lineage helper
+    auto lin_parent = dag.get_lineage_parent("node-shell");
+    assert(lin_parent.has_value() && lin_parent.value() == "node-web");
+
+    // Call evaluate_exec with empty parent_node_id - should auto-resolve via DAG Lineage / parent_node_id
+    auto proposals = evaluator.evaluate_exec(dag, shell, "", "evid-008-lineage", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].rule_id == "RULE-B0-01-SHELL-FROM-WEBSERVER");
+    assert(proposals[0].certificate.proposed_action == "CGROUP_FREEZE");
+    std::cout << "  [PASS] Rule B0-01: Auto-resolved spawning OS parent lineage from DAG\n";
+}
+
 int main() {
     std::cout << "======================================================================\n";
     std::cout << "  K-ARGUS Zone 2 Baseline B0 Heuristic Evaluator Unit Tests\n";
@@ -195,6 +234,8 @@ int main() {
     test_b0_permits_legitimate_sudo();
     test_b0_deterministic_shield_veto();
     test_b0_permits_node_exporter();
+    test_b0_detects_traversal_uncertainty();
+    test_b0_detects_spawning_os_parent_lineage();
     std::cout << "======================================================================\n";
     std::cout << "  All Baseline B0 Evaluator Unit Tests Passed (100%)\n";
     std::cout << "======================================================================\n";

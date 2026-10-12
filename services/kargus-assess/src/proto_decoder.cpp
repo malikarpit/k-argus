@@ -263,7 +263,7 @@ bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, ParsedP
            out.birth_time_ns != 0 && out.host_pid != 0 && out.mnt_ns_id != 0;
 }
 
-bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+bool ProtoDecoder::parse_parent_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
     const uint8_t* end = data + len;
@@ -273,11 +273,52 @@ bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProce
         uint32_t tag = 0, wire = 0;
         if (!read_tag(ptr, end, tag, wire)) return false;
 
-        const bool known_field = (tag == 1 || tag == 2 || tag == 3 || tag == 6) ? wire == 2 :
-                                 ((tag == 4 || tag == 5) ? wire == 0 : false);
-        if (tag >= 1 && tag <= 6 && known_field) {
-            const bool repeated_argv = tag == 3;
+        if (tag >= 1 && tag <= 5 &&
+            ((tag <= 2 && wire == 2) || (tag >= 3 && wire == 0))) {
             const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+            if (tag == 1 || tag == 2) {
+                std::string value;
+                if (!read_utf8_string(ptr, end, value, 64)) return false;
+                if (tag == 1) out.parent_host_boot_uuid = std::move(value);
+                else out.parent_cgroup_uuid = std::move(value);
+            } else {
+                if (wire != 0) return false;
+                uint64_t val = 0;
+                if (!read_varint(ptr, end, val)) return false;
+                if (tag == 3) out.parent_birth_time_ns = val;
+                else if (tag == 4) {
+                    if (val > std::numeric_limits<uint32_t>::max()) return false;
+                    out.parent_host_pid = static_cast<uint32_t>(val);
+                } else out.parent_mnt_ns_id = val;
+            }
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    if (out.parent_host_pid > 0 && out.parent_pid == 0) {
+        out.parent_pid = out.parent_host_pid;
+    }
+    out.has_parent_anchor = true;
+    return true;
+}
+
+bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint16_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known_field = (tag == 1 || tag == 2 || tag == 3 || tag == 6 || tag == 10) ? wire == 2 :
+                                 ((tag == 4 || tag == 5 || tag == 7 || tag == 8 || tag == 9) ? wire == 0 : false);
+        if (tag >= 1 && tag <= 10 && known_field) {
+            const bool repeated_argv = tag == 3;
+            const uint16_t bit = static_cast<uint16_t>(1u << (tag - 1));
             if (!repeated_argv && (seen & bit) != 0) return false;
             seen |= bit;
         }
@@ -305,6 +346,26 @@ bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProce
         } else if (tag == 6 && wire == 2) { // sha256_binary
             if (!read_bounded_bytes(ptr, end, out.sha256_digest, 32)) return false;
             if (!out.sha256_digest.empty() && out.sha256_digest.size() != 32) return false;
+        } else if (tag == 7 && wire == 0) { // exec_flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.exec_flags = static_cast<uint32_t>(val);
+            if ((out.exec_flags & (1u << 3)) != 0) {
+                out.traversal_uncertainty = true;
+            }
+        } else if (tag == 8 && wire == 0) { // traversal_uncertainty
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val)) return false;
+            out.traversal_uncertainty = (val != 0);
+        } else if (tag == 9 && wire == 0) { // parent_pid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.parent_pid = static_cast<uint32_t>(val);
+        } else if (tag == 10 && wire == 2) { // parent_anchor
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_parent_anchor(s_ptr, s_len, out)) return false;
         } else {
             if (!skip_field(wire, ptr, end)) return false;
         }
@@ -517,6 +578,8 @@ DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
                                 exec.binary_path == "/usr/lib/systemd/systemd" ||
                                 exec.binary_path == "/usr/bin/kubelet" ||
                                 exec.binary_path == "/usr/sbin/sshd");
+    node.traversal_uncertainty = exec.traversal_uncertainty;
+    node.parent_pid = exec.parent_pid > 0 ? exec.parent_pid : exec.parent_host_pid;
     return node;
 }
 

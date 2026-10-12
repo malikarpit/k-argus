@@ -63,7 +63,20 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     uint64_t now_ns
 ) {
     std::vector<ActionProposalObject> proposals;
-    auto parent_node_opt = dag.get_node(parent_node_id);
+
+    // Resolve effective OS parent: prefer explicit parent_node_id, fallback to exec_node.parent_node_id or dag lineage edge (R-09)
+    std::string effective_parent_id = parent_node_id;
+    if (effective_parent_id.empty()) {
+        if (!exec_node.parent_node_id.empty()) {
+            effective_parent_id = exec_node.parent_node_id;
+        } else {
+            auto lineage = dag.get_lineage_parent(exec_node.id);
+            if (lineage.has_value()) {
+                effective_parent_id = lineage.value();
+            }
+        }
+    }
+    auto parent_node_opt = dag.get_node(effective_parent_id);
 
     // Rule B0-01: Interactive shell spawned from webserver / network daemon (Log4Shell, RCE, Web Shell)
     if (is_interactive_shell(exec_node.binary_path) && parent_node_opt.has_value()) {
@@ -160,6 +173,34 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
                 proposals.push_back(p);
             }
         }
+    }
+
+    // Rule B0-04: Ancestor cgroup traversal uncertain / read error (Fail-Closed Safety under Uncertainty R-04)
+    if (exec_node.traversal_uncertainty) {
+        auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
+        bool hits_critical = dag.contains_critical_service(blast_radius);
+        double sla_impact = std::min(1.0, 0.02 * static_cast<double>(blast_radius.size()));
+
+        ActionProposalObject p;
+        p.proposal_id = "prop-" + exec_node.id + "-b0-04";
+        p.rule_id = "RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN";
+        p.target_entity_id = exec_node.id;
+        p.action_type = 1; // ACTION_TYPE_CGROUP_FREEZE (Scoped Safe-Hold)
+        p.estimated_availability_impact = sla_impact;
+        p.estimated_security_benefit = 0.85;
+        p.supporting_evidence_ids = {evidence_id};
+        p.analytical_model_version = "b0-strict-v1.0.0";
+        p.proposal_time_ns = now_ns;
+
+        p.certificate.target_node_id = exec_node.id;
+        p.certificate.proposed_action = "CGROUP_FREEZE";
+        p.certificate.downstream_affected_count = blast_radius.size();
+        p.certificate.predicted_security_gain = 0.85;
+        p.certificate.predicted_sla_impact = sla_impact;
+        p.certificate.dwell_time_ms = 500;
+        p.require_human_override = (sla_impact > 0.8 || hits_critical);
+
+        proposals.push_back(p);
     }
 
     return proposals;

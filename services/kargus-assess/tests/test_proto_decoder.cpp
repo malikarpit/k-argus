@@ -221,6 +221,128 @@ void test_reject_corrupted_and_oversized() {
     std::cout << "  ✔ PASS: test_reject_corrupted_and_oversized passed.\n";
 }
 
+void test_parse_observation_event_traversal_uncertainty() {
+    std::cout << "[TEST] Running test_parse_observation_event_traversal_uncertainty...\n";
+
+    // Build ProcessAnchor bytes
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, "123e4567-e89b-12d3-a456-426614174000", anchor_bytes);
+    encode_string_field(2, "99999", anchor_bytes);
+    encode_varint_field(3, 5000000ULL, anchor_bytes);
+    encode_varint_field(4, 4567, anchor_bytes);
+    encode_varint_field(5, 4026531840ULL, anchor_bytes);
+
+    // Build ProcessExecutionEvent bytes with exec_flags = 8 and traversal_uncertainty = 1
+    std::vector<uint8_t> exec_event_bytes;
+    encode_tag(1, 2, exec_event_bytes);
+    encode_varint(anchor_bytes.size(), exec_event_bytes);
+    exec_event_bytes.insert(exec_event_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+    encode_string_field(2, "/usr/bin/python3", exec_event_bytes);
+    encode_varint_field(7, 8ULL, exec_event_bytes); // tag 7: exec_flags (bit 3)
+    encode_varint_field(8, 1ULL, exec_event_bytes); // tag 8: traversal_uncertainty
+
+    // Build ObservationEvent bytes
+    std::vector<uint8_t> obs_bytes;
+    encode_string_field(1, "evt-uncertain-001", obs_bytes);
+    encode_tag(2, 2, obs_bytes);
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000ULL, temporal_bytes);
+    encode_varint_field(2, 1000000ULL, temporal_bytes);
+    encode_varint_field(3, 1100000ULL, temporal_bytes);
+    encode_varint_field(4, 1200000ULL, temporal_bytes);
+    encode_varint_field(5, 12000000ULL, temporal_bytes);
+    encode_varint(temporal_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+    encode_varint_field(3, 1, obs_bytes); // SYSCALL_TYPE_BPRM_EXEC
+    encode_varint_field(4, 2, obs_bytes); // kernel_sequence
+    encode_tag(5, 2, obs_bytes); // exec
+    encode_varint(exec_event_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), exec_event_bytes.begin(), exec_event_bytes.end());
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    const auto evidence_bytes = sign_observation_envelope(obs_bytes, trusted_keys);
+    auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_bytes.data(), evidence_bytes.size(), trusted_keys);
+    assert(result.has_value());
+    assert(result->get().exec_payload.has_value());
+    const auto& exec = result->get().exec_payload.value();
+    assert(exec.exec_flags == 8);
+    assert(exec.traversal_uncertainty == true);
+
+    auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
+    assert(node.traversal_uncertainty == true);
+
+    std::cout << "  ✔ PASS: test_parse_observation_event_traversal_uncertainty passed.\n";
+}
+
+void test_parse_observation_event_parent_lineage() {
+    std::cout << "[TEST] Running test_parse_observation_event_parent_lineage...\n";
+
+    // Build ProcessAnchor bytes for child (PID 2000)
+    std::vector<uint8_t> child_anchor_bytes;
+    encode_string_field(1, "123e4567-e89b-12d3-a456-426614174000", child_anchor_bytes);
+    encode_string_field(2, "12345", child_anchor_bytes);
+    encode_varint_field(3, 8000000ULL, child_anchor_bytes);
+    encode_varint_field(4, 2000, child_anchor_bytes);
+    encode_varint_field(5, 4026531840ULL, child_anchor_bytes);
+
+    // Build ProcessAnchor bytes for parent (PID 1000)
+    std::vector<uint8_t> parent_anchor_bytes;
+    encode_string_field(1, "123e4567-e89b-12d3-a456-426614174000", parent_anchor_bytes);
+    encode_string_field(2, "12345", parent_anchor_bytes);
+    encode_varint_field(3, 5000000ULL, parent_anchor_bytes);
+    encode_varint_field(4, 1000, parent_anchor_bytes);
+    encode_varint_field(5, 4026531840ULL, parent_anchor_bytes);
+
+    // Build ProcessExecutionEvent bytes with parent_pid = 1000 (tag 9) and parent_anchor (tag 10)
+    std::vector<uint8_t> exec_event_bytes;
+    encode_tag(1, 2, exec_event_bytes);
+    encode_varint(child_anchor_bytes.size(), exec_event_bytes);
+    exec_event_bytes.insert(exec_event_bytes.end(), child_anchor_bytes.begin(), child_anchor_bytes.end());
+    encode_string_field(2, "/bin/sh", exec_event_bytes);
+    encode_varint_field(9, 1000ULL, exec_event_bytes); // tag 9: parent_pid
+    encode_tag(10, 2, exec_event_bytes); // tag 10: parent_anchor
+    encode_varint(parent_anchor_bytes.size(), exec_event_bytes);
+    exec_event_bytes.insert(exec_event_bytes.end(), parent_anchor_bytes.begin(), parent_anchor_bytes.end());
+
+    // Build ObservationEvent bytes
+    std::vector<uint8_t> obs_bytes;
+    encode_string_field(1, "evt-lineage-001", obs_bytes);
+    encode_tag(2, 2, obs_bytes);
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000ULL, temporal_bytes);
+    encode_varint_field(2, 1000000ULL, temporal_bytes);
+    encode_varint_field(3, 1100000ULL, temporal_bytes);
+    encode_varint_field(4, 1200000ULL, temporal_bytes);
+    encode_varint_field(5, 12000000ULL, temporal_bytes);
+    encode_varint(temporal_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+    encode_varint_field(3, 1, obs_bytes); // SYSCALL_TYPE_BPRM_EXEC
+    encode_varint_field(4, 5, obs_bytes); // kernel_sequence
+    encode_tag(5, 2, obs_bytes); // exec
+    encode_varint(exec_event_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), exec_event_bytes.begin(), exec_event_bytes.end());
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    const auto evidence_bytes = sign_observation_envelope(obs_bytes, trusted_keys);
+    auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_bytes.data(), evidence_bytes.size(), trusted_keys);
+    assert(result.has_value());
+    assert(result->get().exec_payload.has_value());
+    const auto& exec = result->get().exec_payload.value();
+    assert(exec.host_pid == 2000);
+    assert(exec.parent_pid == 1000);
+    assert(exec.has_parent_anchor == true);
+    assert(exec.parent_host_pid == 1000);
+    assert(exec.parent_cgroup_uuid == "12345");
+
+    auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
+    assert(node.host_pid == 2000);
+    assert(node.parent_pid == 1000);
+
+    std::cout << "  ✔ PASS: test_parse_observation_event_parent_lineage passed.\n";
+}
+
 } // namespace
 
 int main() {
@@ -228,6 +350,8 @@ int main() {
     test_reject_legacy_process_exec_payload();
     test_parse_observation_event_payload();
     test_reject_corrupted_and_oversized();
+    test_parse_observation_event_traversal_uncertainty();
+    test_parse_observation_event_parent_lineage();
     std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
     return 0;
 }

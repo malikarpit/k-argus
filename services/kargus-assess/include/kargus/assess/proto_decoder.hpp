@@ -41,6 +41,15 @@ struct ParsedProcessExec {
     uint64_t process_time_ns{0};
     uint64_t validity_time_ns{0};
     uint32_t clock_dispersion_ns{0};
+    uint32_t exec_flags{0};
+    bool traversal_uncertainty{false};
+    uint32_t parent_pid{0};
+    bool has_parent_anchor{false};
+    std::string parent_host_boot_uuid;
+    std::string parent_cgroup_uuid;
+    uint64_t parent_birth_time_ns{0};
+    uint32_t parent_host_pid{0};
+    uint64_t parent_mnt_ns_id{0};
 };
 
 /**
@@ -103,6 +112,7 @@ private:
     static bool verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
     static bool parse_temporal(const uint8_t* data, size_t len, ParsedProcessExec& out);
     static bool parse_process_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_parent_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
     static bool parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
     static bool parse_observation_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
 };

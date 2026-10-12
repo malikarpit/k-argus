@@ -44,20 +44,35 @@ struct DagNode {
     uint32_t uid{0};
     std::string binary_path;
     bool is_critical_service{false}; // systemd, kubelet, sshd (INV-ACT-10)
+    bool traversal_uncertainty{false}; // Ancestor traversal uncertain (R-04)
+    uint32_t parent_pid{0}; // OS Parent Process ID (R-09)
+    std::string parent_node_id; // OS Parent DAG Node ID (R-09)
 
     DagNode() = default;
     DagNode(NodeId id_, std::string label_, StateRisk risk_ = StateRisk::Clean,
             uint64_t birth_ns_ = 0, uint64_t exit_ns_ = 0,
             uint32_t host_pid_ = 0, uint32_t uid_ = 0,
-            std::string binary_path_ = "", bool is_critical_ = false)
+            std::string binary_path_ = "", bool is_critical_ = false,
+            bool traversal_uncertainty_ = false,
+            uint32_t parent_pid_ = 0, std::string parent_node_id_ = "")
         : id(std::move(id_)), label(std::move(label_)), risk_state(risk_),
           birth_boottime_ns(birth_ns_), exit_time_ns(exit_ns_),
           host_pid(host_pid_), uid(uid_),
-          binary_path(std::move(binary_path_)), is_critical_service(is_critical_) {}
+          binary_path(std::move(binary_path_)), is_critical_service(is_critical_),
+          traversal_uncertainty(traversal_uncertainty_),
+          parent_pid(parent_pid_), parent_node_id(std::move(parent_node_id_)) {}
 
     bool operator==(const DagNode& other) const noexcept {
         return id == other.id;
     }
+};
+
+/**
+ * Typed classification of causal graph edges (R-09).
+ */
+enum class EdgeType : uint8_t {
+    Lineage = 0,   // OS parent-to-child process spawning edge (fork/clone/exec)
+    Transition = 1 // Same-process temporal state transition edge (intra-process history)
 };
 
 /**
@@ -67,6 +82,7 @@ struct DagEdge {
     NodeId source;
     NodeId target;
     double weight{1.0};
+    EdgeType edge_type{EdgeType::Lineage};
 };
 
 /**
@@ -99,7 +115,7 @@ public:
      * Both source and target nodes must already exist in the graph.
      * @return true if added, false if nodes missing, duplicate edge, or cycle detected.
      */
-    bool add_edge(const NodeId& from, const NodeId& to, double weight = 1.0);
+    bool add_edge(const NodeId& from, const NodeId& to, double weight = 1.0, EdgeType edge_type = EdgeType::Lineage);
 
     /**
      * Checks if candidate target is an ancestor of candidate source in O(D).
@@ -155,6 +171,16 @@ public:
      * Returns list of child node IDs for the given node.
      */
     [[nodiscard]] std::vector<NodeId> get_children(const NodeId& id) const;
+
+    /**
+     * Returns incoming edges for the given node (R-09).
+     */
+    [[nodiscard]] std::vector<DagEdge> get_incoming_edges(const NodeId& id) const;
+
+    /**
+     * Returns the OS parent node ID via Lineage edge, if present (R-09).
+     */
+    [[nodiscard]] std::optional<NodeId> get_lineage_parent(const NodeId& id) const;
 
     [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] size_t edge_count() const noexcept { return edges_.size(); }
