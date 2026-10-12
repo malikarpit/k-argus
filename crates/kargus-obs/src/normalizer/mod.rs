@@ -228,6 +228,7 @@ pub struct AsyncHashEnricher {
     worker_count: usize,
     capacity: usize,
     hash_store: Arc<HashStore>,
+    dropped_jobs: std::sync::atomic::AtomicU64,
 }
 
 impl AsyncHashEnricher {
@@ -280,6 +281,7 @@ impl AsyncHashEnricher {
             worker_count,
             capacity,
             hash_store,
+            dropped_jobs: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -288,6 +290,14 @@ impl AsyncHashEnricher {
     /// to preserve the sub-50µs ring buffer consumption SLA.
     pub fn try_submit(&self, job: HashJob) -> Result<(), TrySendError<HashJob>> {
         self.sender.try_send(job)
+    }
+
+    pub fn record_queue_drop(&self) {
+        self.dropped_jobs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn dropped_jobs(&self) -> u64 {
+        self.dropped_jobs.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn hash_store(&self) -> Arc<HashStore> {
@@ -418,13 +428,17 @@ impl ReusableNormalizer {
         let validity_time_ns = receive_time_ns.saturating_add(10_000_000_000);
 
         // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017, VULN-07)
+        let clock_dispersion_ns = kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor)
+            .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
+            .unwrap_or(1_000_000);
+
         let temporal = TemporalCoordinate {
             event_time_ns,
             observe_time_ns,
             receive_time_ns,
             process_time_ns,
             validity_time_ns,
-            clock_dispersion_ns: 0,
+            clock_dispersion_ns,
         };
 
         let sequence = if record.sequence > 0 {
@@ -438,7 +452,24 @@ impl ReusableNormalizer {
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
             // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05, R-10)
-            let sha256_binary = self.hash_store.get_or_compute(&binary_path);
+            let mut sha256_binary = self.hash_store.get_or_compute(&binary_path);
+
+            // Fast-path synchronous hashing for small binaries (<= 64 KB):
+            // Hashes small binaries in < 15 µs well within the 50 µs SLA without waiting for background worker
+            if sha256_binary.is_empty() && !binary_path.is_empty() {
+                if let Ok(meta) = std::fs::metadata(&binary_path) {
+                    if meta.is_file() && meta.len() <= 65536 {
+                        let (fast_hash, inode) = hash_binary_file_with_inode(&binary_path);
+                        if !fast_hash.is_empty() {
+                            if inode > 0 {
+                                self.hash_store.insert_by_inode(inode, fast_hash.clone());
+                            }
+                            self.hash_store.insert(&binary_path, fast_hash.clone());
+                            sha256_binary = fast_hash;
+                        }
+                    }
+                }
+            }
 
             if sha256_binary.is_empty() && !binary_path.is_empty() {
                 if let Some(ref enricher) = self.hash_enricher {
@@ -448,7 +479,9 @@ impl ReusableNormalizer {
                         host_pid: record.anchor.host_pid,
                         inode: 0,
                     };
-                    let _ = enricher.try_submit(job);
+                    if let Err(TrySendError::Full(_)) = enricher.try_submit(job) {
+                        enricher.record_queue_drop();
+                    }
                 }
             }
 
@@ -456,12 +489,22 @@ impl ReusableNormalizer {
                 (record.flags & kargus_common::KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN) != 0;
 
             let parent_anchor = if record.ppid > 0 && record.ppid != record.anchor.host_pid {
+                let mut pbirth_bytes = [0u8; 8];
+                pbirth_bytes.copy_from_slice(&record.anchor.cgroup_uuid[8..16]);
+                let full_parent_birth = u64::from_ne_bytes(pbirth_bytes);
+                let parent_birth = if full_parent_birth > 0 {
+                    full_parent_birth
+                } else if record.anchor.reserved0 > 0 {
+                    record.anchor.reserved0 as u64
+                } else {
+                    0
+                };
                 Some(ProcessAnchor {
                     host_boot_uuid: anchor.host_boot_uuid.clone(),
-                    cgroup_uuid: anchor.cgroup_uuid.clone(),
-                    pidfd_birth_nsec: 0,
+                    cgroup_uuid: String::new(),
+                    pidfd_birth_nsec: parent_birth,
                     host_pid: record.ppid,
-                    mnt_ns_id: record.anchor.mnt_ns_id,
+                    mnt_ns_id: 0,
                 })
             } else {
                 None

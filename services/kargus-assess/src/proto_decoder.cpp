@@ -580,6 +580,8 @@ DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
                                 exec.binary_path == "/usr/sbin/sshd");
     node.traversal_uncertainty = exec.traversal_uncertainty;
     node.parent_pid = exec.parent_pid > 0 ? exec.parent_pid : exec.parent_host_pid;
+    node.host_boot_uuid = exec.host_boot_uuid;
+    node.cgroup_uuid = exec.cgroup_uuid;
     return node;
 }
 

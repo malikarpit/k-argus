@@ -44,8 +44,10 @@ fn print_help() {
     println!("  --deny-bpf-release       Locally veto signed BPF_LSM_RELEASE actions (default: allowed)");
     println!("  --auth-pubkey <HEX>      32-byte hex-encoded Ed25519 authority public key");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
+    println!("  --allowed-client-user <USER> Daemon-mode client username (resolves dynamically via getpwnam)");
     println!("  --node-id <ID>           Node identifier for audit logging (default: kargus-node-local)");
     println!("  --is-essential-service   Declare local node as critical infrastructure (enables local veto)");
+    println!("  --dry-run                Run in non-actuating simulation mode (suppresses live kernel mutations)");
     println!("  --target-incarnation-epoch <N> Target incarnation epoch for monotonic replay fencing (default: 1)");
     println!("  --allow-in-memory-audit  Permit ephemeral in-memory audit ledger (TESTING ONLY)");
     println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
@@ -91,7 +93,7 @@ fn handle_client(
     // monitor indefinitely by sending a partial frame or refusing to read.
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    verify_peer_uid(&stream, allowed_uid)?;
+    let peer_uid = verify_peer_uid(&stream, allowed_uid)?;
     // Read 4-byte length prefix
     let mut len_buf = [0u8; 4];
     if stream.read_exact(&mut len_buf).is_err() {
@@ -111,12 +113,22 @@ fn handle_client(
     // Handle CHALLENGE_REQUEST opcode (0x01) (VULN-19, INV-AUTH-11)
     if msg_len == 1 && payload[0] == 0x01 {
         let challenge = TargetPepPipeline::issue_challenge(2000)?;
-        pending_challenges.insert(challenge.nonce, challenge);
-        let resp_len = (16u32).to_be_bytes();
-        stream.write_all(&resp_len)?;
-        stream.write_all(&challenge.nonce)?;
-        stream.flush()?;
-        return Ok(());
+        match pending_challenges.insert_with_client(challenge.nonce, challenge, peer_uid) {
+            Ok(()) => {
+                let resp_len = (16u32).to_be_bytes();
+                stream.write_all(&resp_len)?;
+                stream.write_all(&challenge.nonce)?;
+                stream.flush()?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                let err_code = 0xFFFF_FFFEu32.to_be_bytes();
+                let _ = stream.write_all(&err_code);
+                let _ = stream.flush();
+                return Err(e);
+            }
+            Err(e) => return Err(e),
+        }
     }
 
     let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) = if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
@@ -223,7 +235,7 @@ fn handle_client(
     Ok(())
 }
 
-fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
+fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
     #[cfg(target_os = "linux")]
     {
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -241,13 +253,29 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
         if cred.uid != allowed_uid {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
         }
+        Ok(cred.uid)
     }
     #[cfg(not(target_os = "linux"))]
     {
         let _ = (stream, allowed_uid);
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"));
+        Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"))
     }
-    Ok(())
+}
+
+fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
+    let c_user = std::ffi::CString::new(user_name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid username"))?;
+    unsafe {
+        let pwd = libc::getpwnam(c_user.as_ptr());
+        if pwd.is_null() {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("User '{}' not found on system", user_name),
+            ))
+        } else {
+            Ok((*pwd).pw_uid)
+        }
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -263,12 +291,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut node_id = "kargus-node-local".to_string();
     let mut daemon_mode = false;
     let mut allowed_client_uid: Option<u32> = None;
+    let mut allowed_client_user: Option<String> = None;
     let mut allow_network_release = true;
     let mut allow_bpf_release = true;
     let mut allow_management_plane_override = false;
     let mut allow_in_memory_audit = false;
     let mut is_essential_service = false;
     let mut target_incarnation_epoch: u64 = 1;
+    let mut dry_run_mode = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -276,6 +306,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "-h" | "--help" => {
                 print_help();
                 return Ok(());
+            }
+            "--dry-run" | "--simulation" => {
+                dry_run_mode = true;
             }
             "--socket-path" => {
                 if i + 1 < args.len() {
@@ -359,6 +392,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 allowed_client_uid = args[i + 1].parse().ok();
                 i += 1;
             }
+            "--allowed-client-user" if i + 1 < args.len() => {
+                allowed_client_user = Some(args[i + 1].clone());
+                i += 1;
+            }
             unknown => {
                 eprintln!("[ERROR] Unknown option: {}", unknown);
                 print_help();
@@ -373,6 +410,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(v) = std::env::var("KARGUS_IS_ESSENTIAL_SERVICE") {
             if v == "1" || v.eq_ignore_ascii_case("true") {
                 is_essential_service = true;
+            }
+        }
+    }
+    if !dry_run_mode {
+        if let Ok(v) = std::env::var("KARGUS_DRY_RUN") {
+            if v == "1" || v.eq_ignore_ascii_case("true") {
+                dry_run_mode = true;
             }
         }
     }
@@ -415,6 +459,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if auth_pubkey_bytes.is_none() {
         if let Ok(v) = std::env::var("KARGUS_AUTH_PUBKEY") {
             auth_pubkey_bytes = decode_hex_32(&v);
+        }
+    }
+    if allowed_client_user.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_AUTH_USER") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                allowed_client_user = Some(trimmed.to_string());
+            }
+        }
+    }
+    if allowed_client_uid.is_none() {
+        if let Some(ref username) = allowed_client_user {
+            match resolve_user_uid(username) {
+                Ok(uid) => {
+                    println!("[PEP] Resolved allowed client user '{}' -> UID {}", username, uid);
+                    allowed_client_uid = Some(uid);
+                }
+                Err(e) => {
+                    eprintln!("[PEP] Dynamic user resolution for '{}' ({}); checking UID fallback", username, e);
+                }
+            }
         }
     }
     if allowed_client_uid.is_none() {
@@ -522,11 +587,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         key_lifecycle_time_unix_sec: now_wall_unix_ns / 1_000_000_000,
         authority_public_key: &trusted_auth_pubkey,
         key_ring: None,
-        dry_run_mode: false,
+        dry_run_mode,
         // Durable replay alone does not prove an actuator is active and
         // authorized; readiness is independently established by its backend.
+        // In production (dry_run_mode == false), KARGUS_ACTUATOR_READY is strictly
+        // ignored; readiness requires verified kernel attachment (R-11, R-16).
         actuator_ready: bpf_actuator.verify_attachment()
-            || std::env::var("KARGUS_ACTUATOR_READY").map(|v| v == "1").unwrap_or(false),
+            || (dry_run_mode && std::env::var("KARGUS_ACTUATOR_READY").map(|v| v == "1").unwrap_or(false)),
         active_affected_nodes: 0,
         is_essential_service,
         allow_network_release,

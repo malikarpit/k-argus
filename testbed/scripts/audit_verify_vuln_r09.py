@@ -49,7 +49,11 @@ def run_audit():
         norm_content = f.read()
     assert "parent_pid: record.ppid," in norm_content, "Normalizer must map record.ppid to parent_pid"
     assert "let parent_anchor = if record.ppid > 0" in norm_content, "Normalizer must construct parent_anchor"
-    print("  [PASS] Rust Normalizer extracts record.ppid and populates parent_pid & parent_anchor")
+    assert "record.anchor.reserved0 as u64" in norm_content, "Normalizer must extract parent birth from reserved0"
+    bpf_src = open(os.path.join(repo_root, "kernel/bpf/src/kargus_lsm_exec.bpf.c"), "r", encoding="utf-8").read()
+    assert "parent_task->start_boottime" in bpf_src or "BPF_CORE_READ(parent_task, start_boottime)" in bpf_src, \
+        "BPF probe must read parent task start_boottime into reserved0"
+    print("  [PASS] Rust Normalizer & eBPF probe extract parent birth and construct uncoupled parent_anchor")
 
     # 3. Verify Causal DAG Engine and Typed Edges in C++ Assessor
     dag_hpp_path = os.path.join(repo_root, "services/kargus-assess/include/kargus/assess/dag_engine.hpp")
@@ -89,7 +93,7 @@ def run_audit():
     assert "node.parent_pid = exec.parent_pid" in dec_cpp, "to_dag_node must populate node.parent_pid"
     print("  [PASS] ProtoDecoder decodes tags 9 & 10 into ParsedProcessExec and DagNode")
 
-    # 5. Verify Assessor main tracking and B0 evaluation wiring
+    # 5. Verify Assessor main tracking, Anti-PID-Reuse & Causality Verification
     main_cpp_path = os.path.join(repo_root, "services/kargus-assess/src/main.cpp")
     with open(main_cpp_path, "r", encoding="utf-8") as f:
         main_cpp = f.read()
@@ -97,11 +101,17 @@ def run_audit():
         "main.cpp must declare last_node_for_pid to track host process IDs"
     assert "last_node_for_pid.find(exec.parent_pid)" in main_cpp, \
         "main.cpp must resolve OS parent via last_node_for_pid"
+    assert "Anti-PID-Reuse & Causality Invariant Verification" in main_cpp, \
+        "main.cpp must enforce anti-PID-reuse and causality invariant checks on parent"
+    assert "candidate_node.birth_boottime_ns <= exec.birth_time_ns" in main_cpp, \
+        "main.cpp must enforce temporal causality: parent birth time <= child birth time"
+    assert "candidate_node.birth_boottime_ns == exec.parent_birth_time_ns" in main_cpp, \
+        "main.cpp must enforce exact birth time match when parent anchor is present"
     assert "dag.add_edge(os_parent_node_id, unique_exec_id, 1.0, kargus::assess::EdgeType::Lineage);" in main_cpp, \
         "main.cpp must add typed Lineage edge for OS parent"
     assert "b0_evaluator.evaluate_exec(dag, node, os_parent_node_id" in main_cpp, \
         "main.cpp must pass os_parent_node_id to Baseline B0 evaluator"
-    print("  [PASS] Assessor main tracks last_node_for_pid, creates Lineage edges, and feeds OS parent to B0")
+    print("  [PASS] Assessor main enforces Anti-PID-Reuse, temporal causality, and Lineage edges to B0")
 
     # 6. Verify Baseline B0 fallback parent resolution
     b0_cpp_path = os.path.join(repo_root, "services/kargus-assess/src/baseline_b0.cpp")

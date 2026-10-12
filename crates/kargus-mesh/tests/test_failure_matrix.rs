@@ -572,3 +572,80 @@ fn test_cat07_json_observation_valid_fresh_admitted_r07() {
     let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns);
     assert!(res.is_admitted());
 }
+
+#[test]
+fn test_cat07_json_observation_missing_validity_rejected_r07() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    let send_time = now_ns - 100_000;
+    // Missing validity_time_ns
+    let no_validity_payload = format!(
+        r#"{{"event_id":"ev-no-val","event_time_ns":{},"observe_time_ns":{}}}"#,
+        send_time - 200_000,
+        send_time - 150_000,
+    );
+    let frame = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440074",
+        1,
+        &sk,
+        no_validity_payload.as_bytes(),
+        send_time,
+    );
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::SchemaViolation(msg)) if msg.contains("validity_time_ns")));
+}
+
+#[test]
+fn test_cat07_proto_observation_missing_validity_rejected_r07() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+    let send_time = now_ns - 100_000;
+
+    let coord = kargus_mesh::validator::TemporalCoordinateProto {
+        event_time_ns: send_time - 200_000,
+        observe_time_ns: send_time - 150_000,
+        receive_time_ns: 0,
+        process_time_ns: 0,
+        validity_time_ns: 0, // Zero validity
+        clock_dispersion_ns: 0,
+    };
+    let obs_proto = kargus_mesh::validator::ObservationTemporalProto {
+        event_id: "ev-proto-no-val".to_string(),
+        temporal: Some(coord),
+    };
+    let mut payload = Vec::new();
+    obs_proto.encode(&mut payload).unwrap();
+
+    let pae = compute_dsse_pae("application/vnd.kargus.observation.v1+proto", &payload);
+    let sig = sk.sign(&pae);
+
+    let msg = MeshEvidenceMessage {
+        header: Some(MeshHeader {
+            message_id: "550e8400-e29b-41d4-a716-446655440075".to_string(),
+            sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+            recipient_spiffe_id: "spiffe://kargus.mesh/node/node-a".to_string(),
+            sequence_dot: 1,
+            sender_incarnation: 1,
+            send_timestamp_ns: send_time,
+        }),
+        evidence: Some(EvidenceObject {
+            payload_type: "application/vnd.kargus.observation.v1+proto".to_string(),
+            payload,
+            signatures: vec![SignatureEntry {
+                key_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+                sig: sig.to_vec(),
+            }],
+        }),
+    };
+    let mut frame = Vec::new();
+    msg.encode(&mut frame).unwrap();
+
+    let res = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res, Err(ValidationError::SchemaViolation(msg)) if msg.contains("validity_time_ns")));
+}
+

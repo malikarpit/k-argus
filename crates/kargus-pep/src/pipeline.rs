@@ -976,6 +976,35 @@ impl<'a> TargetPepPipeline<'a> {
                 message: format!("{:?}", final_level),
             };
             self.dedup_store.record(dedup_key, contract.idempotency, receipt);
+        } else if final_outcome == ExecutionOutcome::SafeHold {
+            // Post-actuation WAL failure rollback: fail-closed containment to enforce SafeHold
+            eprintln!("[PEP-FAILSAFE] Post-actuation audit failure: enforcing safe-hold rollback containment");
+            match token.action_type() {
+                ContainmentActionType::ActionTypeCgroupThaw => {
+                    if let (Some(handle), Some(receipt)) =
+                        (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
+                    {
+                        let _ = CgroupFreezerActuator::freeze_pinned(handle, receipt);
+                    }
+                }
+                ContainmentActionType::ActionTypeNetworkRelease => {
+                    if let (Some(actuator), Some(receipt)) =
+                        (self.xdp_actuator, admitted_xdp_mutation.as_ref())
+                    {
+                        let _ = actuator.block_ip_after_admission(receipt, receipt.prefix());
+                    }
+                }
+                ContainmentActionType::ActionTypeBpfLsmRelease => {
+                    if let Some(receipt) = admitted_bpf_mutation.as_ref() {
+                        let _ = self.bpf_actuator.set_containment_flags_after_admission(
+                            receipt,
+                            target_cgroup_id,
+                            KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
+                        );
+                    }
+                }
+                _ => {}
+            }
         }
 
         PipelineExecutionResult {

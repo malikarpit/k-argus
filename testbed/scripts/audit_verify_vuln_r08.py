@@ -89,6 +89,9 @@ def run_audit():
     assert "set_len(start_pos)" in audit_src, (
         "emit_audit_record must rollback and truncate partial writes on error"
     )
+    assert "file.sync_all()" in audit_src, (
+        "emit_audit_record must call sync_all on rollback truncation"
+    )
     assert "Self::sync_anchor_head" in audit_src, (
         "emit_audit_record must synchronize anchor head outside the writable WAL"
     )
@@ -114,6 +117,12 @@ def run_audit():
     assert "ConfirmationLevel::Unspecified" in pipeline_src, (
         "record_audit must downgrade confirmation level to Unspecified on WAL error"
     )
+    assert "PEP-FAILSAFE" in pipeline_src, (
+        "Pipeline must log PEP-FAILSAFE on post-actuation audit failure"
+    )
+    assert "CgroupFreezerActuator::freeze_pinned" in pipeline_src, (
+        "Pipeline must enforce safe-hold rollback containment (freeze cgroup) on audit failure"
+    )
     # Ensure Stage 7 dedup receipt is committed ONLY after record_audit succeeds
     stage7_idx = pipeline_src.rfind("Stage 7: Record Deduplication Receipt")
     stage9_idx = pipeline_src.rfind("Stage 9: Emit Sealed Action Audit Record")
@@ -121,7 +130,7 @@ def run_audit():
     assert stage9_idx < stage7_idx, (
         "Stage 9 (audit recording) must precede Stage 7 (dedup commit) so failure prevents receipt"
     )
-    print("  [PASS] Pipeline durable audit precondition and SafeHold downgrade verified")
+    print("  [PASS] Pipeline durable audit precondition, SafeHold downgrade, and failsafe rollback verified")
 
     # --------------------------------------------------------------------------
     # Check 6: Fail-Closed Daemon Initialization in main.rs

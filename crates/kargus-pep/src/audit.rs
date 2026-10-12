@@ -297,21 +297,21 @@ impl AuditLogger {
             header[72..80].copy_from_slice(&admission_time_ns.to_be_bytes());
             header[80..84].copy_from_slice(&(payload.len() as u32).to_be_bytes());
 
-            // Atomically write and sync; fail closed and truncate on write error
+            // Atomically write, sync WAL, and sync external anchor head;
+            // fail closed, truncate, and sync_all on ANY write or head sync error
             if let Err(e) = (|| -> io::Result<()> {
                 file.write_all(&header)?;
                 file.write_all(&payload)?;
                 file.sync_data()?;
+                if let Some(ref head_path) = self.head_path {
+                    Self::sync_anchor_head(head_path, self.record_count + 1, &current_hash)?;
+                }
                 Ok(())
             })() {
                 let _ = file.seek(SeekFrom::Start(start_pos));
                 let _ = file.set_len(start_pos);
+                let _ = file.sync_all();
                 return Err(e);
-            }
-
-            // Sync anchor head outside writable WAL
-            if let Some(ref head_path) = self.head_path {
-                Self::sync_anchor_head(head_path, self.record_count + 1, &current_hash)?;
             }
         }
 

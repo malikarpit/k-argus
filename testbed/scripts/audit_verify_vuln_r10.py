@@ -68,14 +68,20 @@ def run_audit():
     assert "store.insert_by_inode" in norm_src, "Worker must populate inode cache"
     assert "store.insert(&job.binary_path, hash);" in norm_src, "Worker must populate path cache"
     assert "pub fn try_submit" in norm_src, "AsyncHashEnricher must provide try_submit"
-    print("  [PASS] AsyncHashEnricher off-path worker and TOCTOU inode binding verified")
+    assert "pub fn record_queue_drop" in norm_src, "AsyncHashEnricher must provide record_queue_drop"
+    assert "pub fn dropped_jobs" in norm_src, "AsyncHashEnricher must provide dropped_jobs"
+    print("  [PASS] AsyncHashEnricher off-path worker, TOCTOU inode binding, and drop accounting verified")
 
-    # 4. Verify ReusableNormalizer async enricher integration
-    print("[*] 4. Auditing ReusableNormalizer async enricher wiring...")
+    # 4. Verify ReusableNormalizer async enricher wiring, fast-path hashing & dynamic clock dispersion
+    print("[*] 4. Auditing ReusableNormalizer async enricher, fast-path hashing & clock dispersion...")
     assert "hash_enricher: Option<Arc<AsyncHashEnricher>>" in norm_src, "ReusableNormalizer must hold hash_enricher"
     assert "pub fn with_enricher" in norm_src, "ReusableNormalizer must provide with_enricher"
     assert "enricher.try_submit" in norm_src, "normalize must submit hash job on cache miss"
-    print("  [PASS] ReusableNormalizer automatically dispatches off-path jobs on cache miss")
+    assert "enricher.record_queue_drop();" in norm_src, "normalize must record drop on queue saturation"
+    assert "meta.len() <= 65536" in norm_src, "normalize must provide fast-path hashing for small binaries <= 64KB"
+    assert "assess_clock" in norm_src and "clock_dispersion_ns" in norm_src, \
+        "normalize must compute clock_dispersion_ns dynamically from clock assessment"
+    print("  [PASS] ReusableNormalizer dispatches off-path jobs, fast-paths small binaries, and calculates clock dispersion")
 
     # 5. Verify production try_submit in observer main.rs
     print("[*] 5. Auditing production observer main.rs pipeline...")
