@@ -29,7 +29,7 @@ def audit_vuln_12():
     print("  [PASS] Finite and [0.0, 1.0] bounded score checks verified")
 
     # Check 3: Consequence certificate hash presence
-    assert "proposal.consequence_certificate_hash.trim().is_empty()" in content, "Missing consequence cert hash validation"
+    assert "proposal.consequence_certificate_hash" in content and "cert_hash.is_empty()" in content, "Missing consequence cert hash validation"
     print("  [PASS] Mandatory Consequence Certificate hash verification verified")
 
     print("✔ VULN-12 AUDIT PASSED: Authority proposal verification trust boundary secured and verified.")

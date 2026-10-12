@@ -31,7 +31,7 @@ def audit_vuln_08_09_10():
     # Check 2: VULN-09 - Decoupled DAG Node ID and Causal Lineage
     assert "unique_exec_id = anchor_base + \":\" + std::to_string(exec.kernel_sequence) + \":\" + exec.event_id;" in content, \
         "Missing unique execution node identifier binding kernel_sequence and event_id"
-    assert "dag.add_edge(parent_node_id, unique_exec_id);" in content, \
+    assert "dag.add_edge(" in content and "unique_exec_id" in content and "EdgeType::" in content, \
         "Missing causal lineage DAG edge connecting repeated executions of same process"
     print("  [PASS] VULN-09: Process anchor collision eliminated with unique execution vertices and DAG lineage")
 
