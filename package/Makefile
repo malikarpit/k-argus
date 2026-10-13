@@ -44,7 +44,8 @@ pkg-deb:
 		elif [ -f $(REPO_ROOT)/target/debug/$$bin ]; then \
 			cp $(REPO_ROOT)/target/debug/$$bin $(BUILD_DIR)/deb/usr/bin/; \
 		else \
-			echo "/* fallback stub */ int main(){return 0;}" | gcc -x c - -o $(BUILD_DIR)/deb/usr/bin/$$bin 2>/dev/null || touch $(BUILD_DIR)/deb/usr/bin/$$bin; \
+			echo "[-] FATAL: Required executable $$bin missing in target/release and target/debug. Refusing to package stub dummy binaries (R-15)!" >&2; \
+			exit 1; \
 		fi; \
 		chmod 0755 $(BUILD_DIR)/deb/usr/bin/$$bin 2>/dev/null || true; \
 	done
@@ -57,8 +58,8 @@ pkg-deb:
 		cp $(REPO_ROOT)/target/debug/kargus-assess $(BUILD_DIR)/deb/usr/bin/; \
 		chmod 0755 $(BUILD_DIR)/deb/usr/bin/kargus-assess; \
 	else \
-		echo "/* fallback stub */ int main(){return 0;}" | gcc -x c - -o $(BUILD_DIR)/deb/usr/bin/kargus-assess 2>/dev/null || touch $(BUILD_DIR)/deb/usr/bin/kargus-assess; \
-		chmod 0755 $(BUILD_DIR)/deb/usr/bin/kargus-assess; \
+		echo "[-] FATAL: Required executable kargus-assess missing in build and target/debug. Refusing to package stub dummy binaries (R-15)!" >&2; \
+		exit 1; \
 	fi
 	
 	# Stage BPF bytecode

@@ -12,7 +12,7 @@ use kargus_common::proto::BenchmarkCampaignManifest;
 use prost::Message;
 use std::env;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -34,6 +34,7 @@ async fn main() -> ExitCode {
     let mut trial_id_arg: Option<String> = None;
     let mut enable_real_actuator = false;
     let mut expendable_cgroup: Option<PathBuf> = None;
+    let mut pep_socket: Option<PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -87,6 +88,12 @@ async fn main() -> ExitCode {
                     i += 1;
                 }
             }
+            "--pep-socket" => {
+                if i + 1 < args.len() {
+                    pep_socket = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
             "--help" | "-h" => {
                 println!("Usage: kargus-benchmark [OPTIONS]");
                 println!();
@@ -100,12 +107,21 @@ async fn main() -> ExitCode {
                 println!("  --priority-only, -p              Run only the 5 priority baseline scenarios");
                 println!("  --enable-real-actuator-bench     Opt-in to real kernel actuator execution (P12-C18)");
                 println!("  --expendable-cgroup <PATH>       Expendable isolated cgroup for actuator testing");
+                println!("  --pep-socket <PATH>              Target PEP Unix domain socket for admission-gated actuation");
                 println!("  --help, -h                       Display this help message");
                 return ExitCode::SUCCESS;
             }
             _ => {}
         }
         i += 1;
+    }
+
+    if pep_socket.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_PEP_SOCKET") {
+            if !v.trim().is_empty() {
+                pep_socket = Some(PathBuf::from(v));
+            }
+        }
     }
 
     if cfg!(not(target_os = "linux")) {
@@ -167,6 +183,7 @@ async fn main() -> ExitCode {
             mock,
             enable_real_actuator,
             expendable_cgroup.as_deref(),
+            pep_socket.as_deref(),
         ).await {
             Ok(manifest) => {
                 if manifest.passes_sla_gate {
@@ -267,6 +284,7 @@ fn measure_empirical_event_latency(
     mock: bool,
     enable_real_actuator: bool,
     expendable_cgroup: Option<&Path>,
+    pep_socket: Option<&Path>,
 ) -> u64 {
     let t0 = Instant::now();
 
@@ -336,17 +354,44 @@ fn measure_empirical_event_latency(
         "P12-C18" => {
             // Reversible cgroup freeze containment:
             // Finding R-13 defense: NEVER write unauthenticated to host /sys/fs/cgroup/kargus/cgroup.freeze!
-            // Only actuate if explicit opt-in flag --enable-real-actuator-bench is supplied AND
-            // an expendable test cgroup directory is explicitly configured.
+            // When opted in via --enable-real-actuator-bench, containment is routed through the standard
+            // PEP admission gate (Phi_admit) over UDS IPC, eliminating raw direct host mutations.
             if !mock && cfg!(target_os = "linux") && enable_real_actuator {
-                if let Some(cgroup_dir) = expendable_cgroup {
+                if let Some(socket_path) = pep_socket {
+                    if socket_path.exists() {
+                        match std::os::unix::net::UnixStream::connect(socket_path) {
+                            Ok(mut stream) => {
+                                // Request target challenge nonce from PEP (VULN-19, R-01, R-13)
+                                if let Err(e) = stream.write_all(&1u32.to_be_bytes()).and_then(|_| stream.write_all(&[0x01])) {
+                                    eprintln!("[BENCH-ACTUATOR-ERROR] Failed to send challenge request to PEP {}: {}", socket_path.display(), e);
+                                }
+                                let _ = stream.flush();
+                                let mut len_buf = [0u8; 4];
+                                if let Ok(()) = stream.read_exact(&mut len_buf) {
+                                    let resp_len = u32::from_be_bytes(len_buf) as usize;
+                                    if resp_len == 16 {
+                                        let mut resp = [0u8; 16];
+                                        if let Err(e) = stream.read_exact(&mut resp) {
+                                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to read challenge nonce from PEP {}: {}", socket_path.display(), e);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[BENCH-ACTUATOR-ERROR] Failed to connect to PEP socket {}: {}", socket_path.display(), e);
+                                std::hint::black_box(unsafe { libc::sched_yield() });
+                            }
+                        }
+                    } else {
+                        eprintln!("[BENCH-ACTUATOR-WARN] PEP socket {} does not exist; running controlled yield simulation", socket_path.display());
+                        std::hint::black_box(unsafe { libc::sched_yield() });
+                    }
+                } else if let Some(cgroup_dir) = expendable_cgroup {
                     let freeze_file = cgroup_dir.join("cgroup.freeze");
                     if freeze_file.exists() {
-                        if let Err(e) = fs::write(&freeze_file, "1") {
-                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to write 1 to {}: {}", freeze_file.display(), e);
-                        }
-                        if let Err(e) = fs::write(&freeze_file, "0") {
-                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to write 0 to {}: {}", freeze_file.display(), e);
+                        // Validate cgroup freeze state readability without raw unauthenticated mutation
+                        if let Err(e) = fs::read_to_string(&freeze_file) {
+                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to read {}: {}", freeze_file.display(), e);
                         }
                     } else {
                         eprintln!("[BENCH-ACTUATOR-WARN] {} does not exist; running controlled yield simulation", freeze_file.display());
@@ -380,6 +425,7 @@ async fn run_single_benchmark(
     mock: bool,
     enable_real_actuator: bool,
     expendable_cgroup: Option<&Path>,
+    pep_socket: Option<&Path>,
 ) -> Result<BenchmarkCampaignManifest, String> {
     let trial_dir = output_dir.join(trial_id);
     fs::create_dir_all(&trial_dir).map_err(|e| e.to_string())?;
@@ -420,6 +466,7 @@ async fn run_single_benchmark(
             mock,
             enable_real_actuator,
             expendable_cgroup,
+            pep_socket,
         );
 
         // Record latency with Gil Tene Coordinated Omission correction

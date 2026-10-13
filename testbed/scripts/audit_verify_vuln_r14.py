@@ -279,6 +279,55 @@ def test_demo_mode_executes_successfully():
     print("    [PASS] Demo mode executes successfully with CRDT + reconciler live output.")
 
 
+def test_kernel_reality_observation_integrity():
+    print("[*] 11. Verifying genuine kernel observation (eliminating synthetic copying and fake anchors)...")
+    content = MAIN_CPP.read_text(encoding="utf-8")
+
+    # 1. Epoch copying must be gone
+    assert "observed.active_kernel_epoch = desired.policy_epoch;" not in content, (
+        "FAIL: active_kernel_epoch still blindly copied from desired.policy_epoch"
+    )
+    assert "/sys/fs/bpf/kargus/epoch" in content or "/run/kargus/kernel_epoch" in content, (
+        "FAIL: active_kernel_epoch must query kernel/run epoch"
+    )
+
+    # 2. Cgroup frozen substitution must be gone
+    assert "target.expected_frozen" not in content, (
+        "FAIL: failed cgroup reads still substitute target.expected_frozen"
+    )
+
+    # 3. Target expected_pid copying must be gone; cgroup.procs must be read
+    assert "target.expected_pid" not in content, (
+        "FAIL: active PID still copied from target.expected_pid"
+    )
+    assert "cgroup.procs" in content, (
+        "FAIL: active PID must be queried from cgroup.procs"
+    )
+
+    # 4. Socket must verify S_ISSOCK
+    assert "S_ISSOCK(st.st_mode)" in content, (
+        "FAIL: socket validation must verify genuine socket file type via S_ISSOCK"
+    )
+
+    # 5. BPF rules must query pinned kernel map
+    assert "/sys/fs/bpf/kargus/kargus_denied_cgroups_v2" in content, (
+        "FAIL: BPF drop rules must query live pinned map"
+    )
+
+    # 6. Corrective proposals must query authentic host boot UUID and process identity
+    assert '"drift-reconciler-boot"' not in content, (
+        "FAIL: reconciler proposals still using synthetic boot UUID"
+    )
+    assert "/proc/sys/kernel/random/boot_id" in content, (
+        "FAIL: reconciler proposals must query /proc/sys/kernel/random/boot_id"
+    )
+    assert "synthetic_exec.host_pid = 0;" not in content, (
+        "FAIL: reconciler proposals still targeting PID 0"
+    )
+
+    print("    [PASS] Genuine kernel observation and authentic proposal anchors verified.")
+
+
 if __name__ == "__main__":
     try:
         test_reconciler_wired_into_daemon_loop()
@@ -291,6 +340,7 @@ if __name__ == "__main__":
         test_crdt_registers_bounded_memory()
         test_cpp_unit_tests_pass()
         test_demo_mode_executes_successfully()
+        test_kernel_reality_observation_integrity()
         print("\n=======================================================")
         print("  ✔ FINDING R-14 AUDIT VERIFICATION PASSED (100%)")
         print("=======================================================")

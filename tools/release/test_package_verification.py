@@ -73,11 +73,13 @@ def get_default_control_files():
 
 def get_default_data_files():
     return {
+        "usr/bin/kargus-loader": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-obs": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-assess": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-auth": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-pep": (0o755, b"ELF_MOCK"),
         "usr/lib/kargus/bpf/kargus_lsm_exec.bpf.o": (0o644, b"BPF_MOCK"),
+        "usr/lib/systemd/system/kargus-loader.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-obs.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-assess.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-auth.service": (0o644, b"UNIT_MOCK"),

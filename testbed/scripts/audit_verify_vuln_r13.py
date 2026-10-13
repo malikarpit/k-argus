@@ -86,17 +86,25 @@ def test_c18_actuator_isolation_and_safety():
     # Opt-in CLI flags must be present
     assert '--enable-real-actuator-bench' in content, "Missing --enable-real-actuator-bench flag"
     assert '--expendable-cgroup' in content, "Missing --expendable-cgroup flag"
+    assert '--pep-socket' in content, "Missing --pep-socket flag for admission-gated actuation"
+    assert 'KARGUS_PEP_SOCKET' in content, "Missing KARGUS_PEP_SOCKET env fallback"
 
-    # Real actuation must require opt-in AND an expendable cgroup
+    # Direct host freeze file mutation must be completely gone
+    assert 'fs::write(&freeze_file' not in content, (
+        "FAIL: Raw direct fs::write to freeze_file found; actuation must route through PEP admission gate"
+    )
+
+    # Real actuation must require opt-in AND an expendable cgroup or PEP socket
     assert 'enable_real_actuator' in content
     assert 'expendable_cgroup' in content
+    assert 'pep_socket' in content
     assert 'cgroup.freeze' in content
     assert 'BENCH-ACTUATOR-ERROR' in content
 
     # Safe default: thread scheduling yield
     assert 'libc::sched_yield()' in content
 
-    print("    [PASS] Unauthenticated host cgroup write eliminated; opt-in isolated harness enforced.")
+    print("    [PASS] Unauthenticated host cgroup write eliminated; PEP admission routing enforced.")
 
 
 def test_manifest_metadata_and_campaign_alignment():

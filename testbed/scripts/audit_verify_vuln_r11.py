@@ -30,6 +30,11 @@ def verify_pep_cli_and_env():
     assert "KARGUS_XDP_INTERFACE" in main_txt, "FAIL: missing KARGUS_XDP_INTERFACE env fallback"
     assert "KARGUS_AUTH_PUBKEY" in main_txt, "FAIL: missing KARGUS_AUTH_PUBKEY env fallback"
     assert "KARGUS_AUTH_UID" in main_txt, "FAIL: missing KARGUS_AUTH_UID env fallback"
+    assert "--dry-run" in main_txt, "FAIL: missing --dry-run CLI flag"
+    assert "KARGUS_DRY_RUN" in main_txt, "FAIL: missing KARGUS_DRY_RUN env fallback"
+    assert "dry_run_mode && std::env::var(\"KARGUS_ACTUATOR_READY\")" in main_txt, (
+        "FAIL: KARGUS_ACTUATOR_READY must be strictly confined to dry_run_mode"
+    )
     print("    [PASS] PEP CLI and environment variable fallbacks verified.")
 
 def verify_fail_closed_clock():
@@ -80,15 +85,15 @@ def verify_deployment_templates():
     pep_env_txt = PEP_ENV.read_text(encoding="utf-8")
     assert "KARGUS_TARGET_INCARNATION_EPOCH=1" in pep_env_txt
     assert "KARGUS_IS_ESSENTIAL_SERVICE=0" in pep_env_txt
-    assert "KARGUS_BPF_MAP_PIN=" in pep_env_txt
-    assert "KARGUS_BPF_LINK_PIN=" in pep_env_txt
+    assert "KARGUS_BPF_MAP_PIN=/sys/fs/bpf/kargus/kargus_denied_cgroups_v2" in pep_env_txt
+    assert "KARGUS_BPF_LINK_PIN=/sys/fs/bpf/kargus/kargus_lsm_link" in pep_env_txt
     assert "KARGUS_XDP_INTERFACE=" in pep_env_txt
 
     auto_txt = AUTONOMOUS_ENV.read_text(encoding="utf-8")
     assert "KARGUS_TARGET_INCARNATION_EPOCH=1" in auto_txt
     assert "KARGUS_IS_ESSENTIAL_SERVICE=0" in auto_txt
-    assert "KARGUS_BPF_MAP_PIN=/sys/fs/bpf/kargus_lsm_deny_map" in auto_txt
-    assert "KARGUS_BPF_LINK_PIN=/sys/fs/bpf/kargus_lsm_exec_link" in auto_txt
+    assert "KARGUS_BPF_MAP_PIN=/sys/fs/bpf/kargus/kargus_denied_cgroups_v2" in auto_txt
+    assert "KARGUS_BPF_LINK_PIN=/sys/fs/bpf/kargus/kargus_lsm_link" in auto_txt
     print("    [PASS] Deployment templates provision all target-local constraints.")
 
 def main():

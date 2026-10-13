@@ -50,7 +50,15 @@ case "$1" in
         chown _kargus-mesh:kargus /var/lib/kargus/kargus-mesh
         chmod 0700 /var/lib/kargus/kargus-mesh
 
-        # 4. Systemd Daemon Reload & Registration
+        # 4. Compatibility Symlinks (/usr/local/bin -> /usr/bin) (R-15)
+        mkdir -p /usr/local/bin
+        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+            if [ -f "/usr/bin/$b" ]; then
+                ln -sf "/usr/bin/$b" "/usr/local/bin/$b"
+            fi
+        done
+
+        # 5. Systemd Daemon Reload & Registration
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload
             echo "[kargus:postinst] Systemd units registered successfully."

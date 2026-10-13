@@ -25,6 +25,11 @@ case "$1" in
             groupdel kargus 2>/dev/null || true
         fi
 
+        # Remove compatibility symlinks
+        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+            rm -f "/usr/local/bin/$b"
+        done
+
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload
         fi

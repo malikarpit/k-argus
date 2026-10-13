@@ -191,11 +191,11 @@ def verify_deb_package(deb_path: Path):
         elif path.startswith("usr/lib/systemd/system/") and path.endswith(".service"):
             found_units.add(os.path.basename(path))
 
-    expected_bins = {"kargus-obs", "kargus-assess", "kargus-auth", "kargus-pep"}
+    expected_bins = {"kargus-loader", "kargus-obs", "kargus-assess", "kargus-auth", "kargus-pep"}
     missing_bins = expected_bins - found_binaries
     assert not missing_bins, f"Missing required binaries in package: {missing_bins}"
 
-    expected_units = {"kargus-obs.service", "kargus-assess.service", "kargus-auth.service", "kargus-pep.service"}
+    expected_units = {"kargus-loader.service", "kargus-obs.service", "kargus-assess.service", "kargus-auth.service", "kargus-pep.service"}
     missing_units = expected_units - found_units
     assert not missing_units, f"Missing required systemd units: {missing_units}"
 

@@ -35,6 +35,7 @@ mkdir -p %{buildroot}%{_sharedstatedir}/kargus/audit
 mkdir -p %{buildroot}%{_sharedstatedir}/kargus/state
 
 # Install Executables
+install -m 0755 bin/kargus-loader %{buildroot}%{_bindir}/kargus-loader
 install -m 0755 bin/kargus-obs %{buildroot}%{_bindir}/kargus-obs
 install -m 0755 bin/kargus-assess %{buildroot}%{_bindir}/kargus-assess
 install -m 0755 bin/kargus-auth %{buildroot}%{_bindir}/kargus-auth
@@ -51,11 +52,11 @@ install -m 0640 config/kargus.conf %{buildroot}%{_sysconfdir}/kargus/kargus.conf
 install -m 0640 config/policy.json %{buildroot}%{_sysconfdir}/kargus/policy.json
 
 %pre
-# Pre-install sanity check: evaluate kernel admission gate
+# Pre-install sanity check: evaluate kernel admission gate (ADR-0010)
 KERNEL_MAJOR=$(uname -r | cut -d. -f1)
 KERNEL_MINOR=$(uname -r | cut -d. -f2)
-if [ "$KERNEL_MAJOR" -lt 5 ] || { [ "$KERNEL_MAJOR" -eq 5 ] && [ "$KERNEL_MINOR" -lt 14 ]; }; then
-    echo "[!] ERROR: K-ARGUS requires Linux kernel >= 5.14 (RHEL 9) / 5.15 LTS." >&2
+if [ "$KERNEL_MAJOR" -lt 5 ] || { [ "$KERNEL_MAJOR" -eq 5 ] && [ "$KERNEL_MINOR" -lt 15 ]; }; then
+    echo "[!] ERROR: K-ARGUS requires Linux kernel >= 5.15 LTS." >&2
     exit 1
 fi
 if [ ! -f "/sys/fs/cgroup/cgroup.controllers" ]; then
@@ -70,16 +71,23 @@ for u in _kargus-obs _kargus-assess _kargus-auth _kargus-pep; do
     id "$u" >/dev/null 2>&1 || useradd -r -g kargus -s /sbin/nologin -d / -c "K-ARGUS Service Account" "$u"
 done
 
-%systemd_post kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+# Compatibility symlinks (/usr/local/bin -> %{_bindir}) (R-15)
+mkdir -p /usr/local/bin
+for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+    ln -sf %{_bindir}/$b /usr/local/bin/$b
+done
+
+%systemd_post kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
 
 %preun
-%systemd_preun kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+%systemd_preun kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
 rm -f /run/kargus/*.sock 2>/dev/null || true
 
 %postun
-%systemd_postun_with_restart kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+%systemd_postun_with_restart kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
 
 %files
+%{_bindir}/kargus-loader
 %{_bindir}/kargus-obs
 %{_bindir}/kargus-assess
 %{_bindir}/kargus-auth

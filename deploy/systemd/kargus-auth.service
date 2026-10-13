@@ -10,7 +10,7 @@ Type=simple
 User=_kargus-auth
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-auth.env
-ExecStart=/usr/local/bin/kargus-auth --daemon --socket-path /run/kargus/kargus-auth.sock --state-dir /var/lib/kargus/kargus-auth --key-file ${KARGUS_AUTH_KEY_FILE} --allowed-client-uid ${KARGUS_ASSESS_UID} --presenter-id ${KARGUS_PRESENTER_ID} --presenter-pubkey ${KARGUS_PRESENTER_PUBKEY}
+ExecStart=/usr/bin/kargus-auth --daemon --socket-path /run/kargus/kargus-auth.sock --state-dir /var/lib/kargus/kargus-auth --key-file ${KARGUS_AUTH_KEY_FILE} --allowed-client-uid ${KARGUS_ASSESS_UID} --presenter-id ${KARGUS_PRESENTER_ID} --presenter-pubkey ${KARGUS_PRESENTER_PUBKEY}
 Restart=on-failure
 RestartSec=2s
 
