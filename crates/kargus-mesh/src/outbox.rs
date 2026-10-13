@@ -70,12 +70,14 @@ impl DurableEgressOutbox {
         file.write_all(&len_prefix)?;
         file.write_all(data)?;
         file.flush()?;
-        let _ = file.sync_data();
+        file.sync_data()?;
         Ok(())
     }
 
     /// Attempts to drain all enqueued records to the target Unix Domain Socket.
-    /// Returns the number of successfully delivered records.
+    /// Requires end-to-end 4-byte receiver ACK_OK ([0, 0, 0, 0]) before advancing
+    /// and truncating durable spool records (R-05).
+    /// Returns the number of successfully delivered and acknowledged records.
     pub async fn drain_to_socket(&mut self, socket_path: &str) -> io::Result<usize> {
         let current_len = self.pending_bytes()?;
         if current_len == 0 {
@@ -86,7 +88,7 @@ impl DurableEgressOutbox {
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer)?;
 
-        use tokio::io::AsyncWriteExt;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut offset = 0;
         let mut delivered = 0;
         let mut undelivered_from = None;
@@ -113,8 +115,19 @@ impl DurableEgressOutbox {
                     if stream.write_all(&len_prefix).await.is_ok()
                         && stream.write_all(msg_data).await.is_ok()
                     {
-                        delivered += 1;
-                        offset = record_end;
+                        // Await 4-byte receiver receipt ACK (0x00000000) for delivery confirmation (R-05)
+                        let mut ack = [0u8; 4];
+                        let ack_res = tokio::time::timeout(
+                            tokio::time::Duration::from_millis(1000),
+                            stream.read_exact(&mut ack),
+                        ).await;
+                        if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
+                            delivered += 1;
+                            offset = record_end;
+                        } else {
+                            undelivered_from = Some(offset);
+                            break;
+                        }
                     } else {
                         undelivered_from = Some(offset);
                         break;
@@ -130,10 +143,12 @@ impl DurableEgressOutbox {
         if delivered > 0 {
             if offset >= buffer.len() || undelivered_from.is_none() {
                 // All records drained; truncate spool
-                let _ = OpenOptions::new()
+                let mut truncated = OpenOptions::new()
                     .write(true)
                     .truncate(true)
                     .open(&self.spool_path)?;
+                truncated.flush()?;
+                truncated.sync_data()?;
             } else {
                 // Partial drain: rewrite remaining bytes
                 let remaining = &buffer[offset..];
@@ -143,7 +158,7 @@ impl DurableEgressOutbox {
                     .open(&self.spool_path)?;
                 temp_file.write_all(remaining)?;
                 temp_file.flush()?;
-                let _ = temp_file.sync_data();
+                temp_file.sync_data()?;
             }
         }
 
@@ -169,6 +184,46 @@ mod tests {
 
         outbox.enqueue(b"payload2").unwrap();
         assert_eq!(outbox.pending_bytes().unwrap(), (4 + 8) * 2);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_outbox_drain_with_receiver_ack() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let temp_dir = std::env::temp_dir().join(format!("kargus_test_outbox_ack_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let spool_path = temp_dir.join("test_outbox_ack.spool");
+        let sock_path = temp_dir.join("mock_receiver.sock");
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let mut outbox = DurableEgressOutbox::open(&spool_path, 4096).unwrap();
+        outbox.enqueue(b"message_with_ack").unwrap();
+        assert!(outbox.pending_bytes().unwrap() > 0);
+
+        // Bind mock receiver socket
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+        let sock_path_str = sock_path.to_str().unwrap().to_string();
+
+        let receiver_task = tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut len_buf = [0u8; 4];
+            conn.read_exact(&mut len_buf).await.unwrap();
+            let msg_len = u32::from_be_bytes(len_buf) as usize;
+            let mut payload = vec![0u8; msg_len];
+            conn.read_exact(&mut payload).await.unwrap();
+
+            // Send 4-byte ACK_OK (0x00000000)
+            conn.write_all(&[0u8; 4]).await.unwrap();
+            payload
+        });
+
+        let drained = outbox.drain_to_socket(&sock_path_str).await.unwrap();
+        assert_eq!(drained, 1);
+        assert_eq!(outbox.pending_bytes().unwrap(), 0);
+
+        let received = receiver_task.await.unwrap();
+        assert_eq!(received, b"message_with_ack");
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

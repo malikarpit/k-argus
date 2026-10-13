@@ -231,25 +231,40 @@ pub struct AsyncHashEnricher {
     dropped_jobs: std::sync::atomic::AtomicU64,
 }
 
+pub type HashEnrichmentCallback = Arc<dyn Fn(&str, &str, &[u8]) + Send + Sync>;
+
 impl AsyncHashEnricher {
     pub const DEFAULT_CAPACITY: usize = 256;
     pub const DEFAULT_WORKERS: usize = 4;
 
     /// Creates an enricher with standard bounded queue capacity (256) and 4 worker threads.
     pub fn new() -> Self {
-        Self::with_config_and_store(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()))
+        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()), None)
+    }
+
+    pub fn with_callback(callback: HashEnrichmentCallback) -> Self {
+        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()), Some(callback))
     }
 
     pub fn with_store(hash_store: Arc<HashStore>) -> Self {
-        Self::with_config_and_store(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, hash_store)
+        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, hash_store, None)
     }
 
     /// Creates an enricher with configurable capacity and worker thread count.
     pub fn with_config(capacity: usize, worker_count: usize) -> Self {
-        Self::with_config_and_store(capacity, worker_count, Arc::new(HashStore::new()))
+        Self::with_config_store_callback(capacity, worker_count, Arc::new(HashStore::new()), None)
     }
 
     pub fn with_config_and_store(capacity: usize, worker_count: usize, hash_store: Arc<HashStore>) -> Self {
+        Self::with_config_store_callback(capacity, worker_count, hash_store, None)
+    }
+
+    pub fn with_config_store_callback(
+        capacity: usize,
+        worker_count: usize,
+        hash_store: Arc<HashStore>,
+        callback: Option<HashEnrichmentCallback>,
+    ) -> Self {
         hash_store.set_async_mode(true);
         let (tx, rx) = sync_channel::<HashJob>(capacity);
         let rx_arc = Arc::new(Mutex::new(rx));
@@ -257,6 +272,7 @@ impl AsyncHashEnricher {
         for i in 0..worker_count {
             let rx_worker = Arc::clone(&rx_arc);
             let store = Arc::clone(&hash_store);
+            let cb_worker = callback.clone();
             let _ = thread::Builder::new()
                 .name(format!("kargus-hash-{}", i))
                 .spawn(move || {
@@ -270,7 +286,14 @@ impl AsyncHashEnricher {
                             if effective_inode > 0 {
                                 store.insert_by_inode(effective_inode, hash.clone());
                             }
-                            store.insert(&job.binary_path, hash);
+                            store.insert(&job.binary_path, hash.clone());
+
+                            // Consume event_id and invoke asynchronous enrichment callback (R-10, INV-E02)
+                            if !job.event_id.is_empty() {
+                                if let Some(ref cb) = cb_worker {
+                                    cb(&job.event_id, &job.binary_path, &hash);
+                                }
+                            }
                         }
                     }
                 });
@@ -753,5 +776,57 @@ mod tests {
         assert_eq!(cached_hash.len(), 32, "Background worker must compute 32-byte SHA-256");
         // Next get_or_compute hits the cache
         assert_eq!(store.get_or_compute("/bin/sh"), cached_hash);
+    }
+
+    #[test]
+    fn test_async_hash_enrichment_callback_consumes_event_id() {
+        let enriched_event_id = Arc::new(Mutex::new(String::new()));
+        let enriched_id_clone = Arc::clone(&enriched_event_id);
+
+        let cb: HashEnrichmentCallback = Arc::new(move |event_id, _path, _hash| {
+            let mut lock = enriched_id_clone.lock().unwrap();
+            *lock = event_id.to_string();
+        });
+
+        let enricher = AsyncHashEnricher::with_config_store_callback(
+            16,
+            1,
+            Arc::new(HashStore::new()),
+            Some(cb),
+        );
+
+        let temp_bin = std::env::temp_dir().join(format!("kargus_test_bin_{}", std::process::id()));
+        std::fs::write(&temp_bin, b"test payload for async enrichment").unwrap();
+
+        let job = HashJob::new("ev-test-1234", temp_bin.to_str().unwrap());
+        enricher.try_submit(job).unwrap();
+
+        // Wait up to 500ms for worker to process job
+        for _ in 0..50 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            if !enriched_event_id.lock().unwrap().is_empty() {
+                break;
+            }
+        }
+
+        assert_eq!(*enriched_event_id.lock().unwrap(), "ev-test-1234");
+        let _ = std::fs::remove_file(temp_bin);
+    }
+
+    #[test]
+    fn test_small_file_synchronous_hash_timing_sla() {
+        let temp_bin = std::env::temp_dir().join(format!("kargus_test_sla_{}", std::process::id()));
+        let payload = vec![0x42u8; 65536]; // 64 KiB
+        std::fs::write(&temp_bin, &payload).unwrap();
+
+        let t0 = std::time::Instant::now();
+        let (hash, _inode) = hash_binary_file_with_inode(temp_bin.to_str().unwrap());
+        let elapsed = t0.elapsed();
+
+        assert!(!hash.is_empty());
+        // Verify SLA: Must execute in well under 500 µs (typically < 15 µs on local disk)
+        assert!(elapsed.as_micros() < 500, "Hashing 64KB file took {} µs", elapsed.as_micros());
+
+        let _ = std::fs::remove_file(temp_bin);
     }
 }

@@ -53,6 +53,7 @@ struct DaemonConfig {
     mock_mode: bool,
     key_file: Option<String>,
     epoch_file: Option<String>,
+    allow_direct_bpf_load: bool,
 }
 
 impl DaemonConfig {
@@ -68,6 +69,7 @@ impl DaemonConfig {
         let mut mock_mode = false;
         let mut key_file = None;
         let mut epoch_file = None;
+        let mut allow_direct_bpf_load = false;
 
         let mut i = 1;
         while i < args.len() {
@@ -151,21 +153,25 @@ impl DaemonConfig {
                         std::process::exit(2);
                     }
                 }
+                "--allow-direct-bpf-load" => {
+                    allow_direct_bpf_load = true;
+                }
                 "--help" | "-h" => {
                     println!("K-ARGUS Zone 1 Ingress Observation Broker Daemon");
                     println!("Usage: kargus-obs [OPTIONS]");
                     println!("Options:");
-                    println!("  --bpf-obj <PATH>      Path to compiled BPF object (default: kernel/bpf/kargus_lsm_exec.bpf.o)");
-                    println!("  --timeout-ms <MS>     Ring buffer poll timeout (default: 100)");
-                    println!("  --count <N>           Exit after processing N events (default: 0 for continuous)");
-                    println!("  --json                Emit structured JSON to stdout");
-                    println!("  --dsse                Emit in-toto DSSE signed evidence envelopes in JSON mode");
-                    println!("  --socket-out <PATH>   Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
-                    println!("  --socket-peer-uid <N> Required peer UID when --socket-out is configured");
-                    println!("  --key-file <PATH>     Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
-                    println!("  --epoch-file <PATH>   Private persistent monotonic epoch state (required outside --mock)");
-                    println!("  --mock                Run in mock mode without attaching kernel probe");
-                    println!("  --help, -h            Print this help message");
+                    println!("  --bpf-obj <PATH>          Path to compiled BPF object (default: kernel/bpf/kargus_lsm_exec.bpf.o)");
+                    println!("  --timeout-ms <MS>         Ring buffer poll timeout (default: 100)");
+                    println!("  --count <N>               Exit after processing N events (default: 0 for continuous)");
+                    println!("  --json                    Emit structured JSON to stdout");
+                    println!("  --dsse                    Emit in-toto DSSE signed evidence envelopes in JSON mode");
+                    println!("  --socket-out <PATH>       Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
+                    println!("  --socket-peer-uid <N>     Required peer UID when --socket-out is configured");
+                    println!("  --key-file <PATH>         Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
+                    println!("  --epoch-file <PATH>       Private persistent monotonic epoch state (required outside --mock)");
+                    println!("  --allow-direct-bpf-load   Allow direct BPF probe loading without pre-pinned loader maps (R-03)");
+                    println!("  --mock                    Run in mock mode without attaching kernel probe");
+                    println!("  --help, -h                Print this help message");
                     std::process::exit(0);
                 }
                 unknown => {
@@ -175,6 +181,11 @@ impl DaemonConfig {
             }
             i += 1;
         }
+
+        let allow_direct_bpf_load = allow_direct_bpf_load
+            || env::var("KARGUS_ALLOW_DIRECT_BPF_LOAD")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
 
         Self {
             bpf_obj_path,
@@ -187,6 +198,7 @@ impl DaemonConfig {
             mock_mode,
             key_file,
             epoch_file,
+            allow_direct_bpf_load,
         }
     }
 }
@@ -356,6 +368,18 @@ fn main() {
         obs
     } else {
         let pin_dir = std::env::var("KARGUS_BPF_PIN_DIR").unwrap_or_else(|_| "/sys/fs/bpf/kargus".to_string());
+        let pin_path = std::path::Path::new(&pin_dir);
+        // Mandatory loader trust boundary check (R-03):
+        // On Linux, the privileged kargus-loader service must first initialize and pin maps.
+        // Direct probe loading by the unprivileged observer daemon is prohibited unless explicitly allowed.
+        if !config.allow_direct_bpf_load && std::path::Path::new("/sys/fs/bpf").exists() {
+            if !pin_path.exists() {
+                eprintln!("[FATAL] Mandatory loader boundary violation (R-03): Pinned BPF maps missing in {}.", pin_dir);
+                eprintln!("        kargus-loader.service must execute first to load and pin BPF programs.");
+                eprintln!("        To bypass this boundary for testing, specify --allow-direct-bpf-load or KARGUS_ALLOW_DIRECT_BPF_LOAD=1.");
+                std::process::exit(1);
+            }
+        }
         match BpfObserver::load_and_attach_with_pins(&config.bpf_obj_path, Some(&pin_dir)) {
             Ok(obs) => {
                 eprintln!("  Mode: NATIVE KERNEL BPF (Attached all LSM hooks and pinned maps successfully)");
@@ -369,7 +393,14 @@ fn main() {
         }
     };
 
-    let hash_enricher = Arc::new(AsyncHashEnricher::new());
+    let hash_enricher = Arc::new(AsyncHashEnricher::with_callback(
+        Arc::new(|event_id: &str, binary_path: &str, hash: &[u8]| {
+            eprintln!(
+                "[OBS-HASH-ENRICH] Asynchronously enriched event {} with binary digest for {} ({} bytes)",
+                event_id, binary_path, hash.len()
+            );
+        })
+    ));
     let normalizer = ReusableNormalizer::with_hash_store(hash_enricher.hash_store())
         .with_enricher(Arc::clone(&hash_enricher));
     let mut ipc_stream: Option<UnixStream> = None;
@@ -410,9 +441,13 @@ fn main() {
                         for _ in 0..2 {
                             if let Some(ref mut s) = current_stream {
                                 let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
+                                let _ = s.set_read_timeout(Some(Duration::from_millis(1000)));
                                 if s.write_all(&frame).is_ok() {
-                                    sent = true;
-                                    break;
+                                    let mut ack = [0u8; 4];
+                                    if s.read_exact(&mut ack).is_ok() && u32::from_be_bytes(ack) == 0 {
+                                        sent = true;
+                                        break;
+                                    }
                                 }
                             }
                             current_stream = None;

@@ -9,6 +9,10 @@
 #include <cstring>
 #include <cerrno>
 
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
 namespace kargus::assess {
 
 UdsStreamListener::UdsStreamListener(std::string socket_path)
@@ -267,6 +271,9 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& ca
                 const size_t frame_size = 4 + static_cast<size_t>(frame_len);
                 if (rx_buffer_.size() == frame_size) {
                     callback(rx_buffer_.data() + 4, frame_len);
+                    // Send 4-byte receiver receipt ACK_OK (0x00000000) for end-to-end delivery proof (R-05)
+                    uint8_t ack_payload[4] = {0, 0, 0, 0};
+                    ::send(client_fd_, ack_payload, sizeof(ack_payload), MSG_NOSIGNAL);
                     rx_buffer_.clear();
                     current_frame_started_ = std::chrono::steady_clock::now();
                     frames_dispatched++;

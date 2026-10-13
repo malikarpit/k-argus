@@ -239,19 +239,34 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                 } else {
                     &admitted.payload
                 };
-                use tokio::io::AsyncWriteExt;
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 let len_prefix = (forward_bytes.len() as u32).to_be_bytes();
                 let mut delivered = false;
                 for attempt in 1..=3 {
                     match tokio::net::UnixStream::connect(sock_path).await {
                         Ok(mut stream) => {
-                            if stream.write_all(&len_prefix).await.is_ok() && stream.write_all(forward_bytes).await.is_ok() {
-                                eprintln!(
-                                    "[MESH-EGRESS] Forwarded authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
-                                    admitted.message_id, forward_bytes.len(), sock_path
-                                );
-                                delivered = true;
-                                break;
+                            if stream.write_all(&len_prefix).await.is_ok()
+                                && stream.write_all(forward_bytes).await.is_ok()
+                            {
+                                // Await 4-byte receiver receipt ACK_OK (0x00000000) for delivery confirmation (R-05)
+                                let mut ack = [0u8; 4];
+                                let ack_res = tokio::time::timeout(
+                                    tokio::time::Duration::from_millis(1000),
+                                    stream.read_exact(&mut ack),
+                                ).await;
+                                if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
+                                    eprintln!(
+                                        "[MESH-EGRESS] Forwarded and ACKed authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
+                                        admitted.message_id, forward_bytes.len(), sock_path
+                                    );
+                                    delivered = true;
+                                    break;
+                                } else {
+                                    eprintln!(
+                                        "[MESH-EGRESS] Warning: Missing or invalid ACK from Zone 2 egress socket at {} (attempt {})",
+                                        sock_path, attempt
+                                    );
+                                }
                             }
                         }
                         Err(e) => {
