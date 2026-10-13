@@ -397,16 +397,36 @@ fn main() {
     }
 
     let (egress_tx, egress_rx) = sync_channel::<Vec<u8>>(16384);
-    let egress_thread = if let Some(mut stream) = ipc_stream {
+    let egress_thread = if let Some(stream) = ipc_stream {
+        let sock_path = config.socket_path.clone();
+        let peer_uid = config.socket_peer_uid;
         Some(
             std::thread::Builder::new()
                 .name("kargus-obs-egress".to_string())
                 .spawn(move || {
-                    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                    let mut current_stream = Some(stream);
                     while let Ok(frame) = egress_rx.recv() {
-                        if let Err(e) = stream.write_all(&frame) {
-                            eprintln!("[OBS-EGRESS] Dropped frame or error writing to Zone 2 UDS: {}", e);
-                            break;
+                        let mut sent = false;
+                        for _ in 0..2 {
+                            if let Some(ref mut s) = current_stream {
+                                let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
+                                if s.write_all(&frame).is_ok() {
+                                    sent = true;
+                                    break;
+                                }
+                            }
+                            current_stream = None;
+                            if let (Some(ref p), Some(u)) = (&sock_path, peer_uid) {
+                                if let Ok(new_s) = UnixStream::connect(p) {
+                                    if verify_socket_peer_uid(&new_s, u).is_ok() {
+                                        current_stream = Some(new_s);
+                                    }
+                                }
+                            }
+                        }
+                        if !sent {
+                            eprintln!("[OBS-EGRESS] Dropped frame or error writing to Zone 2 UDS");
+                            EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                 })

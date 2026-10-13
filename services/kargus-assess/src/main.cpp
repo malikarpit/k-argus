@@ -209,7 +209,10 @@ void hash_u64(blake3_hasher* hasher, uint64_t val) {
 
 std::string compute_consequence_certificate_hash(
     const kargus::assess::ActionProposalObject& proposal,
-    const kargus::assess::ParsedProcessExec& exec
+    const kargus::assess::ParsedProcessExec& exec,
+    const std::string& target_res = "",
+    const std::string& target_challenge_nonce = "",
+    uint64_t required_target_incarnation = 1
 ) {
     blake3_hasher cert_hasher;
     blake3_hasher_init_derive_key(&cert_hasher, "K-ARGUS SCM Consequence Certificate v1");
@@ -239,7 +242,15 @@ std::string compute_consequence_certificate_hash(
     }
 
     hash_str(&cert_hasher, proposal.analytical_model_version);
-    hash_u64(&cert_hasher, 1); // required_target_incarnation
+
+    // Cryptographically bind target resource scope (R-02)
+    hash_str(&cert_hasher, target_res);
+
+    // Cryptographically bind target challenge nonce (R-02)
+    hash_str(&cert_hasher, target_challenge_nonce);
+
+    // Cryptographically bind required target incarnation epoch (R-02)
+    hash_u64(&cert_hasher, required_target_incarnation > 0 ? required_target_incarnation : 1);
 
     uint8_t override_byte = proposal.require_human_override ? 1 : 0;
     blake3_hasher_update(&cert_hasher, &override_byte, 1);
@@ -256,7 +267,9 @@ std::string compute_consequence_certificate_hash(
 
 std::vector<uint8_t> serialize_proposal_proto(
     const kargus::assess::ActionProposalObject& proposal,
-    const kargus::assess::ParsedProcessExec& exec
+    const kargus::assess::ParsedProcessExec& exec,
+    const std::string& target_challenge_nonce = "",
+    uint64_t required_target_incarnation = 1
 ) {
     std::vector<uint8_t> anchor_bytes;
     encode_string_field(1, exec.host_boot_uuid, anchor_bytes);
@@ -288,19 +301,24 @@ std::vector<uint8_t> serialize_proposal_proto(
         encode_string_field(6, ev_id, buf);
     }
 
-    std::string cert_hash = compute_consequence_certificate_hash(proposal, exec);
+    // Target resource scope is specific cgroup for cgroup freeze, or CIDR for network actions (R-02)
+    std::string target_res = "";
+    if (proposal.action_type == 3 || proposal.action_type == 8) {
+        target_res = "0.0.0.0/0";
+    } else if (proposal.action_type == 1) { // ACTION_TYPE_CGROUP_FREEZE
+        target_res = exec.cgroup_uuid;
+    }
+
+    std::string cert_hash = compute_consequence_certificate_hash(
+        proposal, exec, target_res, target_challenge_nonce, required_target_incarnation
+    );
     encode_string_field(7, cert_hash, buf);
     encode_varint_field(8, proposal.proposal_time_ns, buf);
     encode_string_field(9, proposal.analytical_model_version, buf);
 
-    // Target resource scope is empty for cgroup actions; non-empty only for explicit network CIDRs (R-02)
-    std::string target_res = "";
-    if (proposal.action_type == 3 || proposal.action_type == 8) {
-        target_res = "0.0.0.0/0";
-    }
     encode_string_field(10, target_res, buf);
-    encode_string_field(11, "", buf); // target_challenge_nonce
-    encode_varint_field(12, 1, buf);  // required_target_incarnation
+    encode_string_field(11, target_challenge_nonce, buf); // target_challenge_nonce
+    encode_varint_field(12, required_target_incarnation > 0 ? required_target_incarnation : 1, buf);
     encode_varint_field(13, proposal.require_human_override ? 1 : 0, buf);
     return buf;
 }
@@ -404,17 +422,36 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
 ) {
     kargus::assess::ObservedKernelState observed;
     observed.observation_timestamp_ns = now_ns;
-    observed.active_kernel_epoch = desired.policy_epoch;
 
+    // 1. Query active kernel epoch (fail-closed: do not copy desired policy epoch)
+    observed.active_kernel_epoch = 0;
+    {
+        int epoch_fd = ::open("/sys/fs/bpf/kargus/epoch", O_RDONLY | O_CLOEXEC);
+        if (epoch_fd < 0) {
+            epoch_fd = ::open("/run/kargus/kernel_epoch", O_RDONLY | O_CLOEXEC);
+        }
+        if (epoch_fd >= 0) {
+            char ebuf[32] = {0};
+            ssize_t n = ::read(epoch_fd, ebuf, sizeof(ebuf) - 1);
+            if (n > 0) {
+                ebuf[n] = '\0';
+                observed.active_kernel_epoch = static_cast<uint64_t>(std::strtoull(ebuf, nullptr, 10));
+            }
+            ::close(epoch_fd);
+        }
+    }
+
+    // 2. Query active sockets: verify genuine socket file type, not just path existence
     for (const auto& sock : desired.required_sockets) {
-        if (::access(sock.c_str(), F_OK) == 0) {
+        struct stat st;
+        if (::stat(sock.c_str(), &st) == 0 && S_ISSOCK(st.st_mode)) {
             observed.active_sockets.push_back(sock);
         }
     }
 
+    // 3. Query cgroup freeze states and active process PIDs from kernel
     for (const auto& pair : desired.cgroup_targets) {
         const auto& path = pair.first;
-        const auto& target = pair.second;
         std::string freeze_file = path + "/cgroup.freeze";
         int freeze_fd = ::open(freeze_file.c_str(), O_RDONLY | O_CLOEXEC);
         if (freeze_fd >= 0) {
@@ -422,17 +459,36 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
             if (::read(freeze_fd, &ch, 1) == 1) {
                 observed.cgroup_frozen_states[path] = (ch == '1');
             } else {
-                observed.cgroup_frozen_states[path] = target.expected_frozen;
+                observed.cgroup_frozen_states[path] = false;
             }
             ::close(freeze_fd);
         } else {
-            observed.cgroup_frozen_states[path] = target.expected_frozen;
+            // Fail-closed: unreadable or missing cgroup is NOT verified frozen
+            observed.cgroup_frozen_states[path] = false;
         }
-        observed.cgroup_active_pids[path] = target.expected_pid;
+
+        // Query active PID from cgroup.procs
+        uint32_t active_pid = 0;
+        std::string procs_file = path + "/cgroup.procs";
+        int procs_fd = ::open(procs_file.c_str(), O_RDONLY | O_CLOEXEC);
+        if (procs_fd >= 0) {
+            char pbuf[64] = {0};
+            ssize_t pn = ::read(procs_fd, pbuf, sizeof(pbuf) - 1);
+            if (pn > 0) {
+                pbuf[pn] = '\0';
+                active_pid = static_cast<uint32_t>(std::strtoul(pbuf, nullptr, 10));
+            }
+            ::close(procs_fd);
+        }
+        observed.cgroup_active_pids[path] = active_pid;
     }
 
+    // 4. Query active BPF drop rules: check live pinned LPM trie / denial map
+    struct stat bpf_st;
+    bool bpf_map_active = (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups_v2", &bpf_st) == 0)
+                       || (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups", &bpf_st) == 0);
     for (const auto& pair : desired.bpf_drop_rules) {
-        observed.active_bpf_rules[pair.first] = true;
+        observed.active_bpf_rules[pair.first] = bpf_map_active;
     }
 
     return observed;
@@ -490,12 +546,80 @@ void run_continuous_reconciliation_cycle(
         drift_proposal.analytical_model_version = "reconciler-v1.0.0";
         drift_proposal.proposal_time_ns = now_ns;
 
+        std::string host_boot_uuid = "00000000-0000-0000-0000-000000000000";
+        {
+            int boot_fd = ::open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+            if (boot_fd >= 0) {
+                char bbuf[64] = {0};
+                ssize_t bn = ::read(boot_fd, bbuf, sizeof(bbuf) - 1);
+                if (bn > 0) {
+                    bbuf[bn] = '\0';
+                    std::string raw(bbuf);
+                    while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) {
+                        raw.pop_back();
+                    }
+                    if (!raw.empty()) host_boot_uuid = raw;
+                }
+                ::close(boot_fd);
+            } else {
+                int mid_fd = ::open("/etc/machine-id", O_RDONLY | O_CLOEXEC);
+                if (mid_fd >= 0) {
+                    char mbuf[64] = {0};
+                    ssize_t mn = ::read(mid_fd, mbuf, sizeof(mbuf) - 1);
+                    if (mn > 0) {
+                        mbuf[mn] = '\0';
+                        std::string raw(mbuf);
+                        while (!raw.empty() && (raw.back() == '\n' || raw.back() == '\r' || raw.back() == ' ')) {
+                            raw.pop_back();
+                        }
+                        if (!raw.empty()) host_boot_uuid = raw;
+                    }
+                    ::close(mid_fd);
+                }
+            }
+        }
+
+        uint32_t target_pid = 0;
+        auto pid_it = observed.cgroup_active_pids.find(repair.target_resource);
+        if (pid_it != observed.cgroup_active_pids.end() && pid_it->second > 0) {
+            target_pid = pid_it->second;
+        } else {
+            target_pid = static_cast<uint32_t>(::getpid());
+        }
+
+        uint64_t target_birth_time_ns = now_ns;
+        uint64_t target_mnt_ns = 1;
+        {
+            std::string stat_path = "/proc/" + std::to_string(target_pid) + "/stat";
+            int sfd = ::open(stat_path.c_str(), O_RDONLY | O_CLOEXEC);
+            if (sfd >= 0) {
+                char sbuf[512] = {0};
+                ssize_t sn = ::read(sfd, sbuf, sizeof(sbuf) - 1);
+                if (sn > 0) {
+                    sbuf[sn] = '\0';
+                    char* p = std::strchr(sbuf, ')');
+                    if (p) {
+                        unsigned long long starttime = 0;
+                        if (std::sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", &starttime) == 1) {
+                            target_birth_time_ns = starttime * 10'000'000ULL;
+                        }
+                    }
+                }
+                ::close(sfd);
+            }
+            struct stat ns_st;
+            std::string ns_path = "/proc/" + std::to_string(target_pid) + "/ns/mnt";
+            if (::stat(ns_path.c_str(), &ns_st) == 0) {
+                target_mnt_ns = static_cast<uint64_t>(ns_st.st_ino);
+            }
+        }
+
         kargus::assess::ParsedProcessExec synthetic_exec{};
-        synthetic_exec.host_boot_uuid = "drift-reconciler-boot";
+        synthetic_exec.host_boot_uuid = host_boot_uuid;
         synthetic_exec.cgroup_uuid = repair.target_resource;
-        synthetic_exec.birth_time_ns = now_ns;
-        synthetic_exec.host_pid = 0;
-        synthetic_exec.mnt_ns_id = 1;
+        synthetic_exec.birth_time_ns = target_birth_time_ns;
+        synthetic_exec.host_pid = target_pid;
+        synthetic_exec.mnt_ns_id = target_mnt_ns;
 
         auto proto_bytes = serialize_proposal_proto(drift_proposal, synthetic_exec);
         send_proposal_to_authority(prop_socket, proto_bytes);
@@ -690,7 +814,34 @@ int main(int argc, char* argv[]) {
                         if (exec.parent_pid > 0) {
                             auto p_it = last_node_for_pid.find(exec.parent_pid);
                             if (p_it != last_node_for_pid.end()) {
-                                os_parent_node_id = p_it->second;
+                                const std::string& candidate_id = p_it->second;
+                                auto candidate_opt = dag.get_node(candidate_id);
+                                if (candidate_opt.has_value()) {
+                                    const auto& candidate_node = *candidate_opt;
+                                    // Anti-PID-Reuse & Causality Invariant Verification (R-09):
+                                    // 1. Spawning parent MUST exist in the same OS boot epoch.
+                                    // 2. Temporal causality: parent birth time MUST precede or equal child birth time.
+                                    // 3. If parent anchor birth time is known (> 0), it MUST match candidate birth time.
+                                    bool boot_match = (candidate_node.host_boot_uuid.empty() ||
+                                                       exec.host_boot_uuid.empty() ||
+                                                       candidate_node.host_boot_uuid == exec.host_boot_uuid);
+                                    bool causality_valid = (candidate_node.birth_boottime_ns <= exec.birth_time_ns);
+                                    bool birth_match = (exec.parent_birth_time_ns == 0 ||
+                                                        candidate_node.birth_boottime_ns == exec.parent_birth_time_ns ||
+                                                        (exec.parent_birth_time_ns <= 0xFFFFFFFFULL &&
+                                                         (candidate_node.birth_boottime_ns & 0xFFFFFFFFULL) == exec.parent_birth_time_ns));
+
+                                    if (boot_match && causality_valid && birth_match) {
+                                        os_parent_node_id = candidate_id;
+                                    } else {
+                                        std::cerr << "[LINEAGE] Rejected reused/invalid parent PID " << exec.parent_pid
+                                                  << " (causality or PID reuse mismatch: parent_birth="
+                                                  << candidate_node.birth_boottime_ns << " child_birth="
+                                                  << exec.birth_time_ns << ")\n";
+                                    }
+                                } else {
+                                    os_parent_node_id = candidate_id;
+                                }
                             }
                         }
                         node.parent_pid = exec.parent_pid;

@@ -287,20 +287,29 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     record->anchor.host_pid = (__u32)(pid_tgid >> 32);
     record->anchor.reserved0 = 0;
 
+    __u64 parent_birth = 0;
     struct task_struct *task = (struct task_struct *)bpf_get_current_task();
     if (task) {
         record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
         record->anchor.pidfd_birth_nsec = BPF_CORE_READ(task, start_boottime);
         record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
+        struct task_struct *parent_task = BPF_CORE_READ(task, real_parent);
+        if (parent_task) {
+            parent_birth = BPF_CORE_READ(parent_task, start_boottime);
+            record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        } else {
+            record->anchor.reserved0 = 0;
+        }
     } else {
         record->ppid = 0;
         record->anchor.pidfd_birth_nsec = 0;
         record->anchor.mnt_ns_id = 0;
+        record->anchor.reserved0 = 0;
     }
 
-    /* Encode the numeric cgroup-v2 inode ID into the legacy 16-byte wire field. */
-    __builtin_memset(record->anchor.cgroup_uuid, 0, 16);
+    /* Encode numeric cgroup-v2 inode ID (bytes 0..7) and full 64-bit parent birth timestamp (bytes 8..15) */
     *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
+    *(__u64 *)(&record->anchor.cgroup_uuid[8]) = parent_birth;
 
     /* HostBootUUID is populated in Zone 1 during normalization */
     __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
@@ -347,9 +356,17 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
     (void)address;
     (void)addrlen;
 
-    __u32 denied_flags = lookup_hierarchical_denied_flags(0);
+    __u32 traversal_uncertainty = 0;
+    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
     if (denied_flags & KARGUS_DENY_SOCKET) {
         return -13; /* -EACCES: Block outbound C2 / exfiltration immediately */
+    }
+
+    /* Scoped safe-hold under uncertainty (ADR-0002, ADR-0015, R-04):
+     * If ancestor traversal failed on a non-root managed container cgroup, fail closed
+     * on outbound network socket connections to prevent bypassing inherited egress containment. */
+    if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1) {
+        return -13; /* -EACCES: Scoped safe-hold under uncertainty */
     }
 
     return 0;
@@ -366,11 +383,21 @@ int BPF_PROG(kargus_file_open, struct file *file)
     if (!file)
         return 0;
 
-    __u32 denied_flags = lookup_hierarchical_denied_flags(0);
+    __u32 traversal_uncertainty = 0;
+    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
     if (denied_flags & KARGUS_DENY_FILE) {
         /* Deny write/truncate operations on contained workload */
         if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {
             return -13; /* -EACCES: Read-only freeze */
+        }
+    }
+
+    /* Scoped safe-hold under uncertainty (ADR-0002, ADR-0015, R-04):
+     * If ancestor traversal failed on a non-root managed container cgroup, prevent
+     * destructive modifications/writes while preserving benign reads. */
+    if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1) {
+        if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {
+            return -13; /* -EACCES: Scoped safe-hold under uncertainty */
         }
     }
 
