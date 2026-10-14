@@ -2,7 +2,7 @@
 Description=K-ARGUS Zone 3E Target Policy Enforcement Point & Actuator
 Documentation=https://github.com/malikarpit/kargus
 After=kargus-auth.service kargus-loader.service
-Wants=kargus-loader.service
+Requires=kargus-loader.service
 StartLimitBurst=5
 StartLimitIntervalSec=30s
 

@@ -2,8 +2,7 @@
 Description=K-ARGUS Zone 1 Kernel Ingestion Broker & DSSE Normalizer
 Documentation=https://github.com/malikarpit/kargus
 After=local-fs.target kargus-loader.service kargus-assess.service
-Wants=kargus-loader.service
-Requires=kargus-assess.service
+Requires=kargus-loader.service kargus-assess.service
 StartLimitBurst=5
 StartLimitIntervalSec=30s
 

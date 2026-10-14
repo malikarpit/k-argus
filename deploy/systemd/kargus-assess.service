@@ -14,9 +14,8 @@ ExecStart=/usr/bin/kargus-assess --daemon --ipc-socket /run/kargus-assess/obs.so
 Restart=on-failure
 RestartSec=1s
 
-# Stable, unprivileged UID is shared with Zone 3 clients; `kargus` group grants
-# Zone 1 access only to this owner-controlled runtime directory/socket.
-User=nobody
+# Dedicated unprivileged system account for Zone 2 analytical engine (R-12, ADR-0007)
+User=_kargus-assess
 Group=kargus
 
 # Extreme Isolation: ZERO Linux Capabilities & ZERO Network Egress (ADR-0007, ADR-0016)

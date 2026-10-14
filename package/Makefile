@@ -62,9 +62,17 @@ pkg-deb:
 		exit 1; \
 	fi
 	
-	# Stage BPF bytecode
-	@cp $(REPO_ROOT)/kernel/bpf/src/*.bpf.o $(BUILD_DIR)/deb/usr/lib/kargus/bpf/ 2>/dev/null || true
-	@chmod 0644 $(BUILD_DIR)/deb/usr/lib/kargus/bpf/*.bpf.o 2>/dev/null || true
+	# Stage BPF bytecode (Strict fail-closed enforcement, R-15)
+	@if ls $(REPO_ROOT)/kernel/bpf/src/*.bpf.o 1> /dev/null 2>&1; then \
+		cp $(REPO_ROOT)/kernel/bpf/src/*.bpf.o $(BUILD_DIR)/deb/usr/lib/kargus/bpf/; \
+		chmod 0644 $(BUILD_DIR)/deb/usr/lib/kargus/bpf/*.bpf.o; \
+	elif ls $(REPO_ROOT)/kernel/bpf/*.bpf.o 1> /dev/null 2>&1; then \
+		cp $(REPO_ROOT)/kernel/bpf/*.bpf.o $(BUILD_DIR)/deb/usr/lib/kargus/bpf/; \
+		chmod 0644 $(BUILD_DIR)/deb/usr/lib/kargus/bpf/*.bpf.o; \
+	else \
+		echo "[-] FATAL: Required BPF bytecode (*.bpf.o) missing. Refusing to package incomplete archive (R-15)!" >&2; \
+		exit 1; \
+	fi
 	
 	# Stage Systemd units
 	@cp $(REPO_ROOT)/deploy/systemd/kargus-*.service $(BUILD_DIR)/deb/usr/lib/systemd/system/ 2>/dev/null || true
