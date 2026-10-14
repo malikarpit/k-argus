@@ -479,8 +479,9 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
             observed.cgroup_frozen_states[path] = false;
         }
 
-        // Query active processes from cgroup.procs (multi-PID line-by-line streaming, R-14)
+        // Query active processes from cgroup.procs (multi-PID line-by-line streaming, R-14, SEC-KERN-02)
         uint32_t active_pid = 0;
+        std::vector<uint32_t> all_pids;
         std::string procs_file = path + "/cgroup.procs";
         std::ifstream procs_stream(procs_file);
         if (procs_stream.is_open()) {
@@ -488,13 +489,21 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
             while (std::getline(procs_stream, line)) {
                 if (!line.empty()) {
                     uint32_t parsed_pid = static_cast<uint32_t>(std::strtoul(line.c_str(), nullptr, 10));
-                    if (parsed_pid > 0 && active_pid == 0) {
-                        active_pid = parsed_pid;
+                    if (parsed_pid > 0) {
+                        all_pids.push_back(parsed_pid);
+                        if (active_pid == 0) {
+                            active_pid = parsed_pid;
+                        }
                     }
                 }
             }
         }
+        // Enforce resource ceiling of max 1024 processes per monitored cgroup (SEC-KERN-02 DoS defense)
+        if (all_pids.size() > 1024) {
+            observed.kernel_error_detected = true;
+        }
         observed.cgroup_active_pids[path] = active_pid;
+        observed.cgroup_all_pids[path] = std::move(all_pids);
     }
 
     // 4. Query active BPF drop rules: check live pinned LPM trie / denial map and per-rule entries (R-14)

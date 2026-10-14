@@ -317,6 +317,68 @@ void test_legacy_backwards_compatibility() {
     std::cout << "[✓] test_legacy_backwards_compatibility passed\n";
 }
 
+void test_sec_kern_02_multi_process_hiding() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_suspect"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096
+    };
+
+    StateReconciler reconciler(desired);
+
+    // Multi-process hiding attack: rogue process 9999 hidden behind legitimate 4096
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_suspect"] = true;
+    observed.cgroup_active_pids["/sys/fs/cgroup/kargus_suspect"] = 4096; // First PID is benign!
+    observed.cgroup_all_pids["/sys/fs/cgroup/kargus_suspect"] = {4096, 9999}; // Multi-PID list contains rogue!
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::AmbiguousUnsafe);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(proposal.has_value());
+    assert(proposal->action_type == RepairActionType::TransitionSafeHold);
+    std::cout << "[✓] test_sec_kern_02_multi_process_hiding passed\n";
+}
+
+void test_sec_kern_02_approved_multi_process_whitelist() {
+    DesiredSecurityState desired;
+    desired.policy_epoch = 10;
+    desired.valid_signature = true;
+    desired.cgroup_targets["/sys/fs/cgroup/kargus_workers"] = CgroupTargetState{
+        .cgroup_path = "/sys/fs/cgroup/kargus_workers",
+        .expected_frozen = true,
+        .host_boot_uuid = "boot-1234",
+        .expected_pid = 4096,
+        .expected_pids = {4096, 4097, 4098} // Whitelist of approved worker processes
+    };
+
+    StateReconciler reconciler(desired);
+
+    // All running processes are authorized in the whitelist
+    ObservedKernelState observed;
+    observed.observation_timestamp_ns = 1'000'000'000ULL;
+    observed.active_kernel_epoch = 10;
+    observed.cgroup_frozen_states["/sys/fs/cgroup/kargus_workers"] = true;
+    observed.cgroup_active_pids["/sys/fs/cgroup/kargus_workers"] = 4096;
+    observed.cgroup_all_pids["/sys/fs/cgroup/kargus_workers"] = {4096, 4097, 4098};
+
+    auto drift_class = reconciler.evaluate_drift(observed);
+    assert(drift_class == DriftClass::Converged);
+    (void)drift_class;
+
+    auto proposal = reconciler.plan_repair(observed);
+    assert(!proposal.has_value());
+    std::cout << "[✓] test_sec_kern_02_approved_multi_process_whitelist passed\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -330,7 +392,9 @@ int main() {
     test_neg_drift_11_kernel_error_detected();
     test_neg_drift_14_expired_rule_clean_purge();
     test_neg_drift_15_protected_cidr_veto();
+    test_sec_kern_02_multi_process_hiding();
+    test_sec_kern_02_approved_multi_process_whitelist();
     test_legacy_backwards_compatibility();
-    std::cout << "All 12 StateReconciler tests passed successfully.\n";
+    std::cout << "All 14 StateReconciler tests passed successfully.\n";
     return 0;
 }

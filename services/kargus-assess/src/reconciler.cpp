@@ -26,13 +26,35 @@ DriftClass StateReconciler::evaluate_drift(const ObservedKernelState& observed) 
         return DriftClass::AmbiguousUnsafe;
     }
 
-    // 4. Unknown Rogue Process in Monitored Cgroup (NEG-DRIFT-03)
+    // 4. Unknown Rogue Process in Monitored Cgroup (NEG-DRIFT-03, SEC-KERN-02)
     for (const auto& [path, target] : desired_.cgroup_targets) {
-        auto pid_it = observed.cgroup_active_pids.find(path);
-        if (pid_it != observed.cgroup_active_pids.end() && target.expected_pid != 0) {
-            if (pid_it->second != target.expected_pid) {
-                // Rogue unverified PID detected inside monitored cgroup
-                return DriftClass::AmbiguousUnsafe;
+        if (target.expected_pid == 0 && target.expected_pids.empty()) {
+            continue;
+        }
+
+        std::unordered_set<uint32_t> allowed_pids;
+        if (target.expected_pid != 0) {
+            allowed_pids.insert(target.expected_pid);
+        }
+        for (uint32_t p : target.expected_pids) {
+            if (p != 0) allowed_pids.insert(p);
+        }
+
+        auto all_it = observed.cgroup_all_pids.find(path);
+        if (all_it != observed.cgroup_all_pids.end() && !all_it->second.empty()) {
+            for (uint32_t observed_pid : all_it->second) {
+                if (allowed_pids.find(observed_pid) == allowed_pids.end()) {
+                    // Rogue unverified PID detected inside monitored cgroup
+                    return DriftClass::AmbiguousUnsafe;
+                }
+            }
+        } else {
+            auto pid_it = observed.cgroup_active_pids.find(path);
+            if (pid_it != observed.cgroup_active_pids.end() && pid_it->second != 0) {
+                if (allowed_pids.find(pid_it->second) == allowed_pids.end()) {
+                    // Rogue unverified PID detected inside monitored cgroup
+                    return DriftClass::AmbiguousUnsafe;
+                }
             }
         }
     }

@@ -54,6 +54,7 @@ struct CgroupTargetState {
     bool expected_frozen{true};
     std::string host_boot_uuid;
     uint32_t expected_pid{0};
+    std::vector<uint32_t> expected_pids; // Optional whitelist of multiple authorized PIDs (SEC-KERN-02)
 };
 
 /**
@@ -76,6 +77,7 @@ struct ObservedKernelState {
     std::map<std::string, bool> active_bpf_rules;
     std::map<std::string, bool> cgroup_frozen_states;
     std::map<std::string, uint32_t> cgroup_active_pids;
+    std::map<std::string, std::vector<uint32_t>> cgroup_all_pids; // Comprehensive list of all attached PIDs (SEC-KERN-02)
     std::vector<std::string> active_sockets;
     bool kernel_error_detected{false};
     uint64_t active_kernel_epoch{1};

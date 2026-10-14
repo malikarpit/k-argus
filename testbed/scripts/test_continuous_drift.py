@@ -77,13 +77,22 @@ class ReconciliationEngine:
         if observed.get("active_kernel_epoch", 1) > self.desired.get("policy_epoch", 1):
             return DriftClass.AMBIGUOUS_UNSAFE
 
-        # NEG-DRIFT-03: Unknown rogue process in monitored cgroup
+        # NEG-DRIFT-03 / SEC-KERN-02: Unknown rogue process in monitored cgroup
         for path, target in self.desired.get("cgroup_targets", {}).items():
             expected_pid = target.get("expected_pid", 0)
+            expected_pids = set(target.get("expected_pids", []))
             if expected_pid != 0:
-                active_pid = observed.get("cgroup_active_pids", {}).get(path)
-                if active_pid is not None and active_pid != expected_pid:
-                    return DriftClass.AMBIGUOUS_UNSAFE
+                expected_pids.add(expected_pid)
+            if expected_pids:
+                all_pids = observed.get("cgroup_all_pids", {}).get(path)
+                if all_pids:
+                    for p in all_pids:
+                        if p not in expected_pids:
+                            return DriftClass.AMBIGUOUS_UNSAFE
+                else:
+                    active_pid = observed.get("cgroup_active_pids", {}).get(path)
+                    if active_pid is not None and active_pid not in expected_pids:
+                        return DriftClass.AMBIGUOUS_UNSAFE
 
         # NEG-DRIFT-10: Monitored cgroup vanished entirely
         for path in self.desired.get("cgroup_targets", {}).keys():
@@ -285,6 +294,40 @@ class TestContinuousDriftMatrix(unittest.TestCase):
         self.assertEqual(proposal["action_type"], RepairActionType.TRANSITION_SAFE_HOLD)
         status, _ = self.engine.execute_and_verify(proposal)
         self.assertEqual(status, "SAFE_HOLD_TRIGGERED")
+
+    def test_sec_kern_02_multi_process_hiding(self):
+        """SEC-KERN-02: Rogue process (9999) hiding behind authorized process (4096) in cgroup_all_pids."""
+        observed = {
+            "observation_timestamp_ns": 1_000_000_000,
+            "active_kernel_epoch": 10,
+            "active_bpf_rules": {"192.168.1.100/32": True},
+            "cgroup_frozen_states": {"/sys/fs/cgroup/suspect": True},
+            "cgroup_active_pids": {"/sys/fs/cgroup/suspect": 4096}, # First PID is authorized!
+            "cgroup_all_pids": {"/sys/fs/cgroup/suspect": [4096, 9999]}, # Injected rogue PID!
+            "active_sockets": ["/run/kargus/obs.sock"]
+        }
+        proposal = self.engine.plan_repair(observed)
+        self.assertIsNotNone(proposal)
+        self.assertEqual(proposal["action_type"], RepairActionType.TRANSITION_SAFE_HOLD)
+        status, _ = self.engine.execute_and_verify(proposal)
+        self.assertEqual(status, "SAFE_HOLD_TRIGGERED")
+
+    def test_sec_kern_02_approved_multi_process_whitelist(self):
+        """SEC-KERN-02: Approved multi-process whitelist [4096, 4097] converges without drift."""
+        self.engine.desired["cgroup_targets"]["/sys/fs/cgroup/suspect"]["expected_pids"] = [4096, 4097]
+        observed = {
+            "observation_timestamp_ns": 1_000_000_000,
+            "active_kernel_epoch": 10,
+            "active_bpf_rules": {"192.168.1.100/32": True},
+            "cgroup_frozen_states": {"/sys/fs/cgroup/suspect": True},
+            "cgroup_active_pids": {"/sys/fs/cgroup/suspect": 4096},
+            "cgroup_all_pids": {"/sys/fs/cgroup/suspect": [4096, 4097]},
+            "active_sockets": ["/run/kargus/obs.sock"]
+        }
+        classification = self.engine.evaluate_drift(observed)
+        self.assertEqual(classification, DriftClass.CONVERGED)
+        proposal = self.engine.plan_repair(observed)
+        self.assertIsNone(proposal)
 
     def test_neg_drift_04_corrupted_policy_signature(self):
         """NEG-DRIFT-04: Corrupted Policy Manifest Signature -> Fail-closed SAFE_HOLD."""
