@@ -18,9 +18,9 @@ RestartSec=1s
 User=_kargus-assess
 Group=kargus
 
-# Extreme Isolation: ZERO Linux Capabilities & ZERO Network Egress (ADR-0007, ADR-0016)
-CapabilityBoundingSet=
-AmbientCapabilities=
+# Extreme Isolation: Scoped CAP_SYS_PTRACE for procfs namespace inspection & ZERO Network Egress (SEC-KERN-01, ADR-0007, ADR-0016)
+CapabilityBoundingSet=CAP_SYS_PTRACE
+AmbientCapabilities=CAP_SYS_PTRACE
 NoNewPrivileges=true
 PrivateNetwork=true
 ProtectSystem=strict

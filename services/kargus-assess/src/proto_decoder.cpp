@@ -582,6 +582,7 @@ DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
     node.parent_pid = exec.parent_pid > 0 ? exec.parent_pid : exec.parent_host_pid;
     node.host_boot_uuid = exec.host_boot_uuid;
     node.cgroup_uuid = exec.cgroup_uuid;
+    node.mnt_ns_id = exec.mnt_ns_id;
     return node;
 }
 

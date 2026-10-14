@@ -189,6 +189,7 @@ void test_parse_observation_event_payload() {
     auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
     assert(node.is_critical_service); // host_pid 1 is critical!
     assert(node.id == "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:1:4026531840");
+    assert(node.mnt_ns_id == 4026531840ULL);
     assert(node.risk_state == kargus::assess::StateRisk::Unassessed);
 
     std::cout << "  ✔ PASS: test_parse_observation_event_payload passed.\n";

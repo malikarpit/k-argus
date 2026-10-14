@@ -49,6 +49,7 @@ struct DagNode {
     std::string parent_node_id; // OS Parent DAG Node ID (R-09)
     std::string host_boot_uuid;
     std::string cgroup_uuid;
+    uint64_t mnt_ns_id{0}; // Mount namespace inode ID (SEC-KERN-01)
 
     DagNode() = default;
     DagNode(NodeId id_, std::string label_, StateRisk risk_ = StateRisk::Clean,
@@ -57,14 +58,16 @@ struct DagNode {
             std::string binary_path_ = "", bool is_critical_ = false,
             bool traversal_uncertainty_ = false,
             uint32_t parent_pid_ = 0, std::string parent_node_id_ = "",
-            std::string host_boot_uuid_ = "", std::string cgroup_uuid_ = "")
+            std::string host_boot_uuid_ = "", std::string cgroup_uuid_ = "",
+            uint64_t mnt_ns_id_ = 0)
         : id(std::move(id_)), label(std::move(label_)), risk_state(risk_),
           birth_boottime_ns(birth_ns_), exit_time_ns(exit_ns_),
           host_pid(host_pid_), uid(uid_),
           binary_path(std::move(binary_path_)), is_critical_service(is_critical_),
           traversal_uncertainty(traversal_uncertainty_),
           parent_pid(parent_pid_), parent_node_id(std::move(parent_node_id_)),
-          host_boot_uuid(std::move(host_boot_uuid_)), cgroup_uuid(std::move(cgroup_uuid_)) {}
+          host_boot_uuid(std::move(host_boot_uuid_)), cgroup_uuid(std::move(cgroup_uuid_)),
+          mnt_ns_id(mnt_ns_id_) {}
 
     bool operator==(const DagNode& other) const noexcept {
         return id == other.id;
