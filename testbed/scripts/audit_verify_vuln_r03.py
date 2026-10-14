@@ -96,13 +96,28 @@ def verify_service_and_packaging():
     )
 
     obs_svc_text = OBS_SERVICE.read_text(encoding="utf-8")
-    assert "kargus-loader.service" in obs_svc_text, (
-        "FAIL: kargus-obs.service must declare ordering/dependency on kargus-loader.service"
+    assert "Requires=kargus-loader.service" in obs_svc_text, (
+        "FAIL: kargus-obs.service must enforce hard Requires=kargus-loader.service, not soft Wants="
+    )
+    assert "Wants=kargus-loader.service" not in obs_svc_text, (
+        "FAIL: kargus-obs.service must not use soft Wants=kargus-loader.service"
     )
 
     pep_svc_text = PEP_SERVICE.read_text(encoding="utf-8")
-    assert "kargus-loader.service" in pep_svc_text, (
-        "FAIL: kargus-pep.service must declare ordering/dependency on kargus-loader.service"
+    assert "Requires=kargus-loader.service" in pep_svc_text, (
+        "FAIL: kargus-pep.service must enforce hard Requires=kargus-loader.service, not soft Wants="
+    )
+    assert "Wants=kargus-loader.service" not in pep_svc_text, (
+        "FAIL: kargus-pep.service must not use soft Wants=kargus-loader.service"
+    )
+
+    obs_main = WORKSPACE / "crates/kargus-obs/src/main.rs"
+    obs_main_text = obs_main.read_text(encoding="utf-8")
+    assert "--allow-direct-bpf-load" in obs_main_text, (
+        "FAIL: kargus-obs must gate direct BPF loading behind --allow-direct-bpf-load"
+    )
+    assert "Mandatory loader boundary violation" in obs_main_text, (
+        "FAIL: kargus-obs must fail closed if pinned BPF maps are missing"
     )
 
     pkg_mk = PKG_MAKEFILE.read_text(encoding="utf-8")
@@ -110,7 +125,7 @@ def verify_service_and_packaging():
 
     pkg_ctrl = PKG_CONTROL.read_text(encoding="utf-8")
     assert "kargus-loader" in pkg_ctrl, "FAIL: package/debian/control missing kargus-loader description"
-    print("    [PASS] Systemd service, ordering dependencies, and packaging manifests verified.")
+    print("    [PASS] Systemd service, hard Requires= dependencies, and packaging manifests verified.")
 
 if __name__ == "__main__":
     try:

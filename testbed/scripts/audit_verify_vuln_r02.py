@@ -50,6 +50,23 @@ def verify_cpp_serializer():
     assert "encode_string_field(10, target_res, buf);" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 10 target_resource"
     )
+    assert "target_res = \"\"; // Strict policy invariant: non-network actions require empty target_resource (R-17)" in cpp_txt or \
+           "target_res = \"\";" in cpp_txt, (
+        "FAIL: main.cpp must ensure non-network actions set empty target_resource (R-17)"
+    )
+    assert "target_res = exec.cgroup_uuid;" not in cpp_txt, (
+        "FAIL: main.cpp still assigns cgroup_uuid to target_resource for freeze (violating R-17)"
+    )
+    assert "target_res = \"0.0.0.0/0\";" not in cpp_txt, (
+        "FAIL: main.cpp still assigns wildcard 0.0.0.0/0 to target_resource (violating R-17)"
+    )
+    # Check reconciler numeric cgroup identity and getpid safety (R-18)
+    assert "cg_st.st_ino" in cpp_txt and "resolved_cgroup_id" in cpp_txt, (
+        "FAIL: main.cpp reconciler must resolve numeric cgroup inode ID (R-18)"
+    )
+    assert "has no active workload PID; skipping process-anchored proposal" in cpp_txt, (
+        "FAIL: main.cpp reconciler must skip proposal when cgroup has no active PID (no self-PID forgery, R-18)"
+    )
     assert "encode_string_field(11, target_challenge_nonce, buf);" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 11 target_challenge_nonce"
     )
@@ -59,7 +76,7 @@ def verify_cpp_serializer():
     assert "encode_varint_field(13, proposal.require_human_override ? 1 : 0, buf);" in cpp_txt, (
         "FAIL: main.cpp missing encoding for field 13 require_human_override"
     )
-    print("    [PASS] C++ serializer computes canonical BLAKE3 cert and encodes fields 10-13.")
+    print("    [PASS] C++ serializer computes canonical BLAKE3 cert, enforces empty scope (R-17), and binds fields 10-13.")
 
 def verify_auth_policy():
     print("[*] 3. Verifying kargus-auth policy validation and human approval enforcement...")

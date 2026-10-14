@@ -22,13 +22,20 @@ VERIFY_PKG = WORKSPACE / "tools/release/verify_package.py"
 SYSTEMD_DIR = WORKSPACE / "deploy/systemd"
 
 def verify_makefile_no_stubs():
-    print("[*] 1. Auditing package/Makefile for elimination of no-op stubs...")
+    print("[*] 1. Auditing package/Makefile for elimination of no-op stubs and permissive error suppression...")
     txt = MAKEFILE.read_text(encoding="utf-8")
     assert "fallback stub" not in txt, "FAIL: Found fallback stub in package/Makefile"
     assert "int main(){return 0;}" not in txt, "FAIL: Found stub main() compilation in package/Makefile"
     assert "touch $(BUILD_DIR)/deb/usr/bin" not in txt, "FAIL: Found touch of empty binary in package/Makefile"
     assert "Refusing to package stub dummy binaries" in txt, "FAIL: Missing explicit fatal error on missing binaries"
-    print("    [PASS] No-op stubs eliminated; build fails closed on missing executables.")
+    # Verify BPF bytecode fail-closed staging (R-15)
+    assert "cp $(REPO_ROOT)/kernel/bpf/src/*.bpf.o $(BUILD_DIR)/deb/usr/lib/kargus/bpf/ 2>/dev/null || true" not in txt, (
+        "FAIL: Permissive error suppression '|| true' found on BPF bytecode staging"
+    )
+    assert "Refusing to package incomplete archive (R-15)" in txt, (
+        "FAIL: Missing fail-closed error message on missing BPF bytecode"
+    )
+    print("    [PASS] No-op stubs and BPF error suppression eliminated; build fails closed on missing executables and bytecode.")
 
 def verify_rpm_loader_and_kernel():
     print("[*] 2. Auditing RPM spec for kargus-loader and kernel baseline...")

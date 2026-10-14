@@ -28,6 +28,7 @@ def verify_systemd_users():
     assert "User=kargus-obs\n" not in obs_txt, "FAIL: kargus-obs.service still has unsuffixed User=kargus-obs"
 
     assess_txt = ASSESS_SERVICE.read_text(encoding="utf-8")
+    assert "User=_kargus-assess" in assess_txt, "FAIL: kargus-assess.service must declare User=_kargus-assess"
     assert "--allowed-peer-user _kargus-obs" in assess_txt, (
         "FAIL: kargus-assess.service must specify --allowed-peer-user _kargus-obs"
     )
@@ -37,7 +38,14 @@ def verify_systemd_users():
 
     pep_txt = PEP_SERVICE.read_text(encoding="utf-8")
     assert "User=_kargus-pep" in pep_txt, "FAIL: kargus-pep.service must declare User=_kargus-pep"
-    print("    [PASS] All service units standardized on canonical _kargus-* accounts.")
+
+    # Verify deployment environment templates (R-12)
+    auth_env = (WORKSPACE / "deploy/systemd/kargus-auth.env.example").read_text(encoding="utf-8")
+    assert "KARGUS_ASSESS_USER=_kargus-assess" in auth_env, "FAIL: kargus-auth.env.example must set KARGUS_ASSESS_USER=_kargus-assess"
+    containment_env = (WORKSPACE / "deploy/autonomous-containment.env.example").read_text(encoding="utf-8")
+    assert "KARGUS_ASSESS_USER=_kargus-assess" in containment_env, "FAIL: autonomous-containment.env.example must set KARGUS_ASSESS_USER=_kargus-assess"
+
+    print("    [PASS] All service units and environment templates standardized on canonical _kargus-* accounts.")
 
 def verify_cpp_user_resolution():
     print("[*] 2. Verifying C++ assessor username resolution resilience...")

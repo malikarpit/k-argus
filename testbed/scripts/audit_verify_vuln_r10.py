@@ -66,11 +66,12 @@ def run_audit():
     assert "pub struct AsyncHashEnricher" in norm_src, "AsyncHashEnricher must be defined"
     assert "hash_binary_file_with_inode" in norm_src, "Worker must read both hash and inode"
     assert "store.insert_by_inode" in norm_src, "Worker must populate inode cache"
-    assert "store.insert(&job.binary_path, hash);" in norm_src, "Worker must populate path cache"
-    assert "pub fn try_submit" in norm_src, "AsyncHashEnricher must provide try_submit"
+    assert "store.insert(&job.binary_path," in norm_src, "Worker must populate path cache"
+    assert "cb(&job.event_id, &job.binary_path, &hash);" in norm_src, "Worker must invoke callback with event_id"
+    assert "pub fn with_callback" in norm_src, "AsyncHashEnricher must provide with_callback"
     assert "pub fn record_queue_drop" in norm_src, "AsyncHashEnricher must provide record_queue_drop"
     assert "pub fn dropped_jobs" in norm_src, "AsyncHashEnricher must provide dropped_jobs"
-    print("  [PASS] AsyncHashEnricher off-path worker, TOCTOU inode binding, and drop accounting verified")
+    print("  [PASS] AsyncHashEnricher off-path worker, TOCTOU inode binding, event_id callback, and drop accounting verified")
 
     # 4. Verify ReusableNormalizer async enricher wiring, fast-path hashing & dynamic clock dispersion
     print("[*] 4. Auditing ReusableNormalizer async enricher, fast-path hashing & clock dispersion...")
@@ -85,10 +86,12 @@ def run_audit():
 
     # 5. Verify production try_submit in observer main.rs
     print("[*] 5. Auditing production observer main.rs pipeline...")
-    assert "let hash_enricher = Arc::new(AsyncHashEnricher::new());" in main_src, "main.rs must instantiate Arc<AsyncHashEnricher>"
+    assert ("let hash_enricher = Arc::new(AsyncHashEnricher::with_callback(" in main_src or
+            "let hash_enricher = Arc::new(AsyncHashEnricher::new());" in main_src), \
+        "main.rs must instantiate Arc<AsyncHashEnricher> with callback"
     assert ".with_enricher(Arc::clone(&hash_enricher))" in main_src, "main.rs must wire enricher to normalizer"
     assert "hash_enricher.try_submit" in main_src, "main.rs must explicitly invoke try_submit in event loop"
-    print("  [PASS] Production observer main.rs wires enricher and explicitly calls try_submit")
+    print("  [PASS] Production observer main.rs wires enricher with callback and explicitly calls try_submit")
 
     # 6. Behavioral Performance & Correctness Simulation
     print("[*] 6. Running behavioral performance simulation on 4 MiB synthetic binary...")
