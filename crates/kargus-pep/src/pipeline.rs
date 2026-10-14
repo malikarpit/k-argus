@@ -328,19 +328,39 @@ impl<'a> TargetPepPipeline<'a> {
                 // are strictly downgraded to SafeHold to prevent unaccountable execution.
                 let safe_outcome = ExecutionOutcome::SafeHold;
                 let safe_level = ConfirmationLevel::Unspecified;
+                let emergency_audit_id = format!("{}-wal-err", audit_id);
+                let prev_hash = self.audit_logger.last_hash();
+                let current_hash = crate::audit::compute_audit_record_hash(
+                    &emergency_audit_id,
+                    &capability_id,
+                    &proposal_id,
+                    safe_outcome as i32,
+                    admission_time_ns,
+                    latency_ns,
+                    self.audit_logger.pep_id(),
+                    &prev_hash,
+                    safe_level as i32,
+                    fencing_token,
+                );
                 let emergency_record = ActionAuditRecord {
-                    audit_id: format!("{}-wal-err", audit_id),
+                    audit_id: emergency_audit_id,
                     capability_id,
                     proposal_id,
                     outcome: safe_outcome as i32,
                     admission_time_ns,
                     actuation_latency_ns: latency_ns,
                     executing_pep_id: self.audit_logger.pep_id().to_string(),
-                    prev_audit_record_hash: self.audit_logger.last_hash().to_vec(),
-                    current_audit_record_hash: vec![0u8; 32],
+                    prev_audit_record_hash: prev_hash.to_vec(),
+                    current_audit_record_hash: current_hash.to_vec(),
                     confirmation_level: safe_level as i32,
                     fencing_token,
                 };
+                if let Err(spill_err) = crate::audit::append_emergency_spill(
+                    self.audit_logger.emergency_dir(),
+                    &emergency_record,
+                ) {
+                    eprintln!("[PEP-AUDIT] CRITICAL: Emergency spill write failed: {}", spill_err);
+                }
                 (safe_outcome, safe_level, emergency_record)
             }
         }
@@ -984,23 +1004,42 @@ impl<'a> TargetPepPipeline<'a> {
                     if let (Some(handle), Some(receipt)) =
                         (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
                     {
-                        let _ = CgroupFreezerActuator::freeze_pinned(handle, receipt);
+                        match CgroupFreezerActuator::freeze_pinned(handle, receipt) {
+                            Ok(_) => {
+                                if CgroupFreezerActuator::verify_frozen(handle).is_ok() {
+                                    eprintln!("[PEP-FAILSAFE] Post-actuation rollback verified: target cgroup confirmed frozen");
+                                } else {
+                                    eprintln!("[PEP-CRITICAL] Post-actuation rollback unverified: target cgroup not frozen!");
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("[PEP-CRITICAL] Post-actuation rollback execution failed: {}", e);
+                            }
+                        }
                     }
                 }
                 ContainmentActionType::ActionTypeNetworkRelease => {
                     if let (Some(actuator), Some(receipt)) =
                         (self.xdp_actuator, admitted_xdp_mutation.as_ref())
                     {
-                        let _ = actuator.block_ip_after_admission(receipt, receipt.prefix());
+                        if let Err(e) = actuator.block_ip_after_admission(receipt, receipt.prefix()) {
+                            eprintln!("[PEP-CRITICAL] Post-actuation network rollback failed: {}", e);
+                        } else {
+                            eprintln!("[PEP-FAILSAFE] Post-actuation network rollback verified: IP re-blocked");
+                        }
                     }
                 }
                 ContainmentActionType::ActionTypeBpfLsmRelease => {
                     if let Some(receipt) = admitted_bpf_mutation.as_ref() {
-                        let _ = self.bpf_actuator.set_containment_flags_after_admission(
+                        if let Err(e) = self.bpf_actuator.set_containment_flags_after_admission(
                             receipt,
                             target_cgroup_id,
                             KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
-                        );
+                        ) {
+                            eprintln!("[PEP-CRITICAL] Post-actuation BPF rollback failed: {}", e);
+                        } else {
+                            eprintln!("[PEP-FAILSAFE] Post-actuation BPF rollback verified: LSM flags restored to deny");
+                        }
                     }
                 }
                 _ => {}

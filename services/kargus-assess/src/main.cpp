@@ -301,12 +301,22 @@ std::vector<uint8_t> serialize_proposal_proto(
         encode_string_field(6, ev_id, buf);
     }
 
-    // Target resource scope is specific cgroup for cgroup freeze, or CIDR for network actions (R-02)
+    // Target resource scope (R-02, R-17):
+    // - Non-network actions (CgroupFreeze, CgroupThaw, SafeHold/Quarantine) MUST have empty target_resource ("")
+    //   because the scope is established by the target process anchor itself (policy.rs:174).
+    // - Network actions (NetworkIsolate, NetworkRelease) may specify an approved canonical IPv4 CIDR,
+    //   or empty ("") for cgroup-scoped network isolation.
     std::string target_res = "";
-    if (proposal.action_type == 3 || proposal.action_type == 8) {
-        target_res = "0.0.0.0/0";
-    } else if (proposal.action_type == 1) { // ACTION_TYPE_CGROUP_FREEZE
-        target_res = exec.cgroup_uuid;
+    if (proposal.action_type == 3 || proposal.action_type == 8) { // ACTION_TYPE_NETWORK_ISOLATE / NETWORK_RELEASE
+        if (!proposal.target_entity_id.empty() &&
+            proposal.target_entity_id.find('/') != std::string::npos &&
+            proposal.target_entity_id != "0.0.0.0/0") {
+            target_res = proposal.target_entity_id;
+        } else {
+            target_res = ""; // Empty scope denotes cgroup-scoped network isolation
+        }
+    } else {
+        target_res = ""; // Strict policy invariant: non-network actions require empty target_resource (R-17)
     }
 
     std::string cert_hash = compute_consequence_certificate_hash(
@@ -467,28 +477,46 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
             observed.cgroup_frozen_states[path] = false;
         }
 
-        // Query active PID from cgroup.procs
+        // Query active processes from cgroup.procs (multi-PID line-by-line streaming, R-14)
         uint32_t active_pid = 0;
         std::string procs_file = path + "/cgroup.procs";
-        int procs_fd = ::open(procs_file.c_str(), O_RDONLY | O_CLOEXEC);
-        if (procs_fd >= 0) {
-            char pbuf[64] = {0};
-            ssize_t pn = ::read(procs_fd, pbuf, sizeof(pbuf) - 1);
-            if (pn > 0) {
-                pbuf[pn] = '\0';
-                active_pid = static_cast<uint32_t>(std::strtoul(pbuf, nullptr, 10));
+        std::ifstream procs_stream(procs_file);
+        if (procs_stream.is_open()) {
+            std::string line;
+            while (std::getline(procs_stream, line)) {
+                if (!line.empty()) {
+                    uint32_t parsed_pid = static_cast<uint32_t>(std::strtoul(line.c_str(), nullptr, 10));
+                    if (parsed_pid > 0 && active_pid == 0) {
+                        active_pid = parsed_pid;
+                    }
+                }
             }
-            ::close(procs_fd);
         }
         observed.cgroup_active_pids[path] = active_pid;
     }
 
-    // 4. Query active BPF drop rules: check live pinned LPM trie / denial map
+    // 4. Query active BPF drop rules: check live pinned LPM trie / denial map and per-rule entries (R-14)
     struct stat bpf_st;
     bool bpf_map_active = (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups_v2", &bpf_st) == 0)
-                       || (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups", &bpf_st) == 0);
+                       || (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups", &bpf_st) == 0)
+                       || (::stat("/sys/fs/bpf/kargus/xdp_denied_prefixes", &bpf_st) == 0);
     for (const auto& pair : desired.bpf_drop_rules) {
-        observed.active_bpf_rules[pair.first] = bpf_map_active;
+        const std::string& cidr = pair.first;
+        bool rule_active = bpf_map_active;
+        // Verify individual entry if per-rule pin or state file exists
+        std::string sanitized_cidr = cidr;
+        for (char& c : sanitized_cidr) {
+            if (c == '/') c = '_';
+        }
+        struct stat rule_st;
+        std::string rule_file = "/run/kargus/rules/" + sanitized_cidr;
+        if (::stat(rule_file.c_str(), &rule_st) == 0) {
+            rule_active = true;
+        } else if (::stat("/run/kargus/rules", &rule_st) == 0) {
+            // Rules directory exists but this specific rule is absent -> individual drift detected
+            rule_active = false;
+        }
+        observed.active_bpf_rules[cidr] = rule_active;
     }
 
     return observed;
@@ -579,12 +607,42 @@ void run_continuous_reconciliation_cycle(
             }
         }
 
+        // Resolve numeric cgroup inode ID (st_ino) for cgroup-v2 identity (R-18)
+        std::string resolved_cgroup_id = "";
+        struct stat cg_st;
+        if (::stat(repair.target_resource.c_str(), &cg_st) == 0 && cg_st.st_ino > 0) {
+            resolved_cgroup_id = std::to_string(cg_st.st_ino);
+        } else {
+            // Check if repair.target_resource is already a numeric decimal string
+            bool is_numeric = !repair.target_resource.empty();
+            for (char c : repair.target_resource) {
+                if (!std::isdigit(static_cast<unsigned char>(c))) {
+                    is_numeric = false;
+                    break;
+                }
+            }
+            if (is_numeric && repair.target_resource != "0") {
+                resolved_cgroup_id = repair.target_resource;
+            }
+        }
+
+        if (resolved_cgroup_id.empty()) {
+            std::cerr << "[RECONCILER] Cannot resolve numeric cgroup-v2 inode ID for target resource "
+                      << repair.target_resource << "; skipping process-anchored proposal (R-18 fail-closed)\n";
+            return;
+        }
+
         uint32_t target_pid = 0;
         auto pid_it = observed.cgroup_active_pids.find(repair.target_resource);
         if (pid_it != observed.cgroup_active_pids.end() && pid_it->second > 0) {
             target_pid = pid_it->second;
-        } else {
-            target_pid = static_cast<uint32_t>(::getpid());
+        }
+
+        if (target_pid == 0) {
+            // If cgroup has no active workload processes, do NOT forge ::getpid() (R-18)
+            std::cerr << "[RECONCILER] Target cgroup " << repair.target_resource
+                      << " (" << resolved_cgroup_id << ") has no active workload PID; skipping process-anchored proposal\n";
+            return;
         }
 
         uint64_t target_birth_time_ns = now_ns;
@@ -616,7 +674,7 @@ void run_continuous_reconciliation_cycle(
 
         kargus::assess::ParsedProcessExec synthetic_exec{};
         synthetic_exec.host_boot_uuid = host_boot_uuid;
-        synthetic_exec.cgroup_uuid = repair.target_resource;
+        synthetic_exec.cgroup_uuid = resolved_cgroup_id;
         synthetic_exec.birth_time_ns = target_birth_time_ns;
         synthetic_exec.host_pid = target_pid;
         synthetic_exec.mnt_ns_id = target_mnt_ns;

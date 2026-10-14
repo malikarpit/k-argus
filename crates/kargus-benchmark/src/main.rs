@@ -9,6 +9,10 @@ use kargus_benchmark::hdr_histogram::HdrHistogram;
 use kargus_benchmark::open_loop::OpenLoopGenerator;
 use kargus_benchmark::pmu::PmuCollector;
 use kargus_common::proto::BenchmarkCampaignManifest;
+use kargus_common::{
+    CapabilityEnvelope, CapabilityToken, CapabilityValidity, ContainmentActionType,
+    ContainmentExecutionRequest,
+};
 use prost::Message;
 use std::env;
 use std::fs::{self, File};
@@ -373,6 +377,48 @@ fn measure_empirical_event_latency(
                                         let mut resp = [0u8; 16];
                                         if let Err(e) = stream.read_exact(&mut resp) {
                                             eprintln!("[BENCH-ACTUATOR-ERROR] Failed to read challenge nonce from PEP {}: {}", socket_path.display(), e);
+                                        } else {
+                                            // Construct ContainmentExecutionRequest binding acquired challenge nonce (R-13)
+                                            // Benchmarks full target PEP admission gate (Phi_admit) roundtrip latency without host destruction
+                                            let token = CapabilityToken {
+                                                capability_id: format!("bench-cap-{}", event_seq),
+                                                target_resource: String::new(),
+                                                action_type: ContainmentActionType::ActionTypeSafeHold as i32,
+                                                validity: Some(CapabilityValidity {
+                                                    not_before_ns: 0,
+                                                    not_after_ns: u64::MAX,
+                                                }),
+                                                issuer_authority_id: "bench-auth".to_string(),
+                                                consequence_hash: Vec::new(),
+                                                challenge_nonce: resp.to_vec(),
+                                                target_incarnation_epoch: 1,
+                                                require_human_override: false,
+                                            };
+                                            let envelope = CapabilityEnvelope {
+                                                payload: token.encode_to_vec(),
+                                                signature: vec![0u8; 64],
+                                                signer_identity: "bench-auth".to_string(),
+                                                key_id: "bench-key-01".to_string(),
+                                            };
+                                            let exec_req = ContainmentExecutionRequest {
+                                                envelope: Some(envelope),
+                                                presenter_public_key: vec![0u8; 32],
+                                                proof_of_possession_sig: Vec::new(),
+                                                execution_time_ns: 0,
+                                            };
+                                            let req_bytes = exec_req.encode_to_vec();
+                                            let req_len = (req_bytes.len() as u32).to_be_bytes();
+                                            if stream.write_all(&req_len).is_ok() && stream.write_all(&req_bytes).is_ok() {
+                                                let _ = stream.flush();
+                                                let mut status_len_buf = [0u8; 4];
+                                                if let Ok(()) = stream.read_exact(&mut status_len_buf) {
+                                                    let status_len = u32::from_be_bytes(status_len_buf) as usize;
+                                                    if status_len > 0 && status_len <= 1024 {
+                                                        let mut status_buf = vec![0u8; status_len];
+                                                        let _ = stream.read_exact(&mut status_buf);
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

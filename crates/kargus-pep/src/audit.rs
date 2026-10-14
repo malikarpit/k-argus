@@ -48,6 +48,7 @@ pub struct AuditLogger {
     record_count: usize,
     wal_file: Option<File>,
     head_path: Option<PathBuf>,
+    emergency_dir: Option<PathBuf>,
 }
 
 impl AuditLogger {
@@ -59,6 +60,7 @@ impl AuditLogger {
             record_count: 0,
             wal_file: None,
             head_path: None,
+            emergency_dir: None,
         }
     }
 
@@ -70,6 +72,7 @@ impl AuditLogger {
             record_count: 0,
             wal_file: None,
             head_path: None,
+            emergency_dir: None,
         }
     }
 
@@ -233,12 +236,14 @@ impl AuditLogger {
         // Synchronize anchor head with current valid state
         Self::sync_anchor_head(&head_path, count, &prev_hash)?;
 
+        let emergency_dir = path.parent().map(|p| p.to_path_buf());
         Ok(Self {
             pep_id,
             prev_record_hash: prev_hash,
             record_count: count,
             wal_file: Some(file),
             head_path: Some(head_path),
+            emergency_dir,
         })
     }
 
@@ -332,6 +337,63 @@ impl AuditLogger {
     pub fn is_durable(&self) -> bool {
         self.wal_file.is_some()
     }
+
+    pub fn emergency_dir(&self) -> Option<&Path> {
+        self.emergency_dir.as_deref()
+    }
+
+    pub fn with_emergency_dir(mut self, dir: PathBuf) -> Self {
+        self.emergency_dir = Some(dir);
+        self
+    }
+}
+
+/// Appends a sealed emergency failure record to a dedicated emergency spill log
+/// (`audit.emergency`).
+/// Conforms to R-08 and ADR-0008, ensuring failed WAL writes are still sealed and logged to disk.
+pub fn append_emergency_spill(
+    emergency_dir: Option<&Path>,
+    record: &ActionAuditRecord,
+) -> io::Result<PathBuf> {
+    let spill_path = if let Some(dir) = emergency_dir {
+        dir.join("audit.emergency")
+    } else {
+        let default_dir = Path::new("/var/lib/kargus/kargus-pep");
+        if std::fs::create_dir_all(default_dir).is_ok() {
+            default_dir.join("audit.emergency")
+        } else {
+            std::env::temp_dir().join("kargus_audit_emergency.log")
+        }
+    };
+
+    if let Some(parent) = spill_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(&spill_path)?;
+
+    let payload = record.encode_to_vec();
+    let mut header = [0u8; AUDIT_HEADER_LEN];
+    header[0..8].copy_from_slice(b"KGAUDEM1");
+    header[8..16].copy_from_slice(&(payload.len() as u64).to_be_bytes());
+    if record.prev_audit_record_hash.len() >= 32 {
+        header[16..48].copy_from_slice(&record.prev_audit_record_hash[..32]);
+    }
+    if record.current_audit_record_hash.len() >= 32 {
+        header[48..80].copy_from_slice(&record.current_audit_record_hash[..32]);
+    }
+    header[80..84].copy_from_slice(&0u32.to_be_bytes());
+
+    file.write_all(&header)?;
+    file.write_all(&payload)?;
+    file.flush()?;
+    file.sync_data()?;
+    Ok(spill_path)
 }
 
 #[cfg(test)]
@@ -433,5 +495,35 @@ mod tests {
         }
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_file(wal_path.with_extension("head"));
+    }
+
+    #[test]
+    fn test_append_emergency_spill() {
+        let temp_dir = std::env::temp_dir().join(format!("kargus_test_emerg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let emergency_record = ActionAuditRecord {
+            audit_id: "emerg-001".to_string(),
+            capability_id: "cap-999".to_string(),
+            proposal_id: "prop-999".to_string(),
+            outcome: ExecutionOutcome::SafeHold as i32,
+            admission_time_ns: 12345,
+            actuation_latency_ns: 678,
+            executing_pep_id: "pep-node-emerg".to_string(),
+            prev_audit_record_hash: vec![1u8; 32],
+            current_audit_record_hash: vec![2u8; 32],
+            confirmation_level: ConfirmationLevel::Unspecified as i32,
+            fencing_token: 42,
+        };
+
+        let spill_path = append_emergency_spill(Some(&temp_dir), &emergency_record).expect("spill failed");
+        assert!(spill_path.exists());
+        assert_eq!(spill_path, temp_dir.join("audit.emergency"));
+
+        let meta = std::fs::metadata(&spill_path).expect("meta failed");
+        assert!(meta.len() > AUDIT_HEADER_LEN as u64);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
