@@ -41,6 +41,7 @@ pub enum SyscallType {
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProcessExecutionEvent {
     #[prost(message, optional, tag = "1")]
     pub anchor: Option<ProcessAnchor>,

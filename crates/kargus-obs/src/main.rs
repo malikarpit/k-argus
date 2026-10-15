@@ -21,6 +21,7 @@ use std::env;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::Arc;
@@ -513,13 +514,12 @@ fn main() {
             // Submit bounded background hashing job to worker pool off the hot path.
             if let Some(kargus_obs::normalizer::ObservationPayload::Exec(ref exec)) = obs.payload {
                 if exec.sha256_binary.is_empty() && !exec.binary_path.is_empty() {
-                    let job = HashJob {
-                        event_id: obs.event_id.clone(),
-                        binary_path: exec.binary_path.clone(),
-                        host_pid: record.anchor.host_pid,
-                        inode: 0,
-                        mnt_ns_id: record.anchor.mnt_ns_id,
-                    };
+                    let job = HashJob::from_exec_event(
+                        obs.event_id.clone(),
+                        exec.binary_path.clone(),
+                        record.anchor.host_pid,
+                        record.anchor.mnt_ns_id,
+                    );
                     if let Err(e) = hash_enricher.try_submit(job) {
                         eprintln!("[OBS-HASH] Async hash worker queue saturated or dropped: {}", e);
                     }

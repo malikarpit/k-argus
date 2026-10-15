@@ -113,12 +113,12 @@ def test_static_code_invariants():
     assert "self.hash_store.get_or_compute_scoped(" in norm_src, (
         "FAIL: normalize_process_exec must invoke get_or_compute_scoped for container events"
     )
-    assert 'format!("/proc/{}/exe", record.anchor.host_pid)' in norm_src, (
-        "FAIL: normalize_process_exec must inspect /proc/<host_pid>/exe for fast path"
+    assert ('format!("/proc/{}/exe", host_pid)' in norm_src or 'format!("/proc/{}/exe", record.anchor.host_pid)' in norm_src), (
+        "FAIL: kargus-obs must inspect /proc/<host_pid>/exe for container mount resolution"
     )
 
     # 10. main.rs passes mnt_ns_id
-    assert "mnt_ns_id: record.anchor.mnt_ns_id" in main_src, (
+    assert "record.anchor.mnt_ns_id" in main_src, (
         "FAIL: main.rs must bind record.anchor.mnt_ns_id into HashJob"
     )
 
