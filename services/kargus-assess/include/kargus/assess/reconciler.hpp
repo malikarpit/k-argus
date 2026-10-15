@@ -142,6 +142,35 @@ bool parse_procfs_stat_birth_time(
 );
 
 /**
+ * @brief Verified process anchor and liveness coordinates (SEC-TOCTOU-02).
+ */
+struct TargetProcessAnchorInfo {
+    uint32_t pid{0};
+    uint64_t birth_time_ns{0};
+    uint64_t mnt_ns_id{0};
+    std::string comm;
+    bool is_alive{false};
+    bool in_expected_cgroup{false};
+};
+
+/**
+ * @brief Safely pins and inspects target process anchor, defeating PID recycling races (SEC-TOCTOU-02).
+ *
+ * Pins process via pidfd_open on Linux (or fallback liveness check on non-Linux),
+ * reads stat securely using parse_procfs_stat_birth_time, resolves mount namespace,
+ * verifies cgroup membership, and re-checks liveness post-inspection.
+ *
+ * @param pid Host PID to inspect.
+ * @param expected_cgroup Optional cgroup path to verify process membership.
+ * @return TargetProcessAnchorInfo containing resolved anchor and liveness status.
+ */
+TargetProcessAnchorInfo pin_and_inspect_target_process(
+    uint32_t pid,
+    const std::string& expected_cgroup = "",
+    const std::string& proc_root = "/proc"
+);
+
+/**
  * @brief Continuous State Reconciler (Terraform/OpenTofu-Grade).
  * Evaluates asymmetric difference Delta_drift = S* \ominus S_t.
  * SLA: scan_duration <= 5.0ms for 1,000 rules, CPU <= 0.05% (INV-P12-10, INV-DRIFT-06).

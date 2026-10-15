@@ -4,7 +4,10 @@
 #include "kargus/assess/reconciler.hpp"
 #include <cassert>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <unistd.h>
 
 using namespace kargus::assess;
 
@@ -461,6 +464,71 @@ void test_procfs_stat_nested_and_special_comm() {
     std::cout << "[✓] test_procfs_stat_nested_and_special_comm passed\n";
 }
 
+void test_target_process_dead_pid() {
+    auto info_dead = pin_and_inspect_target_process(9999999);
+    assert(!info_dead.is_alive);
+    (void)info_dead;
+
+    auto info_zero = pin_and_inspect_target_process(0);
+    assert(!info_zero.is_alive);
+    (void)info_zero;
+    std::cout << "[✓] test_target_process_dead_pid passed\n";
+}
+
+void test_target_process_live_pid() {
+    uint32_t my_pid = static_cast<uint32_t>(::getpid());
+    auto info = pin_and_inspect_target_process(my_pid);
+    assert(info.is_alive);
+    assert(info.pid == my_pid);
+    assert(info.birth_time_ns > 0);
+    assert(info.mnt_ns_id >= 4026531840ULL);
+    (void)info;
+    std::cout << "[✓] test_target_process_live_pid passed (pid=" << my_pid
+              << ", birth_ns=" << info.birth_time_ns << ")\n";
+}
+
+void test_target_process_synthetic_root_and_cgroup() {
+    std::filesystem::path mock_dir = std::filesystem::temp_directory_path() / "kargus_mock_proc_toctou2";
+    std::filesystem::remove_all(mock_dir);
+    std::filesystem::create_directories(mock_dir / "4096" / "ns");
+
+    // Write mock stat file
+    {
+        std::ofstream ofs(mock_dir / "4096" / "stat");
+        ofs << "4096 (worker) S 1 4096 4096 0 0 0 0 0 0 0 0 0 0 0 20 0 1 0 777000 0 0 0 0 0 0 0 0 0 0\n";
+    }
+
+    // Write mock ns/mnt file
+    {
+        std::ofstream ofs(mock_dir / "4096" / "ns" / "mnt");
+        ofs << "mock-mount-namespace-inode\n";
+    }
+
+    // Write mock cgroup file (cgroup v2 format)
+    {
+        std::ofstream ofs(mock_dir / "4096" / "cgroup");
+        ofs << "0::/kargus_suspect\n";
+    }
+
+    // Test with matching expected cgroup
+    auto info_match = pin_and_inspect_target_process(4096, "/sys/fs/cgroup/kargus_suspect", mock_dir.string());
+    assert(info_match.is_alive);
+    assert(info_match.comm == "worker");
+    assert(info_match.birth_time_ns > 0);
+    assert(info_match.in_expected_cgroup);
+    (void)info_match;
+
+    // Test with non-matching expected cgroup
+    auto info_mismatch = pin_and_inspect_target_process(4096, "/sys/fs/cgroup/other_workload", mock_dir.string());
+    assert(info_mismatch.is_alive);
+    assert(!info_mismatch.in_expected_cgroup);
+    (void)info_mismatch;
+
+    // Clean up
+    std::filesystem::remove_all(mock_dir);
+    std::cout << "[✓] test_target_process_synthetic_root_and_cgroup passed\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -480,7 +548,10 @@ int main() {
     test_procfs_stat_cve_2018_1124_parenthesis_injection();
     test_procfs_stat_malformed_inputs();
     test_procfs_stat_nested_and_special_comm();
+    test_target_process_dead_pid();
+    test_target_process_live_pid();
+    test_target_process_synthetic_root_and_cgroup();
     test_legacy_backwards_compatibility();
-    std::cout << "All 18 StateReconciler tests passed successfully.\n";
+    std::cout << "All 21 StateReconciler tests passed successfully.\n";
     return 0;
 }

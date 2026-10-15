@@ -656,55 +656,41 @@ void run_continuous_reconciliation_cycle(
             return;
         }
 
-        uint64_t target_birth_time_ns = 0;
-        uint64_t target_mnt_ns = 0;
+        // Pin and inspect target process to defeat PID recycling races (SEC-TOCTOU-02)
+        auto anchor_info = kargus::assess::pin_and_inspect_target_process(target_pid, repair.target_resource);
+        if (!anchor_info.is_alive) {
+            std::cerr << "[RECONCILER] Target PID " << target_pid << " in cgroup "
+                      << repair.target_resource << " has exited or is unanchored; skipping stale proposal (SEC-TOCTOU-02)\n";
+            return;
+        }
 
-        // 1. Primary Path: Check DAG cache for authentic eBPF in-kernel observation (SEC-KERN-01)
+        if (!anchor_info.in_expected_cgroup) {
+            std::cerr << "[RECONCILER] Target PID " << target_pid << " migrated out of cgroup "
+                      << repair.target_resource << "; skipping divergent proposal (SEC-TOCTOU-02)\n";
+            return;
+        }
+
+        uint64_t target_birth_time_ns = anchor_info.birth_time_ns;
+        uint64_t target_mnt_ns = anchor_info.mnt_ns_id;
+
+        // Verify against DAG cache if available (SEC-KERN-01)
         if (g_active_last_node_for_pid_ptr != nullptr && g_active_dag_ptr != nullptr) {
             auto p_it = g_active_last_node_for_pid_ptr->find(target_pid);
             if (p_it != g_active_last_node_for_pid_ptr->end()) {
                 auto node_opt = g_active_dag_ptr->get_node(p_it->second);
                 if (node_opt.has_value()) {
                     const auto& node = *node_opt;
-                    if (node.mnt_ns_id >= 4026531840ULL) {
+                    if (target_mnt_ns == 0 && node.mnt_ns_id >= 4026531840ULL) {
                         target_mnt_ns = node.mnt_ns_id;
                     }
-                    if (node.birth_boottime_ns > 0) {
+                    if (target_birth_time_ns == 0 && node.birth_boottime_ns > 0) {
                         target_birth_time_ns = node.birth_boottime_ns;
                     }
                 }
             }
         }
 
-        // 2. Secondary Path: Live procfs inspection if not cached in DAG or missing attributes
-        if (target_birth_time_ns == 0 || target_mnt_ns == 0) {
-            std::string stat_path = "/proc/" + std::to_string(target_pid) + "/stat";
-            int sfd = ::open(stat_path.c_str(), O_RDONLY | O_CLOEXEC);
-            if (sfd >= 0) {
-                char sbuf[1024] = {0};
-                ssize_t sn = ::read(sfd, sbuf, sizeof(sbuf) - 1);
-                if (sn > 0) {
-                    sbuf[sn] = '\0';
-                    uint64_t parsed_birth_ns = 0;
-                    if (kargus::assess::parse_procfs_stat_birth_time(sbuf, parsed_birth_ns)) {
-                        if (target_birth_time_ns == 0) {
-                            target_birth_time_ns = parsed_birth_ns;
-                        }
-                    }
-                }
-                ::close(sfd);
-            }
-
-            if (target_mnt_ns == 0) {
-                struct stat ns_st;
-                std::string ns_path = "/proc/" + std::to_string(target_pid) + "/ns/mnt";
-                if (::stat(ns_path.c_str(), &ns_st) == 0 && static_cast<uint64_t>(ns_st.st_ino) >= 4026531840ULL) {
-                    target_mnt_ns = static_cast<uint64_t>(ns_st.st_ino);
-                }
-            }
-        }
-
-        // 3. Fallback: Query self mount namespace (guaranteed accessible, returns genuine root namespace ino >= 4026531840)
+        // Fallback: Query self mount namespace if host root mount namespace
         if (target_mnt_ns == 0) {
             struct stat self_ns_st;
             if (::stat("/proc/self/ns/mnt", &self_ns_st) == 0 && static_cast<uint64_t>(self_ns_st.st_ino) >= 4026531840ULL) {
@@ -712,8 +698,11 @@ void run_continuous_reconciliation_cycle(
             }
         }
 
+        // Fail-closed guard: do not fabricate now_ns for unanchored processes (SEC-TOCTOU-02)
         if (target_birth_time_ns == 0) {
-            target_birth_time_ns = now_ns;
+            std::cerr << "[RECONCILER] Target PID " << target_pid
+                      << " has unresolved birth timestamp; skipping unanchored proposal (SEC-TOCTOU-02 fail-closed)\n";
+            return;
         }
 
         // 4. Strict Fail-Closed Dynamic Namespace Inode Invariant Gate (PROC_DYNAMIC_FIRST = 4026531840)
