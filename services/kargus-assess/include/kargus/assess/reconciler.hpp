@@ -127,6 +127,21 @@ struct DriftReport {
 };
 
 /**
+ * @brief Parses Linux /proc/[pid]/stat content securely by anchoring to the last ')'
+ * to prevent CVE-2018-1124 command name parenthesis injection (SEC-TOCTOU-01).
+ *
+ * @param stat_content Null-terminated /proc/[pid]/stat buffer.
+ * @param out_birth_time_ns Output parameter for birth timestamp in nanoseconds.
+ * @param out_comm Optional output parameter for extracted comm string.
+ * @return true if valid and birth time parsed, false if malformed.
+ */
+bool parse_procfs_stat_birth_time(
+    const char* stat_content,
+    uint64_t& out_birth_time_ns,
+    std::string* out_comm = nullptr
+);
+
+/**
  * @brief Continuous State Reconciler (Terraform/OpenTofu-Grade).
  * Evaluates asymmetric difference Delta_drift = S* \ominus S_t.
  * SLA: scan_duration <= 5.0ms for 1,000 rules, CPU <= 0.05% (INV-P12-10, INV-DRIFT-06).

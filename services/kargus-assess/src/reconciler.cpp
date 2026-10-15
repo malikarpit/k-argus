@@ -3,9 +3,94 @@
 
 #include "kargus/assess/reconciler.hpp"
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstring>
 #include <iostream>
+#include <sstream>
+#include <unistd.h>
 
 namespace kargus::assess {
+
+bool parse_procfs_stat_birth_time(
+    const char* stat_content,
+    uint64_t& out_birth_time_ns,
+    std::string* out_comm
+) {
+    if (!stat_content || stat_content[0] == '\0') {
+        return false;
+    }
+
+    const char* first_p = std::strchr(stat_content, '(');
+    const char* last_p = std::strrchr(stat_content, ')');
+    if (!first_p || !last_p || last_p <= first_p) {
+        return false;
+    }
+
+    if (out_comm) {
+        *out_comm = std::string(first_p + 1, static_cast<size_t>(last_p - (first_p + 1)));
+    }
+
+    const char* rest = last_p + 1;
+    while (*rest != '\0' && std::isspace(static_cast<unsigned char>(*rest))) {
+        ++rest;
+    }
+
+    if (*rest == '\0') {
+        return false;
+    }
+
+    // Tokenize fields after closing parenthesis.
+    // In Linux /proc/[pid]/stat:
+    // Field 3 (state) is token index 0.
+    // Field 4 (ppid) is token index 1.
+    // ...
+    // Field 22 (starttime) is token index 19 (the 20th token after ')').
+    std::istringstream iss(rest);
+    std::string token;
+    std::vector<std::string> tokens;
+    tokens.reserve(24);
+
+    while (iss >> token) {
+        tokens.push_back(token);
+        if (tokens.size() >= 20) {
+            break;
+        }
+    }
+
+    if (tokens.size() < 20) {
+        return false;
+    }
+
+    try {
+        size_t idx = 0;
+        unsigned long long starttime_ticks = std::stoull(tokens[19], &idx);
+        if (idx != tokens[19].size()) {
+            return false;
+        }
+
+#if defined(_SC_CLK_TCK)
+        long clk_tck = ::sysconf(_SC_CLK_TCK);
+#else
+        long clk_tck = 100;
+#endif
+        if (clk_tck <= 0) {
+            clk_tck = 100;
+        }
+
+#if defined(__SIZEOF_INT128__)
+        out_birth_time_ns = static_cast<uint64_t>(
+            (static_cast<unsigned __int128>(starttime_ticks) * 1'000'000'000ULL) / static_cast<uint64_t>(clk_tck)
+        );
+#else
+        uint64_t tick_to_ns = 1'000'000'000ULL / static_cast<uint64_t>(clk_tck);
+        out_birth_time_ns = starttime_ticks * tick_to_ns;
+#endif
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
 
 StateReconciler::StateReconciler(DesiredSecurityState desired_state)
     : desired_(std::move(desired_state)) {}

@@ -379,6 +379,88 @@ void test_sec_kern_02_approved_multi_process_whitelist() {
     std::cout << "[✓] test_sec_kern_02_approved_multi_process_whitelist passed\n";
 }
 
+void test_procfs_stat_normal() {
+    // Normal /proc/[pid]/stat line
+    const char* stat = "4096 (kargus-node) S 1 4096 4096 0 0 4194304 100 0 0 0 10 20 0 0 20 0 1 0 125000 1000000 500 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+    uint64_t birth_ns = 0;
+    std::string comm;
+    bool ok = parse_procfs_stat_birth_time(stat, birth_ns, &comm);
+    assert(ok);
+    (void)ok;
+    assert(comm == "kargus-node");
+    assert(birth_ns > 0);
+    // At USER_HZ=100 (10ms/tick), 125000 ticks = 1,250,000,000,000 ns
+    // At any positive clock rate, birth_ns should be strictly positive and proportional
+    assert(birth_ns >= 125'000'000'000ULL);
+    std::cout << "[✓] test_procfs_stat_normal passed (birth_ns=" << birth_ns << ")\n";
+}
+
+void test_procfs_stat_cve_2018_1124_parenthesis_injection() {
+    // Attacker crafts process name containing closing parenthesis and spoofed numbers:
+    // "worker) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 999999"
+    // Naive parser scanning for first ')' halts at "worker)" and reads 999999 as starttime.
+    // Secure parser scans from last ')' and reads genuine starttime (125000).
+    const char* stat = "4096 (worker) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 999999) S 1 4096 4096 0 0 4194304 100 0 0 0 10 20 0 0 20 0 1 0 125000 1000000 500";
+    uint64_t birth_ns = 0;
+    std::string comm;
+    bool ok = parse_procfs_stat_birth_time(stat, birth_ns, &comm);
+    assert(ok);
+    (void)ok;
+    assert(comm == "worker) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 999999");
+    
+    // Normal baseline value at 125000 ticks
+    uint64_t normal_birth_ns = 0;
+    const char* normal_stat = "4096 (worker) S 1 4096 4096 0 0 4194304 100 0 0 0 10 20 0 0 20 0 1 0 125000 1000000 500";
+    bool normal_ok = parse_procfs_stat_birth_time(normal_stat, normal_birth_ns);
+    assert(normal_ok);
+    (void)normal_ok;
+    
+    // Crucial check: birth_ns must equal the genuine starttime (125000 ticks), NOT 999999!
+    assert(birth_ns == normal_birth_ns);
+    std::cout << "[✓] test_procfs_stat_cve_2018_1124_parenthesis_injection passed\n";
+}
+
+void test_procfs_stat_malformed_inputs() {
+    uint64_t birth_ns = 0;
+
+    // 1. Null buffer
+    assert(!parse_procfs_stat_birth_time(nullptr, birth_ns));
+
+    // 2. Empty buffer
+    assert(!parse_procfs_stat_birth_time("", birth_ns));
+
+    // 3. Missing opening parenthesis
+    assert(!parse_procfs_stat_birth_time("4096 worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 100", birth_ns));
+
+    // 4. Missing closing parenthesis
+    assert(!parse_procfs_stat_birth_time("4096 (worker S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 100", birth_ns));
+
+    // 5. Inverted parentheses: ) before (
+    assert(!parse_procfs_stat_birth_time("4096 )worker( S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 100", birth_ns));
+
+    // 6. Insufficient tokens after ')' (< 20 fields)
+    assert(!parse_procfs_stat_birth_time("4096 (worker) S 1 2 3 4 5", birth_ns));
+
+    // 7. Non-numeric starttime
+    assert(!parse_procfs_stat_birth_time("4096 (worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 notanumber", birth_ns));
+
+    (void)birth_ns;
+    std::cout << "[✓] test_procfs_stat_malformed_inputs passed\n";
+}
+
+void test_procfs_stat_nested_and_special_comm() {
+    // Process name with spaces and nested parentheses
+    const char* stat = "100 ((sh) [kworker/0:0] (daemon)) S 1 100 100 0 0 0 0 0 0 0 5 5 0 0 20 0 1 0 50000 1000";
+    uint64_t birth_ns = 0;
+    std::string comm;
+    bool ok = parse_procfs_stat_birth_time(stat, birth_ns, &comm);
+    assert(ok);
+    (void)ok;
+    assert(comm == "(sh) [kworker/0:0] (daemon)");
+    assert(birth_ns > 0);
+    std::cout << "[✓] test_procfs_stat_nested_and_special_comm passed\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -394,7 +476,11 @@ int main() {
     test_neg_drift_15_protected_cidr_veto();
     test_sec_kern_02_multi_process_hiding();
     test_sec_kern_02_approved_multi_process_whitelist();
+    test_procfs_stat_normal();
+    test_procfs_stat_cve_2018_1124_parenthesis_injection();
+    test_procfs_stat_malformed_inputs();
+    test_procfs_stat_nested_and_special_comm();
     test_legacy_backwards_compatibility();
-    std::cout << "All 14 StateReconciler tests passed successfully.\n";
+    std::cout << "All 18 StateReconciler tests passed successfully.\n";
     return 0;
 }

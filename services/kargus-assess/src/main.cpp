@@ -681,17 +681,14 @@ void run_continuous_reconciliation_cycle(
             std::string stat_path = "/proc/" + std::to_string(target_pid) + "/stat";
             int sfd = ::open(stat_path.c_str(), O_RDONLY | O_CLOEXEC);
             if (sfd >= 0) {
-                char sbuf[512] = {0};
+                char sbuf[1024] = {0};
                 ssize_t sn = ::read(sfd, sbuf, sizeof(sbuf) - 1);
                 if (sn > 0) {
                     sbuf[sn] = '\0';
-                    char* p = std::strrchr(sbuf, ')');
-                    if (p) {
-                        unsigned long long starttime = 0;
-                        if (std::sscanf(p + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu", &starttime) == 1) {
-                            if (target_birth_time_ns == 0) {
-                                target_birth_time_ns = starttime * 10'000'000ULL;
-                            }
+                    uint64_t parsed_birth_ns = 0;
+                    if (kargus::assess::parse_procfs_stat_birth_time(sbuf, parsed_birth_ns)) {
+                        if (target_birth_time_ns == 0) {
+                            target_birth_time_ns = parsed_birth_ns;
                         }
                     }
                 }
