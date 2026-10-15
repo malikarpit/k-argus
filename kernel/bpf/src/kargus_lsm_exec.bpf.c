@@ -121,7 +121,18 @@ struct {
 } kargus_drops SEC(".maps");
 
 /*
- * Helper: Atomically record telemetry drop in per-CPU map
+ * Global Monotonic Drop Counter (SEC-KERN-04 / INV-E06)
+ * In multi-core systems, bpf_map_lookup_elem on BPF_MAP_TYPE_PERCPU_ARRAY returns
+ * only the calling CPU's slice. If CPU 2 drops events and CPU 5 processes the next event,
+ * snapshotting the per-CPU slice causes dropped_counter to oscillate non-monotonically.
+ * kargus_global_drops accumulates drops globally across all cores via __sync_fetch_and_add
+ * on the ring buffer saturation path (failure only). Admitted events snapshot this global
+ * value with zero lock contention or cache bouncing on the happy path.
+ */
+volatile __u64 kargus_global_drops SEC(".data") = 0;
+
+/*
+ * Helper: Atomically record telemetry drop in per-CPU map and global counter
  */
 static __always_inline void record_telemetry_drop(__u64 now_ns)
 {
@@ -131,6 +142,7 @@ static __always_inline void record_telemetry_drop(__u64 now_ns)
         stats->total_drops++;
         stats->last_drop_ns = now_ns;
     }
+    __sync_fetch_and_add(&kargus_global_drops, 1);
 }
 
 /*
@@ -270,10 +282,10 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     /* Avoid cross-core .bss atomics; FIFO ring buffer guarantees local order */
     record->sequence = 0;
 
-    /* Snapshot local per-CPU drop counter to detect upstream saturation */
+    /* Snapshot global monotonic drop counter to guarantee monotonic telemetry across multi-core systems (SEC-KERN-04, INV-E06) */
     __u32 drop_key = 0;
     struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = drop_stat ? (__u32)kargus_global_drops : 0;
 
     /* Step 5: Extract Process Credentials, Command Name & Lineage */
     __u64 uid_gid = bpf_get_current_uid_gid();

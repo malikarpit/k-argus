@@ -474,12 +474,22 @@ fn main() {
 
     let mut total_processed = 0;
     let mut total_rejected = 0;
+    let mut last_kernel_drops: u32 = 0;
     let mut framed_evidence_buf = Vec::with_capacity(65536 + 4);
     let mut proto_encode_buf = Vec::with_capacity(65536);
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
         let poll_res = observer.poll_events(config.timeout_ms, |record| {
+            // Track in-kernel drop counter to detect upstream saturation or skew (SEC-KERN-04, INV-E06)
+            if record.dropped_counter > last_kernel_drops {
+                let delta = record.dropped_counter - last_kernel_drops;
+                eprintln!("[OBS-KERNEL-DROPS] In-kernel drop detected: +{} (cumulative: {})", delta, record.dropped_counter);
+                last_kernel_drops = record.dropped_counter;
+            } else if record.dropped_counter < last_kernel_drops {
+                eprintln!("[WARN INV-E06] In-kernel drop counter non-monotonic: {} < {}", record.dropped_counter, last_kernel_drops);
+            }
+
             // Stamp each callback when the broker actually receives this event;
             // sampling before poll would let an empty wait age every event in
             // the next batch and manufacture stale receive coordinates.
