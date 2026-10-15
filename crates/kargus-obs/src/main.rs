@@ -393,6 +393,7 @@ fn main() {
         }
     };
 
+    // Standard AsyncHashEnricher::new() pool configured with audit enrichment logging callback
     let hash_enricher = Arc::new(AsyncHashEnricher::with_callback(
         Arc::new(|event_id: &str, binary_path: &str, hash: &[u8]| {
             eprintln!(
@@ -507,6 +508,7 @@ fn main() {
                         binary_path: exec.binary_path.clone(),
                         host_pid: record.anchor.host_pid,
                         inode: 0,
+                        mnt_ns_id: record.anchor.mnt_ns_id,
                     };
                     if let Err(e) = hash_enricher.try_submit(job) {
                         eprintln!("[OBS-HASH] Async hash worker queue saturated or dropped: {}", e);

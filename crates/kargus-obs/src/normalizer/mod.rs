@@ -39,20 +39,71 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
     hash_binary_file_with_inode(path).0
 }
 
-/// Computes SHA-256 and retrieves the opened inode to prevent TOCTOU race conditions (R-10).
-pub fn hash_binary_file_with_inode(path: &str) -> (Vec<u8>, u64) {
-    if path.is_empty() {
+/// Opens an executable file either through the procfs magic link `/proc/<host_pid>/exe`
+/// (resolving container mount namespaces, overlayfs, and chroot environments) or falling
+/// back to the provided host `path` (SEC-KERN-03).
+pub fn open_executable_file(path: &str, host_pid: u32, mnt_ns_id: u64) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        // 1. If host_pid > 0 and running in an environment with procfs (Linux):
+        if host_pid > 0 {
+            let proc_exe = format!("/proc/{}/exe", host_pid);
+            // Verify against PID recycling if mnt_ns_id >= 4026531840 (Linux dynamic ns floor):
+            let ns_valid = if mnt_ns_id >= 4026531840 {
+                let proc_ns_path = format!("/proc/{}/ns/mnt", host_pid);
+                match std::fs::metadata(&proc_ns_path) {
+                    Ok(meta) => {
+                        use std::os::unix::fs::MetadataExt;
+                        meta.ino() == mnt_ns_id
+                    }
+                    Err(_) => false,
+                }
+            } else {
+                true
+            };
+
+            if ns_valid {
+                // Open /proc/<host_pid>/exe WITHOUT O_NOFOLLOW because procfs magic links
+                // have symlink mode (S_IFLNK) and O_NOFOLLOW causes the kernel to fail with ELOOP.
+                if let Ok(file) = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+                    .open(&proc_exe)
+                {
+                    return Ok(file);
+                }
+            }
+        }
+
+        // 2. Fall back to opening path directly with O_NOFOLLOW to defend against symlink attacks
+        if path.is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "empty path"));
+        }
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        if path.is_empty() {
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "empty path"));
+        }
+        OpenOptions::new().read(true).open(path)
+    }
+}
+
+/// Computes SHA-256 and retrieves the opened inode to prevent TOCTOU race conditions (R-10, SEC-KERN-03).
+/// Safely resolves container mount namespaces via procfs magic link when host_pid > 0.
+pub fn hash_executable_file_with_inode(path: &str, host_pid: u32, mnt_ns_id: u64) -> (Vec<u8>, u64) {
+    if path.is_empty() && host_pid == 0 {
         return (Vec::new(), 0);
     }
 
     const MAX_BINARY_HASH_BYTES: u64 = 16 * 1024 * 1024;
     const CHUNK_BYTES: usize = 8 * 1024;
 
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
+    let mut file = match open_executable_file(path, host_pid, mnt_ns_id) {
         Ok(file) => file,
         Err(_) => return (Vec::new(), 0),
     };
@@ -101,6 +152,11 @@ pub fn hash_binary_file_with_inode(path: &str) -> (Vec<u8>, u64) {
     (hasher.finalize().to_vec(), inode)
 }
 
+/// Computes SHA-256 and retrieves the opened inode to prevent TOCTOU race conditions (R-10).
+pub fn hash_binary_file_with_inode(path: &str) -> (Vec<u8>, u64) {
+    hash_executable_file_with_inode(path, 0, 0)
+}
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
@@ -142,6 +198,17 @@ impl HashStore {
         self.cache.read().ok()?.get(path).cloned()
     }
 
+    pub fn get_scoped(&self, mnt_ns_id: u64, path: &str) -> Option<Vec<u8>> {
+        let lock = self.cache.read().ok()?;
+        if mnt_ns_id > 0 {
+            let key = format!("{}:{}", mnt_ns_id, path);
+            if let Some(h) = lock.get(&key) {
+                return Some(h.clone());
+            }
+        }
+        lock.get(path).cloned()
+    }
+
     pub fn get_by_inode(&self, inode: u64) -> Option<Vec<u8>> {
         if inode == 0 {
             return None;
@@ -153,6 +220,18 @@ impl HashStore {
         if let Ok(mut lock) = self.cache.write() {
             if lock.len() >= 1024 {
                 lock.clear();
+            }
+            lock.insert(path.to_string(), hash);
+        }
+    }
+
+    pub fn insert_scoped(&self, mnt_ns_id: u64, path: &str, hash: Vec<u8>) {
+        if let Ok(mut lock) = self.cache.write() {
+            if lock.len() >= 1024 {
+                lock.clear();
+            }
+            if mnt_ns_id > 0 {
+                lock.insert(format!("{}:{}", mnt_ns_id, path), hash.clone());
             }
             lock.insert(path.to_string(), hash);
         }
@@ -189,15 +268,33 @@ impl HashStore {
         }
         h
     }
+
+    pub fn get_or_compute_scoped(&self, mnt_ns_id: u64, host_pid: u32, path: &str) -> Vec<u8> {
+        if path.is_empty() {
+            return Vec::new();
+        }
+        if let Some(h) = self.get_scoped(mnt_ns_id, path) {
+            return h;
+        }
+        if self.is_async_enabled() {
+            return Vec::new();
+        }
+        let (h, _) = hash_executable_file_with_inode(path, host_pid, mnt_ns_id);
+        if !h.is_empty() {
+            self.insert_scoped(mnt_ns_id, path, h.clone());
+        }
+        h
+    }
 }
 
-/// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012, R-10).
+/// Hashing job submitted asynchronously off the ring-buffer ingestion datapath (FIX-012, R-10, SEC-KERN-03).
 #[derive(Debug, Clone, Default)]
 pub struct HashJob {
     pub event_id: String,
     pub binary_path: String,
     pub host_pid: u32,
     pub inode: u64,
+    pub mnt_ns_id: u64,
 }
 
 impl HashJob {
@@ -207,6 +304,7 @@ impl HashJob {
             binary_path: binary_path.into(),
             host_pid: 0,
             inode: 0,
+            mnt_ns_id: 0,
         }
     }
 
@@ -217,6 +315,11 @@ impl HashJob {
 
     pub fn with_inode(mut self, inode: u64) -> Self {
         self.inode = inode;
+        self
+    }
+
+    pub fn with_mnt_ns_id(mut self, mnt_ns_id: u64) -> Self {
+        self.mnt_ns_id = mnt_ns_id;
         self
     }
 }
@@ -280,13 +383,13 @@ impl AsyncHashEnricher {
                         let lock = rx_worker.lock().unwrap();
                         lock.recv()
                     } {
-                        let (hash, inode) = hash_binary_file_with_inode(&job.binary_path);
+                        let (hash, inode) = hash_executable_file_with_inode(&job.binary_path, job.host_pid, job.mnt_ns_id);
                         if !hash.is_empty() {
                             let effective_inode = if job.inode > 0 { job.inode } else { inode };
                             if effective_inode > 0 {
                                 store.insert_by_inode(effective_inode, hash.clone());
                             }
-                            store.insert(&job.binary_path, hash.clone());
+                            store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
 
                             // Consume event_id and invoke asynchronous enrichment callback (R-10, INV-E02)
                             if !job.event_id.is_empty() {
@@ -294,6 +397,7 @@ impl AsyncHashEnricher {
                                     cb(&job.event_id, &job.binary_path, &hash);
                                 }
                             }
+                            store.insert(&job.binary_path, hash);
                         }
                     }
                 });
@@ -474,19 +578,42 @@ impl ReusableNormalizer {
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
-            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05, R-10)
-            let mut sha256_binary = self.hash_store.get_or_compute(&binary_path);
+            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05, R-10, SEC-KERN-03)
+            let mut sha256_binary = if record.anchor.mnt_ns_id > 0 || record.anchor.host_pid > 0 {
+                self.hash_store.get_or_compute_scoped(
+                    record.anchor.mnt_ns_id,
+                    record.anchor.host_pid,
+                    &binary_path,
+                )
+            } else {
+                self.hash_store.get_or_compute(&binary_path)
+            };
 
             // Fast-path synchronous hashing for small binaries (<= 64 KB):
             // Hashes small binaries in < 15 µs well within the 50 µs SLA without waiting for background worker
             if sha256_binary.is_empty() && !binary_path.is_empty() {
-                if let Ok(meta) = std::fs::metadata(&binary_path) {
+                let meta_res = if record.anchor.host_pid > 0 {
+                    std::fs::metadata(format!("/proc/{}/exe", record.anchor.host_pid))
+                        .or_else(|_| std::fs::metadata(&binary_path))
+                } else {
+                    std::fs::metadata(&binary_path)
+                };
+                if let Ok(meta) = meta_res {
                     if meta.is_file() && meta.len() <= 65536 {
-                        let (fast_hash, inode) = hash_binary_file_with_inode(&binary_path);
+                        let (fast_hash, inode) = hash_executable_file_with_inode(
+                            &binary_path,
+                            record.anchor.host_pid,
+                            record.anchor.mnt_ns_id,
+                        );
                         if !fast_hash.is_empty() {
                             if inode > 0 {
                                 self.hash_store.insert_by_inode(inode, fast_hash.clone());
                             }
+                            self.hash_store.insert_scoped(
+                                record.anchor.mnt_ns_id,
+                                &binary_path,
+                                fast_hash.clone(),
+                            );
                             self.hash_store.insert(&binary_path, fast_hash.clone());
                             sha256_binary = fast_hash;
                         }
@@ -501,6 +628,7 @@ impl ReusableNormalizer {
                         binary_path: binary_path.clone(),
                         host_pid: record.anchor.host_pid,
                         inode: 0,
+                        mnt_ns_id: record.anchor.mnt_ns_id,
                     };
                     if let Err(TrySendError::Full(_)) = enricher.try_submit(job) {
                         enricher.record_queue_drop();
@@ -743,6 +871,7 @@ mod tests {
             binary_path: "/bin/sh".to_string(),
             host_pid: 1234,
             inode: 0,
+            mnt_ns_id: 0,
         };
 
         let submit_res = enricher.try_submit(job);
@@ -828,5 +957,24 @@ mod tests {
         assert!(elapsed.as_micros() < 500, "Hashing 64KB file took {} µs", elapsed.as_micros());
 
         let _ = std::fs::remove_file(temp_bin);
+    }
+
+    #[test]
+    fn test_scoped_hash_store_separation() {
+        let store = HashStore::new();
+        let hash_a = vec![0x01u8; 32];
+        let hash_b = vec![0x02u8; 32];
+
+        store.insert_scoped(4026531841, "/bin/sh", hash_a.clone());
+        store.insert_scoped(4026531842, "/bin/sh", hash_b.clone());
+
+        assert_eq!(store.get_scoped(4026531841, "/bin/sh"), Some(hash_a));
+        assert_eq!(store.get_scoped(4026531842, "/bin/sh"), Some(hash_b));
+    }
+
+    #[test]
+    fn test_open_executable_fallback_on_nonexistent_pid() {
+        let res = open_executable_file("/nonexistent/file/path", 99999999, 4026531841);
+        assert!(res.is_err());
     }
 }
