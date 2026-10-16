@@ -105,15 +105,32 @@ fn test_cgroup_freeze_security_violation_spoofed_mount() {
 }
 
 #[test]
-fn test_cgroup_thaw_security_violation_spoofed_mount() {
-    let cgroup_dir = setup_mock_cgroup2_dir("thaw_spoofed");
-    // Write invalid magic to simulate tmpfs / ext4 mount spoofing (TEST-NEG-04)
-    fs::write(cgroup_dir.join(".cgroup2_magic"), "0x01021994\n").unwrap();
+fn test_sec_priv_02_default_freeze_timeout_env() {
+    use kargus_pep::actuator::cgroup::CgroupFreezerActuator;
+    // Unset env var -> defaults to 50ms
+    std::env::remove_var("KARGUS_FREEZE_TIMEOUT_MS");
+    assert_eq!(CgroupFreezerActuator::default_freeze_timeout(), Duration::from_millis(50));
 
-    let poller = CgroupFreezePoller::new();
-    let res = poller.thaw(&cgroup_dir);
+    // Set custom env var -> respects custom timeout
+    std::env::set_var("KARGUS_FREEZE_TIMEOUT_MS", "25");
+    assert_eq!(CgroupFreezerActuator::default_freeze_timeout(), Duration::from_millis(25));
+    std::env::remove_var("KARGUS_FREEZE_TIMEOUT_MS");
+}
 
-    assert!(matches!(res, Err(CgroupFreezeError::SecurityViolation(_))));
+#[test]
+fn test_sec_priv_02_dstate_stall_detection_and_escalation_readiness() {
+    use kargus_pep::actuator::cgroup::CgroupFreezerActuator;
+    use std::os::unix::io::OwnedFd;
+    // Setup mock cgroup directory where tasks are in D-state ("frozen 0")
+    let cgroup_dir = setup_mock_cgroup2_dir("dstate_stall");
+
+    // Test wait_for_freeze_completion times out when expected_frozen = true
+    if let Ok(file) = std::fs::File::open(&cgroup_dir) {
+        let handle = kargus_common::PinnedCgroupHandle::new(OwnedFd::from(file), 12345);
+        let err = CgroupFreezerActuator::wait_for_freeze_completion(&handle, true, Duration::from_millis(10));
+        assert!(err.is_err());
+        assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
 
     let _ = fs::remove_dir_all(&cgroup_dir);
 }

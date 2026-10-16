@@ -124,6 +124,14 @@ impl AdmittedBpfMutation {
             ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
                 (KARGUS_DENY_SOCKET, false)
             }
+            ContainmentActionType::ActionTypeCgroupFreeze => {
+                // Tier E2 escalation fallback under ADR-0024 & SEC-PRIV-02
+                (KARGUS_DENY_SOCKET, false)
+            }
+            ContainmentActionType::ActionTypeCgroupThaw => {
+                // Rollback Tier E2 escalation flags upon thawing
+                (KARGUS_DENY_SOCKET, true)
+            }
             ContainmentActionType::ActionTypeBpfLsmBlock => {
                 (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE, false)
             }
@@ -199,6 +207,7 @@ impl AdmittedXdpMutation {
         let block = match token.action_type() {
             ContainmentActionType::ActionTypeNetworkIsolate if !token.target_resource.is_empty() => true,
             ContainmentActionType::ActionTypeNetworkRelease if !token.target_resource.is_empty() => false,
+            ContainmentActionType::ActionTypeCgroupFreeze if !token.target_resource.is_empty() => true,
             _ => return None,
         };
         if ctx.current_time_ns == 0 || ctx.current_wall_time_unix_ns == 0 {
@@ -732,12 +741,60 @@ impl<'a> TargetPepPipeline<'a> {
         // validity window into local monotonic/boottime deadlines so no backend
         // can actuate after the signed lease expires.
         // Stage 5: Kernel Actuation & Epistemic Level 1 (COMMITTED)
+        let mut escalated_to_tier_e2 = false;
         let commit_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze => {
                 if let (Some(handle), Some(receipt)) =
                     (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
                 {
-                    CgroupFreezerActuator::freeze_pinned(handle, receipt)
+                    let freeze_timeout = token
+                        .parameter_bounds
+                        .as_ref()
+                        .and_then(|p| (p.max_duration_ms > 0).then_some(Duration::from_millis(p.max_duration_ms.min(50))))
+                        .unwrap_or_else(CgroupFreezerActuator::default_freeze_timeout);
+
+                    match CgroupFreezerActuator::freeze_pinned_with_timeout(handle, receipt, freeze_timeout) {
+                        Ok(()) => Ok(()),
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                            // D-State Freeze Stall Detected (SEC-PRIV-02, ADR-0024)!
+                            // Kernel task is stuck in TASK_UNINTERRUPTIBLE (D-state).
+                            // Automatically escalate to Tier E2 line-rate network isolation.
+                            let mut fallback_success = false;
+
+                            // 1. Try In-Kernel eBPF LSM socket denial
+                            if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
+                                if self.bpf_actuator.verify_attachment() {
+                                    if self.bpf_actuator.set_containment_flags_after_admission(
+                                        bpf_receipt,
+                                        target_cgroup_id,
+                                        KARGUS_DENY_SOCKET,
+                                    ).is_ok() {
+                                        fallback_success = true;
+                                        escalated_to_tier_e2 = true;
+                                    }
+                                }
+                            }
+
+                            // 2. Try XDP line-rate network drop if IP/prefix target is bound
+                            if !fallback_success {
+                                if let (Some(actuator), Some(xdp_receipt)) = (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
+                                    if actuator.is_attached() {
+                                        if actuator.block_ip_after_admission(xdp_receipt, xdp_receipt.prefix()).is_ok() {
+                                            fallback_success = true;
+                                            escalated_to_tier_e2 = true;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if fallback_success {
+                                Ok(())
+                            } else {
+                                Err(e)
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
                 } else {
                     Err(std::io::Error::new(
                         std::io::ErrorKind::NotFound,
@@ -749,6 +806,16 @@ impl<'a> TargetPepPipeline<'a> {
                 if let (Some(handle), Some(receipt)) =
                     (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
                 {
+                    // Rollback both cgroup freeze and any escalated BPF LSM socket denial flags
+                    if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
+                        if self.bpf_actuator.verify_attachment() {
+                            let _ = self.bpf_actuator.remove_containment_after_admission(
+                                bpf_receipt,
+                                target_cgroup_id,
+                                KARGUS_DENY_SOCKET,
+                            );
+                        }
+                    }
                     CgroupFreezerActuator::thaw_pinned(handle, receipt)
                 } else {
                     Err(std::io::Error::new(
@@ -868,7 +935,25 @@ impl<'a> TargetPepPipeline<'a> {
         let oracle_timeout = Duration::from_millis(token.parameter_bounds.as_ref().map_or(2_000, |p| p.max_duration_ms));
         let obs_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold => {
-                if let Some(ref handle) = pinned_cgroup {
+                if escalated_to_tier_e2 {
+                    // SEC-PRIV-02: Verify Tier E2 containment effect (BPF LSM socket denial or XDP block)
+                    let bpf_verified = self.bpf_actuator.get_containment_flags(target_cgroup_id).map(|flags| {
+                        flags.map_or(false, |v| v & KARGUS_DENY_SOCKET != 0)
+                    }).unwrap_or(false);
+
+                    let xdp_verified = if let (Some(actuator), Some(receipt)) = (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
+                        let now_ns = kargus_common::try_boottime_now_ns().unwrap_or(0);
+                        actuator.try_has_exact_block(receipt.prefix(), now_ns).unwrap_or(false)
+                    } else {
+                        false
+                    };
+
+                    if bpf_verified || xdp_verified {
+                        Ok(OracleObservation::EffectObserved { latency_micros: 0 })
+                    } else {
+                        Ok(OracleObservation::TimeoutOrUnknown)
+                    }
+                } else if let Some(ref handle) = pinned_cgroup {
                     ObservationOracle::verify_frozen_target_postcondition(
                         handle,
                         target.host_pid,

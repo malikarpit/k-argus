@@ -79,13 +79,32 @@ impl CgroupFreezePoller {
 pub struct CgroupFreezerActuator;
 
 impl CgroupFreezerActuator {
+    /// Default timeout for cgroup freeze transition verification (ADR-0024).
+    pub fn default_freeze_timeout() -> Duration {
+        if let Ok(val) = std::env::var("KARGUS_FREEZE_TIMEOUT_MS") {
+            if let Ok(ms) = val.parse::<u64>() {
+                return Duration::from_millis(ms);
+            }
+        }
+        Duration::from_millis(50)
+    }
+
     /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
     /// The common resolver supplies the descriptor but does not expose mutation.
     pub(crate) fn freeze_pinned(
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
     ) -> io::Result<()> {
-        Self::set_pinned_freeze_state(handle, true, admission)
+        Self::freeze_pinned_with_timeout(handle, admission, Self::default_freeze_timeout())
+    }
+
+    /// Freezes target cgroup with explicit timeout bounds (SEC-PRIV-02).
+    pub(crate) fn freeze_pinned_with_timeout(
+        handle: &kargus_common::PinnedCgroupHandle,
+        admission: &AdmittedCgroupMutation,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        Self::set_pinned_freeze_state_with_timeout(handle, true, admission, timeout)
     }
 
     /// Reverses a previously authorized freeze through the same pinned cgroup
@@ -94,13 +113,23 @@ impl CgroupFreezerActuator {
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
     ) -> io::Result<()> {
-        Self::set_pinned_freeze_state(handle, false, admission)
+        Self::thaw_pinned_with_timeout(handle, admission, Self::default_freeze_timeout())
     }
 
-    fn set_pinned_freeze_state(
+    /// Thaws target cgroup with explicit timeout bounds (SEC-PRIV-02).
+    pub(crate) fn thaw_pinned_with_timeout(
+        handle: &kargus_common::PinnedCgroupHandle,
+        admission: &AdmittedCgroupMutation,
+        timeout: Duration,
+    ) -> io::Result<()> {
+        Self::set_pinned_freeze_state_with_timeout(handle, false, admission, timeout)
+    }
+
+    fn set_pinned_freeze_state_with_timeout(
         handle: &kargus_common::PinnedCgroupHandle,
         frozen: bool,
         admission: &AdmittedCgroupMutation,
+        timeout: Duration,
     ) -> io::Result<()> {
         if !admission.permits(handle.cgroup_id(), frozen) {
             return Err(io::Error::new(
@@ -121,7 +150,7 @@ impl CgroupFreezerActuator {
         control.flush()?;
 
         // Verified asynchronous completion: poll cgroup.events until expected state is confirmed
-        Self::wait_for_freeze_completion(handle, frozen, Duration::from_millis(50))
+        Self::wait_for_freeze_completion(handle, frozen, timeout)
     }
 
     /// Asynchronous completion state machine (REQ-KERN-003, Section 5.4).
