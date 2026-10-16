@@ -164,6 +164,10 @@ fn signed_delta(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
+/// Maximum sane monotonic timestamp in nanoseconds (~317 years).
+/// Defends against signed-to-unsigned conversion underflow (SEC-FLOW-02, SEC-FLOW-DATA-01).
+pub const MAX_SANE_MONOTONIC_TIMESTAMP_NS: u64 = 10_000_000_000_000_000_000;
+
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     enrolled_keys: HashMap<String, VerifyingKey>,
@@ -354,6 +358,14 @@ impl ReceiverValidator {
                 authenticated_header: Some(auth_header),
             };
         }
+        if send_time >= MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::SchemaViolation(
+                    "Sender monotonic timestamp exceeds maximum sane ceiling (potential signed underflow)".into()
+                ),
+                authenticated_header: Some(auth_header),
+            };
+        }
 
         // Check event/observation/transmit ordering only within the sender's
         // single monotonic domain. Receiver-side age requires a challenge or a
@@ -377,6 +389,17 @@ impl ReceiverValidator {
                         if temp.validity_time_ns == 0 {
                             return ValidationOutcome::Rejected {
                                 error: ValidationError::SchemaViolation("Protobuf observation payload missing mandatory validity_time_ns (validity expiry omission forbidden)".into()),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
+                        if temp.event_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                            || temp.observe_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                            || temp.validity_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                        {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation(
+                                    "Protobuf observation payload temporal coordinates exceed maximum sane ceiling (potential signed underflow)".into(),
+                                ),
                                 authenticated_header: Some(auth_header),
                             };
                         }
@@ -412,6 +435,17 @@ impl ReceiverValidator {
 
                     match (te_cand, to_cand, tv_cand) {
                         (Some(te_val), Some(to_val), Some(tv_val)) if te_val > 0 && to_val > 0 && tv_val > 0 => {
+                            if te_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                                || to_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                                || tv_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                            {
+                                return ValidationOutcome::Rejected {
+                                    error: ValidationError::SchemaViolation(
+                                        "JSON observation payload temporal coordinates exceed maximum sane ceiling (potential signed underflow)".into(),
+                                    ),
+                                    authenticated_header: Some(auth_header),
+                                };
+                            }
                             t_e = Some(te_val);
                             t_o = Some(to_val);
                             t_v = Some(tv_val);

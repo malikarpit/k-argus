@@ -494,11 +494,10 @@ void StateReconciler::clear_desired_policies() {
 
 DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality) {
     auto t0 = std::chrono::steady_clock::now();
-    uint64_t now_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()
-        ).count()
-    );
+    const auto now_count = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        t0.time_since_epoch()
+    ).count();
+    uint64_t now_ns = static_cast<uint64_t>(std::max<int64_t>(0, now_count));
 
     DriftReport report;
     report.scan_timestamp_ns = now_ns;
@@ -542,9 +541,8 @@ DriftReport StateReconciler::reconcile_state(const KernelObservedState& reality)
     }
 
     auto t1 = std::chrono::steady_clock::now();
-    report.scan_duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count()
-    );
+    const auto dur_count = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+    report.scan_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, dur_count));
 
     return report;
 }

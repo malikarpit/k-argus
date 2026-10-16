@@ -344,6 +344,88 @@ void test_parse_observation_event_parent_lineage() {
     std::cout << "  ✔ PASS: test_parse_observation_event_parent_lineage passed.\n";
 }
 
+void test_reject_temporal_and_anchor_ceiling_overflow() {
+    std::cout << "[TEST] Running test_reject_temporal_and_anchor_ceiling_overflow...\n";
+
+    // 1. Observation with underflowed temporal coordinate (2^64 - 1)
+    std::vector<uint8_t> child_anchor_bytes;
+    encode_string_field(1, "550e8400-e29b-41d4-a716-446655440000", child_anchor_bytes);
+    encode_string_field(2, "12345", child_anchor_bytes);
+    encode_varint_field(3, 1000000ULL, child_anchor_bytes);
+    encode_varint_field(4, 2000ULL, child_anchor_bytes);
+    encode_varint_field(5, 4026531840ULL, child_anchor_bytes);
+
+    std::vector<uint8_t> exec_event_bytes;
+    encode_tag(1, 2, exec_event_bytes);
+    encode_varint(child_anchor_bytes.size(), exec_event_bytes);
+    exec_event_bytes.insert(exec_event_bytes.end(), child_anchor_bytes.begin(), child_anchor_bytes.end());
+    encode_string_field(2, "/bin/sh", exec_event_bytes);
+
+    std::vector<uint8_t> obs_overflow_temporal;
+    encode_string_field(1, "evt-overflow-temp", obs_overflow_temporal);
+    encode_tag(2, 2, obs_overflow_temporal);
+    std::vector<uint8_t> temporal_bytes;
+    // Underflowed event_time_ns (2^64 - 1)
+    encode_varint_field(1, 18446744073709551615ULL, temporal_bytes);
+    encode_varint_field(2, 18446744073709551615ULL, temporal_bytes);
+    encode_varint_field(3, 18446744073709551615ULL, temporal_bytes);
+    encode_varint_field(4, 18446744073709551615ULL, temporal_bytes);
+    encode_varint_field(5, 18446744073709551615ULL, temporal_bytes);
+    encode_varint(temporal_bytes.size(), obs_overflow_temporal);
+    obs_overflow_temporal.insert(obs_overflow_temporal.end(), temporal_bytes.begin(), temporal_bytes.end());
+    encode_varint_field(3, 1, obs_overflow_temporal);
+    encode_varint_field(4, 1, obs_overflow_temporal);
+    encode_tag(5, 2, obs_overflow_temporal);
+    encode_varint(exec_event_bytes.size(), obs_overflow_temporal);
+    obs_overflow_temporal.insert(obs_overflow_temporal.end(), exec_event_bytes.begin(), exec_event_bytes.end());
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    const auto evidence_overflow = sign_observation_envelope(obs_overflow_temporal, trusted_keys);
+    auto res_overflow = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_overflow.data(), evidence_overflow.size(), trusted_keys);
+    assert(!res_overflow.has_value());
+    (void)res_overflow;
+
+    // 2. Observation with underflowed anchor birth time (2^64 - 1)
+    std::vector<uint8_t> child_anchor_overflow;
+    encode_string_field(1, "550e8400-e29b-41d4-a716-446655440000", child_anchor_overflow);
+    encode_string_field(2, "12345", child_anchor_overflow);
+    encode_varint_field(3, 18446744073709551615ULL, child_anchor_overflow); // overflow birth
+    encode_varint_field(4, 2000ULL, child_anchor_overflow);
+    encode_varint_field(5, 4026531840ULL, child_anchor_overflow);
+
+    std::vector<uint8_t> exec_overflow_anchor;
+    encode_tag(1, 2, exec_overflow_anchor);
+    encode_varint(child_anchor_overflow.size(), exec_overflow_anchor);
+    exec_overflow_anchor.insert(exec_overflow_anchor.end(), child_anchor_overflow.begin(), child_anchor_overflow.end());
+    encode_string_field(2, "/bin/sh", exec_overflow_anchor);
+
+    std::vector<uint8_t> obs_overflow_anchor;
+    encode_string_field(1, "evt-overflow-anchor", obs_overflow_anchor);
+    encode_tag(2, 2, obs_overflow_anchor);
+    std::vector<uint8_t> temporal_valid;
+    encode_varint_field(1, 1000000ULL, temporal_valid);
+    encode_varint_field(2, 1000000ULL, temporal_valid);
+    encode_varint_field(3, 1100000ULL, temporal_valid);
+    encode_varint_field(4, 1200000ULL, temporal_valid);
+    encode_varint_field(5, 12000000ULL, temporal_valid);
+    encode_varint(temporal_valid.size(), obs_overflow_anchor);
+    obs_overflow_anchor.insert(obs_overflow_anchor.end(), temporal_valid.begin(), temporal_valid.end());
+    encode_varint_field(3, 1, obs_overflow_anchor);
+    encode_varint_field(4, 1, obs_overflow_anchor);
+    encode_tag(5, 2, obs_overflow_anchor);
+    encode_varint(exec_overflow_anchor.size(), obs_overflow_anchor);
+    obs_overflow_anchor.insert(obs_overflow_anchor.end(), exec_overflow_anchor.begin(), exec_overflow_anchor.end());
+
+    const auto evidence_anchor_overflow = sign_observation_envelope(obs_overflow_anchor, trusted_keys);
+    auto res_anchor_overflow = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        evidence_anchor_overflow.data(), evidence_anchor_overflow.size(), trusted_keys);
+    assert(!res_anchor_overflow.has_value());
+    (void)res_anchor_overflow;
+
+    std::cout << "  ✔ PASS: test_reject_temporal_and_anchor_ceiling_overflow passed.\n";
+}
+
 } // namespace
 
 int main() {
@@ -353,6 +435,7 @@ int main() {
     test_reject_corrupted_and_oversized();
     test_parse_observation_event_traversal_uncertainty();
     test_parse_observation_event_parent_lineage();
+    test_reject_temporal_and_anchor_ceiling_overflow();
     std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
     return 0;
 }

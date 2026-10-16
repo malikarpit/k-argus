@@ -649,3 +649,98 @@ fn test_cat07_proto_observation_missing_validity_rejected_r07() {
     assert!(matches!(res, Err(ValidationError::SchemaViolation(msg)) if msg.contains("validity_time_ns")));
 }
 
+#[test]
+fn test_sec_flow_02_wire_ceiling_rejected() {
+    let (sk, vk) = test_keys();
+    let validator = setup_validator("spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", vk);
+    let now_ns = 1_000_000_000;
+
+    // 1. Underflowed send_timestamp_ns (u64::MAX)
+    let frame_overflow_send = make_valid_frame(
+        "spiffe://kargus.mesh/node/node-b",
+        "spiffe://kargus.mesh/node/node-a",
+        "550e8400-e29b-41d4-a716-446655440076",
+        1,
+        &sk,
+        b"{\"event_id\":\"ev-overflow\",\"event_time_ns\":1000,\"observe_time_ns\":2000,\"validity_time_ns\":5000}",
+        u64::MAX, // underflowed timestamp
+    );
+    let res_send = validator.validate_frame(&frame_overflow_send, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res_send, Err(ValidationError::SchemaViolation(msg)) if msg.contains("Sender monotonic timestamp exceeds maximum sane ceiling")));
+
+    // 2. Underflowed protobuf observation coordinates (u64::MAX)
+    let send_time = now_ns - 100_000;
+    let coord = kargus_mesh::validator::TemporalCoordinateProto {
+        event_time_ns: u64::MAX, // underflowed coordinate
+        observe_time_ns: send_time,
+        receive_time_ns: 0,
+        process_time_ns: 0,
+        validity_time_ns: send_time + 10_000_000_000,
+        clock_dispersion_ns: 0,
+    };
+    let obs_proto = kargus_mesh::validator::ObservationTemporalProto {
+        event_id: "ev-proto-overflow".to_string(),
+        temporal: Some(coord),
+    };
+    let mut payload = Vec::new();
+    obs_proto.encode(&mut payload).unwrap();
+    let pae = compute_dsse_pae("application/vnd.kargus.observation.v1+proto", &payload);
+    let sig = sk.sign(&pae);
+    let msg = MeshEvidenceMessage {
+        header: Some(MeshHeader {
+            message_id: "550e8400-e29b-41d4-a716-446655440077".to_string(),
+            sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+            recipient_spiffe_id: "spiffe://kargus.mesh/node/node-a".to_string(),
+            sequence_dot: 2,
+            sender_incarnation: 1,
+            send_timestamp_ns: send_time,
+        }),
+        evidence: Some(EvidenceObject {
+            payload_type: "application/vnd.kargus.observation.v1+proto".to_string(),
+            payload,
+            signatures: vec![SignatureEntry {
+                key_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+                sig: sig.to_vec(),
+            }],
+        }),
+    };
+    let mut frame = Vec::new();
+    msg.encode(&mut frame).unwrap();
+    let res_proto = validator.validate_frame(&frame, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res_proto, Err(ValidationError::SchemaViolation(msg)) if msg.contains("temporal coordinates exceed maximum sane ceiling")));
+
+    // 3. Underflowed JSON observation coordinates (u64::MAX)
+    let json_payload = serde_json::json!({
+        "event_id": "ev-json-overflow",
+        "event_time_ns": u64::MAX,
+        "observe_time_ns": send_time,
+        "validity_time_ns": send_time + 10_000_000_000,
+        "data": "test"
+    }).to_string().into_bytes();
+    let pae_json = compute_dsse_pae("application/vnd.kargus.observation.v1+json", &json_payload);
+    let sig_json = sk.sign(&pae_json);
+    let msg_json = MeshEvidenceMessage {
+        header: Some(MeshHeader {
+            message_id: "550e8400-e29b-41d4-a716-446655440078".to_string(),
+            sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+            recipient_spiffe_id: "spiffe://kargus.mesh/node/node-a".to_string(),
+            sequence_dot: 3,
+            sender_incarnation: 1,
+            send_timestamp_ns: send_time,
+        }),
+        evidence: Some(EvidenceObject {
+            payload_type: "application/vnd.kargus.observation.v1+json".to_string(),
+            payload: json_payload,
+            signatures: vec![SignatureEntry {
+                key_id: "spiffe://kargus.mesh/node/node-b".to_string(),
+                sig: sig_json.to_vec(),
+            }],
+        }),
+    };
+    let mut frame_json = Vec::new();
+    msg_json.encode(&mut frame_json).unwrap();
+    let res_json = validator.validate_frame(&frame_json, "spiffe://kargus.mesh/node/node-b", now_ns).into_result();
+    assert!(matches!(res_json, Err(ValidationError::SchemaViolation(msg)) if msg.contains("temporal coordinates exceed maximum sane ceiling")));
+}
+
+

@@ -374,9 +374,8 @@ void send_proposal_to_authority(
 
 uint64_t get_monotonic_time_ns() {
     const auto now = std::chrono::steady_clock::now();
-    return static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count()
-    );
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+    return static_cast<uint64_t>(std::max<int64_t>(0, count));
 }
 
 kargus::assess::DesiredSecurityState init_desired_state(

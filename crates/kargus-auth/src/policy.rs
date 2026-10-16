@@ -150,6 +150,7 @@ impl PolicyEngine {
         if parse_uuid_to_bytes(&target.host_boot_uuid).is_none()
             || parse_cgroup_id(&target.cgroup_uuid).is_none()
             || target.pidfd_birth_nsec == 0
+            || target.pidfd_birth_nsec >= 10_000_000_000_000_000_000
             || target.host_pid == 0
             || target.mnt_ns_id == 0
         {

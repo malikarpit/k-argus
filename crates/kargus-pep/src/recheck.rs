@@ -339,6 +339,10 @@ impl StateRechecker {
             return Err("Uninitialized target birth nsec (0): anchor must possess non-zero birth time".into());
         }
 
+        if anchor_birth_nsec >= 10_000_000_000_000_000_000 {
+            return Err("Target birth nsec exceeds maximum sane ceiling (potential signed underflow)".into());
+        }
+
         if clk_tck == 0 {
             return Err("Invalid zero clock-tick rate".into());
         }

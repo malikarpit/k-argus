@@ -600,7 +600,8 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     }
 
     const auto end = std::chrono::steady_clock::now();
-    res.duration_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
     return res;
 }
 

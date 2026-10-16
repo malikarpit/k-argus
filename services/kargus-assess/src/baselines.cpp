@@ -46,8 +46,8 @@ EvaluationResult BaselineB0Evaluator::evaluate(
     res.justification = "B0 local-only evaluation (blind to peer network)";
 
     const auto end = std::chrono::steady_clock::now();
-    res.evaluation_duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.evaluation_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
 
     return res;
 }
@@ -100,8 +100,8 @@ EvaluationResult BaselineB1Evaluator::evaluate(
                             : "B1 zero authoritative root evidence found";
 
     const auto end = std::chrono::steady_clock::now();
-    res.evaluation_duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.evaluation_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
 
     return res;
 }
@@ -145,8 +145,8 @@ EvaluationResult BaselineB2Evaluator::evaluate(
     res.justification = "B2 classical majority quorum vote (tau=1.0, Neff=N)";
 
     const auto end = std::chrono::steady_clock::now();
-    res.evaluation_duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.evaluation_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
 
     return res;
 }
@@ -203,8 +203,8 @@ EvaluationResult BaselineB3Evaluator::evaluate(
     res.justification = "B3 trust-weighted aggregation without structural clustering";
 
     const auto end = std::chrono::steady_clock::now();
-    res.evaluation_duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.evaluation_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
 
     return res;
 }

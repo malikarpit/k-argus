@@ -1164,3 +1164,23 @@ fn test_pipeline_cgroup_traversal_sanitization() {
     assert!(mint_result.is_err());
 }
 
+#[test]
+fn test_sec_flow_02_verify_process_timing_overflow_rejected() {
+    use kargus_pep::StateRechecker;
+
+    // 1. Underflowed anchor birth nsec (u64::MAX)
+    let res_max = StateRechecker::verify_process_timing(u64::MAX, 100, 100);
+    assert!(res_max.is_err());
+    assert!(res_max.unwrap_err().contains("exceeds maximum sane ceiling"));
+
+    // 2. Ceiling boundary: 10_000_000_000_000_000_000
+    let res_ceiling = StateRechecker::verify_process_timing(10_000_000_000_000_000_000, 100, 100);
+    assert!(res_ceiling.is_err());
+    assert!(res_ceiling.unwrap_err().contains("exceeds maximum sane ceiling"));
+
+    // 3. Normal valid timing (1 second uptime at 100 Hz -> 100 ticks)
+    let res_valid = StateRechecker::verify_process_timing(1_000_000_000, 100, 100);
+    assert!(res_valid.is_ok());
+}
+
+

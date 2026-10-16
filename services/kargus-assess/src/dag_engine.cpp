@@ -468,8 +468,8 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     if (saturated) {
         result.status = DAGStatus::SATURATED_SIBLINGS;
         const auto end_time = std::chrono::steady_clock::now();
-        result.duration_ns = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
+        const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count();
+        result.duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
         return result;
     }
 
@@ -526,8 +526,8 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
     }
 
     const auto end_time = std::chrono::steady_clock::now();
-    result.duration_ns = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count());
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time).count();
+    result.duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
 
     return result;
 }

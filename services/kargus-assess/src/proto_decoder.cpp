@@ -15,6 +15,8 @@ namespace kargus::assess {
 
 namespace {
 
+constexpr uint64_t kMaxSaneMonotonicTimestampNs = 10'000'000'000'000'000'000ULL; // ~317 years ceiling (SEC-FLOW-DATA-01)
+
 bool read_varint(const uint8_t*& ptr, const uint8_t* end, uint64_t& val) {
     val = 0;
     for (unsigned int index = 0; index < 10 && ptr < end; ++index) {
@@ -197,11 +199,26 @@ bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, ParsedProcess
             uint64_t val = 0;
             if (!read_varint(ptr, end, val)) return false;
             switch (tag) {
-                case 1: out.event_time_ns = val; break;
-                case 2: out.observed_time_ns = val; break;
-                case 3: out.receive_time_ns = val; break;
-                case 4: out.process_time_ns = val; break;
-                case 5: out.validity_time_ns = val; break;
+                case 1:
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.event_time_ns = val;
+                    break;
+                case 2:
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.observed_time_ns = val;
+                    break;
+                case 3:
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.receive_time_ns = val;
+                    break;
+                case 4:
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.process_time_ns = val;
+                    break;
+                case 5:
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.validity_time_ns = val;
+                    break;
                 case 6:
                     if (val > std::numeric_limits<uint32_t>::max()) return false;
                     out.clock_dispersion_ns = static_cast<uint32_t>(val);
@@ -244,8 +261,10 @@ bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, ParsedP
                 if (wire != 0) return false;
                 uint64_t val = 0;
                 if (!read_varint(ptr, end, val)) return false;
-                if (tag == 3) out.birth_time_ns = val;
-                else if (tag == 4) {
+                if (tag == 3) {
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.birth_time_ns = val;
+                } else if (tag == 4) {
                     if (val > std::numeric_limits<uint32_t>::max()) return false;
                     out.host_pid = static_cast<uint32_t>(val);
                 } else out.mnt_ns_id = val;
@@ -287,8 +306,10 @@ bool ProtoDecoder::parse_parent_anchor(const uint8_t* data, size_t len, ParsedPr
                 if (wire != 0) return false;
                 uint64_t val = 0;
                 if (!read_varint(ptr, end, val)) return false;
-                if (tag == 3) out.parent_birth_time_ns = val;
-                else if (tag == 4) {
+                if (tag == 3) {
+                    if (val >= kMaxSaneMonotonicTimestampNs) return false;
+                    out.parent_birth_time_ns = val;
+                } else if (tag == 4) {
                     if (val > std::numeric_limits<uint32_t>::max()) return false;
                     out.parent_host_pid = static_cast<uint32_t>(val);
                 } else out.parent_mnt_ns_id = val;

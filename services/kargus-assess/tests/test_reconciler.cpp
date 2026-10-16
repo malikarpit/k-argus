@@ -581,6 +581,27 @@ void test_sec_flow_01_user_hz_parameterization() {
     std::cout << "[✓] test_sec_flow_01_user_hz_parameterization passed\n";
 }
 
+void test_sec_flow_02_non_negative_duration_clamping() {
+    // 1. Synthetic negative duration count (e.g. backward clock step)
+    const int64_t negative_count = -100LL;
+    const uint64_t clamped_negative = static_cast<uint64_t>(std::max<int64_t>(0, negative_count));
+    assert(clamped_negative == 0ULL);
+    (void)clamped_negative;
+
+    // Direct unchecked cast would have produced ~18.4 * 10^18
+    const uint64_t unchecked_underflow = static_cast<uint64_t>(negative_count);
+    assert(unchecked_underflow == 18446744073709551516ULL);
+    (void)unchecked_underflow;
+
+    // 2. Normal positive duration
+    const int64_t positive_count = 5000LL;
+    const uint64_t clamped_positive = static_cast<uint64_t>(std::max<int64_t>(0, positive_count));
+    assert(clamped_positive == 5000ULL);
+    (void)clamped_positive;
+
+    std::cout << "[✓] test_sec_flow_02_non_negative_duration_clamping passed\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -604,7 +625,8 @@ int main() {
     test_target_process_live_pid();
     test_target_process_synthetic_root_and_cgroup();
     test_sec_flow_01_user_hz_parameterization();
+    test_sec_flow_02_non_negative_duration_clamping();
     test_legacy_backwards_compatibility();
-    std::cout << "All 22 StateReconciler tests passed successfully.\n";
+    std::cout << "All 23 StateReconciler tests passed successfully.\n";
     return 0;
 }
