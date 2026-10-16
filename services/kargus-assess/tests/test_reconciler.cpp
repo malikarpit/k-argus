@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace kargus::assess;
@@ -602,6 +603,131 @@ void test_sec_flow_02_non_negative_duration_clamping() {
     std::cout << "[✓] test_sec_flow_02_non_negative_duration_clamping passed\n";
 }
 
+void test_sec_priv_01_bpf_rule_file_audit() {
+    namespace fs = std::filesystem;
+    const uid_t current_uid = ::getuid();
+    const fs::path test_dir = fs::temp_directory_path() / ("kargus_test_rules_" + std::to_string(::getpid()));
+
+    auto cleanup = [&]() {
+        std::error_code ec;
+        fs::remove_all(test_dir, ec);
+    };
+    cleanup();
+    fs::create_directories(test_dir);
+    ::chmod(test_dir.c_str(), 0755);
+
+    const std::string cidr = "192.168.1.100/32";
+    const std::string sanitized_cidr = "192.168.1.100_32";
+    const fs::path rule_path = test_dir / sanitized_cidr;
+
+    // 1. Valid rule file
+    {
+        std::ofstream ofs(rule_path);
+        ofs << "192.168.1.100/32 active\n";
+        ofs.close();
+        ::chmod(rule_path.c_str(), 0600);
+
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason.empty());
+    }
+
+    // 2. Empty touch spoof
+    {
+        std::ofstream ofs(rule_path, std::ios::trunc);
+        ofs.close();
+        ::chmod(rule_path.c_str(), 0600);
+
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason == "Rule file is empty (touch spoof)");
+    }
+
+    // 3. Symlink rule spoof
+    {
+        fs::remove(rule_path);
+        fs::create_symlink("/dev/null", rule_path);
+
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason == "Rule file is a symbolic link");
+        fs::remove(rule_path);
+    }
+
+    // 4. World-writable rule file
+    {
+        std::ofstream ofs(rule_path);
+        ofs << "192.168.1.100/32 active\n";
+        ofs.close();
+        ::chmod(rule_path.c_str(), 0666);
+
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason.find("permissions overly permissive") != std::string::npos);
+    }
+
+    // 5. Untrusted owner UID
+    {
+        ::chmod(rule_path.c_str(), 0600);
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid + 9999);
+        assert(!res.is_valid);
+        assert(res.dir_compromised); // directory itself failed UID check!
+        assert(res.failure_reason == "Rules directory owned by untrusted UID");
+    }
+
+    // 6. Directory as symlink
+    {
+        const fs::path symlink_dir = fs::temp_directory_path() / ("kargus_symlink_dir_" + std::to_string(::getpid()));
+        std::error_code ec;
+        fs::remove(symlink_dir, ec);
+        fs::create_directory_symlink(test_dir, symlink_dir);
+
+        auto res = audit_bpf_drop_rule_file(symlink_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(res.dir_compromised);
+        assert(res.failure_reason == "Rules directory is a symbolic link");
+        fs::remove(symlink_dir, ec);
+    }
+
+    // 7. World-writable directory
+    {
+        ::chmod(test_dir.c_str(), 0777);
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(res.dir_compromised);
+        assert(res.failure_reason == "Rules directory is world-writable");
+        ::chmod(test_dir.c_str(), 0755);
+    }
+
+    // 8. Content mismatch / untrusted payload
+    {
+        std::ofstream ofs(rule_path, std::ios::trunc);
+        ofs << "hello_world_garbage_data_without_cidr_or_action\n";
+        ofs.close();
+        ::chmod(rule_path.c_str(), 0600);
+
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), cidr, current_uid);
+        assert(!res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason == "Rule file content does not confirm target CIDR or active drop state");
+    }
+
+    // 9. Path traversal attempt
+    {
+        auto res = audit_bpf_drop_rule_file(test_dir.string(), "../../etc/shadow", current_uid);
+        assert(!res.is_valid);
+        assert(!res.dir_compromised);
+        assert(res.failure_reason == "Invalid or traversing CIDR format");
+    }
+
+    cleanup();
+    std::cout << "[✓] test_sec_priv_01_bpf_rule_file_audit passed (all 9 security vectors verified)\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -626,7 +752,8 @@ int main() {
     test_target_process_synthetic_root_and_cgroup();
     test_sec_flow_01_user_hz_parameterization();
     test_sec_flow_02_non_negative_duration_clamping();
+    test_sec_priv_01_bpf_rule_file_audit();
     test_legacy_backwards_compatibility();
-    std::cout << "All 23 StateReconciler tests passed successfully.\n";
+    std::cout << "All 24 StateReconciler tests passed successfully.\n";
     return 0;
 }

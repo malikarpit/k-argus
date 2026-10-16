@@ -434,28 +434,34 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
     kargus::assess::ObservedKernelState observed;
     observed.observation_timestamp_ns = now_ns;
 
-    // 1. Query active kernel epoch (fail-closed: do not copy desired policy epoch)
+    // 1. Query active kernel epoch (fail-closed: do not copy desired policy epoch, SEC-PRIV-01 hardened)
     observed.active_kernel_epoch = 0;
     {
         int epoch_fd = ::open("/sys/fs/bpf/kargus/epoch", O_RDONLY | O_CLOEXEC);
         if (epoch_fd < 0) {
-            epoch_fd = ::open("/run/kargus/kernel_epoch", O_RDONLY | O_CLOEXEC);
+            epoch_fd = ::open("/run/kargus/kernel_epoch", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         }
         if (epoch_fd >= 0) {
-            char ebuf[32] = {0};
-            ssize_t n = ::read(epoch_fd, ebuf, sizeof(ebuf) - 1);
-            if (n > 0) {
-                ebuf[n] = '\0';
-                observed.active_kernel_epoch = static_cast<uint64_t>(std::strtoull(ebuf, nullptr, 10));
+            struct stat ep_st;
+            const char* env_uid = std::getenv("KARGUS_RULE_OWNER_UID");
+            uid_t exp_uid = (env_uid && *env_uid) ? static_cast<uid_t>(std::strtoul(env_uid, nullptr, 10)) : 0;
+            if (::fstat(epoch_fd, &ep_st) == 0 && S_ISREG(ep_st.st_mode) &&
+                ep_st.st_uid == exp_uid && ((ep_st.st_mode & 0022) == 0)) {
+                char ebuf[32] = {0};
+                ssize_t n = ::read(epoch_fd, ebuf, sizeof(ebuf) - 1);
+                if (n > 0) {
+                    ebuf[n] = '\0';
+                    observed.active_kernel_epoch = static_cast<uint64_t>(std::strtoull(ebuf, nullptr, 10));
+                }
             }
             ::close(epoch_fd);
         }
     }
 
-    // 2. Query active sockets: verify genuine socket file type, not just path existence
+    // 2. Query active sockets: verify genuine socket file type, not just path existence (reject symlinks)
     for (const auto& sock : desired.required_sockets) {
         struct stat st;
-        if (::stat(sock.c_str(), &st) == 0 && S_ISSOCK(st.st_mode)) {
+        if (::lstat(sock.c_str(), &st) == 0 && !S_ISLNK(st.st_mode) && S_ISSOCK(st.st_mode)) {
             observed.active_sockets.push_back(sock);
         }
     }
@@ -505,26 +511,38 @@ kargus::assess::ObservedKernelState observe_active_kernel_reality(
         observed.cgroup_all_pids[path] = std::move(all_pids);
     }
 
-    // 4. Query active BPF drop rules: check live pinned LPM trie / denial map and per-rule entries (R-14)
+    // 4. Query active BPF drop rules: check live pinned LPM trie / denial map and per-rule entries (R-14, SEC-PRIV-01)
     struct stat bpf_st;
-    bool bpf_map_active = (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups_v2", &bpf_st) == 0)
-                       || (::stat("/sys/fs/bpf/kargus/kargus_denied_cgroups", &bpf_st) == 0)
-                       || (::stat("/sys/fs/bpf/kargus/xdp_denied_prefixes", &bpf_st) == 0);
+    bool bpf_map_active = false;
+    for (const char* bpf_map_path : {
+        "/sys/fs/bpf/kargus/kargus_denied_cgroups_v2",
+        "/sys/fs/bpf/kargus/kargus_denied_cgroups",
+        "/sys/fs/bpf/kargus/xdp_denied_prefixes"
+    }) {
+        if (::lstat(bpf_map_path, &bpf_st) == 0 && !S_ISLNK(bpf_st.st_mode) && bpf_st.st_uid == 0) {
+            bpf_map_active = true;
+            break;
+        }
+    }
+
+    const std::string rules_dir = "/run/kargus/rules";
     for (const auto& pair : desired.bpf_drop_rules) {
         const std::string& cidr = pair.first;
         bool rule_active = bpf_map_active;
-        // Verify individual entry if per-rule pin or state file exists
-        std::string sanitized_cidr = cidr;
-        for (char& c : sanitized_cidr) {
-            if (c == '/') c = '_';
-        }
-        struct stat rule_st;
-        std::string rule_file = "/run/kargus/rules/" + sanitized_cidr;
-        if (::stat(rule_file.c_str(), &rule_st) == 0) {
-            rule_active = true;
-        } else if (::stat("/run/kargus/rules", &rule_st) == 0) {
-            // Rules directory exists but this specific rule is absent -> individual drift detected
+
+        auto audit_res = kargus::assess::audit_bpf_drop_rule_file(rules_dir, cidr);
+        if (audit_res.dir_compromised) {
+            // Compromised directory detected: untrusted permissions or spoofed symlink directory
+            observed.kernel_error_detected = true;
             rule_active = false;
+        } else if (audit_res.is_valid) {
+            rule_active = true;
+        } else {
+            // If rules directory exists securely but this rule is absent/invalid -> rule is inactive (drift)
+            struct stat dir_st;
+            if (::lstat(rules_dir.c_str(), &dir_st) == 0 && S_ISDIR(dir_st.st_mode)) {
+                rule_active = false;
+            }
         }
         observed.active_bpf_rules[cidr] = rule_active;
     }

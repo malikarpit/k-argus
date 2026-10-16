@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <sys/types.h>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -169,6 +170,40 @@ TargetProcessAnchorInfo pin_and_inspect_target_process(
     uint32_t pid,
     const std::string& expected_cgroup = "",
     const std::string& proc_root = "/proc"
+);
+
+/**
+ * @brief Audit result for physical BPF LPM drop rule files (SEC-PRIV-01).
+ */
+struct BpfRuleAuditResult {
+    bool is_valid{false};
+    bool dir_compromised{false};
+    std::string failure_reason;
+};
+
+/**
+ * @brief Audits physical security and cryptographic / ownership integrity of BPF rule files (SEC-PRIV-01).
+ *
+ * Enforces zero-trust privilege boundaries:
+ * 1. Directory Integrity: rules_dir must exist, be a directory (!S_ISLNK, S_ISDIR),
+ *    owned by root (or expected_uid), and not world-writable ((mode & 0002) == 0).
+ * 2. Path Traversal Defense: sanitized CIDR must not contain ".." or illegal characters.
+ * 3. File Metadata Integrity: Rule file must be a regular file (!S_ISLNK, S_ISREG),
+ *    owned by root (or expected_uid), non-writable by group/others ((mode & 0022) == 0).
+ * 4. Bounded Non-Empty Size: 0 < size <= 4096 bytes (rejects 0-byte touch files).
+ * 5. Secure File Descriptor Reading & Content Validation:
+ *    Opened via O_RDONLY | O_NOFOLLOW | O_CLOEXEC, re-checked with fstat against inode race,
+ *    and contents verified to contain target CIDR, sanitized CIDR, or canonical "active"/"DROP".
+ *
+ * @param rules_dir Directory containing rule state files (e.g. /run/kargus/rules).
+ * @param cidr Network CIDR to audit (e.g. "192.168.1.100/32").
+ * @param expected_uid Optional explicit UID to require (default: KARGUS_RULE_OWNER_UID env or 0/root).
+ * @return BpfRuleAuditResult indicating validity, compromise status, and failure reason.
+ */
+BpfRuleAuditResult audit_bpf_drop_rule_file(
+    const std::string& rules_dir,
+    const std::string& cidr,
+    std::optional<uid_t> expected_uid = std::nullopt
 );
 
 /**

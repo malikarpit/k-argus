@@ -267,6 +267,190 @@ TargetProcessAnchorInfo pin_and_inspect_target_process(
     return info;
 }
 
+BpfRuleAuditResult audit_bpf_drop_rule_file(
+    const std::string& rules_dir,
+    const std::string& cidr,
+    std::optional<uid_t> expected_uid
+) {
+    BpfRuleAuditResult result;
+
+    uid_t required_uid = 0; // Default to root (UID 0)
+    if (expected_uid.has_value()) {
+        required_uid = *expected_uid;
+    } else {
+        const char* env_uid = std::getenv("KARGUS_RULE_OWNER_UID");
+        if (env_uid && *env_uid) {
+            required_uid = static_cast<uid_t>(std::strtoul(env_uid, nullptr, 10));
+        }
+    }
+
+    // 1. Audit rules directory
+    struct stat dir_st;
+    if (::lstat(rules_dir.c_str(), &dir_st) != 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rules directory absent";
+        return result;
+    }
+
+    // Must be directory, not a symlink
+    if (S_ISLNK(dir_st.st_mode)) {
+        result.is_valid = false;
+        result.dir_compromised = true;
+        result.failure_reason = "Rules directory is a symbolic link";
+        return result;
+    }
+    if (!S_ISDIR(dir_st.st_mode)) {
+        result.is_valid = false;
+        result.dir_compromised = true;
+        result.failure_reason = "Rules directory path is not a directory";
+        return result;
+    }
+    // Must be owned by required UID
+    if (dir_st.st_uid != required_uid) {
+        result.is_valid = false;
+        result.dir_compromised = true;
+        result.failure_reason = "Rules directory owned by untrusted UID";
+        return result;
+    }
+    // Must not be world-writable
+    if ((dir_st.st_mode & 0002) != 0) {
+        result.is_valid = false;
+        result.dir_compromised = true;
+        result.failure_reason = "Rules directory is world-writable";
+        return result;
+    }
+
+    // 2. Sanitize and validate CIDR string
+    if (cidr.empty() || cidr.find("..") != std::string::npos || cidr.front() == '/') {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Invalid or traversing CIDR format";
+        return result;
+    }
+
+    // Validate characters: only allow 0-9, ., /, :, a-f, A-F, _
+    for (char c : cidr) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '/' && c != ':' && c != '_') {
+            result.is_valid = false;
+            result.dir_compromised = false;
+            result.failure_reason = "CIDR contains illegal characters";
+            return result;
+        }
+    }
+
+    std::string sanitized_cidr = cidr;
+    for (char& c : sanitized_cidr) {
+        if (c == '/') c = '_';
+    }
+
+    std::string rule_file = rules_dir + "/" + sanitized_cidr;
+
+    // 3. Inspect rule file via lstat (no symlink dereferencing)
+    struct stat rule_st;
+    if (::lstat(rule_file.c_str(), &rule_st) != 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file absent";
+        return result;
+    }
+
+    if (S_ISLNK(rule_st.st_mode)) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file is a symbolic link";
+        return result;
+    }
+
+    if (!S_ISREG(rule_st.st_mode)) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file is not a regular file";
+        return result;
+    }
+
+    if (rule_st.st_uid != required_uid) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file owned by untrusted UID";
+        return result;
+    }
+
+    // Must not be group-writable or other-writable
+    if ((rule_st.st_mode & 0022) != 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file permissions overly permissive (group or other writable)";
+        return result;
+    }
+
+    // Size must be > 0 (rejecting empty touch files) and bounded <= 4096 bytes
+    if (rule_st.st_size == 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file is empty (touch spoof)";
+        return result;
+    }
+    if (rule_st.st_size > 4096) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file exceeds bounded size ceiling";
+        return result;
+    }
+
+    // 4. Secure open and content verification
+    int fd = ::open(rule_file.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Failed to open rule file";
+        return result;
+    }
+
+    // Verify fstat against TOCTOU race
+    struct stat f_st;
+    if (::fstat(fd, &f_st) != 0 || f_st.st_ino != rule_st.st_ino || f_st.st_dev != rule_st.st_dev || f_st.st_uid != required_uid) {
+        ::close(fd);
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file inode/device or UID changed during open (TOCTOU)";
+        return result;
+    }
+
+    char buf[4097] = {0};
+    ssize_t bytes_read = ::read(fd, buf, sizeof(buf) - 1);
+    ::close(fd);
+
+    if (bytes_read <= 0) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Failed to read rule file content";
+        return result;
+    }
+    buf[bytes_read] = '\0';
+    std::string content(buf, static_cast<size_t>(bytes_read));
+
+    // Content must contain the CIDR, sanitized CIDR, or canonical "active" or "DROP" keyword
+    bool content_verified = (content.find(cidr) != std::string::npos) ||
+                            (content.find(sanitized_cidr) != std::string::npos) ||
+                            (content.find("active") != std::string::npos) ||
+                            (content.find("ACTIVE") != std::string::npos) ||
+                            (content.find("DROP") != std::string::npos) ||
+                            (content.find("drop") != std::string::npos);
+
+    if (!content_verified) {
+        result.is_valid = false;
+        result.dir_compromised = false;
+        result.failure_reason = "Rule file content does not confirm target CIDR or active drop state";
+        return result;
+    }
+
+    result.is_valid = true;
+    result.dir_compromised = false;
+    result.failure_reason = "";
+    return result;
+}
+
 StateReconciler::StateReconciler(DesiredSecurityState desired_state)
     : desired_(std::move(desired_state)) {}
 
