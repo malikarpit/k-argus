@@ -181,20 +181,21 @@ mod tests {
     #[test]
     fn test_pending_challenges_capacity_cap_and_lru() {
         let mut store = PendingChallenges::new(3);
-        let t0 = 1_000_000_000;
+        let now = kargus_common::try_boottime_now_ns().unwrap_or(10_000_000_000);
+        let t0 = now.saturating_sub(10_000_000);
 
         let n1 = [1u8; 16];
         let n2 = [2u8; 16];
         let n3 = [3u8; 16];
         let n4 = [4u8; 16];
 
-        store.insert(n1, TargetChallenge::new(n1, t0, 2000));
-        store.insert(n2, TargetChallenge::new(n2, t0 + 10_000, 2000));
-        store.insert(n3, TargetChallenge::new(n3, t0 + 20_000, 2000));
+        store.insert(n1, TargetChallenge::new(n1, t0, 60_000));
+        store.insert(n2, TargetChallenge::new(n2, t0 + 10_000, 60_000));
+        store.insert(n3, TargetChallenge::new(n3, t0 + 20_000, 60_000));
         assert_eq!(store.len(), 3);
 
         // 4th insertion evicts oldest n1
-        store.insert(n4, TargetChallenge::new(n4, t0 + 30_000, 2000));
+        store.insert(n4, TargetChallenge::new(n4, t0 + 30_000, 60_000));
         assert_eq!(store.len(), 3);
         assert!(store.remove(&n1).is_none());
         assert!(store.remove(&n2).is_some());

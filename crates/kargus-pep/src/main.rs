@@ -173,9 +173,9 @@ fn handle_client(
         request_admission_ctx.clock_assessment = Some(fresh_clock);
     } else {
         request_admission_ctx.clock_assessment = Some(kargus_common::clock::ClockAssessment {
-            mono_now_ns: now_ns,
-            boot_now_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
-            wall_now_ns: now_wall_unix_ns,
+            wall_unix_ns: now_wall_unix_ns,
+            monotonic_ns: now_ns,
+            boottime_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
             uncertainty_ns: u64::MAX,
             sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
         });
@@ -562,9 +562,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => {
             eprintln!("[PEP] Warning: System clock quality assessment failed: {}. Defaulting to unsynchronized state (fail-closed under uncertainty).", e);
             Some(kargus_common::clock::ClockAssessment {
-                mono_now_ns: now_ns,
-                boot_now_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
-                wall_now_ns: now_wall_unix_ns,
+                wall_unix_ns: now_wall_unix_ns,
+                monotonic_ns: now_ns,
+                boottime_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
                 uncertainty_ns: u64::MAX,
                 sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
             })

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 #[derive(Debug, PartialEq, Eq)]
 pub enum OracleObservation {
     EffectObserved { latency_micros: u64 },
+    TargetMigrated,
     TimeoutOrUnknown,
 }
 
@@ -29,6 +30,35 @@ impl ObservationOracle {
     ) -> io::Result<OracleObservation> {
         let mut file = handle.open_events()?;
         Self::verify_frozen_events_file(&mut file, timeout)
+    }
+
+    /// Event-driven notification on cgroup.events with post-freeze target membership revalidation.
+    /// Defends against post-verification cgroup workload migration races (SEC-TOCTOU-04, INV-TOCTOU-04).
+    pub fn verify_frozen_target_postcondition(
+        handle: &kargus_common::PinnedCgroupHandle,
+        target_pid: u32,
+        timeout: Duration,
+    ) -> io::Result<OracleObservation> {
+        let mut file = handle.open_events()?;
+        let obs = Self::verify_frozen_events_file(&mut file, timeout)?;
+        if obs == OracleObservation::TimeoutOrUnknown {
+            return Ok(OracleObservation::TimeoutOrUnknown);
+        }
+
+        // Post-actuation containment verification:
+        // When target_pid is specified, confirm that it is physically inside the frozen cgroup.
+        if target_pid > 0 {
+            match handle.contains_pid(target_pid) {
+                Ok(true) => Ok(obs),
+                Ok(false) => {
+                    // Target process migrated to an unconfined cgroup before cgroup.freeze was actuated!
+                    Ok(OracleObservation::TargetMigrated)
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            Ok(obs)
+        }
     }
 
     /// Independently observes release of a pinned cgroup freeze. This is kept
@@ -167,7 +197,7 @@ impl ObservationOracle {
             let interval = Duration::from_millis(5);
             while start.elapsed() < timeout {
                 std::thread::sleep(interval);
-                if Self::is_frozen(&mut file)? {
+                if Self::is_frozen(file)? {
                     return Ok(OracleObservation::EffectObserved {
                         latency_micros: start.elapsed().as_micros() as u64,
                     });
@@ -290,5 +320,50 @@ impl ObservationOracle {
             }
         }
         frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events omitted frozen state"))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::io::{FromRawFd, OwnedFd};
+
+    #[test]
+    fn test_verify_frozen_target_postcondition() {
+        let temp_dir = std::env::temp_dir().join(format!("test_oracle_cgroup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let events_file = temp_dir.join("cgroup.events");
+        let procs_file = temp_dir.join("cgroup.procs");
+
+        // Case 1: Frozen 1, target PID 42 is present -> EffectObserved
+        fs::write(&events_file, b"frozen 1\n").unwrap();
+        fs::write(&procs_file, b"42\n").unwrap();
+
+        let path = std::ffi::CString::new(temp_dir.as_os_str().as_bytes()).unwrap();
+        #[cfg(target_os = "linux")]
+        let flags = libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        #[cfg(not(target_os = "linux"))]
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        let fd = unsafe { libc::open(path.as_ptr(), flags) };
+        assert!(fd >= 0);
+        let handle = kargus_common::PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 10);
+
+        let obs = ObservationOracle::verify_frozen_target_postcondition(&handle, 42, Duration::from_millis(10)).unwrap();
+        assert!(matches!(obs, OracleObservation::EffectObserved { .. }));
+
+        // Case 2: Frozen 1, but target PID 42 has migrated to another cgroup (SEC-TOCTOU-04) -> TargetMigrated
+        fs::write(&procs_file, b"999\n").unwrap();
+        let obs_migrated = ObservationOracle::verify_frozen_target_postcondition(&handle, 42, Duration::from_millis(10)).unwrap();
+        assert_eq!(obs_migrated, OracleObservation::TargetMigrated);
+
+        // Case 3: Target PID 0 (unspecified target PID) -> EffectObserved
+        let obs_pid0 = ObservationOracle::verify_frozen_target_postcondition(&handle, 0, Duration::from_millis(10)).unwrap();
+        assert!(matches!(obs_pid0, OracleObservation::EffectObserved { .. }));
+
+        let _ = fs::remove_dir_all(&temp_dir);
     }
 }

@@ -214,12 +214,12 @@ impl PersistentTargetSequenceStore {
         tombstone_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
 
         let mut payload = Vec::with_capacity((active_targets.len() + tombstone_targets.len()) * ENTRY_LEN);
-        for (key, sequence) in &active_targets {
-            payload.extend_from_slice(key);
+        for (&key, sequence) in &active_targets {
+            payload.extend_from_slice(&key);
             payload.extend_from_slice(&sequence.to_be_bytes());
         }
-        for (key, epoch) in &tombstone_targets {
-            payload.extend_from_slice(key);
+        for (&key, epoch) in &tombstone_targets {
+            payload.extend_from_slice(&key);
             payload.extend_from_slice(&epoch.to_be_bytes());
         }
 
@@ -289,7 +289,8 @@ fn make_header(generation: u64) -> [u8; HEADER_LEN] {
     header[8..12].copy_from_slice(&1u32.to_be_bytes());
     header[12..16].copy_from_slice(&(HEADER_LEN as u32).to_be_bytes());
     header[16..24].copy_from_slice(&generation.to_be_bytes());
-    header[24..56].copy_from_slice(blake3::hash(&header[..24]).as_bytes());
+    let hash = *blake3::hash(&header[..24]).as_bytes();
+    header[24..56].copy_from_slice(&hash);
     header
 }
 
@@ -319,7 +320,8 @@ fn make_record(key: &[u8; 32], sequence: u64) -> [u8; RECORD_LEN] {
     record[0..8].copy_from_slice(RECORD_MAGIC);
     record[8..40].copy_from_slice(key);
     record[40..48].copy_from_slice(&sequence.to_be_bytes());
-    record[48..80].copy_from_slice(blake3::hash(&record[..48]).as_bytes());
+    let hash = *blake3::hash(&record[..48]).as_bytes();
+    record[48..80].copy_from_slice(&hash);
     record
 }
 
@@ -328,7 +330,8 @@ fn make_tombstone_record(key: &[u8; 32], retirement_epoch: u64) -> [u8; RECORD_L
     record[0..8].copy_from_slice(TOMBSTONE_RECORD_MAGIC);
     record[8..40].copy_from_slice(key);
     record[40..48].copy_from_slice(&retirement_epoch.to_be_bytes());
-    record[48..80].copy_from_slice(blake3::hash(&record[..48]).as_bytes());
+    let hash = *blake3::hash(&record[..48]).as_bytes();
+    record[48..80].copy_from_slice(&hash);
     record
 }
 

@@ -19,7 +19,7 @@ use kargus_common::{
 };
 
 use crate::actuator::bpf::{KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET};
-use crate::actuator::BpfLsmActuator;
+use crate::actuator::{BpfLsmActuator, CgroupFreezerActuator};
 use crate::actuator::xdp::{IpPrefix, XdpActuator};
 use crate::admission::{evaluate_admission, AdmissionContext, MAX_LEASE_DURATION_NS};
 use crate::audit::AuditLogger;
@@ -869,7 +869,11 @@ impl<'a> TargetPepPipeline<'a> {
         let obs_res = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold => {
                 if let Some(ref handle) = pinned_cgroup {
-                    ObservationOracle::verify_frozen_postcondition_handle(handle, oracle_timeout)
+                    ObservationOracle::verify_frozen_target_postcondition(
+                        handle,
+                        target.host_pid,
+                        oracle_timeout,
+                    )
                 } else {
                     Ok(OracleObservation::TimeoutOrUnknown)
                 }
@@ -960,6 +964,16 @@ impl<'a> TargetPepPipeline<'a> {
         let (final_outcome, final_level) = match obs_res {
             Ok(OracleObservation::EffectObserved { .. }) => {
                 (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Observed)
+            }
+            Ok(OracleObservation::TargetMigrated) => {
+                // SEC-TOCTOU-04: Target process migrated to an unconfined cgroup before freeze took effect!
+                // ADR-0024: Reversible rollback: Thaw the evacuated cgroup to prevent DoS on innocent workloads.
+                if let (Some(handle), Some(receipt)) =
+                    (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
+                {
+                    let _ = CgroupFreezerActuator::thaw_pinned(handle, receipt);
+                }
+                (ExecutionOutcome::RejectedTargetMismatch, ConfirmationLevel::Accepted)
             }
             Ok(OracleObservation::TimeoutOrUnknown) | Err(_) => {
                 // Do not clear enforcement on uncertain observation: removing

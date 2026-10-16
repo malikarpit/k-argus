@@ -645,7 +645,8 @@ fn make_wal_header(generation: u64) -> [u8; WAL_HEADER_LEN] {
     header[8..12].copy_from_slice(&1u32.to_be_bytes());
     header[12..16].copy_from_slice(&(WAL_HEADER_LEN as u32).to_be_bytes());
     header[16..24].copy_from_slice(&generation.to_be_bytes());
-    header[24..56].copy_from_slice(blake3::hash(&header[..24]).as_bytes());
+    let hash = blake3::hash(&header[..24]);
+    header[24..56].copy_from_slice(hash.as_bytes());
     header
 }
 
@@ -675,7 +676,8 @@ fn make_wal_record(target: &[u8; 32], seq: u64, nonce: &[u8; 16]) -> [u8; WAL_RE
     record[8..16].copy_from_slice(&seq.to_be_bytes());
     record[16..48].copy_from_slice(target);
     record[48..64].copy_from_slice(nonce);
-    record[64..96].copy_from_slice(blake3::hash(&record[..64]).as_bytes());
+    let hash = blake3::hash(&record[..64]);
+    record[64..96].copy_from_slice(hash.as_bytes());
     record
 }
 
@@ -1000,7 +1002,7 @@ mod tests {
         let mut store = TwoTierReplayStore::new(2 * 1024 * 1024);
         assert!(store.bloom_byte_size() <= 4 * 1024 * 1024);
 
-        let target = [0xCCu8; 16];
+        let target = [0xCCu8; 32];
         let nonce_uuid = [0xEEu8; 16];
 
         // First presentation succeeds
@@ -1011,7 +1013,7 @@ mod tests {
         assert!(!store.check_replay(&target, 100, &nonce_uuid));
 
         // Replaying same UUID under different sequence or different target fails (Tier 2 Bloom filter hit)
-        let other_target = [0xDDu8; 16];
+        let other_target = [0xDDu8; 32];
         assert!(!store.check_replay(&other_target, 200, &nonce_uuid));
         assert!(!store.commit_replay(&other_target, 200, &nonce_uuid));
     }

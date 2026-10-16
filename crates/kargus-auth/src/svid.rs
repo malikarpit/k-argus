@@ -9,6 +9,7 @@
 //! for ENG-12.
 
 use serde::{Deserialize, Serialize};
+use x509_parser::prelude::FromDer;
 
 const MAX_SPIFFE_ID_BYTES: usize = 2048;
 const MAX_TRUST_DOMAIN_BYTES: usize = 253;

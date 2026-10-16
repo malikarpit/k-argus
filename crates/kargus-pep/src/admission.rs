@@ -90,9 +90,9 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) else {
                 return false;
             };
-            !sig_entry.keyid.is_empty()
+            !sig_entry.key_id.is_empty()
                 && ring
-                    .verify_signature(&sig_entry.keyid, &pae, &sig_bytes, now_sec)
+                    .verify_signature(&sig_entry.key_id, &pae, &sig_bytes, now_sec)
                     .is_ok()
         })
     } else {
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn test_admission_with_rotatable_key_ring() {
         use kargus_auth::rotation::KeyRotationManager;
-        use kargus_common::proto::{CapabilityEnvelope, CapabilitySignature};
+        use kargus_common::proto::{CapabilityEnvelope, SignatureEntry};
 
         let seed = [0x55u8; 32];
         let mut mgr = KeyRotationManager::from_seed("auth-authority-1".into(), &seed, 60);
@@ -531,8 +531,8 @@ mod tests {
         let envelope = CapabilityEnvelope {
             payload_type: CAPABILITY_PAYLOAD_TYPE.to_string(),
             payload: b"test-token-payload".to_vec(),
-            signatures: vec![CapabilitySignature {
-                keyid: key_id.clone(),
+            signatures: vec![SignatureEntry {
+                key_id: key_id.clone(),
                 sig: sig.to_vec(),
             }],
         };

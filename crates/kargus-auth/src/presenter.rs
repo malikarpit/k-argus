@@ -83,9 +83,9 @@ pub fn present_capability_with_receipt(
     let latency_ns = u64::from_be_bytes(resp_buf[8..16].try_into().unwrap());
 
     let outcome = ExecutionOutcome::try_from(outcome_raw)
-        .unwrap_or(ExecutionOutcome::OutcomeUnspecified);
+        .unwrap_or(ExecutionOutcome::Unspecified);
     let conf_level = ConfirmationLevel::try_from(conf_raw)
-        .unwrap_or(ConfirmationLevel::ConfirmationLevelUnspecified);
+        .unwrap_or(ConfirmationLevel::Unspecified);
 
     let audit_record = if resp_buf.len() > 16 {
         ActionAuditRecord::decode(&resp_buf[16..]).ok()

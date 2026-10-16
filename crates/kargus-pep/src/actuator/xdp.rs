@@ -507,7 +507,7 @@ impl XdpActuator {
         map_fd: OwnedFd,
         link_fd: Option<OwnedFd>,
     ) -> Result<Self, XdpError> {
-        let mut actuator = Self::new(interface_name)?;
+        let actuator = Self::new(interface_name)?;
 
         let ifindex = unsafe {
             if let Ok(c_if) = std::ffi::CString::new(interface_name) {
@@ -700,22 +700,28 @@ impl XdpActuator {
     /// Performs a block only with the opaque receipt created by the canonical
     /// PEP after verifying the signed resource scope, target identity, lease,
     /// replay state, and local management-network veto.
+    #[allow(unused_variables)]
     pub(crate) fn block_ip_after_admission(
         &self,
         admission: &AdmittedXdpMutation,
         prefix: &IpPrefix,
     ) -> Result<(), XdpError> {
         #[cfg(not(target_os = "linux"))]
-        return Err(XdpError::AdmissionRequired(
-            "XDP actuation requires the supported Linux kernel backend",
-        ));
-
-        let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
-        if !admission.is_block() || !admission.permits(&prefix) {
+        {
+            let _ = (admission, prefix);
             return Err(XdpError::AdmissionRequired(
-                "XDP receipt is expired or does not bind the exact prefix",
+                "XDP actuation requires the supported Linux kernel backend",
             ));
         }
+
+        #[cfg(target_os = "linux")]
+        {
+            let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+            if !admission.is_block() || !admission.permits(&prefix) {
+                return Err(XdpError::AdmissionRequired(
+                    "XDP receipt is expired or does not bind the exact prefix",
+                ));
+            }
 
         for protected in &self.protected_subnets {
             if prefix.overlaps(protected) {
@@ -824,21 +830,28 @@ impl XdpActuator {
             },
         );
         Ok(())
+        }
     }
 
     /// Removes one exact XDP rule only with a signed NETWORK_RELEASE receipt.
     /// This preserves the recovery capability without exposing ambient rule
     /// deletion through the public actuator API.
+    #[allow(unused_variables)]
     pub(crate) fn unblock_ip_after_admission(
         &self,
         admission: &AdmittedXdpMutation,
         prefix: &IpPrefix,
     ) -> Result<bool, XdpError> {
         #[cfg(not(target_os = "linux"))]
-        return Err(XdpError::AdmissionRequired(
-            "XDP actuation requires the supported Linux kernel backend",
-        ));
+        {
+            let _ = (admission, prefix);
+            return Err(XdpError::AdmissionRequired(
+                "XDP actuation requires the supported Linux kernel backend",
+            ));
+        }
 
+        #[cfg(target_os = "linux")]
+        {
         let prefix = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
         if admission.is_block() || !admission.permits(&prefix) {
             return Err(XdpError::AdmissionRequired(
@@ -894,6 +907,7 @@ impl XdpActuator {
         {
             let _ = (&mut rules, prefix);
             Err(XdpError::AdmissionRequired("XDP backend unavailable"))
+        }
         }
     }
 

@@ -578,7 +578,7 @@ mod tests {
         let actuator = PepReconciliationActuator::new(xdp);
 
         let prefix = IpPrefix::parse("198.51.100.10/32").unwrap();
-        let action = ReconciliationAction::ReassertBpfDrop(prefix);
+        let action = ReconciliationAction::ReassertBpfDrop(prefix.clone());
 
         let token = CapabilityToken::default();
         let envelope = CapabilityEnvelope::default();
@@ -589,7 +589,7 @@ mod tests {
             res,
             ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
         );
-        assert!(!actuator.xdp().is_blocked(prefix, 1_000));
+        assert!(!actuator.xdp().is_blocked(prefix.addr, 1_000));
     }
 
     #[test]

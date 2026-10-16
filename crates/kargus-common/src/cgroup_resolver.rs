@@ -28,10 +28,13 @@
 
 use std::fs::File;
 use std::io::{self, Read};
+#[allow(unused_imports)]
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+#[allow(unused_imports)]
 use std::path::Path;
 
+#[allow(dead_code)]
 #[repr(C)]
 struct OpenHow {
     flags: u64,
@@ -39,10 +42,15 @@ struct OpenHow {
     resolve: u64,
 }
 
+#[allow(dead_code)]
 const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
+#[allow(dead_code)]
 const RESOLVE_NO_SYMLINKS: u64 = 0x04;
+#[allow(dead_code)]
 const RESOLVE_BENEATH: u64 = 0x08;
+#[allow(dead_code)]
 const RESOLVE_NO_XDEV: u64 = 0x01;
+#[allow(dead_code)]
 const CGROUP2_SUPER_MAGIC: libc::c_long = 0x6367_7270;
 
 /// A pinned, kernel-verified descriptor handle to a specific cgroup-v2 directory.
@@ -55,7 +63,8 @@ pub struct PinnedCgroupHandle {
 
 impl PinnedCgroupHandle {
     /// Creates a handle from an owned descriptor after the resolver has verified it.
-    fn new(dir_fd: OwnedFd, cgroup_id: u64) -> Self {
+    #[allow(dead_code)]
+    pub fn new(dir_fd: OwnedFd, cgroup_id: u64) -> Self {
         Self { dir_fd, cgroup_id }
     }
 
@@ -109,6 +118,44 @@ impl PinnedCgroupHandle {
         frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events omitted frozen state"))
     }
 
+    /// Opens `cgroup.procs` via `openat(O_RDONLY | O_NOFOLLOW)`.
+    pub fn open_procs(&self) -> io::Result<File> {
+        self.open_child_file_read("cgroup.procs")
+    }
+
+    /// Reads `cgroup.procs` and checks whether `pid` is currently registered as a member.
+    /// Defends against post-verification cgroup workload migration (SEC-TOCTOU-04, INV-TOCTOU-04).
+    pub fn contains_pid(&self, pid: u32) -> io::Result<bool> {
+        let mut file = match self.open_procs() {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        const MAX_PROCS_BYTES: usize = 64 * 1024;
+        let mut content = Vec::with_capacity(4096);
+        Read::by_ref(&mut file)
+            .take((MAX_PROCS_BYTES + 1) as u64)
+            .read_to_end(&mut content)?;
+        if content.len() > MAX_PROCS_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cgroup.procs exceeds bounded read size limit",
+            ));
+        }
+        let text = match std::str::from_utf8(&content) {
+            Ok(t) => t,
+            Err(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "cgroup.procs is not UTF-8")),
+        };
+        for line in text.lines() {
+            if let Ok(p) = line.trim().parse::<u32>() {
+                if p == pid {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn open_child_file_read(&self, child_name: &str) -> io::Result<File> {
         let c_name = std::ffi::CString::new(child_name)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "child name contains NUL"))?;
@@ -124,6 +171,7 @@ impl PinnedCgroupHandle {
 
 /// Secure cgroup directory resolver pinned to `/sys/fs/cgroup`.
 pub struct CgroupDescriptorResolver {
+    #[allow(dead_code)]
     root_fd: OwnedFd,
 }
 
@@ -265,7 +313,7 @@ impl CgroupDescriptorResolver {
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;
@@ -283,7 +331,11 @@ mod tests {
         fs::write(&events_file, b"frozen 0\n").unwrap();
 
         let path = std::ffi::CString::new(temp_dir.as_os_str().as_bytes()).unwrap();
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        #[cfg(target_os = "linux")]
+        let flags = libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        #[cfg(not(target_os = "linux"))]
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+        let fd = unsafe { libc::open(path.as_ptr(), flags) };
         assert!(fd >= 0);
         let handle = PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 1);
 
@@ -297,6 +349,7 @@ mod tests {
         let _ = fs::remove_dir_all(&temp_dir);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn test_traversal_rejection() {
         let temp_dir = std::env::temp_dir().join(format!("test_cgroup_trav_{}", std::process::id()));
@@ -311,6 +364,36 @@ mod tests {
         let res = resolver.resolve_and_verify("../etc", 1);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_pinned_cgroup_handle_contains_pid() {
+        let temp_dir = std::env::temp_dir().join(format!("test_cgroup_pid_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).unwrap();
+
+        let procs_file = temp_dir.join("cgroup.procs");
+        fs::write(&procs_file, b"100\n200\n300\n").unwrap();
+
+        let path = std::ffi::CString::new(temp_dir.as_os_str().as_bytes()).unwrap();
+        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        assert!(fd >= 0);
+        let handle = PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 42);
+
+        // Positive check: PIDs in cgroup.procs
+        assert!(handle.contains_pid(100).unwrap());
+        assert!(handle.contains_pid(200).unwrap());
+        assert!(handle.contains_pid(300).unwrap());
+
+        // Negative check: PID not in cgroup.procs
+        assert!(!handle.contains_pid(400).unwrap());
+
+        // Workload migration simulation (SEC-TOCTOU-04): PID 100 migrates out
+        fs::write(&procs_file, b"200\n300\n").unwrap();
+        assert!(!handle.contains_pid(100).unwrap());
+        assert!(handle.contains_pid(200).unwrap());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

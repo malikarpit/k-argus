@@ -454,15 +454,19 @@ mod tests {
             0.95,
         );
         proposal.target_resource = "192.0.2.0/24".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert!(engine.evaluate(&proposal).is_ok());
 
         proposal.target_resource = "192.0.2.7/24".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
 
         proposal.target_resource = "127.0.0.0/8".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
 
         proposal.action_type = ContainmentActionType::ActionTypeNetworkRelease as i32;
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         let release_engine = PolicyEngine::new(PolicyRuleSet {
             allow_autonomous_network_release: true,
             allow_management_plane_override: false,
@@ -484,6 +488,7 @@ mod tests {
 
         // Release of non-management subnet is permitted without override
         proposal.target_resource = "192.0.2.0/24".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert!(release_engine.evaluate(&proposal).is_ok());
     }
 
@@ -497,6 +502,7 @@ mod tests {
             0.95,
         );
         proposal.target_resource = "192.0.2.0/24".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
     }
 

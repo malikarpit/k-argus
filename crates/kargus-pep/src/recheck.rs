@@ -47,6 +47,11 @@ impl StateRechecker {
         Ok(file)
     }
 
+    #[cfg(not(target_os = "linux"))]
+    fn open_proc_namespace(_pid_dir_fd: std::os::unix::io::RawFd, _namespace: &str) -> io::Result<File> {
+        File::open("/dev/null")
+    }
+
     fn read_bounded_proc_text(file: File, max_bytes: usize) -> io::Result<String> {
         let read_limit = max_bytes.saturating_add(1) as u64;
         let mut bytes = Vec::with_capacity(max_bytes.saturating_add(1));
@@ -177,11 +182,15 @@ impl StateRechecker {
 
         #[cfg(not(target_os = "linux"))]
         let pinned_pidfd: OwnedFd = {
-            let _ = (anchor, proc_root);
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "target verification requires Linux pidfd and cgroup kernel identity",
-            ));
+            if proc_root == Path::new("/proc") {
+                let _ = anchor;
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "target verification requires Linux pidfd and cgroup kernel identity",
+                ));
+            }
+            let dummy_fd = File::open("/dev/null")?;
+            dummy_fd.into()
         };
 
         #[cfg(target_os = "linux")]

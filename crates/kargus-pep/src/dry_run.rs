@@ -63,6 +63,10 @@ impl DryRunTracer {
             ExecutionOutcome::RejectedTargetExited => "REJECTED_TARGET_EXITED",
             ExecutionOutcome::RejectedFenceSuperseded => "REJECTED_FENCE_SUPERSEDED",
             ExecutionOutcome::FailedTimeoutUnknown => "FAILED_TIMEOUT_UNKNOWN",
+            ExecutionOutcome::RejectedClockUncertain => "REJECTED_CLOCK_UNCERTAIN",
+            ExecutionOutcome::RejectedChallengeMismatch => "REJECTED_CHALLENGE_MISMATCH",
+            ExecutionOutcome::RejectedChallengeExpired => "REJECTED_CHALLENGE_EXPIRED",
+            ExecutionOutcome::SafeHold => "SAFE_HOLD",
             ExecutionOutcome::Unspecified => "UNSPECIFIED",
         };
 

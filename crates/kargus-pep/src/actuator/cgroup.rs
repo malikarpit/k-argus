@@ -13,6 +13,7 @@ use std::time::Duration;
 use thiserror::Error;
 use crate::pipeline::AdmittedCgroupMutation;
 #[cfg(unix)]
+#[allow(unused_imports)]
 use std::os::unix::io::{AsRawFd, FromRawFd};
 
 pub const DEFAULT_FREEZE_TIMEOUT_MS: u64 = 200;
@@ -150,6 +151,17 @@ impl CgroupFreezerActuator {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
+        }
+    }
+
+    /// Synchronously checks if the pinned cgroup is confirmed frozen.
+    pub fn verify_frozen(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
+        match handle.is_frozen()? {
+            true => Ok(()),
+            false => Err(io::Error::new(
+                io::ErrorKind::Other,
+                "target cgroup is not frozen",
+            )),
         }
     }
 

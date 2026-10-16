@@ -133,7 +133,7 @@ pub struct BpfMapInfo {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct BpfLinkInfo {
     pub link_type: u32,
     pub id: u32,
@@ -141,6 +141,18 @@ pub struct BpfLinkInfo {
     /// First `u32` in the link-type-specific union: tracing attach_type or XDP ifindex.
     pub attach_type_or_ifindex: u32,
     pub padding: [u8; 56],
+}
+
+impl Default for BpfLinkInfo {
+    fn default() -> Self {
+        Self {
+            link_type: 0,
+            id: 0,
+            prog_id: 0,
+            attach_type_or_ifindex: 0,
+            padding: [0u8; 56],
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
