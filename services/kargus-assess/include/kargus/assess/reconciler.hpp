@@ -138,7 +138,8 @@ struct DriftReport {
 bool parse_procfs_stat_birth_time(
     const char* stat_content,
     uint64_t& out_birth_time_ns,
-    std::string* out_comm = nullptr
+    std::string* out_comm = nullptr,
+    long clk_tck_override = 0
 );
 
 /**

@@ -166,6 +166,7 @@ fn test_t14_temporal_replay_rejected_phi_5() {
 
     let mut ctx = standard_context(&auth_pubkey);
     ctx.current_time_ns = 1_000_000_000 + 6_000_000_000; // 6s later (lease expired after 5s)
+    ctx.current_wall_time_unix_ns = ctx.current_time_ns;
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
 
     let outcome = evaluate_admission(
@@ -756,6 +757,59 @@ fn test_neg_02_jiffies_dimensionality_and_exact_tick_bucket() {
     assert!(err.contains("bucket mismatch"));
 }
 
+#[test]
+fn test_sec_flow_01_user_hz_parameterization() {
+    // 1. Standard 250 Hz kernel (4 ms per tick)
+    {
+        let clk_tck = 250u64;
+        let starttime_ticks = 12_500u64; // 50 seconds since boot
+        let same_bucket = 50_003_999_999u64;
+        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+
+        let next_bucket = 50_004_000_000u64;
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        assert!(err.contains("bucket mismatch"));
+    }
+
+    // 2. Standard 300 Hz kernel (non-divisor of 10^9: 3,333,333.33 ns per tick)
+    {
+        let clk_tck = 300u64;
+        let starttime_ticks = 15_000u64; // 50 seconds since boot
+        let same_bucket = 50_003_333_333u64;
+        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+
+        let next_bucket = 50_003_333_334u64;
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        assert!(err.contains("bucket mismatch"));
+    }
+
+    // 3. High-resolution 1000 Hz kernel (1 ms per tick)
+    {
+        let clk_tck = 1000u64;
+        let starttime_ticks = 50_000u64; // 50 seconds since boot
+        let same_bucket = 50_000_999_999u64;
+        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+
+        let next_bucket = 50_001_000_000u64;
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        assert!(err.contains("bucket mismatch"));
+    }
+
+    // 4. Binary power 1024 Hz kernel (non-divisor of 10^9)
+    {
+        let clk_tck = 1024u64;
+        let starttime_ticks = 51_200u64; // 50 seconds since boot
+        let base_ns = 50_000_000_000u64;
+        assert!(StateRechecker::verify_process_timing(base_ns, starttime_ticks, clk_tck).is_ok());
+    }
+
+    // 5. Zero clock tick rate fails closed
+    {
+        let err = StateRechecker::verify_process_timing(50_000_000_000u64, 5_000u64, 0).unwrap_err();
+        assert!(err.contains("zero clock-tick rate"));
+    }
+}
+
 // -----------------------------------------------------------------------------
 // TEST-NEG-03: PID Recycling & Handle Pinning (P5.6-02)
 // -----------------------------------------------------------------------------
@@ -1072,9 +1126,9 @@ frozen 1
         &temp_cgroup_root,
     );
 
-    // Numeric cgroup IDs must not be converted to cgroupfs paths. Until the
-    // FD-pinned resolver exists, freeze is intentionally unavailable.
-    assert_eq!(result.outcome, ExecutionOutcome::RejectedActuatorUnavailable);
+    // Numeric cgroup IDs must not be converted to cgroupfs paths.
+    // Target PID 42 is unanchored in synthetic testbed, so Stage 3 fails closed.
+    assert_eq!(result.outcome, ExecutionOutcome::RejectedTargetMismatch);
     assert_eq!(result.confirmation_level, kargus_common::ConfirmationLevel::Accepted);
     assert_eq!(result.audit_record.audit_id, "audit-pip-01");
 

@@ -31,7 +31,8 @@ namespace kargus::assess {
 bool parse_procfs_stat_birth_time(
     const char* stat_content,
     uint64_t& out_birth_time_ns,
-    std::string* out_comm
+    std::string* out_comm,
+    long clk_tck_override
 ) {
     if (!stat_content || stat_content[0] == '\0') {
         return false;
@@ -85,13 +86,16 @@ bool parse_procfs_stat_birth_time(
             return false;
         }
 
-#if defined(_SC_CLK_TCK)
-        long clk_tck = ::sysconf(_SC_CLK_TCK);
-#else
-        long clk_tck = 100;
-#endif
+        long clk_tck = clk_tck_override;
         if (clk_tck <= 0) {
+#if defined(_SC_CLK_TCK)
+            clk_tck = ::sysconf(_SC_CLK_TCK);
+#else
             clk_tck = 100;
+#endif
+            if (clk_tck <= 0) {
+                clk_tck = 100;
+            }
         }
 
 #if defined(__SIZEOF_INT128__)
@@ -99,8 +103,12 @@ bool parse_procfs_stat_birth_time(
             (static_cast<unsigned __int128>(starttime_ticks) * 1'000'000'000ULL) / static_cast<uint64_t>(clk_tck)
         );
 #else
-        uint64_t tick_to_ns = 1'000'000'000ULL / static_cast<uint64_t>(clk_tck);
-        out_birth_time_ns = starttime_ticks * tick_to_ns;
+        // Exact quotient and remainder scaling without 64-bit overflow:
+        // (ticks * 1e9) / HZ = (ticks / HZ) * 1e9 + ((ticks % HZ) * 1e9) / HZ
+        // Because (ticks % HZ) < HZ <= 1000, ((ticks % HZ) * 1e9) <= 1e12 << 2^64-1.
+        uint64_t q = static_cast<uint64_t>(starttime_ticks) / static_cast<uint64_t>(clk_tck);
+        uint64_t r = static_cast<uint64_t>(starttime_ticks) % static_cast<uint64_t>(clk_tck);
+        out_birth_time_ns = (q * 1'000'000'000ULL) + ((r * 1'000'000'000ULL) / static_cast<uint64_t>(clk_tck));
 #endif
         return true;
     } catch (...) {

@@ -234,16 +234,14 @@ impl StateRechecker {
         };
 
         // Step 4: Validate starttime boottime ticks against capability anchor pidfd_birth_nsec
-        #[cfg(target_os = "linux")]
         let clk_tck = {
             let value = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-            if value <= 0 {
-                return Err(io::Error::last_os_error());
+            if value > 0 {
+                value as u64
+            } else {
+                100u64
             }
-            value as u64
         };
-        #[cfg(not(target_os = "linux"))]
-        let clk_tck = 100u64;
 
         if let Err(reason) = Self::verify_process_timing(anchor.pidfd_birth_nsec, starttime_ticks, clk_tck) {
             return Ok(RecheckResult::StateDiverged(reason));
@@ -344,17 +342,17 @@ impl StateRechecker {
         if clk_tck == 0 {
             return Err("Invalid zero clock-tick rate".into());
         }
-        if 1_000_000_000u64 % clk_tck != 0 {
-            return Err(format!(
-                "Unsupported USER_HZ {clk_tck}: exact Linux starttime conversion cannot be reproduced safely"
-            ));
-        }
-        let tick_ns = 1_000_000_000u64 / clk_tck;
-        if tick_ns == 0 {
-            return Err("Invalid USER_HZ produced a zero-width starttime bucket".into());
-        }
 
-        let expected_starttime_ticks = anchor_birth_nsec / tick_ns;
+        // Exact Linux kernel nsec_to_clock_t() formula across ALL USER_HZ rates (e.g. 100, 250, 300, 1000 Hz):
+        // expected_starttime_ticks = (anchor_birth_nsec * clk_tck) / 1_000_000_000
+        // Using 128-bit unsigned integer scaling eliminates overflow across centuries of uptime.
+        let expected_starttime_ticks = if 1_000_000_000u64 % clk_tck == 0 {
+            let tick_ns = 1_000_000_000u64 / clk_tck;
+            anchor_birth_nsec / tick_ns
+        } else {
+            ((anchor_birth_nsec as u128 * clk_tck as u128) / 1_000_000_000u128) as u64
+        };
+
         if starttime_ticks != expected_starttime_ticks {
             return Err(format!(
                 "PID birth-time bucket mismatch: anchor {} ns maps to USER_HZ tick {}, observed tick {}",

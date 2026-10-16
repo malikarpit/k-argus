@@ -221,6 +221,10 @@ impl PepReplayTracker for SlidingBitmaskReplayTracker {
         self.bound_target_key = Some(*target_key);
         true
     }
+
+    fn durable_backend_ready(&self) -> bool {
+        true
+    }
 }
 
 /// Manages a fixed maximum number of immutable-target replay trackers to

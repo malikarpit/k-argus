@@ -529,6 +529,58 @@ void test_target_process_synthetic_root_and_cgroup() {
     std::cout << "[✓] test_target_process_synthetic_root_and_cgroup passed\n";
 }
 
+void test_sec_flow_01_user_hz_parameterization() {
+    const char* stat = "4096 (worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 15000";
+
+    // 1. Standard 100 Hz (10ms/tick) -> 15000 ticks = 150,000,000,000 ns
+    {
+        uint64_t birth_ns = 0;
+        bool ok = parse_procfs_stat_birth_time(stat, birth_ns, nullptr, 100);
+        assert(ok);
+        (void)ok;
+        assert(birth_ns == 150'000'000'000ULL);
+    }
+
+    // 2. 250 Hz (4ms/tick) -> 15000 ticks = 60,000,000,000 ns
+    {
+        uint64_t birth_ns = 0;
+        bool ok = parse_procfs_stat_birth_time(stat, birth_ns, nullptr, 250);
+        assert(ok);
+        (void)ok;
+        assert(birth_ns == 60'000'000'000ULL);
+    }
+
+    // 3. 300 Hz (3.333ms/tick) -> 15000 ticks = 50,000,000,000 ns
+    {
+        uint64_t birth_ns = 0;
+        bool ok = parse_procfs_stat_birth_time(stat, birth_ns, nullptr, 300);
+        assert(ok);
+        (void)ok;
+        assert(birth_ns == 50'000'000'000ULL);
+    }
+
+    // 4. 1000 Hz (1ms/tick) -> 15000 ticks = 15,000,000,000 ns
+    {
+        uint64_t birth_ns = 0;
+        bool ok = parse_procfs_stat_birth_time(stat, birth_ns, nullptr, 1000);
+        assert(ok);
+        (void)ok;
+        assert(birth_ns == 15'000'000'000ULL);
+    }
+
+    // 5. 1024 Hz binary power
+    {
+        const char* stat_1024 = "4096 (worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 51200";
+        uint64_t birth_ns = 0;
+        bool ok = parse_procfs_stat_birth_time(stat_1024, birth_ns, nullptr, 1024);
+        assert(ok);
+        (void)ok;
+        assert(birth_ns == 50'000'000'000ULL);
+    }
+
+    std::cout << "[✓] test_sec_flow_01_user_hz_parameterization passed\n";
+}
+
 int main() {
     std::cout << "--- Running StateReconciler Continuous Drift Tests ---\n";
     test_baseline_converged();
@@ -551,7 +603,8 @@ int main() {
     test_target_process_dead_pid();
     test_target_process_live_pid();
     test_target_process_synthetic_root_and_cgroup();
+    test_sec_flow_01_user_hz_parameterization();
     test_legacy_backwards_compatibility();
-    std::cout << "All 21 StateReconciler tests passed successfully.\n";
+    std::cout << "All 22 StateReconciler tests passed successfully.\n";
     return 0;
 }
