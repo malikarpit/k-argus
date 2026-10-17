@@ -244,10 +244,9 @@ impl CgroupDescriptorResolver {
         if expected_cgroup_id == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "zero cgroup identity is not actionable"));
         }
-        let relative = relative_path.strip_prefix('/').unwrap_or(relative_path);
-        if relative.is_empty()
-            || relative.starts_with('/')
-            || relative.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        if relative_path.is_empty()
+            || relative_path.starts_with('/')
+            || relative_path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -255,7 +254,7 @@ impl CgroupDescriptorResolver {
             ));
         }
 
-        let relative_c = std::ffi::CString::new(relative)
+        let relative_c = std::ffi::CString::new(relative_path)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cgroup path contains NUL"))?;
 
         #[cfg(target_os = "linux")]

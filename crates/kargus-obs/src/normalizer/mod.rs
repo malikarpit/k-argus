@@ -1021,22 +1021,26 @@ mod tests {
 
     #[test]
     fn test_async_hash_enricher_off_path_behavior() {
+        let temp_bin = std::env::temp_dir().join(format!("kargus_test_offpath_{}", std::process::id()));
+        std::fs::write(&temp_bin, b"kargus off-path test executable payload").unwrap();
+        let temp_path = temp_bin.to_str().unwrap();
+
         let enricher = Arc::new(AsyncHashEnricher::with_config(32, 2));
         let store = enricher.hash_store();
         assert!(store.is_async_enabled(), "Store should be in async mode");
 
         // Cache miss in async mode must return empty without blocking
-        let initial_hash = store.get_or_compute("/bin/sh");
+        let initial_hash = store.get_or_compute(temp_path);
         assert!(initial_hash.is_empty(), "Cache miss under async mode must return empty pending digest");
 
         // Submit job to background enricher
-        let job = HashJob::new("test-ev-02", "/bin/sh").with_host_pid(42);
+        let job = HashJob::new("test-ev-02", temp_path).with_host_pid(0);
         assert!(enricher.try_submit(job).is_ok());
 
         // Wait briefly for background worker thread to compute and populate cache
         let mut cached_hash = Vec::new();
         for _ in 0..100 {
-            if let Some(h) = store.get("/bin/sh") {
+            if let Some(h) = store.get(temp_path) {
                 cached_hash = h;
                 break;
             }
@@ -1045,7 +1049,8 @@ mod tests {
 
         assert_eq!(cached_hash.len(), 32, "Background worker must compute 32-byte SHA-256");
         // Next get_or_compute hits the cache
-        assert_eq!(store.get_or_compute("/bin/sh"), cached_hash);
+        assert_eq!(store.get_or_compute(temp_path), cached_hash);
+        let _ = std::fs::remove_file(temp_bin);
     }
 
     #[test]

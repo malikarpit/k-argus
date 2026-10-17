@@ -196,29 +196,7 @@ impl ClockQualityAssessor for SystemClockQualityAssessor {
 
         #[cfg(target_os = "linux")]
         {
-            let mut tmx = libc::timex {
-                modes: 0,
-                offset: 0,
-                freq: 0,
-                maxerror: 0,
-                esterror: 0,
-                status: 0,
-                constant: 0,
-                precision: 0,
-                tolerance: 0,
-                time: libc::timeval { tv_sec: 0, tv_usec: 0 },
-                tick: 0,
-                ppsfreq: 0,
-                jitter: 0,
-                shift: 0,
-                stabil: 0,
-                jitcnt: 0,
-                calcnt: 0,
-                errcnt: 0,
-                stbcnt: 0,
-                tai: 0,
-                _pad: [0; 44],
-            };
+            let mut tmx: libc::timex = unsafe { std::mem::zeroed() };
             let ret = unsafe { libc::adjtimex(&mut tmx) };
             if ret < 0 {
                 return Ok(ClockAssessment {

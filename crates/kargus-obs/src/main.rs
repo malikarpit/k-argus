@@ -230,7 +230,25 @@ fn verify_socket_peer_uid(stream: &UnixStream, expected_uid: u32) -> std::io::Re
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+fn verify_socket_peer_uid(stream: &UnixStream, expected_uid: u32) -> std::io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let mut euid: libc::uid_t = 0;
+    let mut egid: libc::gid_t = 0;
+    let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if euid != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "observation socket peer UID mismatch",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
 fn verify_socket_peer_uid(_stream: &UnixStream, _expected_uid: u32) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,

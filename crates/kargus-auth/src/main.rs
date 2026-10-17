@@ -161,13 +161,26 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
         if cred.uid != allowed_uid {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
         }
+        return Ok(());
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+    {
+        let mut euid: libc::uid_t = 0;
+        let mut egid: libc::gid_t = 0;
+        let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if euid != allowed_uid {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+        }
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
     {
         let _ = (stream, allowed_uid);
-        return Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"));
+        Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"))
     }
-    Ok(())
 }
 
 fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
@@ -187,9 +200,16 @@ fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
 }
 
 fn generate_nonce() -> io::Result<String> {
-    let mut bytes = [0u8; 32];
+    let mut bytes = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3],
+        bytes[4], bytes[5],
+        bytes[6], bytes[7],
+        bytes[8], bytes[9],
+        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    ))
 }
 
 fn handle_client(
