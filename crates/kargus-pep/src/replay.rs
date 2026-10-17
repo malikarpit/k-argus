@@ -471,13 +471,14 @@ impl DurablePepReplayStore {
 
         let (mut manager, snapshot_generation) = load_snapshot(&directory)?;
         let mut wal_file = open_private_file(&directory.join("replay.wal"), true, false)?;
-        let wal_len = wal_file.metadata()?.len();
+        let mut wal_len = wal_file.metadata()?.len();
         if wal_len == 0 {
             write_wal_header(&mut wal_file, snapshot_generation)?;
             wal_file.sync_all()?;
             sync_directory(&directory)?;
+            wal_len = wal_file.metadata()?.len();
         }
-        if wal_file.metadata()?.len() > WAL_MAX_BYTES {
+        if wal_len > WAL_MAX_BYTES {
             return Err(invalid_store("replay WAL exceeds its configured maximum size"));
         }
         wal_file.seek(SeekFrom::Start(0))?;
@@ -494,7 +495,11 @@ impl DurablePepReplayStore {
             wal_file = open_private_file(&directory.join("replay.wal"), true, false)?;
             wal_file.seek(SeekFrom::End(0))?;
         } else {
-            let complete_records = (wal_len - WAL_HEADER_LEN as u64) / WAL_RECORD_LEN as u64;
+            let complete_records = if wal_len >= WAL_HEADER_LEN as u64 {
+                (wal_len - WAL_HEADER_LEN as u64) / WAL_RECORD_LEN as u64
+            } else {
+                0
+            };
             for _ in 0..complete_records {
                 let mut record = [0u8; WAL_RECORD_LEN];
                 wal_file.read_exact(&mut record)?;

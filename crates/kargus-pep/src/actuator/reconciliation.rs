@@ -339,8 +339,12 @@ impl PepReconciliationActuator {
                     .ok_or_else(|| "capability has no process anchor".to_string())?;
                 let cgroup_id = kargus_common::parse_cgroup_id(&target.cgroup_uuid)
                     .ok_or_else(|| "capability cgroup identity is malformed".to_string())?;
+                let rel_path = target_path
+                    .strip_prefix("/sys/fs/cgroup/")
+                    .or_else(|| target_path.strip_prefix('/'))
+                    .unwrap_or(target_path);
                 resolver
-                    .resolve_and_verify(target_path, cgroup_id)
+                    .resolve_and_verify(rel_path, cgroup_id)
                     .map_err(|error| format!("reconciliation path does not resolve to signed target: {error}"))?;
             }
             ReconciliationAction::ReassertBpfDrop(prefix) => {

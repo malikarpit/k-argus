@@ -279,7 +279,8 @@ impl StateRechecker {
         let cgroup_path = cg_content.lines()
             .find_map(|line| line.strip_prefix("0::"))
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing unified cgroup v2 entry"))?;
-        let pinned_cgroup = match Self::resolve_cgroup_handle(proc_root, cgroup_path.trim(), expected_cgroup_id) {
+        let rel_cgroup = cgroup_path.trim().strip_prefix('/').unwrap_or(cgroup_path.trim());
+        let pinned_cgroup = match Self::resolve_cgroup_handle(proc_root, rel_cgroup, expected_cgroup_id) {
             Ok(handle) => Some(handle),
             Err(e) => {
                 return Ok(RecheckResult::StateDiverged(format!(

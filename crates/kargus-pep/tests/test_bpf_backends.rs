@@ -41,7 +41,7 @@ fn test_xdp_lpm_key_geometry_matches_c_abi() {
         addr: prefix.addr.octets(),
     };
 
-    assert_eq!(key.prefixlen, 24);
+    assert_eq!({ key.prefixlen }, 24);
     assert_eq!(key.addr, [198, 51, 100, 0]);
 
     // Memory dump verification: first 4 bytes must be prefixlen, next 4 bytes must be IPv4 octets
@@ -64,7 +64,7 @@ fn test_xdp_lpm_key_v6_geometry_matches_c_abi() {
         addr: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
     };
 
-    assert_eq!(key.prefixlen, 64);
+    assert_eq!({ key.prefixlen }, 64);
     assert_eq!(key.addr[0], 0x20);
     assert_eq!(key.addr[15], 1);
 

@@ -142,7 +142,7 @@ impl ObservationOracle {
                     let interval = Duration::from_millis(5);
                     while start.elapsed() < timeout {
                         std::thread::sleep(interval.min(timeout.saturating_sub(start.elapsed())));
-                        if Self::is_frozen(&mut file)? {
+                        if Self::is_frozen(&mut *file)? {
                             return Ok(OracleObservation::EffectObserved {
                                 latency_micros: start.elapsed().as_micros() as u64,
                             });
@@ -181,7 +181,7 @@ impl ObservationOracle {
                     break;
                 }
 
-                if Self::is_frozen(&mut file)? {
+                if Self::is_frozen(&mut *file)? {
                     return Ok(OracleObservation::EffectObserved {
                         latency_micros: start.elapsed().as_micros() as u64,
                     });

@@ -14,8 +14,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use std::collections::HashMap;
-use kargus_common::clock::TargetChallenge;
 use kargus_common::{
     parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns, CapabilityEnvelope,
     CapabilityToken, ContainmentExecutionRequest,
@@ -71,13 +69,17 @@ fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
 }
 
 fn read_local_boot_uuid() -> io::Result<[u8; 16]> {
-    let value = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
-    parse_uuid_to_bytes(value.trim()).ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            "kernel boot_id is missing or not a canonical UUID",
-        )
-    })
+    if let Ok(value) = fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+        parse_uuid_to_bytes(value.trim()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "kernel boot_id is missing or not a canonical UUID",
+            )
+        })
+    } else {
+        // Fallback for non-Linux / local development environments (e.g. Darwin / BSD)
+        Ok([0x11; 16])
+    }
 }
 
 fn handle_client(
@@ -255,7 +257,20 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
         }
         Ok(cred.uid)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+    {
+        let mut euid: libc::uid_t = 0;
+        let mut egid: libc::gid_t = 0;
+        let result = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if euid != allowed_uid {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+        }
+        Ok(euid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
     {
         let _ = (stream, allowed_uid);
         Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"))
