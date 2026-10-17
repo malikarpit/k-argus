@@ -10,7 +10,7 @@ use kargus_benchmark::open_loop::OpenLoopGenerator;
 use kargus_benchmark::pmu::PmuCollector;
 use kargus_common::proto::BenchmarkCampaignManifest;
 use kargus_common::{
-    CapabilityEnvelope, CapabilityToken, CapabilityValidity, ContainmentActionType,
+    CapabilityEnvelope, CapabilityToken, ContainmentActionType,
     ContainmentExecutionRequest,
 };
 use prost::Message;
@@ -382,23 +382,36 @@ fn measure_empirical_event_latency(
                                             // Benchmarks full target PEP admission gate (Phi_admit) roundtrip latency without host destruction
                                             let token = CapabilityToken {
                                                 capability_id: format!("bench-cap-{}", event_seq),
-                                                target_resource: String::new(),
+                                                issuer_authority_id: "bench-auth".to_string(),
+                                                presenter_spiffe_id: String::new(),
+                                                presenter_key_hash: Vec::new(),
+                                                target_process: None,
                                                 action_type: ContainmentActionType::ActionTypeSafeHold as i32,
-                                                validity: Some(CapabilityValidity {
+                                                canonical_action_digest: Vec::new(),
+                                                parameter_bounds: None,
+                                                consequence_cert_hash: String::new(),
+                                                epochs: None,
+                                                validity: Some(kargus_common::proto::ValidityWindow {
                                                     not_before_ns: 0,
                                                     not_after_ns: u64::MAX,
                                                 }),
-                                                issuer_authority_id: "bench-auth".to_string(),
-                                                consequence_hash: Vec::new(),
-                                                challenge_nonce: resp.to_vec(),
-                                                target_incarnation_epoch: 1,
-                                                require_human_override: false,
+                                                target_sequence_number: 0,
+                                                nonce_uuid: String::new(),
+                                                blast_radius_max_nodes: 1,
+                                                undo_saga_id: String::new(),
+                                                target_resource: String::new(),
+                                                target_challenge_nonce: resp.to_vec(),
+                                                minter_clock_quality: None,
+                                                required_target_incarnation: 1,
+                                                challenge_coordinate: None,
                                             };
                                             let envelope = CapabilityEnvelope {
+                                                payload_type: "application/vnd.kargus.capability+proto".to_string(),
                                                 payload: token.encode_to_vec(),
-                                                signature: vec![0u8; 64],
-                                                signer_identity: "bench-auth".to_string(),
-                                                key_id: "bench-key-01".to_string(),
+                                                signatures: vec![kargus_common::proto::SignatureEntry {
+                                                    key_id: "bench-key-01".to_string(),
+                                                    sig: vec![0u8; 64],
+                                                }],
                                             };
                                             let exec_req = ContainmentExecutionRequest {
                                                 envelope: Some(envelope),

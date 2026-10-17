@@ -76,6 +76,7 @@ impl AssessmentInjector {
             target_resource: String::new(),
             target_challenge_nonce: Vec::new(),
             required_target_incarnation: 0,
+            require_human_override: false,
         };
 
         let mut payload = Vec::new();
@@ -113,6 +114,7 @@ impl AssessmentInjector {
             target_resource: String::new(),
             target_challenge_nonce: Vec::new(),
             required_target_incarnation: 0,
+            require_human_override: false,
         };
 
         let mut payload = Vec::new();
@@ -155,6 +157,7 @@ impl AssessmentInjector {
             target_resource: String::new(),
             target_challenge_nonce: Vec::new(),
             required_target_incarnation: 0,
+            require_human_override: false,
         };
 
         let mut payload = Vec::new();
@@ -183,6 +186,7 @@ impl AssessmentInjector {
             target_resource: String::new(),
             target_challenge_nonce: Vec::new(),
             required_target_incarnation: 0,
+            require_human_override: false,
         };
 
         let mut payload = Vec::new();

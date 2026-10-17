@@ -104,7 +104,7 @@ fn test_concurrent_zero_downtime_key_rotation() {
         *ring_holder.write().unwrap() = mgr.export_public_key_ring();
     }
 
-    thread::sleep(Duration::from_millis(100));
+    thread::sleep(Duration::from_millis(150));
 
     // Stop workers and join threads
     stop_signal.store(true, Ordering::SeqCst);

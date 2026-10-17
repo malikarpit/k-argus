@@ -145,6 +145,10 @@ impl AuthorizationInjector {
             blast_radius_max_nodes: if wildcard_scope { 999 } else { 1 },
             undo_saga_id: "saga-rogue-001".to_string(),
             target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            minter_clock_quality: None,
+            required_target_incarnation: 0,
+            challenge_coordinate: None,
         };
 
         let mut token_bytes = Vec::new();
