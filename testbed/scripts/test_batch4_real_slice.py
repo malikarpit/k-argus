@@ -33,6 +33,7 @@ import hashlib
 import tempfile
 import unittest
 import subprocess
+import platform
 from pathlib import Path
 
 
@@ -100,6 +101,11 @@ def blake3_single_block(block_bytes: bytes) -> bytes:
 
 
 class TestBatch4RealSlice(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if platform.system() != "Linux":
+            raise unittest.SkipTest("Batch 4 real slice daemon tests require native Linux kernel or VM environment")
+
     def setUp(self):
         self.tmp_dir = tempfile.mkdtemp(prefix="kargus_test_batch4_")
         self.repo_root = Path(__file__).resolve().parent.parent.parent

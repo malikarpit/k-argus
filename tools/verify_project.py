@@ -18,7 +18,7 @@ import glob
 import unittest
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parent.parent
 SPECS = WORKSPACE / "specs"
 CORE_PROBLEMS = SPECS / "core-problems"
 FOUNDATION = SPECS / "foundation"
@@ -197,12 +197,14 @@ def verify_core_problems_and_invariants():
 
 def run_test_suites():
     print("\n--- 6. Running Repository Test Suites ---")
+    if str(WORKSPACE) not in sys.path:
+        sys.path.insert(0, str(WORKSPACE))
     loader = unittest.TestLoader()
-    suite = loader.discover(str(TOOLS / "p13_recorder"))
+    suite = loader.discover(str(TOOLS / "p13_recorder"), top_level_dir=str(TOOLS / "p13_recorder"))
     if (TOOLS / "release").exists():
-        suite.addTests(loader.discover(str(TOOLS / "release")))
+        suite.addTests(loader.discover(str(TOOLS / "release"), pattern="test_*.py", top_level_dir=str(TOOLS / "release")))
     if (WORKSPACE / "testbed" / "scripts").exists():
-        suite.addTests(loader.discover(str(WORKSPACE / "testbed" / "scripts"), pattern="test_*.py"))
+        suite.addTests(loader.discover(str(WORKSPACE / "testbed" / "scripts"), pattern="test_*.py", top_level_dir=str(WORKSPACE / "testbed" / "scripts")))
     runner = unittest.TextTestRunner(verbosity=1)
     result = runner.run(suite)
     if result.wasSuccessful():
