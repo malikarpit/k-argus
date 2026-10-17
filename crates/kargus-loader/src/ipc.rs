@@ -68,7 +68,12 @@ pub fn recv_fd(socket_fd: RawFd) -> io::Result<OwnedFd> {
         msghdr.msg_control = cmsg_buf.as_mut_ptr().cast();
         msghdr.msg_controllen = cmsg_buf.len() as _;
 
-        let recvd = libc::recvmsg(socket_fd, &mut msghdr, libc::MSG_CMSG_CLOEXEC);
+        #[cfg(target_os = "linux")]
+        let flags = libc::MSG_CMSG_CLOEXEC;
+        #[cfg(not(target_os = "linux"))]
+        let flags = 0;
+
+        let recvd = libc::recvmsg(socket_fd, &mut msghdr, flags);
         if recvd < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -85,6 +90,16 @@ pub fn recv_fd(socket_fd: RawFd) -> io::Result<OwnedFd> {
         let received_fd = std::ptr::read_unaligned(data_ptr);
         if received_fd < 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid descriptor received"));
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let res = libc::fcntl(received_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            if res < 0 {
+                let err = io::Error::last_os_error();
+                libc::close(received_fd);
+                return Err(err);
+            }
         }
 
         Ok(OwnedFd::from_raw_fd(received_fd))

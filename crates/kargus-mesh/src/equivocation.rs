@@ -408,7 +408,7 @@ impl DurableEquivocationProofStore {
     ) -> io::Result<()> {
         let peer_hash = blake3::hash(peer_id.as_bytes());
         let digest_hex = to_hex_32(content_digest);
-        let filename = format!("{:x}_{}_{}.bin", peer_hash, slot, digest_hex);
+        let filename = format!("{}_{}_{}.bin", peer_hash, slot, digest_hex);
         let tmp_filename = format!("{}.tmp", filename);
         let target_path = self.vault_dir.join(&filename);
         let tmp_path = self.vault_dir.join(&tmp_filename);
@@ -434,7 +434,7 @@ impl DurableEquivocationProofStore {
     ) -> io::Result<Option<MeshEvidenceMessage>> {
         let peer_hash = blake3::hash(peer_id.as_bytes());
         let digest_hex = to_hex_32(content_digest);
-        let filename = format!("{:x}_{}_{}.bin", peer_hash, slot, digest_hex);
+        let filename = format!("{}_{}_{}.bin", peer_hash, slot, digest_hex);
         let target_path = self.vault_dir.join(&filename);
         if !target_path.exists() {
             return Ok(None);
@@ -451,7 +451,7 @@ impl DurableEquivocationProofStore {
     }
 
     pub fn prune_old_frames(&self, peer_id: &str, cutoff_slot: u64) -> io::Result<()> {
-        let peer_prefix = format!("{:x}_", blake3::hash(peer_id.as_bytes()));
+        let peer_prefix = format!("{}_", blake3::hash(peer_id.as_bytes()));
         if let Ok(entries) = fs::read_dir(&self.vault_dir) {
             for entry in entries.flatten() {
                 let name = entry.file_name().to_string_lossy().to_string();
@@ -699,7 +699,8 @@ fn make_wal_header(generation: u64) -> [u8; WAL_HEADER_LEN] {
     header[8..12].copy_from_slice(&1u32.to_be_bytes());
     header[12..16].copy_from_slice(&(WAL_HEADER_LEN as u32).to_be_bytes());
     header[16..24].copy_from_slice(&generation.to_be_bytes());
-    header[24..56].copy_from_slice(blake3::hash(&header[..24]).as_bytes());
+    let checksum = blake3::hash(&header[..24]);
+    header[24..56].copy_from_slice(checksum.as_bytes());
     header
 }
 
@@ -745,7 +746,8 @@ fn make_wal_record(peer_id: &str, slot: u64, digest: &[u8; 32]) -> io::Result<[u
     let mut record = [0u8; WAL_RECORD_LEN];
     record[0..8].copy_from_slice(WAL_RECORD_MAGIC);
     record[8..576].copy_from_slice(&entry);
-    record[576..608].copy_from_slice(blake3::hash(&record[..576]).as_bytes());
+    let checksum = blake3::hash(&record[..576]);
+    record[576..608].copy_from_slice(checksum.as_bytes());
     Ok(record)
 }
 
@@ -884,7 +886,7 @@ fn load_snapshot(
     if peers.len() > MAX_TRACKED_PEERS || header[32..64] != *hasher.finalize().as_bytes() {
         return Err(invalid_store("mesh replay snapshot peer count or checksum is invalid"));
     }
-    for state in peers.values() {
+    for state in peers.values_mut() {
         if !state.digests.contains_key(&state.high_watermark) {
             return Err(invalid_store("mesh replay snapshot omits its high-watermark digest"));
         }

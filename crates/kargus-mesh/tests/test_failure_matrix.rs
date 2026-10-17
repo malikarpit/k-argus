@@ -200,7 +200,7 @@ fn test_cat03_event_entry_greater_than_observation_rejected_inv_e03() {
 
     let now_ns = 1_000_000_000;
     // Inverted event: event_time_ns (2,000,000) > observe_time_ns (1,000,000)
-    let inverted_payload = br#"{"event_time_ns":2000000,"observe_time_ns":1000000}"#;
+    let inverted_payload = br#"{"event_time_ns":2000000,"observe_time_ns":1000000,"validity_time_ns":10000000}"#;
     let frame = make_valid_frame(
         "spiffe://kargus.mesh/node/node-b",
         "spiffe://kargus.mesh/node/node-a",
@@ -623,6 +623,7 @@ fn test_cat07_proto_observation_missing_validity_rejected_r07() {
 
     let pae = compute_dsse_pae("application/vnd.kargus.observation.v1+proto", &payload);
     let sig = sk.sign(&pae);
+    let payload_digest = blake3::hash(&payload).as_bytes().to_vec();
 
     let msg = MeshEvidenceMessage {
         header: Some(MeshHeader {
@@ -641,6 +642,8 @@ fn test_cat07_proto_observation_missing_validity_rejected_r07() {
                 sig: sig.to_vec(),
             }],
         }),
+        payload_digest,
+        trace_id: "trace-temporal-test".to_string(),
     };
     let mut frame = Vec::new();
     msg.encode(&mut frame).unwrap();
@@ -686,6 +689,7 @@ fn test_sec_flow_02_wire_ceiling_rejected() {
     obs_proto.encode(&mut payload).unwrap();
     let pae = compute_dsse_pae("application/vnd.kargus.observation.v1+proto", &payload);
     let sig = sk.sign(&pae);
+    let payload_digest = blake3::hash(&payload).as_bytes().to_vec();
     let msg = MeshEvidenceMessage {
         header: Some(MeshHeader {
             message_id: "550e8400-e29b-41d4-a716-446655440077".to_string(),
@@ -703,6 +707,8 @@ fn test_sec_flow_02_wire_ceiling_rejected() {
                 sig: sig.to_vec(),
             }],
         }),
+        payload_digest,
+        trace_id: "trace-temporal-test".to_string(),
     };
     let mut frame = Vec::new();
     msg.encode(&mut frame).unwrap();
@@ -719,6 +725,7 @@ fn test_sec_flow_02_wire_ceiling_rejected() {
     }).to_string().into_bytes();
     let pae_json = compute_dsse_pae("application/vnd.kargus.observation.v1+json", &json_payload);
     let sig_json = sk.sign(&pae_json);
+    let payload_digest = blake3::hash(&json_payload).as_bytes().to_vec();
     let msg_json = MeshEvidenceMessage {
         header: Some(MeshHeader {
             message_id: "550e8400-e29b-41d4-a716-446655440078".to_string(),
@@ -736,6 +743,8 @@ fn test_sec_flow_02_wire_ceiling_rejected() {
                 sig: sig_json.to_vec(),
             }],
         }),
+        payload_digest,
+        trace_id: "trace-temporal-test".to_string(),
     };
     let mut frame_json = Vec::new();
     msg_json.encode(&mut frame_json).unwrap();

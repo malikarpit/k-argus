@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use ed25519_dalek::VerifyingKey;
 use kargus_mesh::equivocation::AntiEquivocationTracker;
-use kargus_mesh::tls::{parse_certificate, SpiffeVerifier};
+use kargus_mesh::tls::{parse_certificate, parse_private_key, SpiffeVerifier};
 use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
 use kargus_mesh::validator::ReceiverValidator;
 
@@ -202,7 +202,7 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     let (server, mut queue_rx) = MeshServer::bind(
         addr,
         &cert_bytes,
-        &key_der,
+        key_der.secret_der(),
         spiffe_verifier,
         validator,
         DEFAULT_MAX_QUEUE_CAPACITY,

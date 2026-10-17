@@ -140,8 +140,9 @@ fn test_sender_svid_mismatch_rejected() {
 }
 
 fn ensure_test_certs() {
-    let cert_dir = "/tmp/kargus-certs";
-    if !std::path::Path::new(&format!("{}/mesh-ca.der", cert_dir)).exists() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let cert_dir = "/tmp/kargus-certs";
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
         let script_path = std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
         let path = std::env::var("PATH").unwrap_or_default();
@@ -151,7 +152,7 @@ fn ensure_test_certs() {
             .status()
             .expect("Failed to run cert generator");
         assert!(status.success(), "Certificate generator script failed");
-    }
+    });
 }
 
 #[test]
@@ -172,7 +173,7 @@ fn test_valid_node_a_svid_signature_and_identity_accepted() {
     let now = UnixTime::now();
 
     let res = verifier.verify_spiffe_certificate(&cert, now);
-    assert!(res.is_ok(), "Legitimate node-a certificate signed by Root CA must be accepted");
+    assert!(res.is_ok(), "Legitimate node-a certificate signed by Root CA must be accepted: {:?}", res.as_ref().err());
     assert_eq!(res.unwrap(), "spiffe://kargus.mesh/node/node-a");
 }
 

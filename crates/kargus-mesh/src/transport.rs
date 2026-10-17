@@ -238,6 +238,7 @@ async fn handle_connection(
             }
         };
 
+        let validator = Arc::clone(&validator);
         let validation_peer = client_spiffe_id.clone();
         let delivery = tokio::task::spawn_blocking(move || {
             match validator.validate_frame(&raw_bytes, &validation_peer, current_time_ns) {

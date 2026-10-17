@@ -573,6 +573,7 @@ dependencies = [
  "bytes",
  "ed25519-dalek",
  "futures-util",
+ "kargus-auth",
  "kargus-common",
  "libc",
  "pem",
