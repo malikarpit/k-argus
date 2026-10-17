@@ -293,8 +293,9 @@ void ExecutionContext::initialize(
     }
 }
 
-DeclarativeDAGEngine::DeclarativeDAGEngine(size_t worker_threads)
-    : worker_threads_(std::clamp(worker_threads, size_t{1}, MAX_WORKER_THREADS)) {}
+DeclarativeDAGEngine::DeclarativeDAGEngine(size_t worker_threads, size_t min_parallel_level_size)
+    : worker_threads_(std::clamp(worker_threads, size_t{1}, MAX_WORKER_THREADS)),
+      min_parallel_level_size_(min_parallel_level_size) {}
 
 DAGExecutionResult DeclarativeDAGEngine::execute_graph(
     const IncrementalEvidenceGraph& graph,
@@ -366,7 +367,7 @@ DAGExecutionResult DeclarativeDAGEngine::execute_graph_internal(
         // Avoid creating a short-lived thread set for narrow/deep attacker- or
         // input-controlled DAGs. The graph has a hard node ceiling and worker
         // count is independently clamped by the constructor.
-        const size_t active_workers = level_size >= MIN_PARALLEL_LEVEL_SIZE
+        const size_t active_workers = level_size >= min_parallel_level_size_
             ? std::min(worker_threads_, level_size)
             : size_t{1};
         max_parallel_workers_utilized = std::max(max_parallel_workers_utilized, active_workers);

@@ -206,7 +206,7 @@ void test_parallel_branch_execution() {
         (void)branch;
     }
 
-    DeclarativeDAGEngine engine(4);
+    DeclarativeDAGEngine engine(4, 4);
     auto res = engine.execute_graph(graph);
 
     assert(res.status == DAGStatus::SUCCESS);

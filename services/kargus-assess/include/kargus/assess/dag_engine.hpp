@@ -266,7 +266,7 @@ public:
     static constexpr size_t MAX_WORKER_THREADS = 16;
     static constexpr size_t MIN_PARALLEL_LEVEL_SIZE = 128;
 
-    explicit DeclarativeDAGEngine(size_t worker_threads = 4);
+    explicit DeclarativeDAGEngine(size_t worker_threads = 4, size_t min_parallel_level_size = MIN_PARALLEL_LEVEL_SIZE);
     ~DeclarativeDAGEngine() = default;
 
     /// Executes topological sorting and parallel branch resolution over a candidate graph.
@@ -285,6 +285,7 @@ public:
 
 private:
     size_t worker_threads_;
+    size_t min_parallel_level_size_;
 
     DAGExecutionResult execute_graph_internal(
         const IncrementalEvidenceGraph& graph,
