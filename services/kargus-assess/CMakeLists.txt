@@ -4,7 +4,9 @@ project(kargus_assess VERSION 1.0.0 LANGUAGES CXX C)
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
+# Historical note, superseded by owner acceptance on 2026-10-20:
 # Provisional C++20 Zone 2 ingress/DAG implementation; ADR-0002 remains open.
+# C++20 Zone 2 with Rust security process boundaries (ADR-0002, accepted 2026-10-20).
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -22,6 +24,10 @@ add_compile_options(
     -Wshadow
     -Werror=return-type
 )
+option(KARGUS_WARNINGS_AS_ERRORS "Reject all compiler warnings" ON)
+if(KARGUS_WARNINGS_AS_ERRORS)
+    add_compile_options(-Werror)
+endif()
 
 # Portable BLAKE3 configuration (pure C99, zero architecture-specific asm)
 add_compile_definitions(
@@ -34,10 +40,19 @@ add_compile_definitions(
 
 # Optional AddressSanitizer and UndefinedBehaviorSanitizer
 option(ENABLE_ASAN "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(ENABLE_TSAN "Enable ThreadSanitizer in a separate build" OFF)
+if(ENABLE_ASAN AND ENABLE_TSAN)
+    message(FATAL_ERROR "ASan/UBSan and TSan require separate build directories")
+endif()
 if(ENABLE_ASAN)
     message(STATUS "K-ARGUS Zone 2: AddressSanitizer & UBSan enabled")
-    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+    add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
     add_link_options(-fsanitize=address,undefined)
+endif()
+if(ENABLE_TSAN)
+    message(STATUS "K-ARGUS Zone 2: ThreadSanitizer enabled")
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
 endif()
 
 # Include directories
@@ -213,4 +228,29 @@ add_test(NAME test_crdt COMMAND test_crdt)
 add_test(NAME kargus_scm_tests COMMAND kargus_scm_tests)
 add_test(NAME kargus_fluid_queue_tests COMMAND kargus_fluid_queue_tests)
 add_test(NAME kargus_counterfactual_tests COMMAND kargus_counterfactual_tests)
+
+add_executable(kargus_action_translation_tests tests/test_action_translation.cpp)
+target_link_libraries(kargus_action_translation_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_action_translation_tests COMMAND kargus_action_translation_tests)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME kargus_action_schema_tests
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_action_schema.py"
+        "$<TARGET_FILE:kargus_action_translation_tests>" "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+
+# Test fixtures belong to the source checkout, never the process working directory.
+get_filename_component(KARGUS_DAY07_FIXTURE_DIR
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../contracts/fixtures/day-07" ABSOLUTE)
+target_compile_definitions(kargus_day07_integration_tests PRIVATE
+    KARGUS_DAY07_FIXTURE_DIR="${KARGUS_DAY07_FIXTURE_DIR}")
+
+# Assertions are acceptance oracles and often contain the test stimulus itself.
+# Keep them active even for Release/RelWithDebInfo; the forced header makes any
+# subsequent NDEBUG override a build failure instead of a hollow green test run.
+get_property(KARGUS_BUILD_TARGETS DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(test_target IN LISTS KARGUS_BUILD_TARGETS)
+    if(test_target MATCHES "^kargus_.*_tests$|^test_")
+        target_compile_options(${test_target} PRIVATE
+            -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+    endif()
+endforeach()
 

@@ -1,5 +1,6 @@
 #include "kargus/assess/baseline_b0.hpp"
 #include "kargus/assess/counterfactual_evaluator.hpp"
+#include "kargus/assess/action_translation.hpp"
 #include <algorithm>
 
 namespace kargus::assess {
@@ -97,30 +98,33 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
         p.rule_id = rule_id;
         p.target_entity_id = exec_node.id;
 
-        if (cf_result.selected_action.has_value()) {
-            p.action_type = static_cast<uint32_t>(cf_result.selected_action->action);
+        const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
+            ? std::optional{cf_result.selected_action->action} : std::nullopt);
+        p.action_type = resolved.mapping.wire_value;
+        if (!resolved.rejected) {
             p.estimated_availability_impact = cf_result.selected_action->availability_impact;
         } else {
-            p.action_type = 1; // CGROUP_FREEZE fallback
-            p.estimated_availability_impact = std::min(1.0, 0.05 * static_cast<double>(blast_radius.size()));
+            // CGROUP_FREEZE fallback (historical) is unsafe without a selected action.
+            // Reject unsupported/absent actions into non-disruptive, escalated hold.
+            p.estimated_availability_impact = 0.0;
         }
-        p.estimated_security_benefit = threat_conf;
+        p.estimated_security_benefit = resolved.rejected ? 0.0 : threat_conf;
 
         p.supporting_evidence_ids = {evidence_id};
         p.analytical_model_version = "b0-scm-v2.0.0";
         p.proposal_time_ns = now_ns;
 
         p.certificate.target_node_id = exec_node.id;
-        p.certificate.proposed_action = (p.action_type == 1) ? "CGROUP_FREEZE" :
-                                        (p.action_type == 3) ? "NETWORK_ISOLATE" :
-                                        (p.action_type == 6) ? "SAFE_HOLD" : "CONTAINMENT_ACTION";
+        p.certificate.proposed_action = resolved.mapping.certificate_name;
         p.certificate.downstream_affected_count = blast_radius.size();
-        p.certificate.predicted_security_gain = threat_conf;
+        p.certificate.predicted_security_gain = p.estimated_security_benefit;
         p.certificate.predicted_sla_impact = p.estimated_availability_impact;
         p.certificate.dwell_time_ms = 500;
 
         // Human override enforced if critical service involved, SLA impact excessive, or SCM vetoed (INV-ACT-10)
-        p.require_human_override = (p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override);
+        p.require_human_override = (resolved.rejected ||
+            p.action_type == kWireProcessTerminate.wire_value ||
+            p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override);
 
         // Model T1 Independence & Paraconsistent Conflict Gating (INV-IND-01, ADR-0018, ADR-0019, ADR-0021)
         if (ind_model != nullptr && corroborating_evidence != nullptr && !corroborating_evidence->empty()) {

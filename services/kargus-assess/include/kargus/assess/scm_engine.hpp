@@ -14,6 +14,8 @@ namespace kargus::assess {
 /**
  * Standard containment action primitives (Problem 4, Tiers E0–E5).
  * Aligns with proto/kargus/v1/proposal.proto action_type.
+ * The meanings require explicit action_translation.hpp conversion; the internal
+ * integer values are historical SCM identifiers and DO NOT align with wire IDs.
  */
 enum class ContainmentActionType : uint32_t {
     SAFE_HOLD        = 0, // E0: Passive monitoring & forensic capture

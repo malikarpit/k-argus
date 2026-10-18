@@ -10,6 +10,7 @@
 #include <array>
 #include <limits>
 #include <atomic>
+#include "kargus/assess/action_translation.hpp"
 #include <csignal>
 #include <cstdlib>
 #include <cerrno>
@@ -595,11 +596,15 @@ void run_continuous_reconciliation_cycle(
         drift_proposal.rule_id = "RULE-DRIFT-RECONCILER";
         drift_proposal.target_entity_id = repair.target_resource;
         if (repair.action_type == kargus::assess::RepairActionType::RefreezeCgroup) {
-            drift_proposal.action_type = 1; // CGROUP_FREEZE
+            drift_proposal.action_type = kargus::assess::kWireCgroupFreeze.wire_value; // CGROUP_FREEZE
+            drift_proposal.certificate.proposed_action = kargus::assess::kWireCgroupFreeze.certificate_name;
         } else if (repair.action_type == kargus::assess::RepairActionType::ReassertBpfXdpDrop) {
-            drift_proposal.action_type = 3; // BPF_LPM_DROP
+            drift_proposal.action_type = kargus::assess::kWireNetworkIsolate.wire_value; // BPF_LPM_DROP
+            drift_proposal.certificate.proposed_action = kargus::assess::kWireNetworkIsolate.certificate_name;
         } else {
-            drift_proposal.action_type = 0; // SAFE_HOLD
+            drift_proposal.action_type = kargus::assess::kWireSafeHold.wire_value; // SAFE_HOLD
+            drift_proposal.certificate.proposed_action = kargus::assess::kWireSafeHold.certificate_name;
+            drift_proposal.require_human_override = true;
         }
         drift_proposal.estimated_availability_impact = 0.05;
         drift_proposal.estimated_security_benefit = 0.95;
