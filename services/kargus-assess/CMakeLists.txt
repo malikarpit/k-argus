@@ -52,6 +52,9 @@ add_library(kargus_assess_core STATIC
     src/independence.cpp
     src/ipc_server.cpp
     src/baseline_b0.cpp
+    src/scm_engine.cpp
+    src/fluid_queue.cpp
+    src/counterfactual_evaluator.cpp
     src/reconciler.cpp
     src/proto_decoder.cpp
     src/crdt.cpp
@@ -170,6 +173,30 @@ target_link_libraries(test_crdt PRIVATE
     kargus_assess_core
 )
 
+# Path C: Structural Causal Model (SCM) Graph Surgery Test
+add_executable(kargus_scm_tests
+    tests/test_scm_surgery.cpp
+)
+target_link_libraries(kargus_scm_tests PRIVATE
+    kargus_assess_core
+)
+
+# Path C: Dynamic Fluid Queue Kinetics & Overflow Test
+add_executable(kargus_fluid_queue_tests
+    tests/test_fluid_queues.cpp
+)
+target_link_libraries(kargus_fluid_queue_tests PRIVATE
+    kargus_assess_core
+)
+
+# Path C: Three-Tier Multi-Gate Counterfactual Action Evaluator Test
+add_executable(kargus_counterfactual_tests
+    tests/test_counterfactual_evaluator.cpp
+)
+target_link_libraries(kargus_counterfactual_tests PRIVATE
+    kargus_assess_core
+)
+
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
@@ -183,4 +210,7 @@ add_test(NAME test_causal_cycle_detector COMMAND test_causal_cycle_detector)
 add_test(NAME test_reconciler COMMAND test_reconciler)
 add_test(NAME test_proto_decoder COMMAND test_proto_decoder)
 add_test(NAME test_crdt COMMAND test_crdt)
+add_test(NAME kargus_scm_tests COMMAND kargus_scm_tests)
+add_test(NAME kargus_fluid_queue_tests COMMAND kargus_fluid_queue_tests)
+add_test(NAME kargus_counterfactual_tests COMMAND kargus_counterfactual_tests)
 

@@ -1,4 +1,5 @@
 #include "kargus/assess/baseline_b0.hpp"
+#include "kargus/assess/counterfactual_evaluator.hpp"
 #include <algorithm>
 
 namespace kargus::assess {
@@ -60,7 +61,8 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     const DagNode& exec_node,
     const std::string& parent_node_id,
     const std::string& evidence_id,
-    uint64_t now_ns
+    uint64_t now_ns,
+    CounterfactualEvaluator* evaluator
 ) {
     std::vector<ActionProposalObject> proposals;
 
@@ -78,63 +80,59 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     }
     auto parent_node_opt = dag.get_node(effective_parent_id);
 
+    CounterfactualEvaluator local_evaluator;
+    CounterfactualEvaluator* cf_eval = evaluator ? evaluator : &local_evaluator;
+
+    // Helper lambda to construct certified proposal using SCM counterfactual evaluation
+    auto construct_proposal = [&](const std::string& rule_id, double threat_conf) {
+        auto cf_result = cf_eval->evaluate_candidate_actions(dag, exec_node.id, threat_conf, now_ns);
+
+        auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
+        bool hits_critical = dag.contains_critical_service(blast_radius);
+
+        ActionProposalObject p;
+        p.proposal_id = "prop-" + exec_node.id + "-" + rule_id;
+        p.rule_id = rule_id;
+        p.target_entity_id = exec_node.id;
+
+        if (cf_result.selected_action.has_value()) {
+            p.action_type = static_cast<uint32_t>(cf_result.selected_action->action);
+            p.estimated_availability_impact = cf_result.selected_action->availability_impact;
+        } else {
+            p.action_type = 1; // CGROUP_FREEZE fallback
+            p.estimated_availability_impact = std::min(1.0, 0.05 * static_cast<double>(blast_radius.size()));
+        }
+        p.estimated_security_benefit = threat_conf;
+
+        p.supporting_evidence_ids = {evidence_id};
+        p.analytical_model_version = "b0-scm-v2.0.0";
+        p.proposal_time_ns = now_ns;
+
+        p.certificate.target_node_id = exec_node.id;
+        p.certificate.proposed_action = (p.action_type == 1) ? "CGROUP_FREEZE" :
+                                        (p.action_type == 3) ? "NETWORK_ISOLATE" : "SAFE_HOLD";
+        p.certificate.downstream_affected_count = blast_radius.size();
+        p.certificate.predicted_security_gain = threat_conf;
+        p.certificate.predicted_sla_impact = p.estimated_availability_impact;
+        p.certificate.dwell_time_ms = 500;
+
+        // Human override enforced if critical service involved, SLA impact excessive, or SCM vetoed (INV-ACT-10)
+        p.require_human_override = (p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override);
+
+        return p;
+    };
+
     // Rule B0-01: Interactive shell spawned from webserver / network daemon (Log4Shell, RCE, Web Shell)
     if (is_interactive_shell(exec_node.binary_path) && parent_node_opt.has_value()) {
         const auto& parent = parent_node_opt.value();
         if (is_webserver_or_daemon(parent.binary_path)) {
-            auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
-            bool hits_critical = dag.contains_critical_service(blast_radius);
-            double sla_impact = std::min(1.0, 0.1 * static_cast<double>(blast_radius.size()));
-
-            ActionProposalObject p;
-            p.proposal_id = "prop-" + exec_node.id + "-b0-01";
-            p.rule_id = "RULE-B0-01-SHELL-FROM-WEBSERVER";
-            p.target_entity_id = exec_node.id;
-            p.action_type = 1; // ACTION_TYPE_CGROUP_FREEZE (proto/kargus/v1/proposal.proto)
-            p.estimated_availability_impact = sla_impact;
-            p.estimated_security_benefit = 0.95;
-            p.supporting_evidence_ids = {evidence_id};
-            p.analytical_model_version = "b0-strict-v1.0.0";
-            p.proposal_time_ns = now_ns;
-
-            p.certificate.target_node_id = exec_node.id;
-            p.certificate.proposed_action = "CGROUP_FREEZE";
-            p.certificate.downstream_affected_count = blast_radius.size();
-            p.certificate.predicted_security_gain = 0.95;
-            p.certificate.predicted_sla_impact = sla_impact;
-            p.certificate.dwell_time_ms = 500;
-            p.require_human_override = (sla_impact > 0.8 || hits_critical); // INV-ACT-10
-
-            proposals.push_back(p);
+            proposals.push_back(construct_proposal("RULE-B0-01-SHELL-FROM-WEBSERVER", 0.95));
         }
     }
 
     // Rule B0-02: Temporary directory / fileless memory execution
     if (is_temporary_directory(exec_node.binary_path)) {
-        auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
-        bool hits_critical = dag.contains_critical_service(blast_radius);
-        double sla_impact = std::min(1.0, 0.05 * static_cast<double>(blast_radius.size()));
-
-        ActionProposalObject p;
-        p.proposal_id = "prop-" + exec_node.id + "-b0-02";
-        p.rule_id = "RULE-B0-02-TEMP-DIR-EXEC";
-        p.target_entity_id = exec_node.id;
-        p.action_type = 1; // ACTION_TYPE_CGROUP_FREEZE
-        p.estimated_availability_impact = sla_impact;
-        p.estimated_security_benefit = 0.90;
-        p.supporting_evidence_ids = {evidence_id};
-        p.analytical_model_version = "b0-strict-v1.0.0";
-        p.proposal_time_ns = now_ns;
-
-        p.certificate.target_node_id = exec_node.id;
-        p.certificate.proposed_action = "CGROUP_FREEZE";
-        p.certificate.downstream_affected_count = blast_radius.size();
-        p.certificate.predicted_security_gain = 0.90;
-        p.certificate.predicted_sla_impact = sla_impact;
-        p.certificate.dwell_time_ms = 500;
-        p.require_human_override = (sla_impact > 0.8 || hits_critical);
-
-        proposals.push_back(p);
+        proposals.push_back(construct_proposal("RULE-B0-02-TEMP-DIR-EXEC", 0.90));
     }
 
     // Rule B0-03: Privilege mutation without legitimate sudo/su
@@ -147,60 +145,14 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
                 exec_node.binary_path == "/bin/su"
             );
             if (!is_legit_priv_escalation) {
-                auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
-                bool hits_critical = dag.contains_critical_service(blast_radius);
-                double sla_impact = std::min(1.0, 0.15 * static_cast<double>(blast_radius.size()));
-
-                ActionProposalObject p;
-                p.proposal_id = "prop-" + exec_node.id + "-b0-03";
-                p.rule_id = "RULE-B0-03-PRIVILEGE-MUTATION";
-                p.target_entity_id = exec_node.id;
-                p.action_type = 1; // ACTION_TYPE_CGROUP_FREEZE
-                p.estimated_availability_impact = sla_impact;
-                p.estimated_security_benefit = 0.98;
-                p.supporting_evidence_ids = {evidence_id};
-                p.analytical_model_version = "b0-strict-v1.0.0";
-                p.proposal_time_ns = now_ns;
-
-                p.certificate.target_node_id = exec_node.id;
-                p.certificate.proposed_action = "CGROUP_FREEZE";
-                p.certificate.downstream_affected_count = blast_radius.size();
-                p.certificate.predicted_security_gain = 0.98;
-                p.certificate.predicted_sla_impact = sla_impact;
-                p.certificate.dwell_time_ms = 500;
-                p.require_human_override = (sla_impact > 0.8 || hits_critical); // INV-ACT-10
-
-                proposals.push_back(p);
+                proposals.push_back(construct_proposal("RULE-B0-03-PRIVILEGE-MUTATION", 0.98));
             }
         }
     }
 
     // Rule B0-04: Ancestor cgroup traversal uncertain / read error (Fail-Closed Safety under Uncertainty R-04)
     if (exec_node.traversal_uncertainty) {
-        auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
-        bool hits_critical = dag.contains_critical_service(blast_radius);
-        double sla_impact = std::min(1.0, 0.02 * static_cast<double>(blast_radius.size()));
-
-        ActionProposalObject p;
-        p.proposal_id = "prop-" + exec_node.id + "-b0-04";
-        p.rule_id = "RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN";
-        p.target_entity_id = exec_node.id;
-        p.action_type = 1; // ACTION_TYPE_CGROUP_FREEZE (Scoped Safe-Hold)
-        p.estimated_availability_impact = sla_impact;
-        p.estimated_security_benefit = 0.85;
-        p.supporting_evidence_ids = {evidence_id};
-        p.analytical_model_version = "b0-strict-v1.0.0";
-        p.proposal_time_ns = now_ns;
-
-        p.certificate.target_node_id = exec_node.id;
-        p.certificate.proposed_action = "CGROUP_FREEZE";
-        p.certificate.downstream_affected_count = blast_radius.size();
-        p.certificate.predicted_security_gain = 0.85;
-        p.certificate.predicted_sla_impact = sla_impact;
-        p.certificate.dwell_time_ms = 500;
-        p.require_human_override = (sla_impact > 0.8 || hits_critical);
-
-        proposals.push_back(p);
+        proposals.push_back(construct_proposal("RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN", 0.85));
     }
 
     return proposals;

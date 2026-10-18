@@ -41,12 +41,15 @@ struct ActionProposalObject {
     bool require_human_override{false};
 };
 
+class CounterfactualEvaluator;
+
 /**
  * Baseline B0 Heuristic Evaluator (Phase ENG-05-B03).
  * Implements deterministic rules:
  * - Rule B0-01: Interactive shell spawned from daemon / webserver
  * - Rule B0-02: Temporary directory / fileless execution (/tmp, /dev/shm, /var/tmp, memfd)
  * - Rule B0-03: Unauthorized privilege mutation (non-root parent spawning UID 0 without sudo/su)
+ * - Rule B0-04: Ancestor cgroup traversal uncertain / read error (Fail-Closed Safety under Uncertainty)
  */
 class BaselineB0Evaluator {
 public:
@@ -62,7 +65,8 @@ public:
         const DagNode& exec_node,
         const std::string& parent_node_id,
         const std::string& evidence_id,
-        uint64_t now_ns
+        uint64_t now_ns,
+        CounterfactualEvaluator* evaluator = nullptr
     );
 
     static bool is_interactive_shell(const std::string& binary_path);

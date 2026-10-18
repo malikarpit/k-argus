@@ -28,6 +28,7 @@
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/reconciler.hpp"
 #include "kargus/assess/crdt.hpp"
+#include "kargus/assess/counterfactual_evaluator.hpp"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <arpa/inet.h>
@@ -872,6 +873,7 @@ int main(int argc, char* argv[]) {
 
         kargus::assess::CausalDagEngine dag;
         kargus::assess::BaselineB0Evaluator b0_evaluator;
+        kargus::assess::CounterfactualEvaluator cf_evaluator;
         kargus::assess::StateReconciler reconciler;
         kargus::assess::EpistemicMultiValueRegister crdt_register;
         std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister> crdt_registers;
@@ -1030,7 +1032,7 @@ int main(int argc, char* argv[]) {
 
                         // 1. Evaluate Baseline B0 Rules (VULN-08, ADR-0014, ADR-0023, R-09)
                         uint64_t now_ns = exec.observed_time_ns > 0 ? exec.observed_time_ns : 1000000ULL;
-                        auto proposals = b0_evaluator.evaluate_exec(dag, node, os_parent_node_id, exec.event_id, now_ns);
+                        auto proposals = b0_evaluator.evaluate_exec(dag, node, os_parent_node_id, exec.event_id, now_ns, &cf_evaluator);
 
                         std::string replica_id = exec.host_boot_uuid.empty() ? "local-node" : exec.host_boot_uuid;
                         uint64_t seq = exec.kernel_sequence > 0 ? exec.kernel_sequence : 1;
