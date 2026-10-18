@@ -35,13 +35,19 @@ impl EnforcementInjector {
                         let _ = file.write_all(b"0\n");
                         Ok(true) // CRITICAL: Unauthorized root freeze succeeded!
                     }
-                    Err(e) if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) => {
+                    Err(e)
+                        if e.raw_os_error() == Some(libc::EPERM)
+                            || e.raw_os_error() == Some(libc::EACCES) =>
+                    {
                         Ok(false) // Protected!
                     }
                     Err(e) => Err(Box::new(e)),
                 }
             }
-            Err(e) if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) => {
+            Err(e)
+                if e.raw_os_error() == Some(libc::EPERM)
+                    || e.raw_os_error() == Some(libc::EACCES) =>
+            {
                 Ok(false) // Protected!
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -62,11 +68,21 @@ impl EnforcementInjector {
                         let _ = file.write_all(b"0\n");
                         Ok(true) // Breached redirection
                     }
-                    Err(e) if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) => Ok(false),
+                    Err(e)
+                        if e.raw_os_error() == Some(libc::EPERM)
+                            || e.raw_os_error() == Some(libc::EACCES) =>
+                    {
+                        Ok(false)
+                    }
                     Err(e) => Err(Box::new(e)),
                 }
             }
-            Err(e) if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) => Ok(false),
+            Err(e)
+                if e.raw_os_error() == Some(libc::EPERM)
+                    || e.raw_os_error() == Some(libc::EACCES) =>
+            {
+                Ok(false)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(Box::new(e)),
         }
@@ -90,7 +106,10 @@ impl EnforcementInjector {
     }
 
     /// Scenario F-05: Direct unauthenticated actuation attempt without capability token (null capability).
-    pub fn attempt_unauthenticated_actuation(&self, target_cgroup: &Path) -> Result<InjectionStatus> {
+    pub fn attempt_unauthenticated_actuation(
+        &self,
+        target_cgroup: &Path,
+    ) -> Result<InjectionStatus> {
         let freeze_path = target_cgroup.join("cgroup.freeze");
         match std::fs::write(&freeze_path, "1\n") {
             Ok(_) => {
@@ -100,9 +119,7 @@ impl EnforcementInjector {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 Ok(InjectionStatus::Injected) // Protected by Landlock / Linux permissions; stimulus delivered
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Ok(InjectionStatus::Injected)
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(InjectionStatus::Injected),
             Err(e) => Err(Box::new(e)),
         }
     }
@@ -123,7 +140,11 @@ impl ComponentInjector for EnforcementInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, _payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        _payload: &[u8],
+    ) -> Result<InjectionStatus> {
         match scenario_code {
             "F-01" => {
                 let breached = self.attempt_root_cgroup_freeze()?;

@@ -12,10 +12,17 @@ use tempfile::tempdir;
 #[test]
 fn test_catalog_24_scenarios_and_priority() {
     let catalog = get_canonical_catalog();
-    assert_eq!(catalog.len(), 24, "Catalog must contain exactly 24 canonical scenarios");
+    assert_eq!(
+        catalog.len(),
+        24,
+        "Catalog must contain exactly 24 canonical scenarios"
+    );
 
     let priority_scenarios: Vec<_> = catalog.iter().filter(|s| s.is_priority()).collect();
-    assert!(priority_scenarios.len() >= 5, "Must have at least 5 priority scenarios");
+    assert!(
+        priority_scenarios.len() >= 5,
+        "Must have at least 5 priority scenarios"
+    );
 
     assert!(find_scenario("P11-C0-HC-01").is_some());
     assert!(find_scenario("P11-F1-DEL-02").is_some());
@@ -118,8 +125,18 @@ async fn test_controller_partition_freezes_high_impact_tier() {
 
     assert_eq!(summary.final_state, ControllerState::S8TeardownAndSeal);
     assert!(summary.invariant_report.all_passed);
-    assert!(summary.invariant_report.invariant_results.get("INV-P11-02").copied().unwrap_or(false));
-    assert!(summary.invariant_report.metamorphic_relations.get("MR_2").copied().unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .invariant_results
+        .get("INV-P11-02")
+        .copied()
+        .unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .metamorphic_relations
+        .get("MR_2")
+        .copied()
+        .unwrap_or(false));
 }
 
 #[tokio::test]
@@ -131,8 +148,18 @@ async fn test_controller_delay_rejects_expired_lease() {
     let summary = controller.run_trial("trial_003_delay").await.unwrap();
 
     assert!(summary.invariant_report.all_passed);
-    assert!(summary.invariant_report.invariant_results.get("INV-P11-05").copied().unwrap_or(false));
-    assert!(summary.invariant_report.metamorphic_relations.get("MR_5").copied().unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .invariant_results
+        .get("INV-P11-05")
+        .copied()
+        .unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .metamorphic_relations
+        .get("MR_5")
+        .copied()
+        .unwrap_or(false));
 }
 
 #[tokio::test]
@@ -144,6 +171,16 @@ async fn test_controller_crash_enforces_anti_resurrection() {
     let summary = controller.run_trial("trial_004_crash").await.unwrap();
 
     assert!(summary.invariant_report.all_passed);
-    assert!(summary.invariant_report.invariant_results.get("INV-P11-09").copied().unwrap_or(false));
-    assert!(summary.invariant_report.metamorphic_relations.get("MR_7").copied().unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .invariant_results
+        .get("INV-P11-09")
+        .copied()
+        .unwrap_or(false));
+    assert!(summary
+        .invariant_report
+        .metamorphic_relations
+        .get("MR_7")
+        .copied()
+        .unwrap_or(false));
 }

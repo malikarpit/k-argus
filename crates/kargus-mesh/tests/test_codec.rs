@@ -8,10 +8,15 @@ fn test_codec_happy_path_roundtrip() {
     let mut buf = BytesMut::new();
 
     let sample_payload = b"hello_kargus_mesh_world".to_vec();
-    codec.encode(sample_payload.clone(), &mut buf).expect("Encode must succeed");
+    codec
+        .encode(sample_payload.clone(), &mut buf)
+        .expect("Encode must succeed");
 
     assert_eq!(buf.len(), 4 + sample_payload.len());
-    let decoded = codec.decode(&mut buf).expect("Decode must succeed").expect("Item should be available");
+    let decoded = codec
+        .decode(&mut buf)
+        .expect("Decode must succeed")
+        .expect("Item should be available");
     assert_eq!(decoded, sample_payload);
     assert_eq!(buf.len(), 0);
 }
@@ -49,7 +54,10 @@ fn test_codec_frame_ceiling_rejection_inv_e07() {
     buf.put_slice(&[0xaa; 100]);
 
     let res = codec.decode(&mut buf);
-    assert_eq!(res, Err(CodecError::FrameExceedsCeiling(MAX_FRAME_SIZE + 1)));
+    assert_eq!(
+        res,
+        Err(CodecError::FrameExceedsCeiling(MAX_FRAME_SIZE + 1))
+    );
 }
 
 #[test]
@@ -58,9 +66,14 @@ fn test_codec_exact_max_frame_size_accepted() {
     let mut buf = BytesMut::new();
 
     let large_payload = vec![0x42; MAX_FRAME_SIZE];
-    codec.encode(large_payload.clone(), &mut buf).expect("Encode 64KB should succeed");
+    codec
+        .encode(large_payload.clone(), &mut buf)
+        .expect("Encode 64KB should succeed");
 
-    let decoded = codec.decode(&mut buf).unwrap().expect("Decode 64KB should succeed");
+    let decoded = codec
+        .decode(&mut buf)
+        .unwrap()
+        .expect("Decode 64KB should succeed");
     assert_eq!(decoded.len(), MAX_FRAME_SIZE);
 }
 
@@ -71,5 +84,8 @@ fn test_codec_encode_oversized_frame_rejected() {
 
     let oversized = vec![0x99; MAX_FRAME_SIZE + 1];
     let res = codec.encode(oversized, &mut buf);
-    assert_eq!(res, Err(CodecError::FrameExceedsCeiling(MAX_FRAME_SIZE + 1)));
+    assert_eq!(
+        res,
+        Err(CodecError::FrameExceedsCeiling(MAX_FRAME_SIZE + 1))
+    );
 }

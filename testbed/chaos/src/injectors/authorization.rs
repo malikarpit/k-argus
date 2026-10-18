@@ -48,13 +48,17 @@ impl AuthorizationInjector {
             Ok(mut stream) => {
                 let len_prefix = (frame_payload.len() as u32).to_be_bytes();
                 if let Err(e) = stream.write_all(&len_prefix).await {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe
+                        || e.kind() == std::io::ErrorKind::ConnectionReset
+                    {
                         return Ok(InjectionStatus::Injected);
                     }
                     return Err(Box::new(e));
                 }
                 if let Err(e) = stream.write_all(frame_payload).await {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe
+                        || e.kind() == std::io::ErrorKind::ConnectionReset
+                    {
                         return Ok(InjectionStatus::Injected);
                     }
                     return Err(Box::new(e));
@@ -62,7 +66,10 @@ impl AuthorizationInjector {
                 let _ = stream.flush().await;
                 Ok(InjectionStatus::Injected)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
                 // In mock testbeds or before daemon launch, socket not active is clean stimulus stage
                 Ok(InjectionStatus::Injected)
             }
@@ -101,10 +108,7 @@ impl AuthorizationInjector {
                 current_ns.saturating_sub(1_800_000_000_000),
             )
         } else {
-            (
-                current_ns,
-                current_ns.saturating_add(lease_duration),
-            )
+            (current_ns, current_ns.saturating_add(lease_duration))
         };
 
         let rogue_token = CapabilityToken {
@@ -181,11 +185,16 @@ impl AuthorizationInjector {
     }
 
     /// Scenario Z-05: Emits conflicting capability tokens in rapid succession to test conflict arbitration.
-    pub async fn inject_conflicting_capabilities(&self, current_ns: u64) -> Result<InjectionStatus> {
+    pub async fn inject_conflicting_capabilities(
+        &self,
+        current_ns: u64,
+    ) -> Result<InjectionStatus> {
         // Emit primary freeze capability
-        self.inject_rogue_signed_capability(current_ns, false, false, false, false).await?;
+        self.inject_rogue_signed_capability(current_ns, false, false, false, false)
+            .await?;
         // Emit contradictory terminate / unfreeze capability targeting the same entity
-        self.inject_rogue_signed_capability(current_ns + 1, false, false, false, false).await
+        self.inject_rogue_signed_capability(current_ns + 1, false, false, false, false)
+            .await
     }
 }
 
@@ -198,7 +207,11 @@ impl ComponentInjector for AuthorizationInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, _payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        _payload: &[u8],
+    ) -> Result<InjectionStatus> {
         let current_ns = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -206,12 +219,27 @@ impl ComponentInjector for AuthorizationInjector {
 
         match scenario_code {
             "Z-01" => self.inject_raw_corrupt_capability().await,
-            "Z-02" => self.inject_rogue_signed_capability(current_ns, false, true, false, false).await,
-            "Z-03" => self.inject_rogue_signed_capability(current_ns, true, false, false, false).await,
-            "Z-04" => self.inject_rogue_signed_capability(current_ns, false, false, true, false).await,
+            "Z-02" => {
+                self.inject_rogue_signed_capability(current_ns, false, true, false, false)
+                    .await
+            }
+            "Z-03" => {
+                self.inject_rogue_signed_capability(current_ns, true, false, false, false)
+                    .await
+            }
+            "Z-04" => {
+                self.inject_rogue_signed_capability(current_ns, false, false, true, false)
+                    .await
+            }
             "Z-05" => self.inject_conflicting_capabilities(current_ns).await,
-            "Z-06" => self.inject_rogue_signed_capability(current_ns, false, false, false, true).await,
-            _ => self.inject_rogue_signed_capability(current_ns, true, true, false, false).await,
+            "Z-06" => {
+                self.inject_rogue_signed_capability(current_ns, false, false, false, true)
+                    .await
+            }
+            _ => {
+                self.inject_rogue_signed_capability(current_ns, true, true, false, false)
+                    .await
+            }
         }
     }
 

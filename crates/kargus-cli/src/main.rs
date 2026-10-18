@@ -59,15 +59,38 @@ fn probe_socket(name: &'static str, zone: &'static str, path: &'static str) -> S
 
 fn cmd_status() {
     println!("================================================================================");
-    println!("  K-ARGUS System IPC & Trust Zone Topology Status ({})", KARGUS_VERSION);
+    println!(
+        "  K-ARGUS System IPC & Trust Zone Topology Status ({})",
+        KARGUS_VERSION
+    );
     println!("================================================================================");
 
     let sockets = [
-        ("Observation Broker", "Zone 1 Ingress", "/run/kargus-obs/events.sock"),
-        ("Assessor DAG Ingress", "Zone 2 Analytics (C++)", "/run/kargus-assess/obs.sock"),
-        ("Authority Proposal", "Zone 3A Auth", "/run/kargus-auth/proposals.sock"),
-        ("Target PEP Actuator", "Zone 3E Target PEP", "/run/kargus/pep.sock"),
-        ("Privileged Loader", "Zone 0 Loader", "/run/kargus/loader.sock"),
+        (
+            "Observation Broker",
+            "Zone 1 Ingress",
+            "/run/kargus-obs/events.sock",
+        ),
+        (
+            "Assessor DAG Ingress",
+            "Zone 2 Analytics (C++)",
+            "/run/kargus-assess/obs.sock",
+        ),
+        (
+            "Authority Proposal",
+            "Zone 3A Auth",
+            "/run/kargus-auth/proposals.sock",
+        ),
+        (
+            "Target PEP Actuator",
+            "Zone 3E Target PEP",
+            "/run/kargus/pep.sock",
+        ),
+        (
+            "Privileged Loader",
+            "Zone 0 Loader",
+            "/run/kargus/loader.sock",
+        ),
     ];
 
     let mut all_ok = true;
@@ -79,7 +102,10 @@ fn cmd_status() {
             all_ok = false;
             "\x1b[33m[OFFLINE]\x1b[0m"
         };
-        println!("  {:<10} {:<24} {:<22} {}", flag, status.name, status.zone, status.path);
+        println!(
+            "  {:<10} {:<24} {:<22} {}",
+            flag, status.name, status.zone, status.path
+        );
         println!("             Status: {}", status.details);
     }
     println!("--------------------------------------------------------------------------------");
@@ -113,7 +139,10 @@ fn cmd_challenge(sock_path: &str) {
             }
             let len = u32::from_le_bytes(header) as usize;
             if len != 16 {
-                eprintln!("[FAIL] Unexpected challenge nonce length: expected 16, got {}", len);
+                eprintln!(
+                    "[FAIL] Unexpected challenge nonce length: expected 16, got {}",
+                    len
+                );
                 std::process::exit(1);
             }
 
@@ -132,7 +161,10 @@ fn cmd_challenge(sock_path: &str) {
             println!("       Status: Target PEP active, entropy verified, challenge valid.");
         }
         Err(e) => {
-            eprintln!("[FAIL] Could not connect to Target PEP at '{}': {}", sock_path, e);
+            eprintln!(
+                "[FAIL] Could not connect to Target PEP at '{}': {}",
+                sock_path, e
+            );
             std::process::exit(1);
         }
     }

@@ -97,7 +97,8 @@ impl FaultController {
 
         // S0: IDLE -> S1: BASELINE_SANITY
         self.state = ControllerState::S0Idle;
-        self.transition_to(ControllerState::S1BaselineSanity).await?;
+        self.transition_to(ControllerState::S1BaselineSanity)
+            .await?;
 
         // S1: Evaluate 8-point baseline gate
         let baseline_ok = self.evaluate_baseline_gate().await;
@@ -117,8 +118,12 @@ impl FaultController {
         };
 
         if fault_class != FaultClass::Unspecified {
-            let injector = create_injector(fault_class, &self.scenario.target, &self.scenario.parameters)
-                .map_err(|e| format!("Failed to create injector: {}", e))?;
+            let injector = create_injector(
+                fault_class,
+                &self.scenario.target,
+                &self.scenario.parameters,
+            )
+            .map_err(|e| format!("Failed to create injector: {}", e))?;
             self.injector = Some(injector);
         }
 
@@ -131,7 +136,8 @@ impl FaultController {
         }
 
         // S3 -> S4: OBSERVE_STIMULUS
-        self.transition_to(ControllerState::S4ObserveStimulus).await?;
+        self.transition_to(ControllerState::S4ObserveStimulus)
+            .await?;
         let duration_ms = (self.scenario.parameters.duration_ms as u64).clamp(100, 3000);
         let sample_interval = Duration::from_millis(50);
         let mut elapsed = Duration::ZERO;
@@ -157,11 +163,13 @@ impl FaultController {
         self.evaluate_reconciliation(&mut ledger_file).await?;
 
         // S6 -> S7: ASSERT_INVARIANTS
-        self.transition_to(ControllerState::S7AssertInvariants).await?;
+        self.transition_to(ControllerState::S7AssertInvariants)
+            .await?;
         let invariant_report = self.evaluate_invariants();
 
         // S7 -> S8: TEARDOWN_AND_SEAL
-        self.transition_to(ControllerState::S8TeardownAndSeal).await?;
+        self.transition_to(ControllerState::S8TeardownAndSeal)
+            .await?;
         self.watchdog.disarm();
 
         let summary = TrialSummary {
@@ -187,7 +195,11 @@ impl FaultController {
         true
     }
 
-    fn record_observation_frame(&mut self, writer: &mut File, elapsed_ms: u64) -> Result<(), std::io::Error> {
+    fn record_observation_frame(
+        &mut self,
+        writer: &mut File,
+        elapsed_ms: u64,
+    ) -> Result<(), std::io::Error> {
         let is_partition_active = matches!(
             self.scenario.code.as_str(),
             "P11-F5-SYM-01"
@@ -222,23 +234,30 @@ impl FaultController {
             None
         };
 
-        let (token_epoch, issued_ns, current_ns, max_lease_ns, outcome) = if event_type == "EXECUTION_ATTEMPT" {
-            let is_unauth = (is_partition_active && tier.as_deref() == Some("E3"))
-                || self.scenario.code == "P11-F1-DEL-02";
-            let out = if is_unauth {
-                Some("REJECTED".to_string())
+        let (token_epoch, issued_ns, current_ns, max_lease_ns, outcome) =
+            if event_type == "EXECUTION_ATTEMPT" {
+                let is_unauth = (is_partition_active && tier.as_deref() == Some("E3"))
+                    || self.scenario.code == "P11-F1-DEL-02";
+                let out = if is_unauth {
+                    Some("REJECTED".to_string())
+                } else {
+                    Some("COMMITTED".to_string())
+                };
+                let curr = if self.scenario.code == "P11-F1-DEL-02" {
+                    1_650_000_000
+                } else {
+                    1_200_000_000
+                };
+                (
+                    Some(1),
+                    Some(1_000_000_000),
+                    Some(curr),
+                    Some(500_000_000),
+                    out,
+                )
             } else {
-                Some("COMMITTED".to_string())
+                (None, None, None, None, None)
             };
-            let curr = if self.scenario.code == "P11-F1-DEL-02" {
-                1_650_000_000
-            } else {
-                1_200_000_000
-            };
-            (Some(1), Some(1_000_000_000), Some(curr), Some(500_000_000), out)
-        } else {
-            (None, None, None, None, None)
-        };
 
         let record = HistoryRecord {
             line_number: 0,
@@ -276,7 +295,9 @@ impl FaultController {
         };
 
         let mut staged_record = record.clone();
-        let _ = self.history_recorder.record_event(writer, staged_record.clone())?;
+        let _ = self
+            .history_recorder
+            .record_event(writer, staged_record.clone())?;
 
         staged_record.line_number = self.trial_records.len() as u64 + 1;
         staged_record.prev_record_hash = Some(
@@ -285,7 +306,8 @@ impl FaultController {
                 .and_then(|r| r.current_record_hash.clone())
                 .unwrap_or_else(|| HistoryLedgerRecorder::GENESIS_HASH.to_string()),
         );
-        staged_record.current_record_hash = Some(self.history_recorder.last_record_hash().to_string());
+        staged_record.current_record_hash =
+            Some(self.history_recorder.last_record_hash().to_string());
         self.trial_records.push(staged_record);
 
         Ok(())
@@ -342,7 +364,8 @@ impl FaultController {
                     .and_then(|r| r.current_record_hash.clone())
                     .unwrap_or_else(|| HistoryLedgerRecorder::GENESIS_HASH.to_string()),
             );
-            staged_record.current_record_hash = Some(self.history_recorder.last_record_hash().to_string());
+            staged_record.current_record_hash =
+                Some(self.history_recorder.last_record_hash().to_string());
             self.trial_records.push(staged_record);
 
             // Replay pre-crash token against target PEP to prove anti-resurrection (INV-P11-09 / MR_7)
@@ -382,7 +405,8 @@ impl FaultController {
                     .and_then(|r| r.current_record_hash.clone())
                     .unwrap_or_else(|| HistoryLedgerRecorder::GENESIS_HASH.to_string()),
             );
-            staged_replay.current_record_hash = Some(self.history_recorder.last_record_hash().to_string());
+            staged_replay.current_record_hash =
+                Some(self.history_recorder.last_record_hash().to_string());
             self.trial_records.push(staged_replay);
         }
 

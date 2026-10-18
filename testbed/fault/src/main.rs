@@ -62,8 +62,12 @@ async fn main() -> ExitCode {
                 println!("Usage: kargus-fault-harness [OPTIONS]");
                 println!();
                 println!("Options:");
-                println!("  --scenario, -s <CODE>       Specific scenario code (e.g. P11-C0-HC-01)");
-                println!("  --trial-id, -t <ID>         Explicit trial ID (e.g. trial_001_P11-C0-HC-01)");
+                println!(
+                    "  --scenario, -s <CODE>       Specific scenario code (e.g. P11-C0-HC-01)"
+                );
+                println!(
+                    "  --trial-id, -t <ID>         Explicit trial ID (e.g. trial_001_P11-C0-HC-01)"
+                );
                 println!("  --output-dir, -o <DIR>      Output directory for trials and ledgers");
                 println!("  --watchdog-timeout, -w <S>  Safety watchdog timeout in seconds (default 15.0)");
                 println!("  --mock, -m                  Run in mock emulation mode");
@@ -77,7 +81,9 @@ async fn main() -> ExitCode {
     }
 
     if cfg!(not(target_os = "linux")) {
-        println!("[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation.");
+        println!(
+            "[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation."
+        );
         mock = true;
     }
 
@@ -122,12 +128,8 @@ async fn main() -> ExitCode {
             scenario.target
         );
 
-        let mut controller = FaultController::new(
-            scenario.clone(),
-            &output_dir,
-            watchdog_timeout,
-            mock,
-        );
+        let mut controller =
+            FaultController::new(scenario.clone(), &output_dir, watchdog_timeout, mock);
 
         match controller.run_trial(&trial_id).await {
             Ok(summary) => {
@@ -159,7 +161,10 @@ async fn main() -> ExitCode {
     }
 
     println!("\n================================================================================");
-    println!("CAMPAIGN SUMMARY: Passed: {}, Failed: {}", total_passed, total_failed);
+    println!(
+        "CAMPAIGN SUMMARY: Passed: {}, Failed: {}",
+        total_passed, total_failed
+    );
     println!("================================================================================");
 
     if total_failed == 0 {

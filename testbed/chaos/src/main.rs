@@ -20,10 +20,14 @@ async fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 || args.contains(&"--help".to_string()) || args.contains(&"-h".to_string()) {
         println!("kargus-chaos — Adversarial Component Fault Injection Daemon");
-        println!("Usage: kargus-chaos --surface <G|E|A|K|Z|F> --scenario <SCENARIO_CODE> [options]");
+        println!(
+            "Usage: kargus-chaos --surface <G|E|A|K|Z|F> --scenario <SCENARIO_CODE> [options]"
+        );
         println!();
         println!("Options:");
-        println!("  --surface <ID>      Target surface: G (Gateway), E (Evidence), A (Assessment),");
+        println!(
+            "  --surface <ID>      Target surface: G (Gateway), E (Evidence), A (Assessment),"
+        );
         println!("                      K (KeyStore), Z (Authorization), F (Enforcement)");
         println!("                      (Accepts short codes G..F or canonical names)");
         println!("  --scenario <CODE>   Scenario code (e.g. G-01..06, E-01..06, A-01..06, K-01..05, Z-01..06, F-01..06)");
@@ -90,7 +94,10 @@ async fn main() -> ExitCode {
         _ => raw_surface.as_str(),
     };
 
-    println!("[*] kargus-chaos initializing injection on Surface: {}", surface);
+    println!(
+        "[*] kargus-chaos initializing injection on Surface: {}",
+        surface
+    );
     println!("[*] Scenario Code: {}", scenario);
 
     let watchdog = ChaosWatchdog::new(vec![cgroup_path.clone()], ChaosWatchdog::DEFAULT_TIMEOUT);
@@ -108,7 +115,8 @@ async fn main() -> ExitCode {
             run_injector(&injector, &scenario, is_rollback, is_dry_run).await
         }
         "A" => {
-            let auth_sock = socket_path.unwrap_or_else(|| PathBuf::from("/var/run/kargus/auth.sock"));
+            let auth_sock =
+                socket_path.unwrap_or_else(|| PathBuf::from("/var/run/kargus/auth.sock"));
             let injector = AssessmentInjector::new(auth_sock, pep_socket_path);
             run_injector(&injector, &scenario, is_rollback, is_dry_run).await
         }
@@ -168,5 +176,7 @@ async fn run_injector<I: ComponentInjector>(
         return Ok(InjectionStatus::Reverted);
     }
 
-    injector.inject_stimulus(scenario, b"KARGUS_CHAOS_STIMULUS").await
+    injector
+        .inject_stimulus(scenario, b"KARGUS_CHAOS_STIMULUS")
+        .await
 }

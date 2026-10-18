@@ -67,7 +67,13 @@ impl SafetyWatchdog {
             let _ = Command::new("iptables").args(["-F", "FORWARD"]).output();
 
             // 2. Clear tc qdiscs on bridge & interfaces
-            for iface in &["br-kargus", "veth-n1", "veth-n2", "veth-n1-br", "veth-n2-br"] {
+            for iface in &[
+                "br-kargus",
+                "veth-n1",
+                "veth-n2",
+                "veth-n1-br",
+                "veth-n2-br",
+            ] {
                 let _ = Command::new("tc")
                     .args(["qdisc", "del", "dev", iface, "root"])
                     .output();

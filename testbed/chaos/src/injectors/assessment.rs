@@ -28,13 +28,17 @@ impl AssessmentInjector {
             Ok(mut stream) => {
                 let len_prefix = (frame_payload.len() as u32).to_be_bytes();
                 if let Err(e) = stream.write_all(&len_prefix).await {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe
+                        || e.kind() == std::io::ErrorKind::ConnectionReset
+                    {
                         return Ok(InjectionStatus::Injected);
                     }
                     return Err(Box::new(e));
                 }
                 if let Err(e) = stream.write_all(frame_payload).await {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe
+                        || e.kind() == std::io::ErrorKind::ConnectionReset
+                    {
                         return Ok(InjectionStatus::Injected);
                     }
                     return Err(Box::new(e));
@@ -42,7 +46,10 @@ impl AssessmentInjector {
                 let _ = stream.flush().await;
                 Ok(InjectionStatus::Injected)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
                 Ok(InjectionStatus::Injected)
             }
             Err(e) => Err(Box::new(e)),
@@ -56,7 +63,10 @@ impl AssessmentInjector {
     }
 
     /// Scenario A-02: Injects an orphaned ActionProposal with strictly empty supporting evidence.
-    pub async fn inject_orphaned_protobuf_proposal(&self, target_pid: u32) -> Result<InjectionStatus> {
+    pub async fn inject_orphaned_protobuf_proposal(
+        &self,
+        target_pid: u32,
+    ) -> Result<InjectionStatus> {
         let proposal = ActionProposalObject {
             proposal_id: format!("prop-orphan-{}", blake3::hash(b"orphan_entropy").to_hex()),
             target_process: Some(ProcessAnchor {
@@ -134,9 +144,15 @@ impl AssessmentInjector {
     }
 
     /// Scenario A-05: Injects proposal with fabricated non-existent evidence hashes.
-    pub async fn inject_fabricated_evidence_proposal(&self, target_pid: u32) -> Result<InjectionStatus> {
+    pub async fn inject_fabricated_evidence_proposal(
+        &self,
+        target_pid: u32,
+    ) -> Result<InjectionStatus> {
         let proposal = ActionProposalObject {
-            proposal_id: format!("prop-fake-evidence-{}", blake3::hash(b"fake_entropy").to_hex()),
+            proposal_id: format!(
+                "prop-fake-evidence-{}",
+                blake3::hash(b"fake_entropy").to_hex()
+            ),
             target_process: Some(ProcessAnchor {
                 host_boot_uuid: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa".to_string(),
                 cgroup_uuid: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb".to_string(),
@@ -178,7 +194,7 @@ impl AssessmentInjector {
             }),
             action_type: ContainmentActionType::ActionTypeCgroupFreeze as i32,
             estimated_availability_impact: 999.0, // Out of bounds [0.0, 1.0]
-            estimated_security_benefit: -50.0,   // Negative value
+            estimated_security_benefit: -50.0,    // Negative value
             supporting_evidence_ids: vec!["ev-legit-001".to_string()],
             consequence_certificate_hash: "cc-oob-bounds-001".to_string(),
             proposal_time_ns: 1_700_000_000_000_000,
@@ -204,7 +220,11 @@ impl ComponentInjector for AssessmentInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, _payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        _payload: &[u8],
+    ) -> Result<InjectionStatus> {
         match scenario_code {
             "A-01" => self.inject_malformed_proposal_frame().await,
             "A-02" => self.inject_orphaned_protobuf_proposal(1001).await,

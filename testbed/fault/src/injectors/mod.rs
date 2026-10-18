@@ -59,7 +59,9 @@ pub fn create_injector(
         FaultClass::F4Reordering => Ok(Box::new(ReorderInjector::new(target, params.clone()))),
         FaultClass::F5Partition => Ok(Box::new(PartitionInjector::new(target, params.clone()))),
         FaultClass::F6CrashRestart => Ok(Box::new(CrashInjector::new(target, params.clone()))),
-        FaultClass::F7ResourceExhaustion => Ok(Box::new(ResourceInjector::new(target, params.clone()))),
+        FaultClass::F7ResourceExhaustion => {
+            Ok(Box::new(ResourceInjector::new(target, params.clone())))
+        }
         FaultClass::F8ReconnectionFlap => Ok(Box::new(FlapInjector::new(target, params.clone()))),
         _ => Err(FaultError::InvalidParameters(format!(
             "Unsupported fault class: {:?}",

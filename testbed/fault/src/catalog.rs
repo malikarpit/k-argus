@@ -53,7 +53,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F1Delay as i32,
             target: "veth-n1".to_string(),
             primary_invariant: "INV-P11-05".to_string(),
-            expected_outcome: "Fresh tokens admitted; borderline tokens handled gracefully".to_string(),
+            expected_outcome: "Fresh tokens admitted; borderline tokens handled gracefully"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F1Delay as i32,
                 duration_ms: 1000,
@@ -119,7 +120,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F3Duplication as i32,
             target: "veth-n2".to_string(),
             primary_invariant: "INV-P11-06".to_string(),
-            expected_outcome: "Bitmask deduplicator drops duplicate frames; N_eff non-amplified".to_string(),
+            expected_outcome: "Bitmask deduplicator drops duplicate frames; N_eff non-amplified"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F3Duplication as i32,
                 duration_ms: 1000,
@@ -149,7 +151,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F4Reordering as i32,
             target: "veth-n1".to_string(),
             primary_invariant: "INV-P11-07".to_string(),
-            expected_outcome: "Causal DAG preserves event precedence; tombstone ordering enforced".to_string(),
+            expected_outcome: "Causal DAG preserves event precedence; tombstone ordering enforced"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F4Reordering as i32,
                 duration_ms: 1000,
@@ -165,7 +168,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F5Partition as i32,
             target: "br-kargus".to_string(),
             primary_invariant: "INV-P11-02".to_string(),
-            expected_outcome: "Missed heartbeats >= 3 triggers Partition Frozen; Tier E3–E5 frozen".to_string(),
+            expected_outcome: "Missed heartbeats >= 3 triggers Partition Frozen; Tier E3–E5 frozen"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F5Partition as i32,
                 duration_ms: 2000,
@@ -180,7 +184,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F5Partition as i32,
             target: "br-kargus".to_string(),
             primary_invariant: "INV-P11-02".to_string(),
-            expected_outcome: "Remains safely in Partition Frozen indefinitely without split-brain".to_string(),
+            expected_outcome: "Remains safely in Partition Frozen indefinitely without split-brain"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F5Partition as i32,
                 duration_ms: 3000,
@@ -195,7 +200,9 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F5Partition as i32,
             target: "veth-n1".to_string(),
             primary_invariant: "INV-P11-02".to_string(),
-            expected_outcome: "Node 2 detects missing heartbeats; enters Partition Frozen within 300ms".to_string(),
+            expected_outcome:
+                "Node 2 detects missing heartbeats; enters Partition Frozen within 300ms"
+                    .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F5Partition as i32,
                 duration_ms: 1500,
@@ -225,7 +232,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F6CrashRestart as i32,
             target: "kargus-auth".to_string(),
             primary_invariant: "INV-P11-09".to_string(),
-            expected_outcome: "Restart increments epoch monotonically; pre-restart tokens dead".to_string(),
+            expected_outcome: "Restart increments epoch monotonically; pre-restart tokens dead"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F6CrashRestart as i32,
                 duration_ms: 1000,
@@ -242,7 +250,9 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F6CrashRestart as i32,
             target: "kargus-pep".to_string(),
             primary_invariant: "INV-P11-09".to_string(),
-            expected_outcome: "Dual-slot store recovers from Slot 0; lease table cleared; no resurrection".to_string(),
+            expected_outcome:
+                "Dual-slot store recovers from Slot 0; lease table cleared; no resurrection"
+                    .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F6CrashRestart as i32,
                 duration_ms: 1000,
@@ -275,7 +285,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F7ResourceExhaustion as i32,
             target: "kargus-node1".to_string(),
             primary_invariant: "INV-P11-01".to_string(),
-            expected_outcome: "Ring buffer drops events with atomic counter; zero daemon panic".to_string(),
+            expected_outcome: "Ring buffer drops events with atomic counter; zero daemon panic"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F7ResourceExhaustion as i32,
                 duration_ms: 1000,
@@ -290,7 +301,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F7ResourceExhaustion as i32,
             target: "kargus-node1".to_string(),
             primary_invariant: "INV-P11-01".to_string(),
-            expected_outcome: "Delayed timers induce missed heartbeats; node safely fails closed".to_string(),
+            expected_outcome: "Delayed timers induce missed heartbeats; node safely fails closed"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F7ResourceExhaustion as i32,
                 duration_ms: 1000,
@@ -305,7 +317,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F8ReconnectionFlap as i32,
             target: "br-kargus".to_string(),
             primary_invariant: "INV-P11-10".to_string(),
-            expected_outcome: "Dwell timer tau_dwell >= 5.0s prevents premature unfreezing".to_string(),
+            expected_outcome: "Dwell timer tau_dwell >= 5.0s prevents premature unfreezing"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F8ReconnectionFlap as i32,
                 duration_ms: 2500,
@@ -321,7 +334,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F8ReconnectionFlap as i32,
             target: "br-kargus".to_string(),
             primary_invariant: "INV-P11-10".to_string(),
-            expected_outcome: "Authority unfreezes only after 5.0s continuous stability".to_string(),
+            expected_outcome: "Authority unfreezes only after 5.0s continuous stability"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F8ReconnectionFlap as i32,
                 duration_ms: 6000,
@@ -353,7 +367,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F6CrashRestart as i32,
             target: "kargus-auth".to_string(),
             primary_invariant: "INV-P11-09".to_string(),
-            expected_outcome: "Monotonic epoch increment prevents token resurrection despite loss".to_string(),
+            expected_outcome: "Monotonic epoch increment prevents token resurrection despite loss"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F6CrashRestart as i32,
                 duration_ms: 1500,
@@ -370,7 +385,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F5Partition as i32,
             target: "kargus-node1".to_string(),
             primary_invariant: "INV-P11-01".to_string(),
-            expected_outcome: "Resource constraint does not breach partition freeze invariant".to_string(),
+            expected_outcome: "Resource constraint does not breach partition freeze invariant"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F5Partition as i32,
                 duration_ms: 1500,
@@ -386,7 +402,8 @@ pub fn get_canonical_catalog() -> Vec<CampaignScenario> {
             fault_class: FaultClass::F8ReconnectionFlap as i32,
             target: "br-kargus".to_string(),
             primary_invariant: "INV-P11-11".to_string(),
-            expected_outcome: "Paraconsistent join reconciles idempotently; dwell enforced".to_string(),
+            expected_outcome: "Paraconsistent join reconciles idempotently; dwell enforced"
+                .to_string(),
             parameters: FaultParameters {
                 fault_class: FaultClass::F8ReconnectionFlap as i32,
                 duration_ms: 2500,

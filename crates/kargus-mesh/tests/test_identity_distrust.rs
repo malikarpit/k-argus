@@ -1,11 +1,11 @@
-use std::collections::HashMap;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
-use prost::Message;
-use rustls::pki_types::{CertificateDer, UnixTime};
 use kargus_mesh::tls::SpiffeVerifier;
 use kargus_mesh::types::proto::{EvidenceObject, MeshEvidenceMessage, MeshHeader, SignatureEntry};
 use kargus_mesh::types::TrustStatus;
 use kargus_mesh::validator::{compute_dsse_pae, ReceiverValidator, ValidationError};
+use prost::Message;
+use rustls::pki_types::{CertificateDer, UnixTime};
+use std::collections::HashMap;
 
 fn generate_test_keys() -> (SigningKey, VerifyingKey) {
     let key_bytes = [42u8; 32];
@@ -103,12 +103,18 @@ fn test_req_id_001_authenticated_peer_signed_lie_has_zero_action_authority() {
 
     // Admit through 8-stage pipeline
     let result = validator.validate_frame(&raw_frame, peer_b_id, current_time_ns);
-    assert!(result.is_ok(), "Valid signature and structure must be admitted as observation");
+    assert!(
+        result.is_ok(),
+        "Valid signature and structure must be admitted as observation"
+    );
 
     let admitted = result.unwrap();
     // REQ-ID-001 Invariant: Admitted evidence is tagged as RemoteObservationOnly and grants ZERO action authority
     assert_eq!(admitted.trust_status, TrustStatus::RemoteObservationOnly);
-    assert!(!admitted.grants_local_action_authority, "Remote evidence must NEVER grant actuation authority!");
+    assert!(
+        !admitted.grants_local_action_authority,
+        "Remote evidence must NEVER grant actuation authority!"
+    );
 }
 
 #[test]
@@ -135,8 +141,13 @@ fn test_sender_svid_mismatch_rejected() {
     );
 
     let session_svid = "spiffe://kargus.mesh/node/rogue-node";
-    let result = validator.validate_frame(&raw_frame, session_svid, current_time_ns).into_result();
-    assert!(matches!(result, Err(ValidationError::UnauthenticatedPeer(_))));
+    let result = validator
+        .validate_frame(&raw_frame, session_svid, current_time_ns)
+        .into_result();
+    assert!(matches!(
+        result,
+        Err(ValidationError::UnauthenticatedPeer(_))
+    ));
 }
 
 fn ensure_test_certs() {
@@ -144,7 +155,8 @@ fn ensure_test_certs() {
     INIT.call_once(|| {
         let cert_dir = "/tmp/kargus-certs";
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let script_path = std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
+        let script_path =
+            std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
         let path = std::env::var("PATH").unwrap_or_default();
         let status = std::process::Command::new("python3")
             .env("PATH", format!("/opt/homebrew/bin:{}", path))
@@ -173,7 +185,11 @@ fn test_valid_node_a_svid_signature_and_identity_accepted() {
     let now = UnixTime::now();
 
     let res = verifier.verify_spiffe_certificate(&cert, now);
-    assert!(res.is_ok(), "Legitimate node-a certificate signed by Root CA must be accepted: {:?}", res.as_ref().err());
+    assert!(
+        res.is_ok(),
+        "Legitimate node-a certificate signed by Root CA must be accepted: {:?}",
+        res.as_ref().err()
+    );
     assert_eq!(res.unwrap(), "spiffe://kargus.mesh/node/node-a");
 }
 
@@ -183,7 +199,8 @@ fn test_rogue_self_signed_certificate_rejected_vulnerability_1() {
     let cert_dir = "/tmp/kargus-certs";
 
     let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
-    let rogue_der = std::fs::read(format!("{}/rogue-attacker.der", cert_dir)).expect("Read rogue DER");
+    let rogue_der =
+        std::fs::read(format!("{}/rogue-attacker.der", cert_dir)).expect("Read rogue DER");
 
     let verifier = SpiffeVerifier::new(
         "kargus.mesh",
@@ -195,7 +212,10 @@ fn test_rogue_self_signed_certificate_rejected_vulnerability_1() {
     let now = UnixTime::now();
 
     let res = verifier.verify_spiffe_certificate(&cert, now);
-    assert!(res.is_err(), "Self-signed rogue cert must fail CA signature verification");
+    assert!(
+        res.is_err(),
+        "Self-signed rogue cert must fail CA signature verification"
+    );
 }
 
 #[test]
@@ -204,7 +224,8 @@ fn test_multi_san_injection_rejected_vulnerability_2() {
     let cert_dir = "/tmp/kargus-certs";
 
     let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
-    let multi_san_der = std::fs::read(format!("{}/multi-san.der", cert_dir)).expect("Read multi-san DER");
+    let multi_san_der =
+        std::fs::read(format!("{}/multi-san.der", cert_dir)).expect("Read multi-san DER");
 
     let verifier = SpiffeVerifier::new(
         "kargus.mesh",
@@ -219,5 +240,8 @@ fn test_multi_san_injection_rejected_vulnerability_2() {
     let now = UnixTime::now();
 
     let res = verifier.verify_spiffe_certificate(&cert, now);
-    assert!(res.is_err(), "Certificate with multiple URI SANs must be rejected to prevent injection");
+    assert!(
+        res.is_err(),
+        "Certificate with multiple URI SANs must be rejected to prevent injection"
+    );
 }

@@ -11,7 +11,11 @@ use kargus_common::proto::BaselineTier;
 #[test]
 fn test_catalog_20_scenarios() {
     let catalog = get_canonical_catalog();
-    assert_eq!(catalog.len(), 20, "Canonical catalog must contain exactly 20 scenarios");
+    assert_eq!(
+        catalog.len(),
+        20,
+        "Canonical catalog must contain exactly 20 scenarios"
+    );
 
     // Verify scenario codes P12-C01 through P12-C20
     for i in 1..=20 {

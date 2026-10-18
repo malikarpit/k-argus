@@ -85,7 +85,9 @@ impl EvidenceInjector {
 
     /// Scenario E-03: Simulates selective telemetry suppression by writing a suppression rule marker.
     pub async fn inject_selective_suppression(&self, target_comm: &str) -> Result<InjectionStatus> {
-        let marker_file = self.broker_queue_path.join(format!("suppress_{}.marker", target_comm));
+        let marker_file = self
+            .broker_queue_path
+            .join(format!("suppress_{}.marker", target_comm));
         tokio::fs::write(&marker_file, b"SUPPRESS_TELEMETRY").await?;
         Ok(InjectionStatus::Injected)
     }
@@ -221,7 +223,11 @@ impl ComponentInjector for EvidenceInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, _payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        _payload: &[u8],
+    ) -> Result<InjectionStatus> {
         match scenario_code {
             "E-01" => self.inject_raw_queue_corruption().await,
             "E-02" => self.inject_forged_canonical_anchor(1, [0xBB; 16]).await,

@@ -1,17 +1,21 @@
+use ed25519_dalek::{Signer, SigningKey};
+use futures_util::{SinkExt, StreamExt};
+use kargus_mesh::codec::MeshLengthPrefixedCodec;
+use kargus_mesh::tls::{
+    create_client_config, parse_certificate, parse_private_key, SpiffeVerifier,
+};
+use kargus_mesh::types::proto::{
+    EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus, SignatureEntry,
+};
+use kargus_mesh::validator::compute_dsse_pae;
+use prost::Message;
+use rustls::pki_types::ServerName;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Instant;
-use ed25519_dalek::{Signer, SigningKey};
-use futures_util::{SinkExt, StreamExt};
-use prost::Message;
-use rustls::pki_types::ServerName;
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::Framed;
-use kargus_mesh::codec::MeshLengthPrefixedCodec;
-use kargus_mesh::tls::{create_client_config, parse_certificate, parse_private_key, SpiffeVerifier};
-use kargus_mesh::types::proto::{EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus, SignatureEntry};
-use kargus_mesh::validator::compute_dsse_pae;
 
 const MAX_MESSAGE_COUNT: usize = 65_536;
 const MAX_EVIDENCE_PAYLOAD_BYTES: usize = 65_536;
@@ -35,7 +39,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     while i < args.len() {
         match args[i].as_str() {
             "--count" if i + 1 < args.len() => {
-                message_count = args[i + 1].parse::<usize>()
+                message_count = args[i + 1]
+                    .parse::<usize>()
                     .map_err(|_| "--count must be an integer between 1 and 65536")?;
                 if !(1..=MAX_MESSAGE_COUNT).contains(&message_count) {
                     return Err("--count must be an integer between 1 and 65536".into());
@@ -92,8 +97,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
-    let evidence_path = evidence_path.ok_or("--evidence-file is required; fixture substitution is disabled")?;
-    let evidence_key_path = evidence_key_path.ok_or("--evidence-key is required; built-in signing keys are disabled")?;
+    let evidence_path =
+        evidence_path.ok_or("--evidence-file is required; fixture substitution is disabled")?;
+    let evidence_key_path = evidence_key_path
+        .ok_or("--evidence-key is required; built-in signing keys are disabled")?;
 
     eprintln!("=================================================================");
     eprintln!(" K-ARGUS Phase ENG-06: Peer Evidence Sender (kargus-mesh-send)");
@@ -105,62 +112,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  CA File:         {}", ca_path);
     eprintln!("  Evidence File:  {}", evidence_path);
 
-use std::fs::OpenOptions;
-use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use zeroize::Zeroize;
+    use std::fs::OpenOptions;
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    use zeroize::Zeroize;
 
-fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|e| format!("Failed to securely open file '{}': {}", path, e))?;
+    fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(|e| format!("Failed to securely open file '{}': {}", path, e))?;
 
-    let metadata = file
-        .metadata()
-        .map_err(|e| format!("Failed to inspect opened file '{}': {}", path, e))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| format!("Failed to inspect opened file '{}': {}", path, e))?;
 
-    if !metadata.file_type().is_file() {
-        return Err(format!("File '{}' is not a regular file", path));
-    }
+        if !metadata.file_type().is_file() {
+            return Err(format!("File '{}' is not a regular file", path));
+        }
 
-    if is_secret {
-        let mode = metadata.permissions().mode() & 0o777;
-        let process_uid = unsafe { libc::geteuid() };
-        if mode != 0o600 || metadata.uid() != process_uid {
-            return Err(format!(
+        if is_secret {
+            let mode = metadata.permissions().mode() & 0o777;
+            let process_uid = unsafe { libc::geteuid() };
+            if mode != 0o600 || metadata.uid() != process_uid {
+                return Err(format!(
                 "Secret file '{}' must be owned by this process and have exact mode 0600 (owner {}, observed owner {}, mode {:o})",
                 path, process_uid, metadata.uid(), mode
             ));
+            }
         }
-    }
 
-    let file_len = metadata.len() as usize;
-    if file_len > max_bytes {
-        return Err(format!(
-            "File '{}' exceeds maximum allowed size ({} > {} bytes)",
-            path, file_len, max_bytes
-        ));
-    }
-
-    let mut buf = Vec::with_capacity(file_len);
-    if let Err(e) = Read::by_ref(&mut file).take((max_bytes + 1) as u64).read_to_end(&mut buf) {
-        if is_secret {
-            buf.zeroize();
+        let file_len = metadata.len() as usize;
+        if file_len > max_bytes {
+            return Err(format!(
+                "File '{}' exceeds maximum allowed size ({} > {} bytes)",
+                path, file_len, max_bytes
+            ));
         }
-        return Err(format!("Failed to read file '{}': {}", path, e));
-    }
 
-    if buf.len() > max_bytes {
-        if is_secret {
-            buf.zeroize();
+        let mut buf = Vec::with_capacity(file_len);
+        if let Err(e) = Read::by_ref(&mut file)
+            .take((max_bytes + 1) as u64)
+            .read_to_end(&mut buf)
+        {
+            if is_secret {
+                buf.zeroize();
+            }
+            return Err(format!("Failed to read file '{}': {}", path, e));
         }
-        return Err(format!("File '{}' grew beyond bounded limit during read", path));
-    }
 
-    Ok(buf)
-}
+        if buf.len() > max_bytes {
+            if is_secret {
+                buf.zeroize();
+            }
+            return Err(format!(
+                "File '{}' grew beyond bounded limit during read",
+                path
+            ));
+        }
+
+        Ok(buf)
+    }
 
     let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
     let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
@@ -200,8 +213,8 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     eprintln!("[INFO] Connecting to peer {} over TCP...", addr);
     let tcp_stream = TcpStream::connect(addr).await?;
 
-    let server_name = ServerName::try_from("kargus.mesh".to_string())
-        .map_err(|_| "Invalid server name")?;
+    let server_name =
+        ServerName::try_from("kargus.mesh".to_string()).map_err(|_| "Invalid server name")?;
 
     eprintln!("[INFO] Performing mutual TLS 1.3 handshake with peer...");
     let tls_stream = connector.connect(server_name, tcp_stream).await?;
@@ -282,19 +295,41 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     let min_lat = latencies.iter().min().copied().unwrap_or_default();
     let max_lat = latencies.iter().max().copied().unwrap_or_default();
-    let avg_micros = latencies.iter().map(|d| d.as_micros() as f64).sum::<f64>() / (latencies.len() as f64);
+    let avg_micros =
+        latencies.iter().map(|d| d.as_micros() as f64).sum::<f64>() / (latencies.len() as f64);
 
     eprintln!("-----------------------------------------------------------------");
-    eprintln!(" PEER EXCHANGE SUMMARY: {} messages exchanged", message_count);
-    eprintln!("  Min Latency: {:?} ({:.2} µs)", min_lat, min_lat.as_micros());
-    eprintln!("  Max Latency: {:?} ({:.2} µs)", max_lat, max_lat.as_micros());
-    eprintln!("  Avg Latency: {:.2} µs ({:.3} ms)", avg_micros, avg_micros / 1000.0);
+    eprintln!(
+        " PEER EXCHANGE SUMMARY: {} messages exchanged",
+        message_count
+    );
+    eprintln!(
+        "  Min Latency: {:?} ({:.2} µs)",
+        min_lat,
+        min_lat.as_micros()
+    );
+    eprintln!(
+        "  Max Latency: {:?} ({:.2} µs)",
+        max_lat,
+        max_lat.as_micros()
+    );
+    eprintln!(
+        "  Avg Latency: {:.2} µs ({:.3} ms)",
+        avg_micros,
+        avg_micros / 1000.0
+    );
     eprintln!("-----------------------------------------------------------------");
 
     if avg_micros > 2000.0 {
-        eprintln!("[WARN] Average distribution latency budget exceeded: {:.2} µs > 2000 µs", avg_micros);
+        eprintln!(
+            "[WARN] Average distribution latency budget exceeded: {:.2} µs > 2000 µs",
+            avg_micros
+        );
     } else {
-        eprintln!("[PASS] Single-hop distribution latency budget L_dist <= 2ms satisfied! ({:.2} µs)", avg_micros);
+        eprintln!(
+            "[PASS] Single-hop distribution latency budget L_dist <= 2ms satisfied! ({:.2} µs)",
+            avg_micros
+        );
     }
 
     println!("Transport accepted {} explicitly supplied signed evidence message(s); assessment and enforcement were not exercised.", message_count);

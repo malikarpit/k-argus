@@ -67,9 +67,7 @@ impl FaultInjector for CrashInjector {
             }
 
             // 1. Terminate target daemon process abruptly
-            let _ = Command::new("pkill")
-                .args(["-9", "-f", proc_name])
-                .output();
+            let _ = Command::new("pkill").args(["-9", "-f", proc_name]).output();
 
             // 2. If requested, inject torn-write corruption into Slot 1 (offset 24..48)
             if self.parameters.corrupt_state_before_restart {

@@ -145,7 +145,10 @@ mod tests {
         let mut collector = CgroupCollector::new("kargus.slice", true);
         let pid = std::process::id() as i32;
         let rss = collector.read_rss_bytes(pid);
-        assert!(rss <= CgroupCollector::RESIDENT_MEMORY_CEILING_BYTES, "RSS must satisfy <= 32MB cap (INV-P12-04)");
+        assert!(
+            rss <= CgroupCollector::RESIDENT_MEMORY_CEILING_BYTES,
+            "RSS must satisfy <= 32MB cap (INV-P12-04)"
+        );
 
         let snap = collector.capture_snapshot(pid, 100, 200, 0);
         assert!(snap.memory_rss_bytes <= 33_554_432);

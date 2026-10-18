@@ -10,8 +10,7 @@ use kargus_benchmark::open_loop::OpenLoopGenerator;
 use kargus_benchmark::pmu::PmuCollector;
 use kargus_common::proto::BenchmarkCampaignManifest;
 use kargus_common::{
-    CapabilityEnvelope, CapabilityToken, ContainmentActionType,
-    ContainmentExecutionRequest,
+    CapabilityEnvelope, CapabilityToken, ContainmentActionType, ContainmentExecutionRequest,
 };
 use prost::Message;
 use std::env;
@@ -103,12 +102,22 @@ async fn main() -> ExitCode {
                 println!();
                 println!("Options:");
                 println!("  --scenario, -s <CODE>            Specific benchmark scenario (e.g. P12-C01..C20)");
-                println!("  --trial-id, -t <ID>              Explicit trial ID (e.g. trial_001_P12-C01)");
-                println!("  --rate, -r <RATE>                Target event injection rate (events/sec)");
-                println!("  --duration, -d <SECS>            Benchmark execution duration in seconds");
-                println!("  --output-dir, -o <DIR>           Output directory for telemetry manifests");
+                println!(
+                    "  --trial-id, -t <ID>              Explicit trial ID (e.g. trial_001_P12-C01)"
+                );
+                println!(
+                    "  --rate, -r <RATE>                Target event injection rate (events/sec)"
+                );
+                println!(
+                    "  --duration, -d <SECS>            Benchmark execution duration in seconds"
+                );
+                println!(
+                    "  --output-dir, -o <DIR>           Output directory for telemetry manifests"
+                );
                 println!("  --mock, -m                       Execute in mock emulation mode");
-                println!("  --priority-only, -p              Run only the 5 priority baseline scenarios");
+                println!(
+                    "  --priority-only, -p              Run only the 5 priority baseline scenarios"
+                );
                 println!("  --enable-real-actuator-bench     Opt-in to real kernel actuator execution (P12-C18)");
                 println!("  --expendable-cgroup <PATH>       Expendable isolated cgroup for actuator testing");
                 println!("  --pep-socket <PATH>              Target PEP Unix domain socket for admission-gated actuation");
@@ -129,7 +138,9 @@ async fn main() -> ExitCode {
     }
 
     if cfg!(not(target_os = "linux")) {
-        println!("[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation.");
+        println!(
+            "[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation."
+        );
         mock = true;
     }
 
@@ -188,10 +199,16 @@ async fn main() -> ExitCode {
             enable_real_actuator,
             expendable_cgroup.as_deref(),
             pep_socket.as_deref(),
-        ).await {
+        )
+        .await
+        {
             Ok(manifest) => {
                 if manifest.passes_sla_gate {
-                    let p99_ms = manifest.latency_summary.as_ref().map(|s| s.p99_latency_ns as f64 / 1_000_000.0).unwrap_or(0.0);
+                    let p99_ms = manifest
+                        .latency_summary
+                        .as_ref()
+                        .map(|s| s.p99_latency_ns as f64 / 1_000_000.0)
+                        .unwrap_or(0.0);
                     println!(
                         "  [\x1b[32mPASS\x1b[0m] Scenario {} completed (Rate: {}/s, P99: {:.3}ms, SLA: <= {:.1}ms)",
                         sc.code, rate, p99_ms, sc.sla_e2e_max_ms
@@ -216,7 +233,10 @@ async fn main() -> ExitCode {
     }
 
     println!("\n================================================================================");
-    println!("CAMPAIGN SUMMARY: Passed: {}, Failed: {}", total_passed, total_failed);
+    println!(
+        "CAMPAIGN SUMMARY: Passed: {}, Failed: {}",
+        total_passed, total_failed
+    );
     println!("================================================================================");
 
     if total_failed == 0 {
@@ -232,10 +252,11 @@ fn detect_git_commit_sha() -> String {
             return val.trim().to_string();
         }
     }
-    match std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
+    match std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+    {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => "a73e1c6".to_string(),
     }
 }
@@ -245,15 +266,15 @@ fn detect_kernel_version() -> String {
     {
         let mut uts: libc::utsname = unsafe { std::mem::zeroed() };
         if unsafe { libc::uname(&mut uts) } == 0 {
-            let sysname = unsafe { std::ffi::CStr::from_ptr(uts.sysname.as_ptr()) }.to_string_lossy();
-            let release = unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
+            let sysname =
+                unsafe { std::ffi::CStr::from_ptr(uts.sysname.as_ptr()) }.to_string_lossy();
+            let release =
+                unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
             return format!("{} {}", sysname, release);
         }
     }
     match std::process::Command::new("uname").arg("-sr").output() {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => "Linux (Generic)".to_string(),
     }
 }
@@ -270,7 +291,11 @@ fn detect_cpu_model() -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Ok(out) = std::process::Command::new("sysctl").arg("-n").arg("machdep.cpu.brand_string").output() {
+        if let Ok(out) = std::process::Command::new("sysctl")
+            .arg("-n")
+            .arg("machdep.cpu.brand_string")
+            .output()
+        {
             if out.status.success() {
                 let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
                 if !s.is_empty() {
@@ -300,11 +325,17 @@ fn measure_empirical_event_latency(
                 match std::process::Command::new("/bin/true").status() {
                     Ok(status) => {
                         if !status.success() {
-                            eprintln!("[BENCH-WARN] /bin/true returned non-zero exit status: {}", status);
+                            eprintln!(
+                                "[BENCH-WARN] /bin/true returned non-zero exit status: {}",
+                                status
+                            );
                         }
                     }
                     Err(e) => {
-                        eprintln!("[BENCH-ERROR] Failed to execute /bin/true for B0 baseline: {}", e);
+                        eprintln!(
+                            "[BENCH-ERROR] Failed to execute /bin/true for B0 baseline: {}",
+                            e
+                        );
                     }
                 }
             } else {
@@ -319,7 +350,9 @@ fn measure_empirical_event_latency(
         }
         "P12-C03" => {
             // B2: Zone 1 Normalizer + DSSE Envelope signing simulation (E1 Simulation)
-            let payload = format!("kargus.evidence.exec.{}.{}", event_seq, unsafe { libc::getpid() });
+            let payload = format!("kargus.evidence.exec.{}.{}", event_seq, unsafe {
+                libc::getpid()
+            });
             let h1 = kargus_common::sha256_bytes(payload.as_bytes());
             let mut record = [0u8; 128];
             record[..32].copy_from_slice(&h1);
@@ -329,17 +362,23 @@ fn measure_empirical_event_latency(
             // B3: Zone 2 Causal DAG query and Pearl counterfactual simulation (do(A)) (E1 Simulation)
             let mut state: u64 = event_seq;
             for i in 0..16 {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(i as u64);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(i as u64);
             }
             std::hint::black_box(state);
         }
         "P12-C05" => {
             // B4: Full closed-loop detection, assessment, and containment simulation (E1 Simulation)
-            let payload = format!("kargus.closed_loop.{}.{}", event_seq, unsafe { libc::getpid() });
+            let payload = format!("kargus.closed_loop.{}.{}", event_seq, unsafe {
+                libc::getpid()
+            });
             let h1 = kargus_common::sha256_bytes(payload.as_bytes());
             let mut graph_state: u64 = event_seq;
             for i in 0..32 {
-                graph_state = graph_state.wrapping_mul(6364136223846793005).wrapping_add(i as u64);
+                graph_state = graph_state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(i as u64);
             }
             let mut token = [0u8; 64];
             token[..32].copy_from_slice(&h1);
@@ -366,7 +405,10 @@ fn measure_empirical_event_latency(
                         match std::os::unix::net::UnixStream::connect(socket_path) {
                             Ok(mut stream) => {
                                 // Request target challenge nonce from PEP (VULN-19, R-01, R-13)
-                                if let Err(e) = stream.write_all(&1u32.to_be_bytes()).and_then(|_| stream.write_all(&[0x01])) {
+                                if let Err(e) = stream
+                                    .write_all(&1u32.to_be_bytes())
+                                    .and_then(|_| stream.write_all(&[0x01]))
+                                {
                                     eprintln!("[BENCH-ACTUATOR-ERROR] Failed to send challenge request to PEP {}: {}", socket_path.display(), e);
                                 }
                                 let _ = stream.flush();
@@ -386,15 +428,18 @@ fn measure_empirical_event_latency(
                                                 presenter_spiffe_id: String::new(),
                                                 presenter_key_hash: Vec::new(),
                                                 target_process: None,
-                                                action_type: ContainmentActionType::ActionTypeSafeHold as i32,
+                                                action_type:
+                                                    ContainmentActionType::ActionTypeSafeHold as i32,
                                                 canonical_action_digest: Vec::new(),
                                                 parameter_bounds: None,
                                                 consequence_cert_hash: String::new(),
                                                 epochs: None,
-                                                validity: Some(kargus_common::proto::ValidityWindow {
-                                                    not_before_ns: 0,
-                                                    not_after_ns: u64::MAX,
-                                                }),
+                                                validity: Some(
+                                                    kargus_common::proto::ValidityWindow {
+                                                        not_before_ns: 0,
+                                                        not_after_ns: u64::MAX,
+                                                    },
+                                                ),
                                                 target_sequence_number: 0,
                                                 nonce_uuid: String::new(),
                                                 blast_radius_max_nodes: 1,
@@ -406,12 +451,16 @@ fn measure_empirical_event_latency(
                                                 challenge_coordinate: None,
                                             };
                                             let envelope = CapabilityEnvelope {
-                                                payload_type: "application/vnd.kargus.capability+proto".to_string(),
+                                                payload_type:
+                                                    "application/vnd.kargus.capability+proto"
+                                                        .to_string(),
                                                 payload: token.encode_to_vec(),
-                                                signatures: vec![kargus_common::proto::SignatureEntry {
-                                                    key_id: "bench-key-01".to_string(),
-                                                    sig: vec![0u8; 64],
-                                                }],
+                                                signatures: vec![
+                                                    kargus_common::proto::SignatureEntry {
+                                                        key_id: "bench-key-01".to_string(),
+                                                        sig: vec![0u8; 64],
+                                                    },
+                                                ],
                                             };
                                             let exec_req = ContainmentExecutionRequest {
                                                 envelope: Some(envelope),
@@ -421,11 +470,16 @@ fn measure_empirical_event_latency(
                                             };
                                             let req_bytes = exec_req.encode_to_vec();
                                             let req_len = (req_bytes.len() as u32).to_be_bytes();
-                                            if stream.write_all(&req_len).is_ok() && stream.write_all(&req_bytes).is_ok() {
+                                            if stream.write_all(&req_len).is_ok()
+                                                && stream.write_all(&req_bytes).is_ok()
+                                            {
                                                 let _ = stream.flush();
                                                 let mut status_len_buf = [0u8; 4];
-                                                if let Ok(()) = stream.read_exact(&mut status_len_buf) {
-                                                    let status_len = u32::from_be_bytes(status_len_buf) as usize;
+                                                if let Ok(()) =
+                                                    stream.read_exact(&mut status_len_buf)
+                                                {
+                                                    let status_len =
+                                                        u32::from_be_bytes(status_len_buf) as usize;
                                                     if status_len > 0 && status_len <= 1024 {
                                                         let mut status_buf = vec![0u8; status_len];
                                                         let _ = stream.read_exact(&mut status_buf);
@@ -437,7 +491,11 @@ fn measure_empirical_event_latency(
                                 }
                             }
                             Err(e) => {
-                                eprintln!("[BENCH-ACTUATOR-ERROR] Failed to connect to PEP socket {}: {}", socket_path.display(), e);
+                                eprintln!(
+                                    "[BENCH-ACTUATOR-ERROR] Failed to connect to PEP socket {}: {}",
+                                    socket_path.display(),
+                                    e
+                                );
                                 std::hint::black_box(unsafe { libc::sched_yield() });
                             }
                         }
@@ -450,7 +508,11 @@ fn measure_empirical_event_latency(
                     if freeze_file.exists() {
                         // Validate cgroup freeze state readability without raw unauthenticated mutation
                         if let Err(e) = fs::read_to_string(&freeze_file) {
-                            eprintln!("[BENCH-ACTUATOR-ERROR] Failed to read {}: {}", freeze_file.display(), e);
+                            eprintln!(
+                                "[BENCH-ACTUATOR-ERROR] Failed to read {}: {}",
+                                freeze_file.display(),
+                                e
+                            );
                         }
                     } else {
                         eprintln!("[BENCH-ACTUATOR-WARN] {} does not exist; running controlled yield simulation", freeze_file.display());
@@ -472,7 +534,11 @@ fn measure_empirical_event_latency(
     }
 
     let elapsed = t0.elapsed().as_nanos() as u64;
-    if elapsed == 0 { 1 } else { elapsed }
+    if elapsed == 0 {
+        1
+    } else {
+        elapsed
+    }
 }
 
 async fn run_single_benchmark(
@@ -578,21 +644,36 @@ async fn run_single_benchmark(
     }
 
     // 4. INV-P12-04: Resident memory ceiling <= 32 MB
-    let max_rss = snapshots.iter().map(|s| s.memory_rss_bytes).max().unwrap_or(0);
+    let max_rss = snapshots
+        .iter()
+        .map(|s| s.memory_rss_bytes)
+        .max()
+        .unwrap_or(0);
     if max_rss > 33_554_432 {
         violated_invariants.push("INV-P12-04: RSS exceeded 32 MB ceiling".to_string());
     }
 
     // 5. INV-P12-05: Host CPU overhead ceiling <= 0.5% (nominal)
-    let max_cpu = snapshots.iter().map(|s| s.cpu_utilization_pct).fold(0.0, f64::max);
+    let max_cpu = snapshots
+        .iter()
+        .map(|s| s.cpu_utilization_pct)
+        .fold(0.0, f64::max);
     if sc.is_priority() && max_cpu > sc.sla_cpu_max_pct {
-        violated_invariants.push(format!("INV-P12-05: CPU exceeded {:.2}% SLA", sc.sla_cpu_max_pct));
+        violated_invariants.push(format!(
+            "INV-P12-05: CPU exceeded {:.2}% SLA",
+            sc.sla_cpu_max_pct
+        ));
     }
 
     // 6. INV-P12-07: Zero ring buffer drops in State B under nominal load
-    let max_dropped = snapshots.iter().map(|s| s.ringbuf_dropped_events).max().unwrap_or(0);
+    let max_dropped = snapshots
+        .iter()
+        .map(|s| s.ringbuf_dropped_events)
+        .max()
+        .unwrap_or(0);
     if sc.baseline_tier <= 5 && rate_events_sec <= 10_000 && max_dropped > 0 {
-        violated_invariants.push("INV-P12-07: Non-zero ring buffer drops detected under nominal load".to_string());
+        violated_invariants
+            .push("INV-P12-07: Non-zero ring buffer drops detected under nominal load".to_string());
     }
 
     let passes_sla_gate = violated_invariants.is_empty();
@@ -661,7 +742,8 @@ async fn run_single_benchmark(
     });
 
     let manifest_path = trial_dir.join("manifest.json");
-    let manifest_json_str = serde_json::to_string_pretty(&manifest_json).map_err(|e| e.to_string())?;
+    let manifest_json_str =
+        serde_json::to_string_pretty(&manifest_json).map_err(|e| e.to_string())?;
     fs::write(manifest_path, manifest_json_str).map_err(|e| e.to_string())?;
 
     Ok(manifest)

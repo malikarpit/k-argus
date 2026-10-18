@@ -21,11 +21,17 @@ impl PmuSample {
     pub fn delta_from(&self, earlier: &PmuSample) -> PmuCounterDelta {
         PmuCounterDelta {
             cpu_cycles: self.cpu_cycles.saturating_sub(earlier.cpu_cycles),
-            instructions_retired: self.instructions_retired.saturating_sub(earlier.instructions_retired),
-            cache_references: self.cache_references.saturating_sub(earlier.cache_references),
+            instructions_retired: self
+                .instructions_retired
+                .saturating_sub(earlier.instructions_retired),
+            cache_references: self
+                .cache_references
+                .saturating_sub(earlier.cache_references),
             cache_misses: self.cache_misses.saturating_sub(earlier.cache_misses),
             branch_misses: self.branch_misses.saturating_sub(earlier.branch_misses),
-            context_switches: self.context_switches.saturating_sub(earlier.context_switches),
+            context_switches: self
+                .context_switches
+                .saturating_sub(earlier.context_switches),
             cpu_migrations: self.cpu_migrations.saturating_sub(earlier.cpu_migrations),
         }
     }
@@ -108,7 +114,10 @@ impl PmuCollector {
 
     fn read_mock_sample(&self) -> PmuSample {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_micros() as u64;
         let cycles = now * 3200; // 3.2 GHz simulated clock
         let instructions = cycles * 2; // Simulated IPC = 2.0
         let cache_refs = instructions / 50;
@@ -159,14 +168,18 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(10));
         let delta = collector.delta_from_baseline();
 
-        assert!(delta.cpu_cycles > 0, "CPU cycles must increase monotonically");
+        assert!(
+            delta.cpu_cycles > 0,
+            "CPU cycles must increase monotonically"
+        );
         assert!(delta.instructions_retired > 0, "Instructions must increase");
     }
 
     #[test]
     fn test_parse_procfs_stat_cve_2018_1124() {
         // Standard process stat
-        let normal = "1337 (kargus-node) S 1 1337 1337 0 -1 4194304 100 0 0 0 42 18 0 0 20 0 1 0 1000 0 0";
+        let normal =
+            "1337 (kargus-node) S 1 1337 1337 0 -1 4194304 100 0 0 0 42 18 0 0 20 0 1 0 1000 0 0";
         let ticks = parse_procfs_stat_ticks(normal);
         assert_eq!(ticks, Some((42, 18)));
 

@@ -1,9 +1,9 @@
-use std::sync::Arc;
 use ed25519_dalek::Verifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{ClientConfig, ServerConfig};
+use std::sync::Arc;
 use x509_parser::prelude::*;
 
 const MAX_CERTIFICATE_INPUT_BYTES: usize = 64 * 1024;
@@ -30,12 +30,17 @@ impl SpiffeVerifier {
     /// are permitted by the X.509-SVID specification; multiple URI identities are not.
     pub fn extract_single_san_uri(cert_der: &[u8]) -> Result<String, rustls::Error> {
         if cert_der.is_empty() || cert_der.len() > MAX_CERTIFICATE_INPUT_BYTES {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
-        let (remaining, cert) = parse_x509_certificate(cert_der)
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        let (remaining, cert) = parse_x509_certificate(cert_der).map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+        })?;
         if !remaining.is_empty() {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
 
         let san_count = cert
@@ -45,21 +50,27 @@ impl SpiffeVerifier {
 
         // RFC 5280 §4.2.1.6 & SPIFFE Invariant: Exactly ONE SAN extension permitted
         if san_count != 1 {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
         if cert.subject.iter_attributes().next().is_none()
-            && !cert
-                .iter_extensions()
-                .any(|ext| ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME && ext.critical)
+            && !cert.iter_extensions().any(|ext| {
+                ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME && ext.critical
+            })
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         let mut uris = Vec::new();
         for ext in cert.iter_extensions() {
             if ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME {
                 let (_, san) = x509_parser::extensions::SubjectAlternativeName::from_der(ext.value)
-                    .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+                    .map_err(|_| {
+                        rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+                    })?;
                 for gn in &san.general_names {
                     match gn {
                         GeneralName::URI(uri) => uris.push(uri.to_string()),
@@ -71,7 +82,9 @@ impl SpiffeVerifier {
 
         // Strict SPIFFE Requirement: exactly one URI SAN identifies the workload.
         if uris.len() != 1 {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         Ok(uris.remove(0))
@@ -84,34 +97,51 @@ impl SpiffeVerifier {
         now: UnixTime,
     ) -> Result<String, rustls::Error> {
         if self.allowed_spiffe_ids.len() > MAX_ALLOWED_SPIFFE_IDS {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
-        let (remaining, cert) = parse_x509_certificate(end_entity.as_ref())
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        let (remaining, cert) = parse_x509_certificate(end_entity.as_ref()).map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+        })?;
         if !remaining.is_empty() {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
 
         // 1. Check Temporal Validity (INV-E03)
-        let now_secs = i64::try_from(now.as_secs())
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+        let now_secs = i64::try_from(now.as_secs()).map_err(|_| {
+            rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            )
+        })?;
         let not_before = cert.validity.not_before.timestamp();
         let not_after = cert.validity.not_after.timestamp();
         if now_secs < not_before {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidYet));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::NotValidYet,
+            ));
         }
         if now_secs > not_after {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::Expired,
+            ));
         }
 
         // 2. Cryptographic CA Signature Verification against Root CA
         if self.ca_cert_der.is_empty() || self.ca_cert_der.len() > MAX_CERTIFICATE_INPUT_BYTES {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
-        let (ca_remaining, ca_cert) = parse_x509_certificate(&self.ca_cert_der)
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+        let (ca_remaining, ca_cert) = parse_x509_certificate(&self.ca_cert_der).map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+        })?;
         if !ca_remaining.is_empty() {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::BadEncoding,
+            ));
         }
 
         // The configured trust anchor must itself be a signing CA. Otherwise a
@@ -120,25 +150,33 @@ impl SpiffeVerifier {
         let ca_constraints = ca_cert
             .basic_constraints()
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ))?;
         let ca_key_usage = ca_cert
             .key_usage()
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ))?;
         if !ca_constraints.critical
             || !ca_constraints.value.ca
             || !ca_key_usage.critical
             || !ca_key_usage.value.key_cert_sign()
             || ca_key_usage.value.flags & !0x60 != 0
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
         }
         let ca_public_key = ca_cert.public_key();
         if ca_public_key.algorithm.algorithm.to_string() != "1.3.101.112"
             || ca_public_key.algorithm.parameters.is_some()
             || ca_public_key.subject_public_key.data.as_ref().len() != 32
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
         }
 
         // SPIFFE leaf profile: a signing certificate cannot authenticate as a
@@ -147,15 +185,21 @@ impl SpiffeVerifier {
         let leaf_constraints = cert
             .basic_constraints()
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))?;
         let leaf_key_usage = cert
             .key_usage()
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))?;
         let leaf_eku = cert
             .extended_key_usage()
             .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))?;
         if leaf_constraints.value.ca
             || !leaf_key_usage.critical
             || leaf_key_usage.value.flags != 1
@@ -168,20 +212,28 @@ impl SpiffeVerifier {
             || leaf_eku.value.time_stamping
             || leaf_eku.value.ocsp_signing
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         let ca_not_before = ca_cert.validity.not_before.timestamp();
         let ca_not_after = ca_cert.validity.not_after.timestamp();
         if now_secs < ca_not_before {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::NotValidYet));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::NotValidYet,
+            ));
         }
         if now_secs > ca_not_after {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::Expired));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::Expired,
+            ));
         }
 
         if cert.issuer != ca_cert.subject {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
         }
 
         // A direct-root Ed25519 profile is the only chain shape implemented
@@ -203,22 +255,24 @@ impl SpiffeVerifier {
                     )
             })
             || ca_cert.iter_extensions().any(|ext| {
-                ext.critical
-                    && !matches!(
-                        ext.oid.to_string().as_str(),
-                        "2.5.29.15" | "2.5.29.19"
-                    )
+                ext.critical && !matches!(ext.oid.to_string().as_str(), "2.5.29.15" | "2.5.29.19")
             })
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         let san_ext = cert
             .iter_extensions()
             .find(|ext| ext.oid == x509_parser::oid_registry::OID_X509_EXT_SUBJECT_ALT_NAME)
-            .ok_or(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+            .ok_or(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ))?;
         if cert.subject.iter_attributes().next().is_none() && !san_ext.critical {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         // Explicit Ed25519 signature check via ed25519_dalek (OID 1.3.101.112)
@@ -227,37 +281,46 @@ impl SpiffeVerifier {
             .data
             .as_ref()
             .try_into()
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
-        let ca_vk = ed25519_dalek::VerifyingKey::from_bytes(&ca_pub_bytes)
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding))?;
+            .map_err(|_| {
+                rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+            })?;
+        let ca_vk = ed25519_dalek::VerifyingKey::from_bytes(&ca_pub_bytes).map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+        })?;
 
-        let sig_bytes: [u8; 64] = cert
-            .signature_value
-            .data
-            .as_ref()
-            .try_into()
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+        let sig_bytes: [u8; 64] = cert.signature_value.data.as_ref().try_into().map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature)
+        })?;
         let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
 
         ca_vk
             .verify(cert.tbs_certificate.as_ref(), &sig)
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature))?;
+            .map_err(|_| {
+                rustls::Error::InvalidCertificate(rustls::CertificateError::BadSignature)
+            })?;
 
         // 3. Strict Single-SAN URI Extraction & Whitelist Gate
         let san_uri = Self::extract_single_san_uri(end_entity.as_ref())?;
 
         let expected_prefix = format!("spiffe://{}/", self.expected_trust_domain);
-        let parsed_id = kargus_auth::SpiffeId::parse(&san_uri)
-            .map_err(|_| rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure))?;
+        let parsed_id = kargus_auth::SpiffeId::parse(&san_uri).map_err(|_| {
+            rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            )
+        })?;
         if parsed_id.trust_domain != self.expected_trust_domain
             || parsed_id.to_uri() != san_uri
             || !san_uri.starts_with(&expected_prefix)
         {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         if !self.allowed_spiffe_ids.contains(&san_uri) {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::ApplicationVerificationFailure));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::ApplicationVerificationFailure,
+            ));
         }
 
         Ok(san_uri)
@@ -274,7 +337,9 @@ impl ServerCertVerifier for SpiffeVerifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if !intermediates.is_empty() {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
         }
         self.verify_spiffe_certificate(end_entity, now)?;
         Ok(ServerCertVerified::assertion())
@@ -286,7 +351,9 @@ impl ServerCertVerifier for SpiffeVerifier {
         _cert: &CertificateDer<'_>,
         _dss: &rustls::DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.2 rejected: K-ARGUS mandates TLS 1.3".into()))
+        Err(rustls::Error::General(
+            "TLS 1.2 rejected: K-ARGUS mandates TLS 1.3".into(),
+        ))
     }
 
     fn verify_tls13_signature(
@@ -320,7 +387,9 @@ impl ClientCertVerifier for SpiffeVerifier {
         now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
         if !intermediates.is_empty() {
-            return Err(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ));
         }
         self.verify_spiffe_certificate(end_entity, now)?;
         Ok(ClientCertVerified::assertion())
@@ -332,7 +401,9 @@ impl ClientCertVerifier for SpiffeVerifier {
         _cert: &CertificateDer<'_>,
         _dss: &rustls::DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.2 rejected: K-ARGUS mandates TLS 1.3".into()))
+        Err(rustls::Error::General(
+            "TLS 1.2 rejected: K-ARGUS mandates TLS 1.3".into(),
+        ))
     }
 
     fn verify_tls13_signature(
@@ -364,13 +435,18 @@ pub struct PeerSession<T> {
 /// Helper to parse PKCS#8 Ed25519 private key from PEM or DER
 pub fn parse_private_key(key_bytes: &[u8]) -> Result<PrivateKeyDer<'static>, rustls::Error> {
     if key_bytes.is_empty() || key_bytes.len() > MAX_PRIVATE_KEY_INPUT_BYTES {
-        return Err(rustls::Error::General("private key input exceeds the configured size limit".into()));
+        return Err(rustls::Error::General(
+            "private key input exceeds the configured size limit".into(),
+        ));
     }
     if key_bytes.starts_with(b"-----BEGIN") {
-        let p = ::pem::parse(key_bytes)
-            .map_err(|e| rustls::Error::General(format!("PEM decode error in private key: {}", e)))?;
+        let p = ::pem::parse(key_bytes).map_err(|e| {
+            rustls::Error::General(format!("PEM decode error in private key: {}", e))
+        })?;
         if p.tag() != "PRIVATE KEY" {
-            return Err(rustls::Error::General("only PKCS#8 PRIVATE KEY PEM is supported".into()));
+            return Err(rustls::Error::General(
+                "only PKCS#8 PRIVATE KEY PEM is supported".into(),
+            ));
         }
         Ok(PrivateKeyDer::Pkcs8(p.contents().to_vec().into()))
     } else {
@@ -381,13 +457,17 @@ pub fn parse_private_key(key_bytes: &[u8]) -> Result<PrivateKeyDer<'static>, rus
 /// Helper to parse X.509 certificate from PEM or DER
 pub fn parse_certificate(cert_bytes: &[u8]) -> Result<CertificateDer<'static>, rustls::Error> {
     if cert_bytes.is_empty() || cert_bytes.len() > MAX_CERTIFICATE_INPUT_BYTES {
-        return Err(rustls::Error::General("certificate input exceeds the configured size limit".into()));
+        return Err(rustls::Error::General(
+            "certificate input exceeds the configured size limit".into(),
+        ));
     }
     if cert_bytes.starts_with(b"-----BEGIN") {
         let p = ::pem::parse(cert_bytes)
             .map_err(|e| rustls::Error::General(format!("PEM decode error in cert: {}", e)))?;
         if p.tag() != "CERTIFICATE" {
-            return Err(rustls::Error::General("only one CERTIFICATE PEM block is supported".into()));
+            return Err(rustls::Error::General(
+                "only one CERTIFICATE PEM block is supported".into(),
+            ));
         }
         Ok(CertificateDer::from(p.contents().to_vec()))
     } else {
@@ -401,10 +481,11 @@ pub fn create_server_config(
     key_der: PrivateKeyDer<'static>,
     verifier: Arc<SpiffeVerifier>,
 ) -> Result<ServerConfig, rustls::Error> {
-    let mut config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(vec![cert_der], key_der)?;
+    let mut config =
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(vec![cert_der], key_der)?;
 
     // Disable TLS session resumption to enforce strict certificate re-evaluation per connection
     config.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
@@ -417,11 +498,12 @@ pub fn create_client_config(
     key_der: PrivateKeyDer<'static>,
     verifier: Arc<SpiffeVerifier>,
 ) -> Result<ClientConfig, rustls::Error> {
-    let mut config = ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_protocol_versions(&[&rustls::version::TLS13])?
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_client_auth_cert(vec![cert_der], key_der)?;
+    let mut config =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_client_auth_cert(vec![cert_der], key_der)?;
 
     config.resumption = rustls::client::Resumption::disabled();
     Ok(config)

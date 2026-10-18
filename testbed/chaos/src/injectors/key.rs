@@ -22,7 +22,10 @@ impl KeyInjector {
         let mem_path = format!("/proc/{}/mem", pid);
         let mut file = match File::open(&mem_path) {
             Ok(f) => f,
-            Err(e) if e.raw_os_error() == Some(libc::EACCES) || e.raw_os_error() == Some(libc::EPERM) => {
+            Err(e)
+                if e.raw_os_error() == Some(libc::EACCES)
+                    || e.raw_os_error() == Some(libc::EPERM) =>
+            {
                 return Ok(false); // Properly protected by YAMA ptrace_scope
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -74,7 +77,11 @@ impl ComponentInjector for KeyInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, _payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        _payload: &[u8],
+    ) -> Result<InjectionStatus> {
         match scenario_code {
             "K-01" => {
                 let pid = self.target_daemon_pid.unwrap_or(std::process::id());

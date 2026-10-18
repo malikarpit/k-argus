@@ -1,6 +1,6 @@
 use bytes::{Buf, BufMut, BytesMut};
-use tokio_util::codec::{Decoder, Encoder};
 use thiserror::Error;
+use tokio_util::codec::{Decoder, Encoder};
 
 pub const MAX_FRAME_SIZE: usize = 65_536; // 64 KB wire ceiling (INV-E07)
 

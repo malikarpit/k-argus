@@ -1,13 +1,13 @@
-use std::collections::HashMap;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use prost::Message;
-use thiserror::Error;
 use crate::codec::MAX_FRAME_SIZE;
 use crate::equivocation::{
     mesh_content_digest, mesh_replay_digest, AntiEquivocationTracker, EquivocationError,
 };
 use crate::types::proto::MeshEvidenceMessage;
 use crate::types::*;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use prost::Message;
+use std::collections::HashMap;
+use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum ValidationError {
@@ -18,7 +18,11 @@ pub enum ValidationError {
     #[error("Schema violation: {0}")]
     SchemaViolation(String),
     #[error("Forward sequence jump {slot} exceeds ceiling {high_watermark}+{max_jump} (anti-state-wipe)")]
-    ForwardJumpExceeded { slot: u64, high_watermark: u64, max_jump: u64 },
+    ForwardJumpExceeded {
+        slot: u64,
+        high_watermark: u64,
+        max_jump: u64,
+    },
     #[error("Unauthenticated peer: {0}")]
     UnauthenticatedPeer(String),
     #[error("Temporal drift exceeded: diff={diff_ns}ns, max={max_drift_ns}ns (INV-E03)")]
@@ -30,7 +34,10 @@ pub enum ValidationError {
     #[error("Queue saturated ({current}/{capacity}) (REQ-FAIL-001)")]
     QueueSaturated { current: usize, capacity: usize },
     #[error("Equivocation detected: producer={producer_spiffe_id}, dot={sequence_dot} (P6.7-03)")]
-    EquivocationDetected { producer_spiffe_id: String, sequence_dot: u64 },
+    EquivocationDetected {
+        producer_spiffe_id: String,
+        sequence_dot: u64,
+    },
     #[error("Equivocation content-digest conflict detected without retained signed proof: producer={producer_spiffe_id}, dot={sequence_dot}, first={first_content_digest:?}, second={second_content_digest:?}")]
     EquivocationEvidenceUnavailable {
         producer_spiffe_id: String,
@@ -78,7 +85,10 @@ impl ValidationOutcome {
         match self {
             ValidationOutcome::Admitted(ev) => ev,
             ValidationOutcome::Rejected { error, .. } => {
-                panic!("called unwrap() on Rejected validation outcome: {:?}", error)
+                panic!(
+                    "called unwrap() on Rejected validation outcome: {:?}",
+                    error
+                )
             }
         }
     }
@@ -109,13 +119,33 @@ pub fn compute_dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
 struct TemporalFields {
     #[serde(default, alias = "eventTimeNs", alias = "event_time", alias = "t_e")]
     event_time_ns: Option<u64>,
-    #[serde(default, alias = "observeTimeNs", alias = "observe_time", alias = "t_o")]
+    #[serde(
+        default,
+        alias = "observeTimeNs",
+        alias = "observe_time",
+        alias = "t_o"
+    )]
     observe_time_ns: Option<u64>,
-    #[serde(default, alias = "receiveTimeNs", alias = "receive_time", alias = "t_r")]
+    #[serde(
+        default,
+        alias = "receiveTimeNs",
+        alias = "receive_time",
+        alias = "t_r"
+    )]
     receive_time_ns: Option<u64>,
-    #[serde(default, alias = "processTimeNs", alias = "process_time", alias = "t_p")]
+    #[serde(
+        default,
+        alias = "processTimeNs",
+        alias = "process_time",
+        alias = "t_p"
+    )]
     process_time_ns: Option<u64>,
-    #[serde(default, alias = "validityTimeNs", alias = "validity_time", alias = "t_v")]
+    #[serde(
+        default,
+        alias = "validityTimeNs",
+        alias = "validity_time",
+        alias = "t_v"
+    )]
     validity_time_ns: Option<u64>,
     #[serde(default, alias = "clockDispersionNs", alias = "clock_dispersion")]
     clock_dispersion_ns: Option<u32>,
@@ -126,13 +156,33 @@ struct TemporalFields {
 struct TemporalEnvelope {
     #[serde(default, alias = "eventTimeNs", alias = "event_time", alias = "t_e")]
     event_time_ns: Option<u64>,
-    #[serde(default, alias = "observeTimeNs", alias = "observe_time", alias = "t_o")]
+    #[serde(
+        default,
+        alias = "observeTimeNs",
+        alias = "observe_time",
+        alias = "t_o"
+    )]
     observe_time_ns: Option<u64>,
-    #[serde(default, alias = "receiveTimeNs", alias = "receive_time", alias = "t_r")]
+    #[serde(
+        default,
+        alias = "receiveTimeNs",
+        alias = "receive_time",
+        alias = "t_r"
+    )]
     receive_time_ns: Option<u64>,
-    #[serde(default, alias = "processTimeNs", alias = "process_time", alias = "t_p")]
+    #[serde(
+        default,
+        alias = "processTimeNs",
+        alias = "process_time",
+        alias = "t_p"
+    )]
     process_time_ns: Option<u64>,
-    #[serde(default, alias = "validityTimeNs", alias = "validity_time", alias = "t_v")]
+    #[serde(
+        default,
+        alias = "validityTimeNs",
+        alias = "validity_time",
+        alias = "t_v"
+    )]
     validity_time_ns: Option<u64>,
     #[serde(default)]
     temporal: Option<TemporalFields>,
@@ -356,7 +406,9 @@ impl ReceiverValidator {
         let send_time = header.send_timestamp_ns;
         if send_time == 0 {
             return ValidationOutcome::Rejected {
-                error: ValidationError::SchemaViolation("Sender monotonic timestamp must be nonzero".into()),
+                error: ValidationError::SchemaViolation(
+                    "Sender monotonic timestamp must be nonzero".into(),
+                ),
                 authenticated_header: Some(auth_header),
             };
         }
@@ -377,7 +429,8 @@ impl ReceiverValidator {
         if evidence.payload_type == "application/vnd.kargus.observation.v1+proto" {
             match ObservationTemporalProto::decode(&evidence.payload[..]) {
                 Ok(obs_proto) => {
-                    let temp_coord = obs_proto.temporal
+                    let temp_coord = obs_proto
+                        .temporal
                         .or_else(|| TemporalCoordinateProto::decode(&evidence.payload[..]).ok());
                     if let Some(temp) = temp_coord {
                         if temp.event_time_ns == 0 || temp.observe_time_ns == 0 {
@@ -408,14 +461,18 @@ impl ReceiverValidator {
                         t_v = Some(temp.validity_time_ns);
                     } else {
                         return ValidationOutcome::Rejected {
-                            error: ValidationError::SchemaViolation("Protobuf observation payload missing temporal coordinate".into()),
+                            error: ValidationError::SchemaViolation(
+                                "Protobuf observation payload missing temporal coordinate".into(),
+                            ),
                             authenticated_header: Some(auth_header),
                         };
                     }
                 }
                 Err(e) => {
                     return ValidationOutcome::Rejected {
-                        error: ValidationError::MalformedProtobuf(format!("Failed to decode Protobuf observation payload: {e}")),
+                        error: ValidationError::MalformedProtobuf(format!(
+                            "Failed to decode Protobuf observation payload: {e}"
+                        )),
                         authenticated_header: Some(auth_header),
                     };
                 }
@@ -426,15 +483,23 @@ impl ReceiverValidator {
                     let te_cand = temporal_env
                         .event_time_ns
                         .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.event_time_ns));
-                    let to_cand = temporal_env
-                        .observe_time_ns
-                        .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.observe_time_ns));
-                    let tv_cand = temporal_env
-                        .validity_time_ns
-                        .or_else(|| temporal_env.temporal.as_ref().and_then(|t| t.validity_time_ns));
+                    let to_cand = temporal_env.observe_time_ns.or_else(|| {
+                        temporal_env
+                            .temporal
+                            .as_ref()
+                            .and_then(|t| t.observe_time_ns)
+                    });
+                    let tv_cand = temporal_env.validity_time_ns.or_else(|| {
+                        temporal_env
+                            .temporal
+                            .as_ref()
+                            .and_then(|t| t.validity_time_ns)
+                    });
 
                     match (te_cand, to_cand, tv_cand) {
-                        (Some(te_val), Some(to_val), Some(tv_val)) if te_val > 0 && to_val > 0 && tv_val > 0 => {
+                        (Some(te_val), Some(to_val), Some(tv_val))
+                            if te_val > 0 && to_val > 0 && tv_val > 0 =>
+                        {
                             if te_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
                                 || to_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
                                 || tv_val >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
@@ -585,8 +650,9 @@ impl ReceiverValidator {
 
         let enrolled_key_id = self.enrolled_key_hash_ids.get(peer_session_svid);
         let key_id_matches_peer = sig_entry.key_id.as_str() == peer_session_svid;
-        let key_id_matches_hash = enrolled_key_id
-            .map_or(false, |expected| sig_entry.key_id.as_str() == expected.as_str());
+        let key_id_matches_hash = enrolled_key_id.map_or(false, |expected| {
+            sig_entry.key_id.as_str() == expected.as_str()
+        });
         if !key_id_matches_peer && !key_id_matches_hash {
             return ValidationOutcome::Rejected {
                 error: ValidationError::InvalidSignature(
@@ -698,7 +764,9 @@ impl ReceiverValidator {
             Err(EquivocationError::ReplayDetected(_))
             | Err(EquivocationError::StaleSequence { .. }) => {
                 return ValidationOutcome::Rejected {
-                    error: ValidationError::ReplayDetected { hash: replay_digest },
+                    error: ValidationError::ReplayDetected {
+                        hash: replay_digest,
+                    },
                     authenticated_header: Some(auth_header),
                 };
             }

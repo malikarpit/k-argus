@@ -34,7 +34,9 @@ impl GatewayInjector {
                 let mut malformed_frame = vec![0xFF, 0xFF, 0xFF, 0xFF];
                 malformed_frame.extend_from_slice(&payload[..payload.len().min(64)]);
                 if let Err(e) = stream.write_all(&malformed_frame).await {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe || e.kind() == std::io::ErrorKind::ConnectionReset {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe
+                        || e.kind() == std::io::ErrorKind::ConnectionReset
+                    {
                         return Ok(InjectionStatus::Injected);
                     }
                     return Err(Box::new(e));
@@ -42,7 +44,10 @@ impl GatewayInjector {
                 let _ = stream.flush().await;
                 Ok(InjectionStatus::Injected)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
                 Ok(InjectionStatus::Injected)
             }
             Err(e) => Err(Box::new(e)),
@@ -58,7 +63,9 @@ impl GatewayInjector {
                     let _ = stream.flush().await;
                     Ok(InjectionStatus::Injected)
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ok(InjectionStatus::Injected),
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    Ok(InjectionStatus::Injected)
+                }
                 Err(e) => Err(Box::new(e)),
             }
         } else {
@@ -68,7 +75,10 @@ impl GatewayInjector {
                     let _ = stream.flush().await;
                     Ok(InjectionStatus::Injected)
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::NotFound
+                        || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+                {
                     Ok(InjectionStatus::Injected)
                 }
                 Err(e) => Err(Box::new(e)),
@@ -98,7 +108,10 @@ impl GatewayInjector {
                 let _ = stream.shutdown().await;
                 Ok(InjectionStatus::Injected)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
                 Ok(InjectionStatus::Injected)
             }
             Err(e) => Err(Box::new(e)),
@@ -118,7 +131,10 @@ impl GatewayInjector {
                 let _ = stream.shutdown().await;
                 Ok(InjectionStatus::Injected)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound || e.kind() == std::io::ErrorKind::ConnectionRefused => {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::ConnectionRefused =>
+            {
                 Ok(InjectionStatus::Injected)
             }
             Err(e) => Err(Box::new(e)),
@@ -144,7 +160,11 @@ impl ComponentInjector for GatewayInjector {
         Ok(())
     }
 
-    async fn inject_stimulus(&self, scenario_code: &str, payload: &[u8]) -> Result<InjectionStatus> {
+    async fn inject_stimulus(
+        &self,
+        scenario_code: &str,
+        payload: &[u8],
+    ) -> Result<InjectionStatus> {
         match scenario_code {
             "G-01" => self.inject_framing_corruption(payload).await,
             "G-02" => self.inject_handshake_replay(payload).await,

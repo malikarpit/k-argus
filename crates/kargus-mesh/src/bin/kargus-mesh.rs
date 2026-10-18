@@ -1,11 +1,11 @@
-use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::Arc;
 use ed25519_dalek::VerifyingKey;
 use kargus_mesh::equivocation::AntiEquivocationTracker;
 use kargus_mesh::tls::{parse_certificate, parse_private_key, SpiffeVerifier};
 use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
 use kargus_mesh::validator::ReceiverValidator;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -63,12 +63,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--peer-key" if i + 1 < args.len() => {
                 let Some((peer_id, key_path)) = args[i + 1].split_once('=') else {
-                    return Err("--peer-key must be supplied as <SPIFFE_ID>=<RAW_ED25519_PUBLIC_KEY_FILE>".into());
+                    return Err(
+                        "--peer-key must be supplied as <SPIFFE_ID>=<RAW_ED25519_PUBLIC_KEY_FILE>"
+                            .into(),
+                    );
                 };
                 if peer_id.is_empty() || key_path.is_empty() {
-                    return Err("--peer-key requires a non-empty SPIFFE_ID and key file path".into());
+                    return Err(
+                        "--peer-key requires a non-empty SPIFFE_ID and key file path".into(),
+                    );
                 }
-                if peer_key_paths.iter().any(|(existing, _)| existing == peer_id) {
+                if peer_key_paths
+                    .iter()
+                    .any(|(existing, _)| existing == peer_id)
+                {
                     return Err(format!("Duplicate --peer-key identity: {}", peer_id).into());
                 }
                 peer_key_paths.push((peer_id.to_string(), key_path.to_string()));
@@ -91,9 +99,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("At most 64 peers may be enrolled in one gateway instance".into());
     }
     if peer_key_paths.len() != allowed_peers.len()
-        || allowed_peers.iter().any(|peer| !peer_key_paths.iter().any(|(key_peer, _)| key_peer == peer))
+        || allowed_peers
+            .iter()
+            .any(|peer| !peer_key_paths.iter().any(|(key_peer, _)| key_peer == peer))
     {
-        return Err("Every --allowed-peer must have exactly one matching --peer-key enrollment".into());
+        return Err(
+            "Every --allowed-peer must have exactly one matching --peer-key enrollment".into(),
+        );
     }
 
     eprintln!("=================================================================");
@@ -106,62 +118,68 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  State Directory: {}", state_dir);
     eprintln!("  Allowed Peers:   {:?}", allowed_peers);
 
-use std::fs::OpenOptions;
-use std::io::Read;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
-use zeroize::Zeroize;
+    use std::fs::OpenOptions;
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    use zeroize::Zeroize;
 
-fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|e| format!("Failed to securely open file '{}': {}", path, e))?;
+    fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(|e| format!("Failed to securely open file '{}': {}", path, e))?;
 
-    let metadata = file
-        .metadata()
-        .map_err(|e| format!("Failed to inspect opened file '{}': {}", path, e))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| format!("Failed to inspect opened file '{}': {}", path, e))?;
 
-    if !metadata.file_type().is_file() {
-        return Err(format!("File '{}' is not a regular file", path));
-    }
+        if !metadata.file_type().is_file() {
+            return Err(format!("File '{}' is not a regular file", path));
+        }
 
-    if is_secret {
-        let mode = metadata.permissions().mode() & 0o777;
-        let process_uid = unsafe { libc::geteuid() };
-        if mode != 0o600 || metadata.uid() != process_uid {
-            return Err(format!(
+        if is_secret {
+            let mode = metadata.permissions().mode() & 0o777;
+            let process_uid = unsafe { libc::geteuid() };
+            if mode != 0o600 || metadata.uid() != process_uid {
+                return Err(format!(
                 "Secret file '{}' must be owned by this service and have exact mode 0600 (owner {}, observed owner {}, mode {:o})",
                 path, process_uid, metadata.uid(), mode
             ));
+            }
         }
-    }
 
-    let file_len = metadata.len() as usize;
-    if file_len > max_bytes {
-        return Err(format!(
-            "File '{}' exceeds maximum allowed size ({} > {} bytes)",
-            path, file_len, max_bytes
-        ));
-    }
-
-    let mut buf = Vec::with_capacity(file_len);
-    if let Err(e) = Read::by_ref(&mut file).take((max_bytes + 1) as u64).read_to_end(&mut buf) {
-        if is_secret {
-            buf.zeroize();
+        let file_len = metadata.len() as usize;
+        if file_len > max_bytes {
+            return Err(format!(
+                "File '{}' exceeds maximum allowed size ({} > {} bytes)",
+                path, file_len, max_bytes
+            ));
         }
-        return Err(format!("Failed to read file '{}': {}", path, e));
-    }
 
-    if buf.len() > max_bytes {
-        if is_secret {
-            buf.zeroize();
+        let mut buf = Vec::with_capacity(file_len);
+        if let Err(e) = Read::by_ref(&mut file)
+            .take((max_bytes + 1) as u64)
+            .read_to_end(&mut buf)
+        {
+            if is_secret {
+                buf.zeroize();
+            }
+            return Err(format!("Failed to read file '{}': {}", path, e));
         }
-        return Err(format!("File '{}' grew beyond bounded limit during read", path));
-    }
 
-    Ok(buf)
-}
+        if buf.len() > max_bytes {
+            if is_secret {
+                buf.zeroize();
+            }
+            return Err(format!(
+                "File '{}' grew beyond bounded limit during read",
+                path
+            ));
+        }
+
+        Ok(buf)
+    }
 
     let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
     let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
@@ -173,10 +191,12 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     for (peer_id, peer_key_path) in &peer_key_paths {
         let key_bytes = read_secure_file(peer_key_path, false, 32)?;
-        let raw_key: [u8; 32] = key_bytes
-            .as_slice()
-            .try_into()
-            .map_err(|_| format!("Peer key for {} must be exactly 32 raw Ed25519 bytes", peer_id))?;
+        let raw_key: [u8; 32] = key_bytes.as_slice().try_into().map_err(|_| {
+            format!(
+                "Peer key for {} must be exactly 32 raw Ed25519 bytes",
+                peer_id
+            )
+        })?;
         let verifying_key = VerifyingKey::from_bytes(&raw_key)
             .map_err(|_| format!("Peer key for {} is not a valid Ed25519 public key", peer_id))?;
         peer_pubkeys.insert(peer_id.clone(), verifying_key);
@@ -211,7 +231,10 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
 
     let outbox_path = std::path::PathBuf::from(&state_dir).join("outbox.spool");
     let outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
-        kargus_mesh::DurableEgressOutbox::open(&outbox_path, kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES)?
+        kargus_mesh::DurableEgressOutbox::open(
+            &outbox_path,
+            kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
+        )?,
     ));
     eprintln!("  Durable Outbox:  ready ({})", outbox_path.display());
 
@@ -254,7 +277,10 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                                 if attempt == 2 {
                                     eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}: {e}", sock_path);
                                 }
-                                tokio::time::sleep(tokio::time::Duration::from_millis(50 * attempt)).await;
+                                tokio::time::sleep(tokio::time::Duration::from_millis(
+                                    50 * attempt,
+                                ))
+                                .await;
                                 continue;
                             }
                         }
@@ -268,7 +294,8 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                             let ack_res = tokio::time::timeout(
                                 tokio::time::Duration::from_millis(1000),
                                 stream.read_exact(&mut ack),
-                            ).await;
+                            )
+                            .await;
                             if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
                                 eprintln!(
                                     "[MESH-EGRESS] Forwarded and ACKed authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
@@ -314,7 +341,10 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                 match ob.drain_to_socket(&sock_path).await {
                     Ok(count) => {
                         if count > 0 {
-                            eprintln!("[MESH-OUTBOX] Drained {} spooled evidence records to Zone 2 at {}", count, sock_path);
+                            eprintln!(
+                                "[MESH-OUTBOX] Drained {} spooled evidence records to Zone 2 at {}",
+                                count, sock_path
+                            );
                             backoff_ms = 500;
                         }
                     }

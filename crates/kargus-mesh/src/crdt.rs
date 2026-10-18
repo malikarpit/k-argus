@@ -57,7 +57,8 @@ impl DottedVersionVector {
 
         let current_seq = self.vector_clock.get(&dot.replica_id).copied().unwrap_or(0);
         if dot.sequence == current_seq + 1 {
-            self.vector_clock.insert(dot.replica_id.clone(), dot.sequence);
+            self.vector_clock
+                .insert(dot.replica_id.clone(), dot.sequence);
             // Absorb any contiguous detached dots
             loop {
                 let next_seq = self.vector_clock.get(&dot.replica_id).copied().unwrap() + 1;
@@ -169,7 +170,8 @@ impl EpistemicMultiValueRegister {
         };
 
         // Filter out prior claims causally dominated by this replica's update
-        self.siblings.retain(|c| !(c.dot.replica_id == rep_id && c.dot.sequence < sequence));
+        self.siblings
+            .retain(|c| !(c.dot.replica_id == rep_id && c.dot.sequence < sequence));
         self.siblings.push(new_claim);
 
         self.recompute_conflict_mass();
@@ -200,7 +202,8 @@ impl EpistemicMultiValueRegister {
 
     /// Returns true if acute contradiction requires fail-closed SAFE_HOLD (E0)
     pub fn is_shield_triggered(&self) -> bool {
-        self.conflict_mass > SHIELD_CONFLICT_THRESHOLD || self.status == EpistemicStatus::DegradedUnresolved
+        self.conflict_mass > SHIELD_CONFLICT_THRESHOLD
+            || self.status == EpistemicStatus::DegradedUnresolved
     }
 
     fn recompute_conflict_mass(&mut self) {
@@ -244,7 +247,10 @@ impl EpistemicMultiValueRegister {
     }
 
     /// Converts this register into a MeshCrdtSyncMessage protobuf frame
-    pub fn to_proto(&self, header: Option<crate::types::proto::MeshHeader>) -> crate::types::proto::MeshCrdtSyncMessage {
+    pub fn to_proto(
+        &self,
+        header: Option<crate::types::proto::MeshHeader>,
+    ) -> crate::types::proto::MeshCrdtSyncMessage {
         let mut hasher = blake3::Hasher::new();
         for s in &self.siblings {
             hasher.update(s.target_entity.as_bytes());
@@ -309,7 +315,11 @@ impl DottedVersionVector {
         let mut detached_dots: Vec<crate::types::proto::CausalDotProto> =
             self.detached_dots.iter().map(|d| d.to_proto()).collect();
         // Sort for deterministic serialization
-        detached_dots.sort_by(|a, b| a.replica_id.cmp(&b.replica_id).then(a.sequence.cmp(&b.sequence)));
+        detached_dots.sort_by(|a, b| {
+            a.replica_id
+                .cmp(&b.replica_id)
+                .then(a.sequence.cmp(&b.sequence))
+        });
 
         crate::types::proto::DottedVersionVectorProto {
             vector_clock: self.vector_clock.clone(),
@@ -364,22 +374,41 @@ mod tests {
     #[test]
     fn test_crdt_proto_roundtrip() {
         let mut reg = EpistemicMultiValueRegister::new();
-        reg.update("proc:v1:target-01", "SUSPICIOUS", 0.85, 1_000_000, "node-a", 1);
-        reg.update("proc:v1:target-01", "MALICIOUS", 0.95, 2_000_000, "node-b", 1);
+        reg.update(
+            "proc:v1:target-01",
+            "SUSPICIOUS",
+            0.85,
+            1_000_000,
+            "node-a",
+            1,
+        );
+        reg.update(
+            "proc:v1:target-01",
+            "MALICIOUS",
+            0.95,
+            2_000_000,
+            "node-b",
+            1,
+        );
 
         assert_eq!(reg.siblings.len(), 2);
         assert!(reg.conflict_mass > 0.0);
 
         let proto_msg = reg.to_proto(None);
         let mut encoded = Vec::new();
-        proto_msg.encode(&mut encoded).expect("Failed to encode MeshCrdtSyncMessage");
+        proto_msg
+            .encode(&mut encoded)
+            .expect("Failed to encode MeshCrdtSyncMessage");
 
         let decoded_msg = crate::types::proto::MeshCrdtSyncMessage::decode(&encoded[..])
             .expect("Failed to decode MeshCrdtSyncMessage");
         let decoded_reg = EpistemicMultiValueRegister::from_proto(&decoded_msg);
 
         assert_eq!(decoded_reg.siblings.len(), reg.siblings.len());
-        assert_eq!(decoded_reg.causal_context.vector_clock, reg.causal_context.vector_clock);
+        assert_eq!(
+            decoded_reg.causal_context.vector_clock,
+            reg.causal_context.vector_clock
+        );
         assert!((decoded_reg.conflict_mass - reg.conflict_mass).abs() < 1e-6);
         assert_eq!(decoded_reg.status, reg.status);
     }
@@ -388,7 +417,14 @@ mod tests {
     fn test_crdt_partition_reconciliation_commutativity() {
         // Node Alpha creates an alert during partition
         let mut reg_alpha = EpistemicMultiValueRegister::new();
-        reg_alpha.update("proc:target-alpha", "MALICIOUS", 0.99, 1000, "node-alpha", 1);
+        reg_alpha.update(
+            "proc:target-alpha",
+            "MALICIOUS",
+            0.99,
+            1000,
+            "node-alpha",
+            1,
+        );
 
         // Node Beta observes the same entity concurrently as benign
         let mut reg_beta = EpistemicMultiValueRegister::new();

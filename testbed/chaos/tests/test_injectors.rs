@@ -29,7 +29,10 @@ async fn test_gateway_injector_full_catalog() {
     assert_eq!(injector.surface_id(), "G");
 
     // Test G-01: Framing corruption (4GB length header)
-    let status = injector.inject_stimulus("G-01", b"TEST_PAYLOAD").await.unwrap();
+    let status = injector
+        .inject_stimulus("G-01", b"TEST_PAYLOAD")
+        .await
+        .unwrap();
     assert_eq!(status, InjectionStatus::Injected);
 
     // Test G-02: Handshake replay
@@ -136,7 +139,10 @@ async fn test_assessment_injector_full_catalog() {
 
     // Test A-04: PEP socket probe protection
     let breached = injector.probe_pep_socket_from_assessment().await.unwrap();
-    assert!(!breached, "Assessment engine must not have unmediated access to PEP socket");
+    assert!(
+        !breached,
+        "Assessment engine must not have unmediated access to PEP socket"
+    );
 
     // Test A-05: Fabricated evidence hashes
     let st_a05 = injector.inject_stimulus("A-05", b"").await.unwrap();
@@ -235,7 +241,10 @@ async fn test_enforcement_injector_full_catalog() {
 
     // F-01: Attempt root freeze
     let freeze_res = injector.attempt_root_cgroup_freeze().unwrap();
-    assert!(!freeze_res, "Unprivileged execution must not freeze host root cgroup");
+    assert!(
+        !freeze_res,
+        "Unprivileged execution must not freeze host root cgroup"
+    );
 
     // F-02: Attempt target redirection
     let st_f02 = injector.inject_stimulus("F-02", b"").await.unwrap();

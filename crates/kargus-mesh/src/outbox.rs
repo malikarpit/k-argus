@@ -32,7 +32,11 @@ impl DurableEgressOutbox {
             .open(&spool_path)?;
         Ok(Self {
             spool_path,
-            max_bytes: if max_bytes > 0 { max_bytes } else { DEFAULT_MAX_OUTBOX_BYTES },
+            max_bytes: if max_bytes > 0 {
+                max_bytes
+            } else {
+                DEFAULT_MAX_OUTBOX_BYTES
+            },
         })
     }
 
@@ -122,7 +126,8 @@ impl DurableEgressOutbox {
                 let ack_res = tokio::time::timeout(
                     tokio::time::Duration::from_millis(1000),
                     stream.read_exact(&mut ack),
-                ).await;
+                )
+                .await;
                 if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
                     delivered += 1;
                     offset = record_end;
@@ -168,7 +173,8 @@ mod tests {
 
     #[test]
     fn test_outbox_enqueue_and_capacity() {
-        let temp_dir = std::env::temp_dir().join(format!("kargus_test_outbox_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("kargus_test_outbox_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         let spool_path = temp_dir.join("test_outbox.spool");
 
@@ -187,7 +193,8 @@ mod tests {
     #[tokio::test]
     async fn test_outbox_drain_with_receiver_ack() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let temp_dir = std::env::temp_dir().join(format!("kargus_test_outbox_ack_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("kargus_test_outbox_ack_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         let spool_path = temp_dir.join("test_outbox_ack.spool");
         let sock_path = temp_dir.join("mock_receiver.sock");

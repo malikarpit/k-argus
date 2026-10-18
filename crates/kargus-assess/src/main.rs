@@ -38,10 +38,17 @@ fn print_info() {
     println!("  IPC Ingress Socket: {}", ZONE2_SOCKET_PATH);
     println!("--------------------------------------------------------------------------------");
     if check_zone2_socket() {
-        println!("  \x1b[32m[ONLINE]\x1b[0m Canonical Zone 2 C++ daemon is ACTIVE and accepting events.");
+        println!(
+            "  \x1b[32m[ONLINE]\x1b[0m Canonical Zone 2 C++ daemon is ACTIVE and accepting events."
+        );
     } else {
-        println!("  \x1b[33m[OFFLINE]\x1b[0m Canonical Zone 2 daemon is not running on {}.", ZONE2_SOCKET_PATH);
-        println!("           Start daemon: kargus-assess --daemon (or systemctl start kargus-assess)");
+        println!(
+            "  \x1b[33m[OFFLINE]\x1b[0m Canonical Zone 2 daemon is not running on {}.",
+            ZONE2_SOCKET_PATH
+        );
+        println!(
+            "           Start daemon: kargus-assess --daemon (or systemctl start kargus-assess)"
+        );
     }
     println!("================================================================================");
 }
@@ -57,7 +64,10 @@ fn exec_canonical_cpp_daemon(args: &[String]) {
 
     for candidate in &candidates {
         if Path::new(candidate).exists() {
-            println!("[*] Delegating execution to canonical C++ Zone 2 daemon at '{}'...", candidate);
+            println!(
+                "[*] Delegating execution to canonical C++ Zone 2 daemon at '{}'...",
+                candidate
+            );
             let mut cmd = Command::new(candidate);
             cmd.args(args);
             match cmd.status() {
