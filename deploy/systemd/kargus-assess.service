@@ -19,8 +19,10 @@ User=_kargus-assess
 Group=kargus
 
 # Extreme Isolation: Scoped CAP_SYS_PTRACE for procfs namespace inspection & ZERO Network Egress (SEC-KERN-01, ADR-0007, ADR-0016)
-CapabilityBoundingSet=CAP_SYS_PTRACE
-AmbientCapabilities=CAP_SYS_PTRACE
+# The historical ptrace grant above is superseded: Zone 2 has zero capabilities.
+# Inaccessible privileged observations must remain unavailable; do not elevate analysis.
+CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=true
 PrivateNetwork=true
 ProtectSystem=strict
