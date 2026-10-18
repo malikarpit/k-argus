@@ -1140,9 +1140,7 @@ frozen 1
 // -----------------------------------------------------------------------------
 #[test]
 fn test_pipeline_cgroup_traversal_sanitization() {
-    use kargus_pep::AuditLogger;
-
-    let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
+    let (_, _auth_pubkey, _pres_key, pres_pubkey, minter, _tracker) = setup_test_rig();
     let mut proposal = valid_proposal();
     if let Some(ref mut target) = proposal.target_process {
         target.cgroup_uuid = "../escape_attempt".to_string();

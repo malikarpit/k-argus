@@ -221,6 +221,7 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     let outbox_consumer = outbox.clone();
     let egress_socket_for_drain = egress_socket.clone();
     tokio::spawn(async move {
+        let mut persistent_stream: Option<tokio::net::UnixStream> = None;
         while let Some(queued) = queue_rx.recv().await {
             let admitted = queued.evidence();
             eprintln!(
@@ -242,42 +243,50 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
                 use tokio::io::{AsyncReadExt, AsyncWriteExt};
                 let len_prefix = (forward_bytes.len() as u32).to_be_bytes();
                 let mut delivered = false;
-                for attempt in 1..=3 {
-                    match tokio::net::UnixStream::connect(sock_path).await {
-                        Ok(mut stream) => {
-                            if stream.write_all(&len_prefix).await.is_ok()
-                                && stream.write_all(forward_bytes).await.is_ok()
-                            {
-                                // Await 4-byte receiver receipt ACK_OK (0x00000000) for delivery confirmation (R-05)
-                                let mut ack = [0u8; 4];
-                                let ack_res = tokio::time::timeout(
-                                    tokio::time::Duration::from_millis(1000),
-                                    stream.read_exact(&mut ack),
-                                ).await;
-                                if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
-                                    eprintln!(
-                                        "[MESH-EGRESS] Forwarded and ACKed authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
-                                        admitted.message_id, forward_bytes.len(), sock_path
-                                    );
-                                    delivered = true;
-                                    break;
-                                } else {
-                                    eprintln!(
-                                        "[MESH-EGRESS] Warning: Missing or invalid ACK from Zone 2 egress socket at {} (attempt {})",
-                                        sock_path, attempt
-                                    );
-                                }
+
+                for attempt in 1..=2 {
+                    if persistent_stream.is_none() {
+                        match tokio::net::UnixStream::connect(sock_path).await {
+                            Ok(stream) => {
+                                persistent_stream = Some(stream);
                             }
-                        }
-                        Err(e) => {
-                            if attempt < 3 {
+                            Err(e) => {
+                                if attempt == 2 {
+                                    eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}: {e}", sock_path);
+                                }
                                 tokio::time::sleep(tokio::time::Duration::from_millis(50 * attempt)).await;
-                            } else {
-                                eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}: {e}", sock_path);
+                                continue;
                             }
                         }
                     }
+
+                    if let Some(ref mut stream) = persistent_stream {
+                        let write_ok = stream.write_all(&len_prefix).await.is_ok()
+                            && stream.write_all(forward_bytes).await.is_ok();
+                        if write_ok {
+                            let mut ack = [0u8; 4];
+                            let ack_res = tokio::time::timeout(
+                                tokio::time::Duration::from_millis(1000),
+                                stream.read_exact(&mut ack),
+                            ).await;
+                            if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
+                                eprintln!(
+                                    "[MESH-EGRESS] Forwarded and ACKed authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
+                                    admitted.message_id, forward_bytes.len(), sock_path
+                                );
+                                delivered = true;
+                                break;
+                            } else {
+                                eprintln!(
+                                    "[MESH-EGRESS] Warning: Missing or invalid ACK from Zone 2 egress socket at {} (attempt {})",
+                                    sock_path, attempt
+                                );
+                            }
+                        }
+                    }
+                    persistent_stream = None;
                 }
+
                 if !delivered {
                     eprintln!(
                         "[MESH-EGRESS] Immediate delivery failed for message {} to {}; spooling to durable outbox (R-05)",

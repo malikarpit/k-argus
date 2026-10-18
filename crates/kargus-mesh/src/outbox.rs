@@ -93,6 +93,11 @@ impl DurableEgressOutbox {
         let mut delivered = 0;
         let mut undelivered_from = None;
 
+        let mut stream = match tokio::net::UnixStream::connect(socket_path).await {
+            Ok(s) => s,
+            Err(e) => return Err(e),
+        };
+
         while offset + 4 <= buffer.len() {
             let msg_len = u32::from_be_bytes([
                 buffer[offset],
@@ -109,34 +114,25 @@ impl DurableEgressOutbox {
             let msg_data = &buffer[offset + 4..record_end];
             let len_prefix = (msg_len as u32).to_be_bytes();
 
-            // Try connecting to socket
-            match tokio::net::UnixStream::connect(socket_path).await {
-                Ok(mut stream) => {
-                    if stream.write_all(&len_prefix).await.is_ok()
-                        && stream.write_all(msg_data).await.is_ok()
-                    {
-                        // Await 4-byte receiver receipt ACK (0x00000000) for delivery confirmation (R-05)
-                        let mut ack = [0u8; 4];
-                        let ack_res = tokio::time::timeout(
-                            tokio::time::Duration::from_millis(1000),
-                            stream.read_exact(&mut ack),
-                        ).await;
-                        if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
-                            delivered += 1;
-                            offset = record_end;
-                        } else {
-                            undelivered_from = Some(offset);
-                            break;
-                        }
-                    } else {
-                        undelivered_from = Some(offset);
-                        break;
-                    }
-                }
-                Err(_) => {
+            if stream.write_all(&len_prefix).await.is_ok()
+                && stream.write_all(msg_data).await.is_ok()
+            {
+                // Await 4-byte receiver receipt ACK (0x00000000) for delivery confirmation (R-05)
+                let mut ack = [0u8; 4];
+                let ack_res = tokio::time::timeout(
+                    tokio::time::Duration::from_millis(1000),
+                    stream.read_exact(&mut ack),
+                ).await;
+                if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
+                    delivered += 1;
+                    offset = record_end;
+                } else {
                     undelivered_from = Some(offset);
                     break;
                 }
+            } else {
+                undelivered_from = Some(offset);
+                break;
             }
         }
 

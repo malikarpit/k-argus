@@ -39,7 +39,7 @@ constexpr int kRuntimeUnavailable = 78;
 
 std::atomic<bool> g_running{true};
 const kargus::assess::CausalDagEngine* g_active_dag_ptr = nullptr;
-const std::unordered_map<uint32_t, std::string>* g_active_last_node_for_pid_ptr = nullptr;
+const std::unordered_map<std::string, std::string>* g_active_last_node_for_pid_ptr = nullptr;
 
 void signal_handler(int sig) {
     if (sig == SIGINT || sig == SIGTERM) {
@@ -52,8 +52,11 @@ void print_usage(const char* prog) {
               << "Options:\n"
               << "  --demo                          Run the synthetic, non-production DAG/B0 demonstration\n"
               << "  --ipc-socket <PATH>             Path to ingress observation UDS (e.g. /run/kargus/obs.sock)\n"
+              << "  --peer-socket <PATH>            Path to distributed mesh peer evidence UDS (e.g. /run/kargus/peer.sock)\n"
               << "  --allowed-peer-uid <UID>        Allowed peer UID for SO_PEERCRED authentication\n"
               << "  --allowed-peer-user <NAME>      Resolve and allow this local peer account\n"
+              << "  --allowed-peer-mesh-uid <UID>   Allowed peer UID for mesh socket (default: same as local peer UID)\n"
+              << "  --allowed-peer-mesh-user <NAME> Resolve and allow this mesh peer account\n"
               << "  --evidence-key-file <PATH>      Root-owned 32-byte Ed25519 public key; repeat for rotation\n"
               << "  --proposal-socket <PATH>        Path to Zone 3A authority proposal emission UDS\n"
               << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
@@ -411,7 +414,8 @@ kargus::assess::DesiredSecurityState init_desired_state(
                             .cgroup_path = val,
                             .expected_frozen = true,
                             .host_boot_uuid = "",
-                            .expected_pid = 0
+                            .expected_pid = 0,
+                            .expected_pids = {}
                         };
                     } else if (key == "bpf_drop") {
                         desired.bpf_drop_rules[val] = kargus::assess::BpfDropRule{
@@ -693,7 +697,8 @@ void run_continuous_reconciliation_cycle(
 
         // Verify against DAG cache if available (SEC-KERN-01)
         if (g_active_last_node_for_pid_ptr != nullptr && g_active_dag_ptr != nullptr) {
-            auto p_it = g_active_last_node_for_pid_ptr->find(target_pid);
+            std::string host_pid_key = host_boot_uuid + ":" + std::to_string(target_pid);
+            auto p_it = g_active_last_node_for_pid_ptr->find(host_pid_key);
             if (p_it != g_active_last_node_for_pid_ptr->end()) {
                 auto node_opt = g_active_dag_ptr->get_node(p_it->second);
                 if (node_opt.has_value()) {
@@ -753,11 +758,14 @@ void run_continuous_reconciliation_cycle(
 
 int main(int argc, char* argv[]) {
     std::string ipc_socket;
+    std::string peer_socket;
     std::string proposal_socket;
     std::string desired_state_file;
     uint32_t reconcile_interval_ms = 500;
     std::optional<uint32_t> allowed_uid;
     std::string allowed_user;
+    std::optional<uint32_t> allowed_mesh_uid;
+    std::string allowed_mesh_user;
     std::vector<std::string> evidence_key_files;
     bool daemon_mode = false;
     bool demo_mode = false;
@@ -771,6 +779,9 @@ int main(int argc, char* argv[]) {
             demo_mode = true;
         } else if (arg == "--ipc-socket" && i + 1 < argc) {
             ipc_socket = argv[++i];
+            daemon_mode = true;
+        } else if (arg == "--peer-socket" && i + 1 < argc) {
+            peer_socket = argv[++i];
             daemon_mode = true;
         } else if (arg == "--allowed-peer-uid" && i + 1 < argc) {
             uint32_t parsed_uid = 0;
@@ -786,6 +797,21 @@ int main(int argc, char* argv[]) {
                 return kUsageError;
             }
             allowed_user = argv[++i];
+            daemon_mode = true;
+        } else if (arg == "--allowed-peer-mesh-uid" && i + 1 < argc) {
+            uint32_t parsed_uid = 0;
+            if (!parse_uid(argv[++i], parsed_uid)) {
+                std::cerr << "[ERROR] --allowed-peer-mesh-uid must be a decimal uint32 UID.\n";
+                return kUsageError;
+            }
+            allowed_mesh_uid = parsed_uid;
+            daemon_mode = true;
+        } else if (arg == "--allowed-peer-mesh-user" && i + 1 < argc) {
+            if (!allowed_mesh_user.empty()) {
+                std::cerr << "[ERROR] --allowed-peer-mesh-user may be specified only once.\n";
+                return kUsageError;
+            }
+            allowed_mesh_user = argv[++i];
             daemon_mode = true;
         } else if (arg == "--evidence-key-file" && i + 1 < argc) {
             if (evidence_key_files.size() >= 8) {
@@ -829,6 +855,12 @@ int main(int argc, char* argv[]) {
                 proposal_socket = env_socket;
             }
         }
+        if (peer_socket.empty()) {
+            const char* env_peer = std::getenv("KARGUS_PEER_SOCKET");
+            if (env_peer != nullptr && *env_peer != '\0') {
+                peer_socket = env_peer;
+            }
+        }
         if (desired_state_file.empty()) {
             const char* env_state = std::getenv("KARGUS_DESIRED_STATE_FILE");
             if (env_state != nullptr && *env_state != '\0') {
@@ -844,6 +876,13 @@ int main(int argc, char* argv[]) {
             allowed_uid = resolve_user_uid(allowed_user);
             if (!allowed_uid.has_value()) {
                 std::cerr << "[FATAL] Configured peer account does not resolve locally.\n";
+                return kRuntimeUnavailable;
+            }
+        }
+        if (!allowed_mesh_user.empty()) {
+            allowed_mesh_uid = resolve_user_uid(allowed_mesh_user);
+            if (!allowed_mesh_uid.has_value()) {
+                std::cerr << "[FATAL] Configured peer mesh account does not resolve locally.\n";
                 return kRuntimeUnavailable;
             }
         }
@@ -874,14 +913,16 @@ int main(int argc, char* argv[]) {
         kargus::assess::CausalDagEngine dag;
         kargus::assess::BaselineB0Evaluator b0_evaluator;
         kargus::assess::CounterfactualEvaluator cf_evaluator;
+        kargus::assess::CandidateIndependenceModel ind_model;
         kargus::assess::StateReconciler reconciler;
         kargus::assess::EpistemicMultiValueRegister crdt_register;
         std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister> crdt_registers;
         std::unordered_map<std::string, std::string> last_node_for_anchor;
-        std::unordered_map<uint32_t, std::string> last_node_for_pid;
+        std::unordered_map<std::string, std::string> last_node_for_host_and_pid;
+        std::unordered_map<std::string, std::vector<kargus::assess::EvidenceItemView>> evidence_windows;
 
         g_active_dag_ptr = &dag;
-        g_active_last_node_for_pid_ptr = &last_node_for_pid;
+        g_active_last_node_for_pid_ptr = &last_node_for_host_and_pid;
 
         auto desired_state = init_desired_state(desired_state_file, ipc_socket, proposal_socket);
         reconciler.set_desired_state(desired_state);
@@ -889,21 +930,27 @@ int main(int argc, char* argv[]) {
         uint64_t last_reconcile_tick_ns = get_monotonic_time_ns();
 
         {
-            kargus::assess::UdsStreamListener listener(ipc_socket);
+            kargus::assess::UdsStreamListener listener(ipc_socket, peer_socket);
             listener.set_allowed_peer_uid(allowed_uid.value());
+            if (allowed_mesh_uid.has_value()) {
+                listener.set_allowed_peer_mesh_uid(allowed_mesh_uid.value());
+            }
 
             if (!listener.start()) {
-                std::cerr << "[FATAL] Could not bind observation socket at " << ipc_socket
+                std::cerr << "[FATAL] Could not bind observation/peer socket at " << ipc_socket
                           << " (verify directory permissions or root/nobody ownership)\n";
                 return kRuntimeUnavailable;
             } else {
                 std::cout << "[INIT] Listening for Zone 1 evidence on: " << ipc_socket << "\n";
+                if (!peer_socket.empty()) {
+                    std::cout << "[INIT] Listening for Mesh peer evidence on: " << peer_socket << "\n";
+                }
             }
 
             if (!proposal_socket.empty()) {
                 std::cout << "[INIT] Configured Zone 3A authority proposal emission target: " << proposal_socket << "\n";
             }
-            std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A))\n";
+            std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A), Model T1 N_eff)\n";
 
             while (g_running.load(std::memory_order_relaxed)) {
                 const int dispatched = listener.poll_and_dispatch(100, [&](const uint8_t* data, size_t len) {
@@ -935,11 +982,12 @@ int main(int argc, char* argv[]) {
                         uint32_t pid = node.host_pid;
                         std::string label = node.label;
 
-                        // Resolve OS parent node via parent_pid / parent_anchor (R-09)
+                        // Resolve OS parent node via parent_pid / parent_anchor (R-09, composite anchor key)
                         std::string os_parent_node_id;
                         if (exec.parent_pid > 0) {
-                            auto p_it = last_node_for_pid.find(exec.parent_pid);
-                            if (p_it != last_node_for_pid.end()) {
+                            std::string parent_key = exec.host_boot_uuid + ":" + std::to_string(exec.parent_pid);
+                            auto p_it = last_node_for_host_and_pid.find(parent_key);
+                            if (p_it != last_node_for_host_and_pid.end()) {
                                 const std::string& candidate_id = p_it->second;
                                 auto candidate_opt = dag.get_node(candidate_id);
                                 if (candidate_opt.has_value()) {
@@ -990,14 +1038,15 @@ int main(int argc, char* argv[]) {
                             dag.add_edge(prev_intra_node_id, unique_exec_id, 1.0, kargus::assess::EdgeType::Transition);
                         }
 
+                        std::string host_pid_key = exec.host_boot_uuid + ":" + std::to_string(exec.host_pid);
                         last_node_for_anchor[anchor_base] = unique_exec_id;
-                        last_node_for_pid[exec.host_pid] = unique_exec_id;
+                        last_node_for_host_and_pid[host_pid_key] = unique_exec_id;
 
                         // Bounded memory protection for tracking tables (<= 32 MB resident ceiling)
-                        if (last_node_for_pid.size() > 10000) {
-                            for (auto it = last_node_for_pid.begin(); it != last_node_for_pid.end(); ) {
+                        if (last_node_for_host_and_pid.size() > 10000) {
+                            for (auto it = last_node_for_host_and_pid.begin(); it != last_node_for_host_and_pid.end(); ) {
                                 if (!dag.has_node(it->second)) {
-                                    it = last_node_for_pid.erase(it);
+                                    it = last_node_for_host_and_pid.erase(it);
                                 } else {
                                     ++it;
                                 }
@@ -1030,9 +1079,41 @@ int main(int argc, char* argv[]) {
                                       << ") flagged with ANCESTOR_TRAVERSAL_UNCERTAIN: applying scoped safe-hold assessment\n";
                         }
 
-                        // 1. Evaluate Baseline B0 Rules (VULN-08, ADR-0014, ADR-0023, R-09)
+                        // 1. Maintain hypothesis-scoped sliding window & evaluate Baseline B0 (Model T1, INV-IND-01, ADR-0018)
                         uint64_t now_ns = exec.observed_time_ns > 0 ? exec.observed_time_ns : 1000000ULL;
-                        auto proposals = b0_evaluator.evaluate_exec(dag, node, os_parent_node_id, exec.event_id, now_ns, &cf_evaluator);
+
+                        kargus::assess::EvidenceItemView ev_view;
+                        ev_view.evidence_id = exec.event_id;
+                        ev_view.target_entity_id = !exec.cgroup_uuid.empty() ? exec.cgroup_uuid : node.id;
+                        ev_view.causal_root_id = os_parent_node_id.empty() ? node.id : os_parent_node_id;
+                        ev_view.source_sensor_id = exec.host_boot_uuid.empty() ? "local-sensor" : exec.host_boot_uuid;
+                        ev_view.upstream_input_id = "ebpf-lsm";
+                        ev_view.host_identity = exec.host_boot_uuid.empty() ? "local-host" : exec.host_boot_uuid;
+                        ev_view.administrative_domain_id = "default-mesh";
+                        ev_view.signing_key_id = (!evidence.signatures.empty() && !evidence.signatures[0].key_id.empty())
+                            ? evidence.signatures[0].key_id : "default-key";
+                        ev_view.occurred_at_ns = now_ns;
+                        ev_view.confidence = 1.0;
+                        ev_view.trust_rating = 1.0;
+                        ev_view.is_malicious_claim = true;
+
+                        auto& target_win = evidence_windows[ev_view.target_entity_id];
+                        if (now_ns >= 5'000'000'000ULL) {
+                            const uint64_t cutoff_ns = now_ns - 5'000'000'000ULL;
+                            target_win.erase(
+                                std::remove_if(target_win.begin(), target_win.end(),
+                                               [cutoff_ns](const kargus::assess::EvidenceItemView& item) {
+                                                   return item.occurred_at_ns < cutoff_ns;
+                                               }),
+                                target_win.end()
+                            );
+                        }
+                        target_win.push_back(ev_view);
+                        if (target_win.size() > 100) {
+                            target_win.erase(target_win.begin(), target_win.begin() + (target_win.size() - 100));
+                        }
+
+                        auto proposals = b0_evaluator.evaluate_exec(dag, node, os_parent_node_id, exec.event_id, now_ns, &cf_evaluator, &target_win, &ind_model);
 
                         std::string replica_id = exec.host_boot_uuid.empty() ? "local-node" : exec.host_boot_uuid;
                         uint64_t seq = exec.kernel_sequence > 0 ? exec.kernel_sequence : 1;
@@ -1067,7 +1148,8 @@ int main(int argc, char* argv[]) {
                                         .cgroup_path = cgroup_key,
                                         .expected_frozen = true,
                                         .host_boot_uuid = exec.host_boot_uuid,
-                                        .expected_pid = exec.host_pid
+                                        .expected_pid = exec.host_pid,
+                                        .expected_pids = {}
                                     };
                                     reconciler.set_desired_state(cur_desired);
                                 }
@@ -1218,7 +1300,8 @@ int main(int argc, char* argv[]) {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-demo",
-        .expected_pid = 102
+        .expected_pid = 102,
+        .expected_pids = {}
     };
     demo_desired.bpf_drop_rules["10.0.0.99/32"] = kargus::assess::BpfDropRule{
         .cidr = "10.0.0.99/32",

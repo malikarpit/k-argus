@@ -11,7 +11,7 @@
 //! reported as enforcement unless the live link/program/map binding verifies.
 
 use super::bpf_sys::{
-    self, bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
+    bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
     bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get, BPF_ANY,
     BPF_ATTACH_TYPE_LSM_MAC, BPF_LINK_TYPE_TRACING, BPF_MAP_TYPE_HASH, BPF_PROG_TYPE_LSM,
 };

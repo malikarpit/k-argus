@@ -511,19 +511,19 @@ mod tests {
     fn test_score_bounds_validation() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
         // Test NaN availability
-        let mut p_nan_avail = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", f64::NAN, 0.95);
+        let p_nan_avail = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", f64::NAN, 0.95);
         assert_eq!(engine.evaluate(&p_nan_avail), Err(PolicyEvaluationError::InvalidScoreBounds));
 
         // Test NaN benefit
-        let mut p_nan_benefit = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, f64::NAN);
+        let p_nan_benefit = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, f64::NAN);
         assert_eq!(engine.evaluate(&p_nan_benefit), Err(PolicyEvaluationError::InvalidScoreBounds));
 
         // Test Negative availability
-        let mut p_neg = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", -0.1, 0.95);
+        let p_neg = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", -0.1, 0.95);
         assert_eq!(engine.evaluate(&p_neg), Err(PolicyEvaluationError::InvalidScoreBounds));
 
         // Test Greater than 1.0 benefit
-        let mut p_gt = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 1.5);
+        let p_gt = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 1.5);
         assert_eq!(engine.evaluate(&p_gt), Err(PolicyEvaluationError::InvalidScoreBounds));
     }
 

@@ -9,7 +9,6 @@
 
 use std::fs;
 use std::sync::Arc;
-use std::time::Instant;
 
 use kargus_pep::actuator::reconciliation::{PepReconciliationActuator, ReconciliationStatus};
 use kargus_pep::actuator::xdp::{XdpActuator, XdpAttachmentMode};

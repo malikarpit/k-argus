@@ -242,4 +242,176 @@ impl EpistemicMultiValueRegister {
             self.status = EpistemicStatus::Contested;
         }
     }
+
+    /// Converts this register into a MeshCrdtSyncMessage protobuf frame
+    pub fn to_proto(&self, header: Option<crate::types::proto::MeshHeader>) -> crate::types::proto::MeshCrdtSyncMessage {
+        let mut hasher = blake3::Hasher::new();
+        for s in &self.siblings {
+            hasher.update(s.target_entity.as_bytes());
+            hasher.update(s.assertion.as_bytes());
+            hasher.update(&s.confidence.to_le_bytes());
+            hasher.update(&s.timestamp_ns.to_le_bytes());
+            hasher.update(s.dot.replica_id.as_bytes());
+            hasher.update(&s.dot.sequence.to_le_bytes());
+        }
+        let state_digest = hasher.finalize().as_bytes().to_vec();
+
+        crate::types::proto::MeshCrdtSyncMessage {
+            header,
+            claims: self.siblings.iter().map(|s| s.to_proto()).collect(),
+            causal_context: Some(self.causal_context.to_proto()),
+            conflict_mass: self.conflict_mass,
+            state_digest,
+        }
+    }
+
+    /// Reconstructs an EpistemicMultiValueRegister from a MeshCrdtSyncMessage protobuf frame
+    pub fn from_proto(msg: &crate::types::proto::MeshCrdtSyncMessage) -> Self {
+        let mut siblings = Vec::new();
+        for c in &msg.claims {
+            siblings.push(StateClaim::from_proto(c));
+        }
+        let causal_context = msg
+            .causal_context
+            .as_ref()
+            .map(DottedVersionVector::from_proto)
+            .unwrap_or_default();
+
+        let mut reg = Self {
+            siblings,
+            causal_context,
+            conflict_mass: msg.conflict_mass,
+            status: EpistemicStatus::Resolved,
+        };
+        reg.recompute_conflict_mass();
+        reg
+    }
+}
+
+impl CausalDot {
+    pub fn to_proto(&self) -> crate::types::proto::CausalDotProto {
+        crate::types::proto::CausalDotProto {
+            replica_id: self.replica_id.clone(),
+            sequence: self.sequence,
+        }
+    }
+
+    pub fn from_proto(proto: &crate::types::proto::CausalDotProto) -> Self {
+        Self {
+            replica_id: proto.replica_id.clone(),
+            sequence: proto.sequence,
+        }
+    }
+}
+
+impl DottedVersionVector {
+    pub fn to_proto(&self) -> crate::types::proto::DottedVersionVectorProto {
+        let mut detached_dots: Vec<crate::types::proto::CausalDotProto> =
+            self.detached_dots.iter().map(|d| d.to_proto()).collect();
+        // Sort for deterministic serialization
+        detached_dots.sort_by(|a, b| a.replica_id.cmp(&b.replica_id).then(a.sequence.cmp(&b.sequence)));
+
+        crate::types::proto::DottedVersionVectorProto {
+            vector_clock: self.vector_clock.clone(),
+            detached_dots,
+        }
+    }
+
+    pub fn from_proto(proto: &crate::types::proto::DottedVersionVectorProto) -> Self {
+        let mut detached_dots = HashSet::new();
+        for d in &proto.detached_dots {
+            detached_dots.insert(CausalDot::from_proto(d));
+        }
+        Self {
+            vector_clock: proto.vector_clock.clone(),
+            detached_dots,
+        }
+    }
+}
+
+impl StateClaim {
+    pub fn to_proto(&self) -> crate::types::proto::StateClaimProto {
+        crate::types::proto::StateClaimProto {
+            target_entity: self.target_entity.clone(),
+            assertion: self.assertion.clone(),
+            confidence: self.confidence,
+            timestamp_ns: self.timestamp_ns,
+            dot: Some(self.dot.to_proto()),
+        }
+    }
+
+    pub fn from_proto(proto: &crate::types::proto::StateClaimProto) -> Self {
+        let dot = proto
+            .dot
+            .as_ref()
+            .map(CausalDot::from_proto)
+            .unwrap_or_else(|| CausalDot::new("", 0));
+        Self {
+            target_entity: proto.target_entity.clone(),
+            assertion: proto.assertion.clone(),
+            confidence: proto.confidence,
+            timestamp_ns: proto.timestamp_ns,
+            dot,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use prost::Message;
+
+    #[test]
+    fn test_crdt_proto_roundtrip() {
+        let mut reg = EpistemicMultiValueRegister::new();
+        reg.update("proc:v1:target-01", "SUSPICIOUS", 0.85, 1_000_000, "node-a", 1);
+        reg.update("proc:v1:target-01", "MALICIOUS", 0.95, 2_000_000, "node-b", 1);
+
+        assert_eq!(reg.siblings.len(), 2);
+        assert!(reg.conflict_mass > 0.0);
+
+        let proto_msg = reg.to_proto(None);
+        let mut encoded = Vec::new();
+        proto_msg.encode(&mut encoded).expect("Failed to encode MeshCrdtSyncMessage");
+
+        let decoded_msg = crate::types::proto::MeshCrdtSyncMessage::decode(&encoded[..])
+            .expect("Failed to decode MeshCrdtSyncMessage");
+        let decoded_reg = EpistemicMultiValueRegister::from_proto(&decoded_msg);
+
+        assert_eq!(decoded_reg.siblings.len(), reg.siblings.len());
+        assert_eq!(decoded_reg.causal_context.vector_clock, reg.causal_context.vector_clock);
+        assert!((decoded_reg.conflict_mass - reg.conflict_mass).abs() < 1e-6);
+        assert_eq!(decoded_reg.status, reg.status);
+    }
+
+    #[test]
+    fn test_crdt_partition_reconciliation_commutativity() {
+        // Node Alpha creates an alert during partition
+        let mut reg_alpha = EpistemicMultiValueRegister::new();
+        reg_alpha.update("proc:target-alpha", "MALICIOUS", 0.99, 1000, "node-alpha", 1);
+
+        // Node Beta observes the same entity concurrently as benign
+        let mut reg_beta = EpistemicMultiValueRegister::new();
+        reg_beta.update("proc:target-alpha", "BENIGN", 0.80, 1050, "node-beta", 1);
+
+        // Alpha and Beta exchange wire frames
+        let alpha_msg = reg_alpha.to_proto(None);
+        let beta_msg = reg_beta.to_proto(None);
+
+        let received_by_beta = EpistemicMultiValueRegister::from_proto(&alpha_msg);
+        let received_by_alpha = EpistemicMultiValueRegister::from_proto(&beta_msg);
+
+        // Join states on both nodes
+        let beta_converged = reg_beta.join(&received_by_beta);
+        let alpha_converged = reg_alpha.join(&received_by_alpha);
+
+        // Commutativity assertion: both nodes reach identical conflict states
+        assert_eq!(alpha_converged.siblings.len(), 2);
+        assert_eq!(beta_converged.siblings.len(), 2);
+        assert_eq!(alpha_converged.status, EpistemicStatus::Contested);
+        assert_eq!(beta_converged.status, EpistemicStatus::Contested);
+        assert!((alpha_converged.conflict_mass - beta_converged.conflict_mass).abs() < 1e-6);
+        assert!(alpha_converged.is_shield_triggered());
+        assert!(beta_converged.is_shield_triggered());
+    }
 }

@@ -18,7 +18,6 @@ use std::env;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 const ZONE2_SOCKET_PATH: &str = "/run/kargus-assess/obs.sock";
 

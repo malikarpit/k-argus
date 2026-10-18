@@ -22,6 +22,7 @@ pub struct PendingChallenges {
     challenges: HashMap<[u8; 16], TrackedChallenge>,
     max_capacity: usize,
     max_per_client: usize,
+    #[allow(dead_code)]
     default_ttl_ms: u32,
 }
 

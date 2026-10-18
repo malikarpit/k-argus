@@ -20,7 +20,6 @@
 
 use std::io;
 use std::net::Ipv4Addr;
-use std::path::Path;
 use std::sync::Arc;
 
 use ed25519_dalek::{Signer, SigningKey};
@@ -31,8 +30,8 @@ use kargus_common::{
     ProcessAnchor,
 };
 use kargus_pep::{
-    evaluate_admission, ActuatorError, AdmissionContext, IpPrefix, PepReconciliationActuator,
-    RecheckResult, ReconciliationAction, ReconciliationAuthContext, SlidingBitmaskReplayTracker,
+    evaluate_admission, AdmissionContext, IpPrefix, PepReconciliationActuator,
+    RecheckResult, SlidingBitmaskReplayTracker,
     StateRechecker, TargetReplayManager, ThreatReason, XdpActuator, XdpAttachmentMode, XdpError,
     ReconciliationStatus,
 };

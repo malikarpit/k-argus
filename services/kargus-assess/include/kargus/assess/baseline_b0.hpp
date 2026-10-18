@@ -5,6 +5,8 @@
 #include <vector>
 #include <cstdint>
 
+#include "independence.hpp"
+
 namespace kargus::assess {
 
 /**
@@ -59,6 +61,7 @@ public:
     /**
      * Evaluates an execution event in the context of the active causal graph.
      * Enforces Deterministic Shield Veto (INV-ACT-10) before constructing proposals.
+     * Optionally fuses corroborating evidence using CandidateIndependenceModel (Theorem 1, ADR-0018).
      */
     [[nodiscard]] std::vector<ActionProposalObject> evaluate_exec(
         const CausalDagEngine& dag,
@@ -66,7 +69,9 @@ public:
         const std::string& parent_node_id,
         const std::string& evidence_id,
         uint64_t now_ns,
-        CounterfactualEvaluator* evaluator = nullptr
+        CounterfactualEvaluator* evaluator = nullptr,
+        const std::vector<EvidenceItemView>* corroborating_evidence = nullptr,
+        const CandidateIndependenceModel* ind_model = nullptr
     );
 
     static bool is_interactive_shell(const std::string& binary_path);

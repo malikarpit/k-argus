@@ -107,6 +107,33 @@ void test_sibling_explosion_defense() {
     std::cout << "  ✔ PASS: test_sibling_explosion_defense passed.\n";
 }
 
+void test_crdt_proto_roundtrip() {
+    std::cout << "[TEST] Running test_crdt_proto_roundtrip (MOD-06 wire protocol)...\n";
+
+    kargus::assess::EpistemicMultiValueRegister reg;
+    reg.update("proc:v1:target-01", "SUSPICIOUS", 0.85, 1000000, "node-a", 1);
+    reg.update("proc:v1:target-01", "MALICIOUS", 0.95, 2000000, "node-b", 1);
+
+    assert(reg.siblings().size() == 2);
+    assert(reg.conflict_mass() > 0.0);
+
+    // Encode to wire format
+    auto proto_bytes = reg.to_proto_bytes("msg-sync-1", "spiffe://kargus.mesh/node/node-a", "spiffe://kargus.mesh/node/node-b", 1, 5000);
+    assert(!proto_bytes.empty());
+
+    // Decode from wire format
+    auto decoded_opt = kargus::assess::EpistemicMultiValueRegister::from_proto_bytes(proto_bytes.data(), proto_bytes.size());
+    assert(decoded_opt.has_value());
+    const auto& decoded = *decoded_opt;
+
+    assert(decoded.siblings().size() == reg.siblings().size());
+    assert(std::abs(decoded.conflict_mass() - reg.conflict_mass()) < 1e-6);
+    assert(decoded.status() == reg.status());
+    assert(decoded.causal_context().vector_clock().size() == reg.causal_context().vector_clock().size());
+
+    std::cout << "  ✔ PASS: test_crdt_proto_roundtrip passed.\n";
+}
+
 } // namespace
 
 int main() {
@@ -115,6 +142,7 @@ int main() {
     test_concurrent_siblings_and_lww_ban();
     test_unanimous_agreement();
     test_sibling_explosion_defense();
+    test_crdt_proto_roundtrip();
     std::cout << "✔ All Epistemic delta-CRDT tests passed successfully.\n";
     return 0;
 }

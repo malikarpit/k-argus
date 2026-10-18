@@ -10,6 +10,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::MetadataExt;
 #[allow(unused_imports)]
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+#[allow(unused_imports)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use kargus_common::ProcessAnchor;

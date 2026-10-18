@@ -811,25 +811,27 @@ impl XdpActuator {
                     byte_count: 0,
                 },
             );
-            return Ok(());
+            Ok(())
         }
-
-        if let Some(expired_key) = expired_to_evict {
-            rules.remove(&expired_key);
+        #[cfg(not(unix))]
+        {
+            if let Some(expired_key) = expired_to_evict {
+                rules.remove(&expired_key);
+            }
+            rules.insert(
+                prefix.clone(),
+                XdpRule {
+                    prefix,
+                    action: XdpAction::Drop,
+                    reason: ThreatReason::Unknown,
+                    lease_expiry_ns,
+                    created_at_ns: now_ns,
+                    drop_count: 0,
+                    byte_count: 0,
+                },
+            );
+            Ok(())
         }
-        rules.insert(
-            prefix.clone(),
-            XdpRule {
-                prefix,
-                action: XdpAction::Drop,
-                reason: ThreatReason::Unknown,
-                lease_expiry_ns,
-                created_at_ns: now_ns,
-                drop_count: 0,
-                byte_count: 0,
-            },
-        );
-        Ok(())
         }
     }
 

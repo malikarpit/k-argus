@@ -13,15 +13,18 @@ namespace kargus::assess {
 using FrameCallback = std::function<void(const uint8_t* data, size_t length)>;
 
 /**
- * High-performance Unix Domain Socket (SOCK_STREAM) listener.
+ * High-performance Unix Domain Socket (SOCK_STREAM) multi-channel listener.
  * Ingests uniform 4-byte big-endian length-prefixed frames (ADR-0006).
  * Enforces the 64 KB frame ceiling (INV-E07) and validates peer UID (SO_PEERCRED).
+ * Supports dual independent channels:
+ * - Local Observation Ingress (e.g. /run/kargus-assess/obs.sock from kargus-obs)
+ * - Peer Mesh Ingress (e.g. /run/kargus-assess/peer.sock from kargus-mesh)
  */
 class UdsStreamListener {
 public:
     static constexpr size_t MAX_FRAME_SIZE = 65536; // 64 KB (INV-E07)
 
-    explicit UdsStreamListener(std::string socket_path);
+    explicit UdsStreamListener(std::string socket_path, std::string peer_socket_path = "");
     ~UdsStreamListener();
 
     UdsStreamListener(const UdsStreamListener&) = delete;
@@ -30,15 +33,14 @@ public:
     UdsStreamListener& operator=(UdsStreamListener&&) noexcept;
 
     /**
-     * Binds and listens on the Unix Domain Socket path.
-     * Requires an explicit allowed peer UID and a trusted, non-writable parent.
-     * Refuses all pre-existing paths; the service manager owns runtime cleanup.
+     * Binds and listens on configured Unix Domain Socket paths.
+     * Requires an explicit allowed peer UID and trusted, non-writable parents.
      * @return true on success, false on failure.
      */
     bool start();
 
     /**
-     * Polls the server and client sockets using standard POSIX poll().
+     * Polls both local and peer server and client sockets using standard POSIX poll().
      * Accepts incoming connections and extracts complete 4-byte length-delimited frames.
      * Dispatches complete frames to callback.
      * @param timeout_ms Poll timeout in milliseconds
@@ -48,32 +50,60 @@ public:
     int poll_and_dispatch(int timeout_ms, const FrameCallback& callback);
 
     /**
-     * Shuts down connected client and server socket, and unlinks socket file.
+     * Shuts down connected clients and server sockets, and unlinks socket files.
      */
     void stop();
 
-    [[nodiscard]] bool is_listening() const noexcept { return server_fd_ >= 0; }
-    [[nodiscard]] bool has_client() const noexcept { return client_fd_ >= 0; }
-    [[nodiscard]] const std::string& socket_path() const noexcept { return socket_path_; }
+    [[nodiscard]] bool is_listening() const noexcept;
+    [[nodiscard]] bool has_client() const noexcept;
+    [[nodiscard]] const std::string& socket_path() const noexcept { return local_channel_.path; }
+    [[nodiscard]] const std::string& peer_socket_path() const noexcept { return peer_channel_.path; }
 
     /**
-     * Sets the allowed peer UID for peer credential verification (SO_PEERCRED / getpeereid).
-     * Incoming connections are rejected unless this exact UID is configured.
+     * Sets the allowed peer UID for local observation socket (e.g. _kargus-obs).
      */
-    void set_allowed_peer_uid(uint32_t uid) noexcept { allowed_peer_uid_ = uid; }
-    [[nodiscard]] std::optional<uint32_t> allowed_peer_uid() const noexcept { return allowed_peer_uid_; }
+    void set_allowed_peer_uid(uint32_t uid) noexcept {
+        local_channel_.allowed_uid = uid;
+        if (!peer_channel_.allowed_uid.has_value()) {
+            peer_channel_.allowed_uid = uid;
+        }
+    }
+    [[nodiscard]] std::optional<uint32_t> allowed_peer_uid() const noexcept { return local_channel_.allowed_uid; }
+
+    /**
+     * Sets the allowed peer UID for peer mesh socket (e.g. _kargus-mesh).
+     */
+    void set_allowed_peer_mesh_uid(uint32_t uid) noexcept { peer_channel_.allowed_uid = uid; }
+    [[nodiscard]] std::optional<uint32_t> allowed_peer_mesh_uid() const noexcept { return peer_channel_.allowed_uid; }
 
 private:
-    [[nodiscard]] bool authenticate_peer(int fd) const;
+    struct Channel {
+        std::string path;
+        int server_fd{-1};
+        int client_fd{-1};
+        std::vector<uint8_t> rx_buffer;
+        size_t rx_offset{0};
+        std::optional<uint32_t> allowed_uid{std::nullopt};
+        std::chrono::steady_clock::time_point last_client_activity{};
+        std::chrono::steady_clock::time_point current_frame_started{};
 
-    std::string socket_path_;
-    int server_fd_{-1};
-    int client_fd_{-1};
-    std::vector<uint8_t> rx_buffer_;
-    size_t rx_offset_{0};
-    std::optional<uint32_t> allowed_peer_uid_{std::nullopt};
-    std::chrono::steady_clock::time_point last_client_activity_{};
-    std::chrono::steady_clock::time_point current_frame_started_{};
+        Channel() = default;
+        ~Channel() { stop(); }
+        Channel(const Channel&) = delete;
+        Channel& operator=(const Channel&) = delete;
+        Channel(Channel&& other) noexcept;
+        Channel& operator=(Channel&& other) noexcept;
+
+        void reset_client();
+        void stop();
+    };
+
+    [[nodiscard]] static bool bind_channel(Channel& ch);
+    [[nodiscard]] static bool authenticate_peer(int fd, uint32_t expected_uid);
+    int poll_channel_client(Channel& ch, short revents, const FrameCallback& callback);
+
+    Channel local_channel_;
+    Channel peer_channel_;
 };
 
 } // namespace kargus::assess

@@ -437,7 +437,6 @@ mod tests {
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_file(wal_path.with_extension("head"));
 
-        let r1_hash;
         let r2_hash;
         {
             let mut logger = AuditLogger::open("pep-test-node".to_string(), &wal_path)
@@ -445,7 +444,7 @@ mod tests {
             assert!(logger.is_durable());
             assert_eq!(logger.record_count(), 0);
 
-            let r1 = logger.emit_audit_record(
+            let _r1 = logger.emit_audit_record(
                 "audit-101".to_string(),
                 "cap-101".to_string(),
                 "prop-101".to_string(),
@@ -455,7 +454,6 @@ mod tests {
                 ConfirmationLevel::Committed,
                 1,
             ).expect("emit r1 failed");
-            r1_hash = r1.current_audit_record_hash.clone();
 
             let r2 = logger.emit_audit_record(
                 "audit-102".to_string(),

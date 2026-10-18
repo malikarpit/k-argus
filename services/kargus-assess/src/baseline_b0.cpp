@@ -62,7 +62,9 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     const std::string& parent_node_id,
     const std::string& evidence_id,
     uint64_t now_ns,
-    CounterfactualEvaluator* evaluator
+    CounterfactualEvaluator* evaluator,
+    const std::vector<EvidenceItemView>* corroborating_evidence,
+    const CandidateIndependenceModel* ind_model
 ) {
     std::vector<ActionProposalObject> proposals;
 
@@ -110,7 +112,8 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
 
         p.certificate.target_node_id = exec_node.id;
         p.certificate.proposed_action = (p.action_type == 1) ? "CGROUP_FREEZE" :
-                                        (p.action_type == 3) ? "NETWORK_ISOLATE" : "SAFE_HOLD";
+                                        (p.action_type == 3) ? "NETWORK_ISOLATE" :
+                                        (p.action_type == 6) ? "SAFE_HOLD" : "CONTAINMENT_ACTION";
         p.certificate.downstream_affected_count = blast_radius.size();
         p.certificate.predicted_security_gain = threat_conf;
         p.certificate.predicted_sla_impact = p.estimated_availability_impact;
@@ -118,6 +121,29 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
 
         // Human override enforced if critical service involved, SLA impact excessive, or SCM vetoed (INV-ACT-10)
         p.require_human_override = (p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override);
+
+        // Model T1 Independence & Paraconsistent Conflict Gating (INV-IND-01, ADR-0018, ADR-0019, ADR-0021)
+        if (ind_model != nullptr && corroborating_evidence != nullptr && !corroborating_evidence->empty()) {
+            auto eval_res = ind_model->evaluate(*corroborating_evidence);
+            for (const auto& ev : *corroborating_evidence) {
+                if (std::find(p.supporting_evidence_ids.begin(), p.supporting_evidence_ids.end(), ev.evidence_id) == p.supporting_evidence_ids.end()) {
+                    p.supporting_evidence_ids.push_back(ev.evidence_id);
+                }
+            }
+            // Paraconsistent conflict mass check (ADR-0019)
+            // If mu_C > 0.50, state is in Contradiction -> downgrade to SAFE_HOLD and require human override
+            if (eval_res.conflict_mass > 0.50) {
+                p.action_type = 6; // ACTION_TYPE_SAFE_HOLD (proto/kargus/v1/proposal.proto)
+                p.certificate.proposed_action = "SAFE_HOLD";
+                p.require_human_override = true;
+            } else if (p.action_type == 1 || p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
+                // Tier E3+ containment (e.g. NETWORK_ISOLATE, PROCESS_TERMINATE, NODE_DRAIN) strictly requires N_eff >= 3.0
+                // If N_eff < 3.0, Sybil collusion alert flood is suspected -> require human override
+                if (eval_res.n_eff_info < 3.0 && (p.action_type == 3 || p.action_type == 4 || p.action_type == 5)) {
+                    p.require_human_override = true;
+                }
+            }
+        }
 
         return p;
     };

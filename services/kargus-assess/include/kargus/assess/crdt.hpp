@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <iostream>
 #include <cmath>
+#include <optional>
 
 namespace kargus::assess {
 
@@ -124,6 +125,16 @@ public:
     [[nodiscard]] const DottedVersionVector& causal_context() const noexcept { return causal_context_; }
     [[nodiscard]] double conflict_mass() const noexcept { return conflict_mass_; }
     [[nodiscard]] EpistemicStatus status() const noexcept { return status_; }
+
+    /// Encodes register state into protobuf wire format matching MeshCrdtSyncMessage (ADR-0019)
+    [[nodiscard]] std::vector<uint8_t> to_proto_bytes(const std::string& message_id = "",
+                                                      const std::string& sender_spiffe = "",
+                                                      const std::string& recipient_spiffe = "",
+                                                      uint64_t sequence_dot = 0,
+                                                      uint64_t send_time_ns = 0) const;
+
+    /// Reconstructs register state from protobuf wire format bytes
+    [[nodiscard]] static std::optional<EpistemicMultiValueRegister> from_proto_bytes(const uint8_t* data, size_t len);
 
     /// Returns true if acute contradiction requires fail-closed SAFE_HOLD (E0)
     [[nodiscard]] bool is_shield_triggered() const noexcept {

@@ -354,6 +354,7 @@ fn parse_wal_entry(record: &[u8]) -> io::Result<WalEntry> {
     }
 }
 
+#[allow(dead_code)]
 fn parse_record(record: &[u8]) -> io::Result<([u8; 32], u64)> {
     match parse_wal_entry(record)? {
         WalEntry::Allocation(key, seq) => Ok((key, seq)),

@@ -220,6 +220,147 @@ void test_b0_detects_spawning_os_parent_lineage() {
     std::cout << "  [PASS] Rule B0-01: Auto-resolved spawning OS parent lineage from DAG\n";
 }
 
+void test_b0_sybil_collusion_requires_human_override() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+    CandidateIndependenceModel model;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1000, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1001, 1000, "/bin/sh", false, false, 1000, "node-web"};
+    dag.add_node(shell);
+    dag.add_edge("node-web", "node-shell");
+
+    // 5 colluding Sybil alerts from identical host, sensor, key
+    std::vector<EvidenceItemView> sybils;
+    for (int i = 0; i < 5; ++i) {
+        EvidenceItemView ev;
+        ev.evidence_id = "sybil-ev-" + std::to_string(i);
+        ev.target_entity_id = "node-shell";
+        ev.causal_root_id = "node-web";
+        ev.source_sensor_id = "same-sensor";
+        ev.upstream_input_id = "same-pipe";
+        ev.host_identity = "host-sybil-01";
+        ev.administrative_domain_id = "tenant-01";
+        ev.signing_key_id = "key-sybil-01";
+        ev.occurred_at_ns = 5000 + i * 10;
+        ev.confidence = 0.95;
+        ev.trust_rating = 0.90;
+        ev.is_malicious_claim = true;
+        sybils.push_back(ev);
+    }
+
+    auto eval_res = model.evaluate(sybils);
+    // Sybils collapse continuous N_eff to near 1.0 (INV-IND-01)
+    assert(eval_res.n_eff_info < 3.0);
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-web", "evid-trigger", 6000, nullptr, &sybils, &model);
+    assert(proposals.size() == 1);
+    // Supporting evidence IDs contain all merged witnesses
+    assert(proposals[0].supporting_evidence_ids.size() >= 5);
+    std::cout << "  [PASS] Rule B0: Sybil alert flood collapsed N_eff to " << eval_res.n_eff_info << " (< 3.0)\n";
+}
+
+void test_b0_multi_witness_independent_containment() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+    CandidateIndependenceModel model;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1000, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1001, 1000, "/bin/sh", false, false, 1000, "node-web"};
+    dag.add_node(shell);
+    dag.add_edge("node-web", "node-shell");
+
+    // 5 genuinely independent witnesses across distinct hosts, sensors, keys
+    std::vector<EvidenceItemView> witnesses;
+    for (int i = 0; i < 5; ++i) {
+        EvidenceItemView ev;
+        ev.evidence_id = "indep-ev-" + std::to_string(i);
+        ev.target_entity_id = "node-shell";
+        ev.causal_root_id = "root-" + std::to_string(i);
+        ev.source_sensor_id = "sensor-type-" + std::to_string(i);
+        ev.upstream_input_id = "pipe-" + std::to_string(i);
+        ev.host_identity = "host-independent-" + std::to_string(i);
+        ev.administrative_domain_id = "domain-" + std::to_string(i);
+        ev.signing_key_id = "key-independent-" + std::to_string(i);
+        ev.occurred_at_ns = 5000 + i * 100;
+        ev.confidence = 0.95;
+        ev.trust_rating = 1.0;
+        ev.is_malicious_claim = true;
+        witnesses.push_back(ev);
+    }
+
+    auto eval_res = model.evaluate(witnesses);
+    assert(eval_res.conflict_mass < 0.15);
+    assert(eval_res.n_eff_info >= 3.0);
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-web", "evid-trigger", 6000, nullptr, &witnesses, &model);
+    assert(proposals.size() == 1);
+    assert(proposals[0].certificate.proposed_action == "CGROUP_FREEZE");
+    std::cout << "  [PASS] Rule B0: Multi-witness independent corroboration verified (N_eff=" << eval_res.n_eff_info << " >= 3.0)\n";
+}
+
+void test_b0_paraconsistent_conflict_downgrade_to_safe_hold() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+    CandidateIndependenceModel model;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1000, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1001, 1000, "/bin/sh", false, false, 1000, "node-web"};
+    dag.add_node(shell);
+    dag.add_edge("node-web", "node-shell");
+
+    // Two contradictory witnesses: one claims malicious, one claims benign (e.g. authorized testing)
+    std::vector<EvidenceItemView> contradictory;
+
+    EvidenceItemView ev1;
+    ev1.evidence_id = "ev-malicious";
+    ev1.target_entity_id = "node-shell";
+    ev1.causal_root_id = "root-1";
+    ev1.source_sensor_id = "sensor-lsm";
+    ev1.upstream_input_id = "ringbuf-1";
+    ev1.host_identity = "host-alpha";
+    ev1.administrative_domain_id = "mesh-1";
+    ev1.signing_key_id = "key-alpha";
+    ev1.occurred_at_ns = 5000;
+    ev1.confidence = 0.95;
+    ev1.trust_rating = 1.0;
+    ev1.is_malicious_claim = true;
+    contradictory.push_back(ev1);
+
+    EvidenceItemView ev2;
+    ev2.evidence_id = "ev-benign";
+    ev2.target_entity_id = "node-shell";
+    ev2.causal_root_id = "root-2";
+    ev2.source_sensor_id = "sensor-policy";
+    ev2.upstream_input_id = "ringbuf-2";
+    ev2.host_identity = "host-beta";
+    ev2.administrative_domain_id = "mesh-1";
+    ev2.signing_key_id = "key-beta";
+    ev2.occurred_at_ns = 5100;
+    ev2.confidence = 0.95;
+    ev2.trust_rating = 1.0;
+    ev2.is_malicious_claim = false;
+    contradictory.push_back(ev2);
+
+    auto eval_res = model.evaluate(contradictory);
+    assert(eval_res.conflict_mass > 0.50);
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-web", "evid-trigger", 6000, nullptr, &contradictory, &model);
+    assert(proposals.size() == 1);
+    // Crucial Invariant: Downgraded to SAFE_HOLD (action_type = 6) and requires human override (ADR-0019)
+    assert(proposals[0].action_type == 6);
+    assert(proposals[0].certificate.proposed_action == "SAFE_HOLD");
+    assert(proposals[0].require_human_override == true);
+    std::cout << "  [PASS] Rule B0: Paraconsistent conflict (mu_C=" << eval_res.conflict_mass
+              << " > 0.50) downgraded proposal to SAFE_HOLD with human override\n";
+}
+
 int main() {
     std::cout << "======================================================================\n";
     std::cout << "  K-ARGUS Zone 2 Baseline B0 Heuristic Evaluator Unit Tests\n";
@@ -236,6 +377,9 @@ int main() {
     test_b0_permits_node_exporter();
     test_b0_detects_traversal_uncertainty();
     test_b0_detects_spawning_os_parent_lineage();
+    test_b0_sybil_collusion_requires_human_override();
+    test_b0_multi_witness_independent_containment();
+    test_b0_paraconsistent_conflict_downgrade_to_safe_hold();
     std::cout << "======================================================================\n";
     std::cout << "  All Baseline B0 Evaluator Unit Tests Passed (100%)\n";
     std::cout << "======================================================================\n";

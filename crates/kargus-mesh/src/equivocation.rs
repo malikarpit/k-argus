@@ -196,7 +196,7 @@ impl AntiEquivocationTracker {
         let mut map = self.peers.write().unwrap();
         let mut durable_store = match self.store.as_ref() {
             Some(store) => {
-                let mut store = match store.lock() {
+                let store = match store.lock() {
                     Ok(store) => store,
                     Err(poisoned) => {
                         let mut store = poisoned.into_inner();

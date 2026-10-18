@@ -104,6 +104,7 @@ pub fn compute_dsse_pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+#[allow(dead_code)]
 #[derive(serde::Deserialize, Default, Debug, Clone)]
 struct TemporalFields {
     #[serde(default, alias = "eventTimeNs", alias = "event_time", alias = "t_e")]
@@ -120,6 +121,7 @@ struct TemporalFields {
     clock_dispersion_ns: Option<u32>,
 }
 
+#[allow(dead_code)]
 #[derive(serde::Deserialize, Default, Debug, Clone)]
 struct TemporalEnvelope {
     #[serde(default, alias = "eventTimeNs", alias = "event_time", alias = "t_e")]
@@ -370,9 +372,7 @@ impl ReceiverValidator {
         // Check event/observation/transmit ordering only within the sender's
         // single monotonic domain. Receiver-side age requires a challenge or a
         // separately specified synchronized-clock uncertainty contract.
-        let mut t_e: Option<u64> = None;
-        let mut t_o: Option<u64> = None;
-        let mut t_v: Option<u64> = None;
+        let (t_e, t_o, t_v);
 
         if evidence.payload_type == "application/vnd.kargus.observation.v1+proto" {
             match ObservationTemporalProto::decode(&evidence.payload[..]) {

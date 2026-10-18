@@ -73,6 +73,51 @@ message MeshAckMessage {
   uint64 receive_timestamp_ns = 5;
 }
 
+// CausalDotProto: Unique causal mutation identifier d = (replica_id, sequence) (P6.1-06)
+message CausalDotProto {
+  // Replica/node identifier (e.g. host_boot_uuid)
+  string replica_id = 1;
+  // Monotonically increasing sequence number within the replica
+  uint64 sequence = 2;
+}
+
+// DottedVersionVectorProto: Causal context for CRDT state ordering (ADR-0019, Problem 6 §7.4)
+message DottedVersionVectorProto {
+  // Contiguous vector clock: replica_id -> max contiguous sequence
+  map<string, uint64> vector_clock = 1;
+  // Detached dots beyond the contiguous frontier
+  repeated CausalDotProto detached_dots = 2;
+}
+
+// StateClaimProto: Single epistemic claim within an EMVR register (ADR-0019)
+message StateClaimProto {
+  // Entity being assessed (e.g. process anchor composite key)
+  string target_entity = 1;
+  // Epistemic assertion (e.g. "MALICIOUS", "BENIGN", "SUSPICIOUS")
+  string assertion = 2;
+  // Assertion confidence in [0.0, 1.0]
+  double confidence = 3;
+  // Nanosecond timestamp of the claim
+  uint64 timestamp_ns = 4;
+  // Causal dot uniquely identifying this mutation
+  CausalDotProto dot = 5;
+}
+
+// MeshCrdtSyncMessage: Peer-to-peer CRDT state synchronization frame (ADR-0019, P6.6-01)
+// Used to exchange epistemic register state and resolve conflicts after partition recovery.
+message MeshCrdtSyncMessage {
+  // Transport header (reuses MeshHeader for routing and sequencing)
+  MeshHeader header = 1;
+  // Active sibling claims in the register
+  repeated StateClaimProto claims = 2;
+  // Causal context (DVV) for semilattice join ordering
+  DottedVersionVectorProto causal_context = 3;
+  // Computed conflict mass mu_C in [0.0, 1.0]
+  double conflict_mass = 4;
+  // BLAKE3 digest of the canonical register state for integrity verification
+  bytes state_digest = 5;
+}
+
 // EquivocationProofRecord: Irrefutable cryptographic proof of Byzantine equivocation (P6.7-03)
 message EquivocationProofRecord {
   // Accused producer SPIFFE ID

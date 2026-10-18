@@ -28,6 +28,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
     let mut evidence_path: Option<String> = None;
     let mut evidence_key_path: Option<String> = None;
+    let mut custom_payload_type: Option<String> = None;
     let mut message_count: usize = 1;
 
     let mut i = 1;
@@ -77,8 +78,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 }
                 i += 2;
             }
+            "--payload-type" if i + 1 < args.len() => {
+                custom_payload_type = Some(args[i + 1].clone());
+                i += 2;
+            }
             "--help" | "-h" => {
-                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536]");
+                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--payload-type TYPE] [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536]");
                 return Ok(());
             }
             _ => {
@@ -205,16 +210,31 @@ fn read_secure_file(path: &str, is_secret: bool, max_bytes: usize) -> Result<Vec
     let mut framed = Framed::new(tls_stream, MeshLengthPrefixedCodec);
 
     // Build signed evidence message
-    let payload_type = "application/vnd.kargus.observation.v1+json";
+    let payload_type = if let Some(ref pt) = custom_payload_type {
+        pt.as_str()
+    } else if payload_bytes.starts_with(b"{") {
+        "application/vnd.kargus.observation.v1+json"
+    } else {
+        "application/vnd.kargus.observation.v1+proto"
+    };
     let pae = compute_dsse_pae(payload_type, &payload_bytes);
     let sig = signing_key.sign(&pae);
+
+    // Compute canonical 32-hex BLAKE3 key ID from Ed25519 public key bytes (matching Assessor & Obs)
+    let verifying_key = signing_key.verifying_key();
+    let pk_bytes = verifying_key.to_bytes();
+    let digest = blake3::hash(&pk_bytes);
+    let mut hex_key_id = String::with_capacity(32);
+    for b in &digest.as_bytes()[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex_key_id, "{:02x}", b);
+    }
 
     let evidence = EvidenceObject {
         payload_type: payload_type.to_string(),
         payload: payload_bytes.clone(),
         signatures: vec![SignatureEntry {
-            // P1 permits the authenticated SPIFFE workload ID as the DSSE key ID.
-            key_id: sender_spiffe_id.clone(),
+            key_id: hex_key_id,
             sig: sig.to_vec(),
         }],
     };
