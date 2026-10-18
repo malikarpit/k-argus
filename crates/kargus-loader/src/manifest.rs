@@ -17,9 +17,9 @@ pub struct BpfProbeManifest {
 }
 
 pub const CANONICAL_LSM_EXEC_SHA256: &str =
-    "dcd380102dc84a59edfa3865d7a4b410bbb47cbf8285e0699317ade98052a611";
+    "59d88f6ec24ac0d51bf1dbbcdc760dee9d936aa4cfc78c5778dfa7789b8eba1e";
 pub const CANONICAL_XDP_FILTER_SHA256: &str =
-    "dc5f4a78327efd05734ddc81027d474a14c86c5024fc2424277dd3085a8cfdb4";
+    "355f8a21a53ed5d3ea3328701aa61c45b8d7eb5e9704465f3d691ca97353f758";
 
 impl Default for BpfProbeManifest {
     fn default() -> Self {
@@ -150,5 +150,45 @@ impl BpfProbeManifest {
             let _ = vmlinux_path;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_hex_digest() {
+        let valid_hex = "59d88f6ec24ac0d51bf1dbbcdc760dee9d936aa4cfc78c5778dfa7789b8eba1e";
+        let parsed = BpfProbeManifest::parse_hex_digest(valid_hex).expect("valid hex should parse");
+        assert_eq!(parsed[0], 0x59);
+        assert_eq!(parsed[31], 0x1e);
+
+        assert!(BpfProbeManifest::parse_hex_digest("short").is_none());
+        assert!(BpfProbeManifest::parse_hex_digest(&format!("{valid_hex}extra")).is_none());
+        assert!(BpfProbeManifest::parse_hex_digest("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_none());
+    }
+
+    #[test]
+    fn test_validate_probe_digest() {
+        let dummy_probe = b"KARGUS_EBPF_PROBE_TEST_DATA";
+        let mut hasher = Sha256::new();
+        hasher.update(dummy_probe);
+        let expected: [u8; 32] = hasher.finalize().into();
+
+        assert!(BpfProbeManifest::validate_probe_digest(dummy_probe, &expected).is_ok());
+
+        let corrupted_probe = b"KARGUS_EBPF_PROBE_CORRUPTED";
+        let err = BpfProbeManifest::validate_probe_digest(corrupted_probe, &expected);
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_default_manifest() {
+        let manifest = BpfProbeManifest::default();
+        assert_eq!(manifest.required_kernel_version_major, 5);
+        assert_eq!(manifest.required_kernel_version_minor, 15);
+        assert_eq!(manifest.expected_lsm_exec_sha256[0], 0x59);
+        assert_eq!(manifest.expected_xdp_filter_sha256[0], 0x35);
     }
 }

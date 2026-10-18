@@ -3,7 +3,7 @@
 //! Conforms to Section 5.1 and ADR-0006.
 
 use std::io;
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::{FromRawFd, OwnedFd, RawFd};
 
 /// Sends a file descriptor over a Unix Domain Socket using SCM_RIGHTS.
 pub fn send_fd(socket_fd: RawFd, fd_to_send: RawFd) -> io::Result<()> {

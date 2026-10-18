@@ -196,7 +196,7 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncerta
     #pragma unroll
     for (int depth = 0; depth < 8; depth++) {
         struct cgroup_subsys_state *parent_css = 0;
-        if (BPF_CORE_READ_INTO(&parent_css, cg, self, parent) < 0) {
+        if (BPF_CORE_READ_INTO(&parent_css, cg, self.parent) < 0) {
             if (out_uncertainty)
                 *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
             break;
