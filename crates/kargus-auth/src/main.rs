@@ -16,7 +16,9 @@ use std::time::Duration;
 use zeroize::Zeroize;
 
 use ed25519_dalek::SigningKey;
-use kargus_auth::{presenter, CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet};
+use kargus_auth::{
+    presenter, CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet,
+};
 use kargus_common::{try_wall_clock_now_ns, ActionProposalObject};
 use prost::Message;
 
@@ -32,16 +34,28 @@ fn print_help() {
     println!("  --state-dir <PATH>       Private durable sequence state directory (default: /var/lib/kargus/kargus-auth)");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --presenter-id <SPIFFE_ID>  Required daemon-mode client identity binding");
-    println!("  --presenter-pubkey <HEX>   Required daemon-mode 32-byte presenter verification key");
+    println!(
+        "  --presenter-pubkey <HEX>   Required daemon-mode 32-byte presenter verification key"
+    );
     println!("  --pep-socket <PATH>       Target PEP Unix domain socket for autonomous presentation (e.g. /run/kargus/kargus-pep.sock)");
     println!("  --presenter-key-file <PATH> Path to 32-byte Ed25519 presenter private key for autonomous DPoP presentation");
-    println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
+    println!(
+        "  --daemon                 Run continuous IPC server listening on Unix Domain Socket"
+    );
     println!("  --authority-id <ID>      Authority SPIFFE ID (default: spiffe://kargus.mesh/authority/zone3a)");
     println!("\nSECURITY PROPERTIES (ADR-0004, ADR-0005, ADR-0007):");
-    println!("  - Zone 3A Isolation: Independent process boundary with zero ambient execution privilege");
-    println!("  - DSSE Envelopes: Tamper-evident Ed25519 + BLAKE3 signatures conforming to in-toto spec");
-    println!("  - Non-Delegation: Tokens bind presenter public key hash, defeating bearer theft (Phi_2)");
-    println!("  - Temporal Ceilings: Hard lease limits (max 10s) prevent indefinite authority (Phi_5)");
+    println!(
+        "  - Zone 3A Isolation: Independent process boundary with zero ambient execution privilege"
+    );
+    println!(
+        "  - DSSE Envelopes: Tamper-evident Ed25519 + BLAKE3 signatures conforming to in-toto spec"
+    );
+    println!(
+        "  - Non-Delegation: Tokens bind presenter public key hash, defeating bearer theft (Phi_2)"
+    );
+    println!(
+        "  - Temporal Ceilings: Hard lease limits (max 10s) prevent indefinite authority (Phi_5)"
+    );
 }
 
 fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
@@ -65,7 +79,10 @@ fn load_key(key_file: &Path) -> io::Result<[u8; 32]> {
         .open(key_file)?;
     let metadata = file.metadata()?;
     if !metadata.file_type().is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "authority key must be a regular file"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "authority key must be a regular file",
+        ));
     }
     if metadata.uid() != unsafe { libc::geteuid() } || metadata.nlink() != 1 {
         return Err(io::Error::new(
@@ -77,7 +94,10 @@ fn load_key(key_file: &Path) -> io::Result<[u8; 32]> {
     if mode & 0o077 != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            format!("refusing authority key with group/world permissions ({:o})", mode),
+            format!(
+                "refusing authority key with group/world permissions ({:o})",
+                mode
+            ),
         ));
     }
     let content_len = usize::try_from(metadata.len())
@@ -102,7 +122,10 @@ fn load_key(key_file: &Path) -> io::Result<[u8; 32]> {
         Ok(0) => {}
         Ok(_) => {
             content.zeroize();
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "authority key changed or contains trailing bytes"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "authority key changed or contains trailing bytes",
+            ));
         }
         Err(error) => {
             content.zeroize();
@@ -114,7 +137,10 @@ fn load_key(key_file: &Path) -> io::Result<[u8; 32]> {
     if content_len == 32 {
         key.copy_from_slice(&content[..32]);
         content.zeroize();
-        println!("[KEY] Loaded 32-byte binary Ed25519 seed from {}", key_file.display());
+        println!(
+            "[KEY] Loaded 32-byte binary Ed25519 seed from {}",
+            key_file.display()
+        );
         return Ok(key);
     }
 
@@ -130,17 +156,26 @@ fn load_key(key_file: &Path) -> io::Result<[u8; 32]> {
         let Some(high) = hex_nibble(content[index * 2]) else {
             key.zeroize();
             content.zeroize();
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "authority key hex encoding is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "authority key hex encoding is invalid",
+            ));
         };
         let Some(low) = hex_nibble(content[index * 2 + 1]) else {
             key.zeroize();
             content.zeroize();
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "authority key hex encoding is invalid"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "authority key hex encoding is invalid",
+            ));
         };
         key[index] = (high << 4) | low;
     }
     content.zeroize();
-    println!("[KEY] Loaded 64-character hex Ed25519 seed from {}", key_file.display());
+    println!(
+        "[KEY] Loaded 64-character hex Ed25519 seed from {}",
+        key_file.display()
+    );
     Ok(key)
 }
 
@@ -151,17 +186,23 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let result = unsafe {
             libc::getsockopt(
-                stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
-                &mut cred as *mut libc::ucred as *mut libc::c_void, &mut len,
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                &mut cred as *mut libc::ucred as *mut libc::c_void,
+                &mut len,
             )
         };
         if result != 0 || len as usize != std::mem::size_of::<libc::ucred>() {
             return Err(io::Error::last_os_error());
         }
         if cred.uid != allowed_uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer UID is not authorized",
+            ));
         }
-        return Ok(());
+        Ok(())
     }
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
     {
@@ -172,14 +213,25 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<()> {
             return Err(io::Error::last_os_error());
         }
         if euid != allowed_uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer UID is not authorized",
+            ));
         }
-        return Ok(());
+        Ok(())
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd"
+    )))]
     {
         let _ = (stream, allowed_uid);
-        Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "secure peer credential validation is required",
+        ))
     }
 }
 
@@ -212,16 +264,26 @@ fn generate_nonce() -> io::Result<String> {
     ))
 }
 
+// Borrowed presenter inputs travel together; private grouping does not alter mint APIs.
+struct PresenterBinding<'a> {
+    presenter_id: &'a str,
+    presenter_pubkey: &'a [u8; 32],
+    presenter_signing_key: Option<&'a SigningKey>,
+}
+
 fn handle_client(
     mut stream: UnixStream,
     minter: &CapabilityMinter,
     sequence_store: &mut PersistentTargetSequenceStore,
     allowed_uid: u32,
-    presenter_id: &str,
-    presenter_pubkey: &[u8; 32],
+    presenter: PresenterBinding<'_>,
     pep_socket: Option<&Path>,
-    presenter_signing_key: Option<&SigningKey>,
 ) -> io::Result<()> {
+    let PresenterBinding {
+        presenter_id,
+        presenter_pubkey,
+        presenter_signing_key,
+    } = presenter;
     // Bound time spent serving a connected peer, including a partial frame or
     // a client that stops reading the signed response.
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
@@ -243,8 +305,12 @@ fn handle_client(
     let mut payload = vec![0u8; msg_len];
     stream.read_exact(&mut payload)?;
 
-    let proposal = ActionProposalObject::decode(&payload[..])
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
+    let proposal = ActionProposalObject::decode(&payload[..]).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Protobuf decode error: {}", e),
+        )
+    })?;
 
     let now_unix_ns = try_wall_clock_now_ns()?;
 
@@ -260,7 +326,8 @@ fn handle_client(
                         proposal.proposal_id
                     );
                     proposal.target_challenge_nonce = nonce.to_vec();
-                    proposal.consequence_certificate_hash = kargus_auth::compute_consequence_certificate_hash(&proposal);
+                    proposal.consequence_certificate_hash =
+                        kargus_auth::compute_consequence_certificate_hash(&proposal);
                 }
                 Err(e) => {
                     eprintln!("[AUTH] Failed to acquire target challenge from PEP: {}", e);
@@ -285,7 +352,8 @@ fn handle_client(
         Ok((_token, envelope)) => {
             if let (Some(pep_path), Some(pres_sk)) = (pep_socket, presenter_signing_key) {
                 let now_mono_ns = kargus_common::try_monotonic_now_ns().unwrap_or(0);
-                let req = presenter::build_execution_request(envelope.clone(), pres_sk, now_mono_ns);
+                let req =
+                    presenter::build_execution_request(envelope.clone(), pres_sk, now_mono_ns);
                 match presenter::present_capability_to_pep(pep_path, &req) {
                     Ok((outcome, conf, latency)) => {
                         println!(
@@ -294,7 +362,10 @@ fn handle_client(
                         );
                     }
                     Err(e) => {
-                        eprintln!("[AUTH->PEP] Autonomous presenter dispatch to PEP failed: {}", e);
+                        eprintln!(
+                            "[AUTH->PEP] Autonomous presenter dispatch to PEP failed: {}",
+                            e
+                        );
                     }
                 }
             }
@@ -302,7 +373,7 @@ fn handle_client(
             let mut out_bytes = Vec::new();
             envelope
                 .encode(&mut out_bytes)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, format!("Protobuf encode error: {}", e)))?;
+                .map_err(|e| io::Error::other(format!("Protobuf encode error: {}", e)))?;
 
             let out_len = (out_bytes.len() as u32).to_be_bytes();
             stream.write_all(&out_len)?;
@@ -312,7 +383,10 @@ fn handle_client(
         }
         Err(e) => {
             eprintln!("[AUTH] Policy rejection during minting: {}", e);
-            Err(io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))
+            Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                e.to_string(),
+            ))
         }
     }
 }
@@ -426,11 +500,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(ref username) = allowed_client_user {
             match resolve_user_uid(username) {
                 Ok(uid) => {
-                    println!("[AUTH] Resolved allowed client user '{}' -> UID {}", username, uid);
+                    println!(
+                        "[AUTH] Resolved allowed client user '{}' -> UID {}",
+                        username, uid
+                    );
                     allowed_client_uid = Some(uid);
                 }
                 Err(e) => {
-                    eprintln!("[AUTH] Dynamic user resolution for '{}' ({}); checking UID fallback", username, e);
+                    eprintln!(
+                        "[AUTH] Dynamic user resolution for '{}' ({}); checking UID fallback",
+                        username, e
+                    );
                 }
             }
         }
@@ -472,7 +552,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let key_file = key_file.as_deref().ok_or("--key-file is required; ephemeral authority identities are forbidden")?;
+    let key_file = key_file
+        .as_deref()
+        .ok_or("--key-file is required; ephemeral authority identities are forbidden")?;
     let mut key_bytes = load_key(key_file)?;
     let policy_rules = PolicyRuleSet::default();
     let policy_engine = PolicyEngine::new(policy_rules);
@@ -500,29 +582,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let derived_pub = sk.verifying_key().to_bytes();
         if let Some(explicit_pub) = presenter_pubkey {
             if explicit_pub != derived_pub {
-                return Err("Explicit --presenter-pubkey does not match --presenter-key-file verifying key".into());
+                return Err(
+                    "Explicit --presenter-pubkey does not match --presenter-key-file verifying key"
+                        .into(),
+                );
             }
         } else {
             presenter_pubkey = Some(derived_pub);
         }
-        println!("[PRESENTER] Loaded presenter signing key from {}", pk_file.display());
+        println!(
+            "[PRESENTER] Loaded presenter signing key from {}",
+            pk_file.display()
+        );
         Some(sk)
     } else {
         None
     };
 
-    let allowed_client_uid = allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
+    let allowed_client_uid =
+        allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
     let presenter_id = presenter_id.ok_or("--presenter-id is required in daemon mode")?;
-    let presenter_pubkey = presenter_pubkey.ok_or("--presenter-pubkey or valid --presenter-key-file must be provided in daemon mode")?;
+    let presenter_pubkey = presenter_pubkey.ok_or(
+        "--presenter-pubkey or valid --presenter-key-file must be provided in daemon mode",
+    )?;
 
     let mut sequence_store = PersistentTargetSequenceStore::open(&state_dir)?;
-    println!("[AUTH] Durable per-target sequence state opened at {}", state_dir.display());
+    println!(
+        "[AUTH] Durable per-target sequence state opened at {}",
+        state_dir.display()
+    );
 
     // Prepare Unix Domain Socket
     let parent = socket_path.parent().ok_or("socket path has no parent")?;
     fs::create_dir_all(parent)?;
     let parent_meta = fs::symlink_metadata(parent)?;
-    if parent_meta.file_type().is_symlink() || parent_meta.uid() != unsafe { libc::geteuid() } || parent_meta.permissions().mode() & 0o022 != 0 {
+    if parent_meta.file_type().is_symlink()
+        || parent_meta.uid() != unsafe { libc::geteuid() }
+        || parent_meta.permissions().mode() & 0o022 != 0
+    {
         return Err("refusing unsafe authority socket directory".into());
     }
     if socket_path.exists() {
@@ -534,7 +631,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = UnixListener::bind(&socket_path)?;
     fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o660))?;
-    println!("[IPC] Zone 3A UDS listener bound on: {}", socket_path.display());
+    println!(
+        "[IPC] Zone 3A UDS listener bound on: {}",
+        socket_path.display()
+    );
 
     AUTH_RUNNING.store(true, Ordering::SeqCst);
     install_signal_handlers();
@@ -550,10 +650,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &minter,
                     &mut sequence_store,
                     allowed_client_uid,
-                    &presenter_id,
-                    &presenter_pubkey,
+                    PresenterBinding {
+                        presenter_id: &presenter_id,
+                        presenter_pubkey: &presenter_pubkey,
+                        presenter_signing_key: presenter_signing_key.as_ref(),
+                    },
                     pep_socket.as_deref(),
-                    presenter_signing_key.as_ref(),
                 ) {
                     eprintln!("[AUTH] rejected local authority request: {}", error);
                 }
@@ -585,5 +687,20 @@ fn install_signal_handlers() {
     unsafe {
         libc::signal(libc::SIGINT, auth_signal_handler as *const () as usize);
         libc::signal(libc::SIGTERM, auth_signal_handler as *const () as usize);
+    }
+}
+
+#[cfg(test)]
+mod peer_credential_tests {
+    use super::*;
+
+    #[test]
+    fn kernel_peer_uid_accepts_only_the_allowed_identity() {
+        let (server, _client) = UnixStream::pair().expect("local credential oracle socket");
+        let actual_uid = unsafe { libc::geteuid() };
+        verify_peer_uid(&server, actual_uid).expect("kernel peer must match effective UID");
+        let error = verify_peer_uid(&server, actual_uid ^ 1)
+            .expect_err("different allowed UID must fail closed");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 }

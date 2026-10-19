@@ -13,8 +13,8 @@ pub mod reconciliation;
 pub mod xdp;
 
 pub use bpf::{
-    BpfLsmActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
-    KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
+    BpfLsmActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH, KARGUS_DENY_EXEC,
+    KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 pub use pidfd::PidfdActuator;
@@ -24,8 +24,8 @@ pub use reconciliation::{
     ReconciliationStatus,
 };
 pub use xdp::{
-    IpPrefix, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal, ThreatReason, XdpAction, XdpActuator,
-    XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
+    IpPrefix, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal, ThreatReason, XdpAction,
+    XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
     DEFAULT_XDP_LPM_MAP_PIN_PATH,
 };
 

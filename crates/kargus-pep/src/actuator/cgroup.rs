@@ -5,16 +5,16 @@
 //! Cgroup v2 Target Verification and Fail-Closed Actuator Boundary.
 //! Conforms to ADR-0024, Problem 5 §7, Invariant P5.7-03, and Day 23 D-State Timeout Specifications.
 
+use crate::pipeline::AdmittedCgroupMutation;
 #[allow(unused_imports)]
 use std::fs::File;
 use std::io::{self, Write};
-use std::path::Path;
-use std::time::Duration;
-use thiserror::Error;
-use crate::pipeline::AdmittedCgroupMutation;
 #[cfg(unix)]
 #[allow(unused_imports)]
 use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::path::Path;
+use std::time::Duration;
+use thiserror::Error;
 
 pub const DEFAULT_FREEZE_TIMEOUT_MS: u64 = 200;
 pub const POLL_INTERVAL_MS: u64 = 10;
@@ -228,21 +228,29 @@ impl CgroupFreezerActuator {
 
         let mount = Path::new("/sys/fs/cgroup");
         let relative = cgroup_path.strip_prefix(mount).map_err(|_| {
-            io::Error::new(io::ErrorKind::PermissionDenied, "cgroup target must be beneath /sys/fs/cgroup")
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cgroup target must be beneath /sys/fs/cgroup",
+            )
         })?;
         let bytes = relative.as_os_str().as_bytes();
         if bytes.is_empty()
             || bytes.contains(&0)
-            || bytes.split(|byte| *byte == b'/').any(|part| part.is_empty() || part == b"." || part == b"..")
+            || bytes
+                .split(|byte| *byte == b'/')
+                .any(|part| part.is_empty() || part == b"." || part == b"..")
         {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cgroup root or non-canonical path is not a valid target"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cgroup root or non-canonical path is not a valid target",
+            ));
         }
         let relative = CString::new(bytes)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cgroup path contains NUL"))?;
         let mut root_options = std::fs::OpenOptions::new();
-        root_options.read(true).custom_flags(
-            libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
-        );
+        root_options
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
         let root = root_options.open(mount)?;
         Self::verify_cgroup2_fd(&root)?;
         let directory = Self::openat2_child(&root, &relative)?;
@@ -252,13 +260,20 @@ impl CgroupFreezerActuator {
 
     #[cfg(not(target_os = "linux"))]
     fn open_cgroup_directory(_cgroup_path: &Path) -> io::Result<File> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup v2 actuation requires Linux openat2"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cgroup v2 actuation requires Linux openat2",
+        ))
     }
 
     #[cfg(target_os = "linux")]
     fn openat2_child(directory: &File, name: &std::ffi::CStr) -> io::Result<File> {
         #[repr(C)]
-        struct OpenHow { flags: u64, mode: u64, resolve: u64 }
+        struct OpenHow {
+            flags: u64,
+            mode: u64,
+            resolve: u64,
+        }
         const RESOLVE_NO_XDEV: u64 = 0x01;
         const RESOLVE_NO_MAGICLINKS: u64 = 0x02;
         const RESOLVE_NO_SYMLINKS: u64 = 0x04;
@@ -266,7 +281,10 @@ impl CgroupFreezerActuator {
         let how = OpenHow {
             flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64,
             mode: 0,
-            resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV,
+            resolve: RESOLVE_BENEATH
+                | RESOLVE_NO_SYMLINKS
+                | RESOLVE_NO_MAGICLINKS
+                | RESOLVE_NO_XDEV,
         };
         let fd = unsafe {
             libc::syscall(
@@ -277,7 +295,9 @@ impl CgroupFreezerActuator {
                 std::mem::size_of::<OpenHow>(),
             )
         };
-        if fd < 0 { return Err(io::Error::last_os_error()); }
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
         Ok(unsafe { File::from_raw_fd(fd as i32) })
     }
 
@@ -289,7 +309,10 @@ impl CgroupFreezerActuator {
             return Err(io::Error::last_os_error());
         }
         if statfs_buf.f_type as u64 != 0x63677270 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "target is not on a cgroup v2 filesystem"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "target is not on a cgroup v2 filesystem",
+            ));
         }
         Ok(())
     }
@@ -298,13 +321,19 @@ impl CgroupFreezerActuator {
     /// process-bound cgroup handle and independently verified postcondition.
     pub fn freeze_hierarchy(cgroup_path: &Path) -> io::Result<()> {
         let _directory = Self::open_cgroup_directory(cgroup_path)?;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup freeze requires a process-bound admission handle"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cgroup freeze requires a process-bound admission handle",
+        ))
     }
 
     /// Rollback / Compensating Saga: Atomic write to thaw hierarchy (< 2 ms recovery).
     pub fn thaw_hierarchy(cgroup_path: &Path) -> io::Result<()> {
         let _directory = Self::open_cgroup_directory(cgroup_path)?;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup thaw requires a process-bound admission handle"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "cgroup thaw requires a process-bound admission handle",
+        ))
     }
 
     /// Atomic kill hierarchy via cgroup.kill (Linux 5.14+, Tier E4).

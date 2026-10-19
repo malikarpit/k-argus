@@ -3,8 +3,11 @@
 //! Conforms to REQ-KERN-001, ADR-0015, and Section 5.1 / 6.2.
 
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "linux")]
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
+#[cfg(target_os = "linux")]
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +27,10 @@ pub const CANONICAL_XDP_FILTER_SHA256: &str =
 impl Default for BpfProbeManifest {
     fn default() -> Self {
         Self {
-            expected_lsm_exec_sha256: Self::parse_hex_digest(CANONICAL_LSM_EXEC_SHA256).unwrap_or([0u8; 32]),
-            expected_xdp_filter_sha256: Self::parse_hex_digest(CANONICAL_XDP_FILTER_SHA256).unwrap_or([0u8; 32]),
+            expected_lsm_exec_sha256: Self::parse_hex_digest(CANONICAL_LSM_EXEC_SHA256)
+                .unwrap_or([0u8; 32]),
+            expected_xdp_filter_sha256: Self::parse_hex_digest(CANONICAL_XDP_FILTER_SHA256)
+                .unwrap_or([0u8; 32]),
             required_kernel_version_major: 5,
             required_kernel_version_minor: 15,
             pinned_maps_directory: PathBuf::from("/sys/fs/bpf/kargus"),
@@ -78,7 +83,10 @@ impl BpfProbeManifest {
             }
             #[cfg(not(test))]
             {
-                if std::env::var("KARGUS_ALLOW_UNVERIFIED_BPF").map(|v| v == "1").unwrap_or(false) {
+                if std::env::var("KARGUS_ALLOW_UNVERIFIED_BPF")
+                    .map(|v| v == "1")
+                    .unwrap_or(false)
+                {
                     eprintln!("[LOADER-SECURITY-WARN] Wildcard BPF digest permitted via KARGUS_ALLOW_UNVERIFIED_BPF=1 override");
                     return Ok(());
                 }
@@ -112,10 +120,17 @@ impl BpfProbeManifest {
             if unsafe { libc::uname(&mut uts) } != 0 {
                 return Err(io::Error::last_os_error());
             }
-            let release = unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
+            let release =
+                unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
             let mut parts = release.split('.');
-            let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let major = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            let minor = parts
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
             if major < min_major || (major == min_major && minor < min_minor) {
                 return Err(io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -166,7 +181,10 @@ mod tests {
 
         assert!(BpfProbeManifest::parse_hex_digest("short").is_none());
         assert!(BpfProbeManifest::parse_hex_digest(&format!("{valid_hex}extra")).is_none());
-        assert!(BpfProbeManifest::parse_hex_digest("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz").is_none());
+        assert!(BpfProbeManifest::parse_hex_digest(
+            "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+        )
+        .is_none());
     }
 
     #[test]

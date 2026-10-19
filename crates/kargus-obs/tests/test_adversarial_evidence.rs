@@ -23,7 +23,10 @@ fn test_dsse_roundtrip_valid() {
     let sig = signer.sign_pae(&pae);
 
     let result = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
-    assert!(result.is_ok(), "Valid DSSE envelope signature must verify successfully");
+    assert!(
+        result.is_ok(),
+        "Valid DSSE envelope signature must verify successfully"
+    );
 }
 
 #[test]
@@ -40,8 +43,12 @@ fn test_adversarial_tampered_payload_rejected() {
 
     // Tamper with payload
     let tampered_payload = b"tampered_observation_payload_bytes";
-    let result = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, tampered_payload, &sig);
-    assert!(result.is_err(), "Verification of tampered payload must fail (INV-E01)");
+    let result =
+        EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, tampered_payload, &sig);
+    assert!(
+        result.is_err(),
+        "Verification of tampered payload must fail (INV-E01)"
+    );
 }
 
 #[test]
@@ -58,7 +65,10 @@ fn test_adversarial_tampered_signature_rejected() {
     sig[0] ^= 0xFF; // Flip bit in signature
 
     let result = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
-    assert!(result.is_err(), "Verification with flipped signature bit must fail (INV-E02)");
+    assert!(
+        result.is_err(),
+        "Verification with flipped signature bit must fail (INV-E02)"
+    );
 }
 
 #[test]
@@ -101,8 +111,14 @@ fn test_adversarial_replay_cache_deduplication() {
     let cache = ShardedReplayCache::new();
     let digest = blake3::hash(b"sample_event_digest").into();
 
-    assert!(cache.check_and_insert(&digest), "First insertion must succeed");
-    assert!(!cache.check_and_insert(&digest), "Replay must be detected and rejected (INV-E06)");
+    assert!(
+        cache.check_and_insert(&digest),
+        "First insertion must succeed"
+    );
+    assert!(
+        !cache.check_and_insert(&digest),
+        "Replay must be detected and rejected (INV-E06)"
+    );
 }
 
 #[test]
@@ -113,14 +129,23 @@ fn test_epoch_monotonic_reboot_recovery() {
     // Epoch 1 normal progression
     assert!(cache.check_sequence(sensor, 1, 100).is_ok());
     assert!(cache.check_sequence(sensor, 1, 101).is_ok());
-    assert!(cache.check_sequence(sensor, 1, 101).is_err(), "Sequence regression in same epoch must be rejected");
+    assert!(
+        cache.check_sequence(sensor, 1, 101).is_err(),
+        "Sequence regression in same epoch must be rejected"
+    );
 
     // Node reboots -> Epoch 2, sequence counter resets to 0
-    assert!(cache.check_sequence(sensor, 2, 0).is_ok(), "Post-reboot incremented epoch must be accepted");
+    assert!(
+        cache.check_sequence(sensor, 2, 0).is_ok(),
+        "Post-reboot incremented epoch must be accepted"
+    );
     assert!(cache.check_sequence(sensor, 2, 1).is_ok());
 
     // Stale epoch from network partition arrives
-    assert!(cache.check_sequence(sensor, 1, 500).is_err(), "Stale epoch sequence must be rejected");
+    assert!(
+        cache.check_sequence(sensor, 1, 500).is_err(),
+        "Stale epoch sequence must be rejected"
+    );
 }
 
 #[test]

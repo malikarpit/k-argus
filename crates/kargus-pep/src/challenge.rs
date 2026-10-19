@@ -3,9 +3,9 @@
 //! Enforces bounded memory allocation, rate-limiting, and active TTL pruning
 //! on target challenge nonces to prevent resource exhaustion attacks.
 
+use kargus_common::clock::TargetChallenge;
 use std::collections::HashMap;
 use std::io;
-use kargus_common::clock::TargetChallenge;
 
 pub const DEFAULT_MAX_CHALLENGES: usize = 1024;
 pub const DEFAULT_MAX_CHALLENGES_PER_CLIENT: usize = 64;
@@ -32,7 +32,11 @@ impl PendingChallenges {
     pub fn new(max_capacity: usize) -> Self {
         Self {
             challenges: HashMap::new(),
-            max_capacity: if max_capacity == 0 { DEFAULT_MAX_CHALLENGES } else { max_capacity },
+            max_capacity: if max_capacity == 0 {
+                DEFAULT_MAX_CHALLENGES
+            } else {
+                max_capacity
+            },
             max_per_client: DEFAULT_MAX_CHALLENGES_PER_CLIENT,
             default_ttl_ms: DEFAULT_CHALLENGE_TTL_MS,
         }
@@ -41,9 +45,21 @@ impl PendingChallenges {
     pub fn with_limits(max_capacity: usize, max_per_client: usize, default_ttl_ms: u32) -> Self {
         Self {
             challenges: HashMap::new(),
-            max_capacity: if max_capacity == 0 { DEFAULT_MAX_CHALLENGES } else { max_capacity },
-            max_per_client: if max_per_client == 0 { DEFAULT_MAX_CHALLENGES_PER_CLIENT } else { max_per_client },
-            default_ttl_ms: if default_ttl_ms == 0 { DEFAULT_CHALLENGE_TTL_MS } else { default_ttl_ms },
+            max_capacity: if max_capacity == 0 {
+                DEFAULT_MAX_CHALLENGES
+            } else {
+                max_capacity
+            },
+            max_per_client: if max_per_client == 0 {
+                DEFAULT_MAX_CHALLENGES_PER_CLIENT
+            } else {
+                max_per_client
+            },
+            default_ttl_ms: if default_ttl_ms == 0 {
+                DEFAULT_CHALLENGE_TTL_MS
+            } else {
+                default_ttl_ms
+            },
         }
     }
 
@@ -51,7 +67,8 @@ impl PendingChallenges {
     /// Returns the number of pruned stale entries.
     pub fn prune_stale(&mut self, current_boottime_ns: u64) -> usize {
         let before = self.challenges.len();
-        self.challenges.retain(|_, tc| tc.challenge.is_fresh(current_boottime_ns));
+        self.challenges
+            .retain(|_, tc| tc.challenge.is_fresh(current_boottime_ns));
         before - self.challenges.len()
     }
 
@@ -62,46 +79,66 @@ impl PendingChallenges {
 
         // Global capacity ceiling enforcement (LRU eviction if at max capacity)
         if self.challenges.len() >= self.max_capacity {
-            if let Some((&oldest_nonce, _)) = self.challenges.iter()
+            if let Some((&oldest_nonce, _)) = self
+                .challenges
+                .iter()
                 .min_by_key(|(_, tc)| tc.challenge.issued_boottime_ns)
             {
                 self.challenges.remove(&oldest_nonce);
             }
         }
 
-        self.challenges.insert(nonce, TrackedChallenge {
-            challenge,
-            client_uid: 0,
-        });
+        self.challenges.insert(
+            nonce,
+            TrackedChallenge {
+                challenge,
+                client_uid: 0,
+            },
+        );
     }
 
     /// Inserts a challenge bound to a client UID with per-client rate limit and LRU eviction.
-    pub fn insert_with_client(&mut self, nonce: [u8; 16], challenge: TargetChallenge, client_uid: u32) -> io::Result<()> {
+    pub fn insert_with_client(
+        &mut self,
+        nonce: [u8; 16],
+        challenge: TargetChallenge,
+        client_uid: u32,
+    ) -> io::Result<()> {
         let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(challenge.issued_boottime_ns);
         self.prune_stale(now_boot);
 
-        let client_active_count = self.challenges.values()
+        let client_active_count = self
+            .challenges
+            .values()
             .filter(|tc| tc.client_uid == client_uid)
             .count();
         if client_active_count >= self.max_per_client {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                format!("Challenge issuance rate limit exceeded for client UID {} (max active: {})", client_uid, self.max_per_client),
+                format!(
+                    "Challenge issuance rate limit exceeded for client UID {} (max active: {})",
+                    client_uid, self.max_per_client
+                ),
             ));
         }
 
         if self.challenges.len() >= self.max_capacity {
-            if let Some((&oldest_nonce, _)) = self.challenges.iter()
+            if let Some((&oldest_nonce, _)) = self
+                .challenges
+                .iter()
                 .min_by_key(|(_, tc)| tc.challenge.issued_boottime_ns)
             {
                 self.challenges.remove(&oldest_nonce);
             }
         }
 
-        self.challenges.insert(nonce, TrackedChallenge {
-            challenge,
-            client_uid,
-        });
+        self.challenges.insert(
+            nonce,
+            TrackedChallenge {
+                challenge,
+                client_uid,
+            },
+        );
         Ok(())
     }
 

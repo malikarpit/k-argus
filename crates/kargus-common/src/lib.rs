@@ -25,9 +25,14 @@ pub enum RecordParseError {
 impl std::fmt::Display for RecordParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BufferTooShort => write!(f, "buffer too short for KargusEventRecord (expected 640 bytes)"),
+            Self::BufferTooShort => write!(
+                f,
+                "buffer too short for KargusEventRecord (expected 640 bytes)"
+            ),
             Self::MisalignedPointer => write!(f, "misaligned pointer (expected 8-byte alignment)"),
-            Self::InvalidMagic(m) => write!(f, "invalid record magic: 0x{:08X} (expected 0x4B415247)", m),
+            Self::InvalidMagic(m) => {
+                write!(f, "invalid record magic: 0x{:08X} (expected 0x4B415247)", m)
+            }
         }
     }
 }
@@ -119,7 +124,7 @@ impl KargusEventRecord {
             return Err(RecordParseError::BufferTooShort);
         }
         let ptr = bytes.as_ptr();
-        if ptr as usize % std::mem::align_of::<Self>() != 0 {
+        if !(ptr as usize).is_multiple_of(std::mem::align_of::<Self>()) {
             return Err(RecordParseError::MisalignedPointer);
         }
         let record = unsafe { &*(ptr as *const Self) };
@@ -139,7 +144,11 @@ impl KargusEventRecord {
 
     /// Returns the task command name as a UTF-8 string slice.
     pub fn comm_str(&self) -> &str {
-        let len = self.comm.iter().position(|&b| b == 0).unwrap_or(self.comm.len());
+        let len = self
+            .comm
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.comm.len());
         std::str::from_utf8(&self.comm[..len]).unwrap_or("<invalid-utf8>")
     }
 }
@@ -318,11 +327,10 @@ pub fn parse_cgroup_uuid(s: &str) -> Option<CgroupUuid> {
     parse_uuid_to_bytes(s)
 }
 
-
 pub mod clock;
 pub use clock::{
-    init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, try_monotonic_now_ns,
-    try_boottime_now_ns, try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
+    init_clock_anchor, monotonic_now_ns, monotonic_to_wall_ns, try_boottime_now_ns,
+    try_monotonic_now_ns, try_wall_clock_now_ns, wall_clock_now_ns, wall_clock_offset_ns,
     ClockAssessment, ClockQualityAssessor, ClockSyncState, MockClockQualityAssessor,
     SystemClockQualityAssessor, TargetChallenge,
 };

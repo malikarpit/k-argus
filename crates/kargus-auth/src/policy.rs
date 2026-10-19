@@ -2,7 +2,9 @@
 //! Declarative Policy Evaluator for Zone 3A Policy Authority.
 //! Evaluates incoming ActionProposalObject (O4) against security rules and consequence certificates (INV-AUTH-03, INV-AUTH-09).
 
-use kargus_common::{parse_cgroup_id, parse_uuid_to_bytes, ActionProposalObject, ContainmentActionType};
+use kargus_common::{
+    parse_cgroup_id, parse_uuid_to_bytes, ActionProposalObject, ContainmentActionType,
+};
 use std::net::Ipv4Addr;
 use thiserror::Error;
 
@@ -14,7 +16,9 @@ pub enum PolicyEvaluationError {
     InvalidConsequenceCertificateFormat,
     #[error("consequence certificate digest does not match proposal target and consequence fields (R-02)")]
     ConsequenceCertificateMismatch,
-    #[error("proposal requires explicit human override or hits critical service (INV-ACT-10, R-02)")]
+    #[error(
+        "proposal requires explicit human override or hits critical service (INV-ACT-10, R-02)"
+    )]
     HumanApprovalRequired,
     #[error("proposal missing required target process anchor (INV-AUTH-06)")]
     MissingTargetProcess,
@@ -30,7 +34,9 @@ pub enum PolicyEvaluationError {
     InsufficientSecurityBenefit(String, String),
     #[error("proposal timestamp is zero or invalid")]
     InvalidTimestamp,
-    #[error("resource scope is unsupported, non-canonical, or overlaps protected management space")]
+    #[error(
+        "resource scope is unsupported, non-canonical, or overlaps protected management space"
+    )]
     InvalidResourceScope,
     #[error("autonomous network rule release is disabled by local policy")]
     NetworkReleaseDisabled,
@@ -144,7 +150,10 @@ impl PolicyEngine {
         }
 
         // 2. Mandatory Target Process Anchor check (INV-AUTH-06)
-        let target = proposal.target_process.as_ref().ok_or(PolicyEvaluationError::MissingTargetProcess)?;
+        let target = proposal
+            .target_process
+            .as_ref()
+            .ok_or(PolicyEvaluationError::MissingTargetProcess)?;
         // The kernel emits a cgroup-v2 inode ID, not a caller-selected path or
         // UUID. Refuse malformed identities before a signed capability exists.
         if parse_uuid_to_bytes(&target.host_boot_uuid).is_none()
@@ -194,10 +203,14 @@ impl PolicyEngine {
         }
 
         // 3. Autonomy policy check
-        if action == ContainmentActionType::ActionTypeCgroupFreeze && !self.rules.allow_autonomous_freeze {
+        if action == ContainmentActionType::ActionTypeCgroupFreeze
+            && !self.rules.allow_autonomous_freeze
+        {
             return Err(PolicyEvaluationError::DestructiveActionForbidden);
         }
-        if action == ContainmentActionType::ActionTypeCgroupThaw && !self.rules.allow_autonomous_thaw {
+        if action == ContainmentActionType::ActionTypeCgroupThaw
+            && !self.rules.allow_autonomous_thaw
+        {
             return Err(PolicyEvaluationError::DestructiveActionForbidden);
         }
         if action == ContainmentActionType::ActionTypeNetworkRelease
@@ -210,7 +223,9 @@ impl PolicyEngine {
         {
             return Err(PolicyEvaluationError::BpfReleaseDisabled);
         }
-        if action == ContainmentActionType::ActionTypeBpfLsmBlock && !self.rules.allow_autonomous_lsm_block {
+        if action == ContainmentActionType::ActionTypeBpfLsmBlock
+            && !self.rules.allow_autonomous_lsm_block
+        {
             return Err(PolicyEvaluationError::DestructiveActionForbidden);
         }
 
@@ -277,17 +292,18 @@ fn is_safe_canonical_ipv4_prefix(value: &str, may_include_management_scope: bool
         (u32::from(Ipv4Addr::new(169, 254, 0, 0)), 16),
         (u32::from(Ipv4Addr::new(224, 0, 0, 0)), 4),
     ];
-    may_include_management_scope || protected.iter().all(|(protected_address, protected_len)| {
-        let overlap_len = requested.1.min(*protected_len);
-        let overlap_mask = if overlap_len == 0 {
-            0
-        } else {
-            !((1u32 << (32 - overlap_len)) - 1)
-        };
-        let requested_network = requested.0 & overlap_mask;
-        let protected_network = *protected_address & overlap_mask;
-        requested_network != protected_network
-    })
+    may_include_management_scope
+        || protected.iter().all(|(protected_address, protected_len)| {
+            let overlap_len = requested.1.min(*protected_len);
+            let overlap_mask = if overlap_len == 0 {
+                0
+            } else {
+                !((1u32 << (32 - overlap_len)) - 1)
+            };
+            let requested_network = requested.0 & overlap_mask;
+            let protected_network = *protected_address & overlap_mask;
+            requested_network != protected_network
+        })
 }
 
 /// Computes the canonical BLAKE3 consequence certificate hash from an ActionProposalObject (R-02, INV-AUTH-03, ADR-0005).
@@ -326,7 +342,12 @@ pub fn compute_consequence_certificate_hash(proposal: &ActionProposalObject) -> 
     }
 
     hasher.update(&(proposal.action_type as u32).to_be_bytes());
-    hasher.update(&proposal.estimated_availability_impact.to_bits().to_be_bytes());
+    hasher.update(
+        &proposal
+            .estimated_availability_impact
+            .to_bits()
+            .to_be_bytes(),
+    );
     hasher.update(&proposal.estimated_security_benefit.to_bits().to_be_bytes());
 
     hasher.update(&(proposal.supporting_evidence_ids.len() as u32).to_be_bytes());
@@ -364,7 +385,11 @@ pub fn compute_consequence_certificate_hash(proposal: &ActionProposalObject) -> 
         1
     };
     hasher.update(&incarnation.to_be_bytes());
-    hasher.update(&[if proposal.require_human_override { 1u8 } else { 0u8 }]);
+    hasher.update(&[if proposal.require_human_override {
+        1u8
+    } else {
+        0u8
+    }]);
 
     let digest = hasher.finalize();
     format!("blake3:{}", digest.to_hex())
@@ -375,7 +400,12 @@ mod tests {
     use super::*;
     use kargus_common::ProcessAnchor;
 
-    fn sample_proposal(action: ContainmentActionType, cert: &str, impact: f64, benefit: f64) -> ActionProposalObject {
+    fn sample_proposal(
+        action: ContainmentActionType,
+        cert: &str,
+        impact: f64,
+        benefit: f64,
+    ) -> ActionProposalObject {
         let mut p = ActionProposalObject {
             proposal_id: "test-proposal-uuid".to_string(),
             target_process: Some(ProcessAnchor {
@@ -411,14 +441,24 @@ mod tests {
     #[test]
     fn test_valid_proposal_evaluation() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash-123", 0.05, 0.95);
+        let p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash-123",
+            0.05,
+            0.95,
+        );
         assert!(engine.evaluate(&p).is_ok());
     }
 
     #[test]
     fn test_missing_consequence_cert_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "", 0.05, 0.95);
+        let p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "",
+            0.05,
+            0.95,
+        );
         assert_eq!(
             engine.evaluate(&p).unwrap_err(),
             PolicyEvaluationError::MissingConsequenceCertificate
@@ -428,7 +468,12 @@ mod tests {
     #[test]
     fn test_destructive_kill_rejected_autonomously() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let p = sample_proposal(ContainmentActionType::ActionTypeProcessTerminate, "cert-hash", 0.05, 0.95);
+        let p = sample_proposal(
+            ContainmentActionType::ActionTypeProcessTerminate,
+            "cert-hash",
+            0.05,
+            0.95,
+        );
         assert_eq!(
             engine.evaluate(&p).unwrap_err(),
             PolicyEvaluationError::DestructiveActionForbidden
@@ -438,7 +483,12 @@ mod tests {
     #[test]
     fn test_excessive_impact_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.35, 0.95);
+        let p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.35,
+            0.95,
+        );
         assert!(matches!(
             engine.evaluate(&p).unwrap_err(),
             PolicyEvaluationError::ExcessiveAvailabilityImpact(_, _)
@@ -460,11 +510,17 @@ mod tests {
 
         proposal.target_resource = "192.0.2.7/24".to_string();
         proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
-        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+        assert_eq!(
+            engine.evaluate(&proposal),
+            Err(PolicyEvaluationError::InvalidResourceScope)
+        );
 
         proposal.target_resource = "127.0.0.0/8".to_string();
         proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
-        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+        assert_eq!(
+            engine.evaluate(&proposal),
+            Err(PolicyEvaluationError::InvalidResourceScope)
+        );
 
         proposal.action_type = ContainmentActionType::ActionTypeNetworkRelease as i32;
         proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
@@ -504,33 +560,73 @@ mod tests {
         );
         proposal.target_resource = "192.0.2.0/24".to_string();
         proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
-        assert_eq!(engine.evaluate(&proposal), Err(PolicyEvaluationError::InvalidResourceScope));
+        assert_eq!(
+            engine.evaluate(&proposal),
+            Err(PolicyEvaluationError::InvalidResourceScope)
+        );
     }
 
     #[test]
     fn test_score_bounds_validation() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
         // Test NaN availability
-        let p_nan_avail = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", f64::NAN, 0.95);
-        assert_eq!(engine.evaluate(&p_nan_avail), Err(PolicyEvaluationError::InvalidScoreBounds));
+        let p_nan_avail = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            f64::NAN,
+            0.95,
+        );
+        assert_eq!(
+            engine.evaluate(&p_nan_avail),
+            Err(PolicyEvaluationError::InvalidScoreBounds)
+        );
 
         // Test NaN benefit
-        let p_nan_benefit = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, f64::NAN);
-        assert_eq!(engine.evaluate(&p_nan_benefit), Err(PolicyEvaluationError::InvalidScoreBounds));
+        let p_nan_benefit = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.05,
+            f64::NAN,
+        );
+        assert_eq!(
+            engine.evaluate(&p_nan_benefit),
+            Err(PolicyEvaluationError::InvalidScoreBounds)
+        );
 
         // Test Negative availability
-        let p_neg = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", -0.1, 0.95);
-        assert_eq!(engine.evaluate(&p_neg), Err(PolicyEvaluationError::InvalidScoreBounds));
+        let p_neg = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            -0.1,
+            0.95,
+        );
+        assert_eq!(
+            engine.evaluate(&p_neg),
+            Err(PolicyEvaluationError::InvalidScoreBounds)
+        );
 
         // Test Greater than 1.0 benefit
-        let p_gt = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 1.5);
-        assert_eq!(engine.evaluate(&p_gt), Err(PolicyEvaluationError::InvalidScoreBounds));
+        let p_gt = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.05,
+            1.5,
+        );
+        assert_eq!(
+            engine.evaluate(&p_gt),
+            Err(PolicyEvaluationError::InvalidScoreBounds)
+        );
     }
 
     #[test]
     fn test_consequence_cert_placeholder_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "cert-hash", 0.05, 0.95);
+        let mut p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.05,
+            0.95,
+        );
         // Fabricated synthetic placeholder as identified in R-02
         p.consequence_certificate_hash = format!("blake3:{}", p.proposal_id);
         assert_eq!(
@@ -542,7 +638,12 @@ mod tests {
     #[test]
     fn test_consequence_cert_mismatch_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        let mut p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "valid-blake3",
+            0.05,
+            0.95,
+        );
         // Tamper with availability score after certificate generation
         p.estimated_availability_impact = 0.12;
         assert_eq!(
@@ -554,7 +655,12 @@ mod tests {
     #[test]
     fn test_human_override_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let mut p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        let mut p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "valid-blake3",
+            0.05,
+            0.95,
+        );
         p.require_human_override = true;
         // Recompute certificate including require_human_override = true
         p.consequence_certificate_hash = compute_consequence_certificate_hash(&p);
@@ -567,7 +673,12 @@ mod tests {
     #[test]
     fn test_consequence_cert_binding_verified() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
-        let p = sample_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "valid-blake3", 0.05, 0.95);
+        let p = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "valid-blake3",
+            0.05,
+            0.95,
+        );
         assert!(p.consequence_certificate_hash.starts_with("blake3:"));
         assert!(engine.evaluate(&p).is_ok());
     }

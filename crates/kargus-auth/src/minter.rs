@@ -2,15 +2,18 @@
 //! Zone 3A Capability Token Minter and DSSE Ed25519 Signer.
 //! Conforms to ADR-0004, ADR-0005, and Problem 5 §3.
 
-use crate::canonical::{compute_canonical_action_digest, dsse_pre_authentication_encoding, action_type_subsystem, CanonicalError};
+use crate::canonical::{
+    action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding,
+    CanonicalError,
+};
 use crate::policy::{PolicyEngine, PolicyEvaluationError};
+use crate::sequences::PersistentTargetSequenceStore;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use kargus_common::{
-    ActionProposalObject, CapabilityEnvelope, CapabilityToken, FreshnessEpochs,
-    ParameterBounds, SignatureEntry, ValidityWindow,
-    parse_uuid_to_bytes, parse_cgroup_id, process_anchor_replay_key,
+    parse_cgroup_id, parse_uuid_to_bytes, process_anchor_replay_key, ActionProposalObject,
+    CapabilityEnvelope, CapabilityToken, FreshnessEpochs, ParameterBounds, SignatureEntry,
+    ValidityWindow,
 };
-use crate::sequences::PersistentTargetSequenceStore;
 use prost::Message;
 use thiserror::Error;
 
@@ -70,6 +73,10 @@ impl CapabilityMinter {
     /// sequence for the exact ADR-0017 target before signing the capability.
     /// Gaps caused by later signing or IPC errors are safe; reusing a sequence
     /// after restart is not.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public mint API: proposal, presenter binding, replay state, nonce, clock and lease are explicit security inputs"
+    )]
     pub fn mint_capability_with_persistent_sequence(
         &self,
         proposal: &ActionProposalObject,
@@ -81,20 +88,27 @@ impl CapabilityMinter {
         lease_duration_ms: u64,
     ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
         self.policy_engine.evaluate(proposal)?;
-        let anchor = proposal.target_process.as_ref().ok_or(MintingError::MissingTargetProcess)?;
+        let anchor = proposal
+            .target_process
+            .as_ref()
+            .ok_or(MintingError::MissingTargetProcess)?;
         if anchor.host_boot_uuid.len() != 36
             || anchor.host_boot_uuid.as_bytes().get(8) != Some(&b'-')
             || anchor.host_boot_uuid.as_bytes().get(13) != Some(&b'-')
             || anchor.host_boot_uuid.as_bytes().get(18) != Some(&b'-')
             || anchor.host_boot_uuid.as_bytes().get(23) != Some(&b'-')
-            || anchor.host_boot_uuid.bytes().enumerate().any(|(index, byte)| {
-                matches!(index, 8 | 13 | 18 | 23) != (byte == b'-')
-            })
+            || anchor
+                .host_boot_uuid
+                .bytes()
+                .enumerate()
+                .any(|(index, byte)| matches!(index, 8 | 13 | 18 | 23) != (byte == b'-'))
         {
             return Err(MintingError::InvalidTargetAnchor);
         }
-        let boot_uuid = parse_uuid_to_bytes(&anchor.host_boot_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
-        let cgroup_id = parse_cgroup_id(&anchor.cgroup_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
+        let boot_uuid =
+            parse_uuid_to_bytes(&anchor.host_boot_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
+        let cgroup_id =
+            parse_cgroup_id(&anchor.cgroup_uuid).ok_or(MintingError::InvalidTargetAnchor)?;
         if boot_uuid.iter().all(|byte| *byte == 0)
             || anchor.pidfd_birth_nsec == 0
             || anchor.host_pid == 0
@@ -109,7 +123,8 @@ impl CapabilityMinter {
             anchor.host_pid,
             anchor.mnt_ns_id,
         );
-        let target_sequence = sequence_store.allocate(&target_key)
+        let target_sequence = sequence_store
+            .allocate(&target_key)
             .map_err(|error| MintingError::SequenceStoreUnavailable(error.to_string()))?;
 
         // The policy engine is deterministic and immutable after construction;
@@ -127,6 +142,10 @@ impl CapabilityMinter {
     }
 
     /// Mints a signed CapabilityEnvelope (O5) from a validated ActionProposalObject (O4).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public mint API: proposal, presenter binding, replay state, nonce, clock and lease are explicit security inputs"
+    )]
     pub fn mint_capability(
         &self,
         proposal: &ActionProposalObject,
@@ -150,7 +169,7 @@ impl CapabilityMinter {
 
         let parameter_bounds = ParameterBounds {
             max_duration_ms: lease_duration_ms.min(10_000), // Max 10s lease ceiling (INV-AUTH-11)
-            allow_kill_signal: false,                       // Strictly false for autonomous containment
+            allow_kill_signal: false, // Strictly false for autonomous containment
             preserve_volatile_state: true,
             bandwidth_floor_kbps: 0,
         };
@@ -204,7 +223,6 @@ impl CapabilityMinter {
             required_target_incarnation: proposal.required_target_incarnation,
             challenge_coordinate: None,
         };
-
 
         // 5. Deterministically serialize token
         let mut payload = Vec::new();

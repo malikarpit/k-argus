@@ -30,10 +30,9 @@ use kargus_common::{
     ProcessAnchor,
 };
 use kargus_pep::{
-    evaluate_admission, AdmissionContext, IpPrefix, PepReconciliationActuator,
-    RecheckResult, SlidingBitmaskReplayTracker,
-    StateRechecker, TargetReplayManager, ThreatReason, XdpActuator, XdpAttachmentMode, XdpError,
-    ReconciliationStatus,
+    evaluate_admission, AdmissionContext, IpPrefix, PepReconciliationActuator, RecheckResult,
+    ReconciliationStatus, SlidingBitmaskReplayTracker, StateRechecker, TargetReplayManager,
+    ThreatReason, XdpActuator, XdpAttachmentMode, XdpError,
 };
 
 const TEST_BOOT_UUID: &str = "11111111-1111-1111-1111-111111111111";
@@ -68,7 +67,14 @@ fn setup_test_rig() -> (
     );
 
     let tracker = SlidingBitmaskReplayTracker::new(1);
-    (auth_key, auth_pubkey, pres_key, pres_pubkey, minter, tracker)
+    (
+        auth_key,
+        auth_pubkey,
+        pres_key,
+        pres_pubkey,
+        minter,
+        tracker,
+    )
 }
 
 fn valid_proposal() -> ActionProposalObject {
@@ -85,7 +91,8 @@ fn valid_proposal() -> ActionProposalObject {
         estimated_availability_impact: 0.05,
         estimated_security_benefit: 0.90,
         supporting_evidence_ids: vec!["ev-hard-1".to_string()],
-        consequence_certificate_hash: "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
+        consequence_certificate_hash:
+            "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
@@ -125,7 +132,6 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
     }
 }
 
-
 fn sign_dpop(pres_key: &SigningKey, payload: &[u8], t_exec: u64) -> Vec<u8> {
     let mut msg = blake3::hash(payload).as_bytes().to_vec();
     msg.extend_from_slice(&t_exec.to_be_bytes());
@@ -142,7 +148,13 @@ fn test_hard_01_cgroup_toctou_symlink_and_traversal_veto() {
     let system_res = CgroupDescriptorResolver::open_system();
     match system_res {
         Ok(resolver) => {
-            let traversal_targets = ["../etc", "../../root", "foo/../../bar", "/absolute/path", ""];
+            let traversal_targets = [
+                "../etc",
+                "../../root",
+                "foo/../../bar",
+                "/absolute/path",
+                "",
+            ];
             for target in traversal_targets {
                 let res = resolver.resolve_and_verify(target, 12345);
                 assert!(res.is_err(), "Traversal path '{}' must be rejected", target);
@@ -247,7 +259,12 @@ fn test_hard_04_xdp_external_detach_and_unbacked_rejection() {
 
     // Protected management subnets must be vetoed before mutation
     let loopback = IpPrefix::host(Ipv4Addr::new(127, 0, 0, 1));
-    let veto_err = actuator.block_ip(loopback, ThreatReason::PortScan, 2_000_000_000, 1_000_000_000);
+    let veto_err = actuator.block_ip(
+        loopback,
+        ThreatReason::PortScan,
+        2_000_000_000,
+        1_000_000_000,
+    );
     assert!(matches!(veto_err, Err(XdpError::ManagementSubnetVeto(_))));
 }
 
@@ -364,7 +381,8 @@ fn test_hard_07_dpop_key_hijack_rejected_phi_2() {
 // =============================================================================
 #[test]
 fn test_hard_08_reconciliation_admission_and_lease_expiry() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
     let prefix = kargus_pep::actuator::IpPrefix::parse("198.51.100.42/32").unwrap();
     let action = kargus_pep::actuator::ReconciliationAction::ReassertBpfDrop(prefix);
@@ -372,9 +390,15 @@ fn test_hard_08_reconciliation_admission_and_lease_expiry() {
     // Calling apply_authorized_repair without canonical admission context must fail closed
     let token = kargus_common::CapabilityToken::default();
     let envelope = kargus_common::CapabilityEnvelope::default();
-    let unauth_context = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
-    let unauth_res = reconciler.apply_authorized_repair(&action, &unauth_context, 1_000, 5_000).unwrap();
-    assert_eq!(unauth_res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    let unauth_context =
+        kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
+    let unauth_res = reconciler
+        .apply_authorized_repair(&action, &unauth_context, 1_000, 5_000)
+        .unwrap();
+    assert_eq!(
+        unauth_res,
+        ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
+    );
 }
 
 // =============================================================================
@@ -382,16 +406,23 @@ fn test_hard_08_reconciliation_admission_and_lease_expiry() {
 // =============================================================================
 #[test]
 fn test_hard_09_safe_hold_e0_fail_closed_invariants() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
     let action = kargus_pep::actuator::ReconciliationAction::TransitionSafeHold;
 
     let token = kargus_common::CapabilityToken::default();
     let envelope = kargus_common::CapabilityEnvelope::default();
-    let valid_auth_context = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
+    let valid_auth_context =
+        kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-    let res = reconciler.apply_authorized_repair(&action, &valid_auth_context, 1_000, 5_000).unwrap();
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    let res = reconciler
+        .apply_authorized_repair(&action, &valid_auth_context, 1_000, 5_000)
+        .unwrap();
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
+    );
 }
 
 // =============================================================================

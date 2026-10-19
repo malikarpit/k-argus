@@ -6,11 +6,11 @@
 //! This is an MVP-grade design providing microsecond-latency token verification. Full SPIFFE X509-SVID
 //! certificate chain validation and automated CA enrollment are deferred to ENG-12 (see `svid.rs`).
 
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,10 +144,7 @@ fn secure_random_seed() -> Result<[u8; 32], getrandom::Error> {
 impl KeyRotationManager {
     /// Creates a rotation manager only when the operating system CSPRNG is
     /// available. There is deliberately no timestamp-derived seed fallback.
-    pub fn try_new(
-        authority_id: String,
-        grace_period_sec: u64,
-    ) -> Result<Self, getrandom::Error> {
+    pub fn try_new(authority_id: String, grace_period_sec: u64) -> Result<Self, getrandom::Error> {
         let mut seed = secure_random_seed()?;
         let manager = Self::from_seed(authority_id, &seed, grace_period_sec);
         seed.zeroize();
@@ -281,9 +278,8 @@ impl KeyRotationManager {
     pub fn prune_expired_keys(&mut self, now_sec: u64) -> usize {
         let grace_secs = self.grace_period.as_secs();
         let initial_len = self.retiring_keys.len();
-        self.retiring_keys.retain(|key| {
-            now_sec < key.retired_at_unix.saturating_add(grace_secs)
-        });
+        self.retiring_keys
+            .retain(|key| now_sec < key.retired_at_unix.saturating_add(grace_secs));
         initial_len - self.retiring_keys.len()
     }
 
@@ -424,11 +420,18 @@ mod tests {
         let (key_id_2, sig2) = mgr.sign_payload(payload);
 
         let ring = mgr.export_public_key_ring();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
 
         // Both active and retiring signatures verify within grace period
-        assert!(ring.verify_signature(&key_id_1, payload, &sig1, now).is_ok());
-        assert!(ring.verify_signature(&key_id_2, payload, &sig2, now).is_ok());
+        assert!(ring
+            .verify_signature(&key_id_1, payload, &sig1, now)
+            .is_ok());
+        assert!(ring
+            .verify_signature(&key_id_2, payload, &sig2, now)
+            .is_ok());
 
         // Retiring key fails after grace period expires
         let future_time = now + 61;
@@ -437,7 +440,9 @@ mod tests {
             Err("KEY_REVOKED_OR_EXPIRED")
         );
         // Active key still valid in the future
-        assert!(ring.verify_signature(&key_id_2, payload, &sig2, future_time).is_ok());
+        assert!(ring
+            .verify_signature(&key_id_2, payload, &sig2, future_time)
+            .is_ok());
     }
 
     #[test]
@@ -449,7 +454,10 @@ mod tests {
         let payload = b"PAYLOAD";
         let (_, sig) = mgr.sign_payload(payload);
 
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         mgr.revoke_key(&id1, now);
 
         let ring = mgr.export_public_key_ring();

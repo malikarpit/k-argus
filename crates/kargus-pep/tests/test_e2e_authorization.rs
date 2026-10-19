@@ -11,8 +11,7 @@ use std::time::Instant;
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
 use kargus_common::{
-    ActionProposalObject, ConfirmationLevel, ContainmentActionType, ExecutionOutcome,
-    ProcessAnchor,
+    ActionProposalObject, ConfirmationLevel, ContainmentActionType, ExecutionOutcome, ProcessAnchor,
 };
 use kargus_pep::{
     evaluate_admission, AdmissionContext, AuditLogger, DryRunDecisionTrace, DryRunTracer,
@@ -49,7 +48,8 @@ fn valid_proposal() -> ActionProposalObject {
         estimated_availability_impact: 0.05,
         estimated_security_benefit: 0.90,
         supporting_evidence_ids: vec!["ev-anom-001".to_string(), "ev-anom-002".to_string()],
-        consequence_certificate_hash: "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
+        consequence_certificate_hash:
+            "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
@@ -141,34 +141,41 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
 
     // 4. Zone 3E Post-Enforcement Sealed Audit Logging
     let mut logger = AuditLogger::new("pep-node-target-01".to_string());
-    let audit_record = logger.emit_audit_record(
-        "audit-001".to_string(),
-        token.capability_id.clone(),
-        proposal.proposal_id.clone(),
-        outcome,
-        ctx.current_time_ns,
-        18_500, // 18.5 us actuation latency
-        ConfirmationLevel::Committed,
-        1,
-    ).expect("emit audit_record failed");
+    let audit_record = logger
+        .emit_audit_record(
+            "audit-001".to_string(),
+            token.capability_id.clone(),
+            proposal.proposal_id.clone(),
+            outcome,
+            ctx.current_time_ns,
+            18_500, // 18.5 us actuation latency
+            ConfirmationLevel::Committed,
+            1,
+        )
+        .expect("emit audit_record failed");
 
-    assert_eq!(audit_record.outcome, ExecutionOutcome::AdmittedAndEnforced as i32);
+    assert_eq!(
+        audit_record.outcome,
+        ExecutionOutcome::AdmittedAndEnforced as i32
+    );
     assert_eq!(audit_record.executing_pep_id, "pep-node-target-01");
     assert_eq!(audit_record.prev_audit_record_hash, vec![0u8; 32]);
     assert_eq!(audit_record.current_audit_record_hash.len(), 32);
     assert_ne!(audit_record.current_audit_record_hash, vec![0u8; 32]);
 
     // Second audit record must chain hashes
-    let audit_record_2 = logger.emit_audit_record(
-        "audit-002".to_string(),
-        token.capability_id,
-        proposal.proposal_id,
-        outcome,
-        ctx.current_time_ns + 1_000,
-        15_000,
-        ConfirmationLevel::Committed,
-        2,
-    ).expect("emit audit_record_2 failed");
+    let audit_record_2 = logger
+        .emit_audit_record(
+            "audit-002".to_string(),
+            token.capability_id,
+            proposal.proposal_id,
+            outcome,
+            ctx.current_time_ns + 1_000,
+            15_000,
+            ConfirmationLevel::Committed,
+            2,
+        )
+        .expect("emit audit_record_2 failed");
 
     assert_eq!(
         audit_record_2.prev_audit_record_hash,
@@ -300,16 +307,16 @@ fn test_golden_fixtures_validity() {
 
     for file_name in required_files {
         let path = fixtures_dir.join(file_name);
-        assert!(
-            path.exists(),
-            "Golden fixture missing: {}",
-            path.display()
-        );
+        assert!(path.exists(), "Golden fixture missing: {}", path.display());
         let content = fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("Failed to read {}: {}", path.display(), e));
         let json: serde_json::Value = serde_json::from_str(&content)
             .unwrap_or_else(|e| panic!("Malformed JSON in {}: {}", path.display(), e));
-        assert!(json.is_object(), "Fixture {} must be a JSON object", file_name);
+        assert!(
+            json.is_object(),
+            "Fixture {} must be a JSON object",
+            file_name
+        );
     }
 }
 
@@ -336,7 +343,15 @@ fn test_performance_latency_budgets() {
     // Warm-up
     for i in 0..10 {
         let nonce = format!("00000000-0000-0000-0000-{:012x}", i + 1);
-        let _ = minter.mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, &nonce, 1_000_000_000, 5000);
+        let _ = minter.mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            &nonce,
+            1_000_000_000,
+            5000,
+        );
     }
 
     // Measure L_auth over 100 iterations
@@ -358,12 +373,20 @@ fn test_performance_latency_budgets() {
     }
     let elapsed_auth = t0.elapsed();
     let avg_l_auth_us = (elapsed_auth.as_micros() as f64) / (iterations as f64);
-    let budget_auth = if cfg!(debug_assertions) { 3500.0 } else { 500.0 };
-    println!("Measured average L_auth: {:.2} us (Budget: <= {:.2} us)", avg_l_auth_us, budget_auth);
+    let budget_auth = if cfg!(debug_assertions) {
+        3500.0
+    } else {
+        500.0
+    };
+    println!(
+        "Measured average L_auth: {:.2} us (Budget: <= {:.2} us)",
+        avg_l_auth_us, budget_auth
+    );
     assert!(
         avg_l_auth_us <= budget_auth,
         "L_auth exceeded budget: {:.2} us > {:.2} us",
-        avg_l_auth_us, budget_auth
+        avg_l_auth_us,
+        budget_auth
     );
 
     // Measure L_admit over 100 iterations
@@ -428,11 +451,16 @@ fn test_performance_latency_budgets() {
     }
     let elapsed_admit = t_admit_start.elapsed();
     let avg_l_admit_us = (elapsed_admit.as_micros() as f64) / (iterations as f64);
-    let budget_admit = if cfg!(debug_assertions) { 4500.0 } else { 500.0 };
+    let budget_admit = if cfg!(debug_assertions) {
+        4500.0
+    } else {
+        500.0
+    };
     println!("Measured average L_admit: {:.2} us (Budget: <= {:.2} us with dual Ed25519 DSSE + DPoP verify, within L_act <= 2ms)", avg_l_admit_us, budget_admit);
     assert!(
         avg_l_admit_us <= budget_admit,
         "L_admit exceeded budget: {:.2} us > {:.2} us",
-        avg_l_admit_us, budget_admit
+        avg_l_admit_us,
+        budget_admit
     );
 }

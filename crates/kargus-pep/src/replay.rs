@@ -200,7 +200,10 @@ impl PepReplayTracker for SlidingBitmaskReplayTracker {
         seq: u64,
         nonce_uuid: &[u8; 16],
     ) -> bool {
-        if self.bound_target_key.map_or(false, |bound| bound != *target_key) {
+        if self
+            .bound_target_key
+            .map_or(false, |bound| bound != *target_key)
+        {
             return false;
         }
         self.check_replay(seq, nonce_uuid)
@@ -212,7 +215,10 @@ impl PepReplayTracker for SlidingBitmaskReplayTracker {
         seq: u64,
         nonce_uuid: &[u8; 16],
     ) -> bool {
-        if self.bound_target_key.map_or(false, |bound| bound != *target_key) {
+        if self
+            .bound_target_key
+            .map_or(false, |bound| bound != *target_key)
+        {
             return false;
         }
         if !self.commit_replay(seq, nonce_uuid) {
@@ -272,7 +278,12 @@ impl TargetReplayManager {
     }
 
     /// Commit replay for one immutable target key.
-    pub fn commit_replay(&mut self, target_cgroup: &[u8; 32], seq: u64, uuid_bytes: &[u8; 16]) -> bool {
+    pub fn commit_replay(
+        &mut self,
+        target_cgroup: &[u8; 32],
+        seq: u64,
+        uuid_bytes: &[u8; 16],
+    ) -> bool {
         if !self.check_replay(target_cgroup, seq, uuid_bytes) {
             return false;
         }
@@ -479,14 +490,18 @@ impl DurablePepReplayStore {
             wal_len = wal_file.metadata()?.len();
         }
         if wal_len > WAL_MAX_BYTES {
-            return Err(invalid_store("replay WAL exceeds its configured maximum size"));
+            return Err(invalid_store(
+                "replay WAL exceeds its configured maximum size",
+            ));
         }
         wal_file.seek(SeekFrom::Start(0))?;
         let mut wal_header = [0u8; WAL_HEADER_LEN];
         wal_file.read_exact(&mut wal_header)?;
         let wal_generation = parse_wal_header(&wal_header)?;
         if wal_generation > snapshot_generation {
-            return Err(invalid_store("replay WAL generation is newer than its snapshot"));
+            return Err(invalid_store(
+                "replay WAL generation is newer than its snapshot",
+            ));
         }
         if wal_generation < snapshot_generation {
             // A crash after publishing a new snapshot but before replacing the
@@ -505,7 +520,9 @@ impl DurablePepReplayStore {
                 wal_file.read_exact(&mut record)?;
                 let (target, seq, nonce) = parse_wal_record(&record)?;
                 if !manager.commit_replay(&target, seq, &nonce) {
-                    return Err(invalid_store("replay WAL contains a duplicate or invalid transition"));
+                    return Err(invalid_store(
+                        "replay WAL contains a duplicate or invalid transition",
+                    ));
                 }
             }
             let complete_end = WAL_HEADER_LEN as u64 + complete_records * WAL_RECORD_LEN as u64;
@@ -537,13 +554,17 @@ impl DurablePepReplayStore {
     }
 
     fn compact(&mut self) -> io::Result<()> {
-        let next_generation = self.generation.checked_add(1)
+        let next_generation = self
+            .generation
+            .checked_add(1)
             .ok_or_else(|| invalid_store("replay snapshot generation exhausted"))?;
         let snapshot_next = self.directory.join("replay.snapshot.next");
         let mut file = open_private_file(&snapshot_next, true, true)?;
         self.manager.write_snapshot_to(&mut file, next_generation)?;
         if file.metadata()?.len() > SNAPSHOT_MAX_BYTES {
-            return Err(invalid_store("temporary replay snapshot exceeds its configured maximum"));
+            return Err(invalid_store(
+                "temporary replay snapshot exceeds its configured maximum",
+            ));
         }
         file.sync_all()?;
         fs::rename(&snapshot_next, self.directory.join("replay.snapshot"))?;
@@ -558,11 +579,21 @@ impl DurablePepReplayStore {
 }
 
 impl PepReplayTracker for DurablePepReplayStore {
-    fn check_replay_for_target(&self, target_key: &[u8; 32], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+    fn check_replay_for_target(
+        &self,
+        target_key: &[u8; 32],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
         !self.poisoned && self.manager.check_replay(target_key, seq, nonce_uuid)
     }
 
-    fn commit_replay_for_target(&mut self, target_key: &[u8; 32], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+    fn commit_replay_for_target(
+        &mut self,
+        target_key: &[u8; 32],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
         if self.poisoned || !self.manager.check_replay(target_key, seq, nonce_uuid) {
             return false;
         }
@@ -578,7 +609,12 @@ impl PepReplayTracker for DurablePepReplayStore {
             return false;
         }
         let record = make_wal_record(target_key, seq, nonce_uuid);
-        if self.wal_file.write_all(&record).and_then(|_| self.wal_file.sync_data()).is_err() {
+        if self
+            .wal_file
+            .write_all(&record)
+            .and_then(|_| self.wal_file.sync_data())
+            .is_err()
+        {
             self.poisoned = true;
             return false;
         }
@@ -601,7 +637,9 @@ impl PepReplayTracker for DurablePepReplayStore {
 
 impl Drop for DurablePepReplayStore {
     fn drop(&mut self) {
-        unsafe { libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN); }
+        unsafe {
+            libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN);
+        }
     }
 }
 
@@ -615,7 +653,10 @@ fn validate_private_directory(directory: &File) -> io::Result<()> {
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.permissions().mode() & 0o077 != 0
     {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "replay state directory must be service-owned and mode 0700"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "replay state directory must be service-owned and mode 0700",
+        ));
     }
     Ok(())
 }
@@ -627,24 +668,36 @@ fn validate_private_file(file: &File) -> io::Result<()> {
         || metadata.uid() != unsafe { libc::geteuid() }
         || metadata.permissions().mode() & 0o077 != 0
     {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "replay state files must be private, owner-controlled regular files"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "replay state files must be private, owner-controlled regular files",
+        ));
     }
     Ok(())
 }
 
 fn open_private_file(path: &Path, create: bool, truncate: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create(create).truncate(false)
-        .mode(0o600).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
     let file = options.open(path)?;
     validate_private_file(&file)?;
-    if truncate { file.set_len(0)?; }
+    if truncate {
+        file.set_len(0)?;
+    }
     Ok(file)
 }
 
 fn sync_directory(directory: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
-    options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
     options.open(directory)?.sync_all()
 }
 
@@ -706,15 +759,23 @@ fn parse_wal_record(record: &[u8]) -> io::Result<([u8; 32], u64, [u8; 16])> {
 
 fn load_snapshot(directory: &Path) -> io::Result<(TargetReplayManager, u64)> {
     let path = directory.join("replay.snapshot");
-    let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW).open(&path) {
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(&path)
+    {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((TargetReplayManager::new(), 0)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((TargetReplayManager::new(), 0))
+        }
         Err(error) => return Err(error),
     };
     validate_private_file(&file)?;
     let length = file.metadata()?.len();
     if length < SNAPSHOT_HEADER_LEN as u64 || length > SNAPSHOT_MAX_BYTES {
-        return Err(invalid_store("replay snapshot length is outside its configured bounds"));
+        return Err(invalid_store(
+            "replay snapshot length is outside its configured bounds",
+        ));
     }
     let mut header = [0u8; SNAPSHOT_HEADER_LEN];
     file.read_exact(&mut header)?;
@@ -723,14 +784,17 @@ fn load_snapshot(directory: &Path) -> io::Result<(TargetReplayManager, u64)> {
     let payload_len = u64::from_be_bytes(header[24..32].try_into().unwrap());
     let expected_payload_len = target_count
         .checked_mul(SNAPSHOT_ENTRY_LEN)
-        .ok_or_else(|| invalid_store("replay snapshot target count overflow"))? as u64;
+        .ok_or_else(|| invalid_store("replay snapshot target count overflow"))?
+        as u64;
     if &header[0..8] != SNAPSHOT_MAGIC
         || u32::from_be_bytes(header[8..12].try_into().unwrap()) != 1
         || target_count > MAX_TARGET_REPLAY_TRACKERS
         || payload_len != expected_payload_len
         || length != SNAPSHOT_HEADER_LEN as u64 + payload_len
     {
-        return Err(invalid_store("replay snapshot header or checksum is invalid"));
+        return Err(invalid_store(
+            "replay snapshot header or checksum is invalid",
+        ));
     }
     let mut manager = TargetReplayManager::new();
     let mut hasher = blake3::Hasher::new();
@@ -740,7 +804,9 @@ fn load_snapshot(directory: &Path) -> io::Result<(TargetReplayManager, u64)> {
         hasher.update(&entry);
         let (key, tracker) = TargetReplayManager::decode_snapshot_entry(&entry)?;
         if manager.trackers.insert(key, tracker).is_some() {
-            return Err(invalid_store("replay snapshot contains a duplicate target key"));
+            return Err(invalid_store(
+                "replay snapshot contains a duplicate target key",
+            ));
         }
     }
     if header[32..64] != *hasher.finalize().as_bytes() {
@@ -748,7 +814,9 @@ fn load_snapshot(directory: &Path) -> io::Result<(TargetReplayManager, u64)> {
     }
     let mut trailing = [0u8; 1];
     if file.read(&mut trailing)? != 0 || file.metadata()?.len() != length {
-        return Err(invalid_store("replay snapshot changed while being recovered"));
+        return Err(invalid_store(
+            "replay snapshot changed while being recovered",
+        ));
     }
     Ok((manager, generation))
 }
@@ -778,7 +846,12 @@ impl BoundedBloomFilter {
         Self {
             bits: vec![0u64; num_words],
             size_bits: num_words * 64,
-            seeds: [0x517cc1b727220a95, 0x9e3779b97f4a7c15, 0x85ebca6b, 0xc2b2ae35],
+            seeds: [
+                0x517cc1b727220a95,
+                0x9e3779b97f4a7c15,
+                0x85ebca6b,
+                0xc2b2ae35,
+            ],
         }
     }
 
@@ -848,16 +921,25 @@ impl TwoTierReplayStore {
         }
 
         // Tier 1: Per-target sliding window check
-        self.tier1_targets.check_replay(target_cgroup, seq, nonce_uuid)
+        self.tier1_targets
+            .check_replay(target_cgroup, seq, nonce_uuid)
     }
 
-    pub fn commit_replay(&mut self, target_cgroup: &[u8; 32], seq: u64, nonce_uuid: &[u8; 16]) -> bool {
+    pub fn commit_replay(
+        &mut self,
+        target_cgroup: &[u8; 32],
+        seq: u64,
+        nonce_uuid: &[u8; 16],
+    ) -> bool {
         if !self.check_replay(target_cgroup, seq, nonce_uuid) {
             return false;
         }
 
         // Commit to Tier 1 bitmask
-        if !self.tier1_targets.commit_replay(target_cgroup, seq, nonce_uuid) {
+        if !self
+            .tier1_targets
+            .commit_replay(target_cgroup, seq, nonce_uuid)
+        {
             return false;
         }
 

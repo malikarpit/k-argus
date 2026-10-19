@@ -7,8 +7,9 @@
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
-#[allow(unused_imports)]
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::RawFd;
+#[cfg(target_os = "linux")]
+use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -128,12 +129,7 @@ impl ObservationOracle {
             };
 
             let ctl_res = unsafe {
-                libc::epoll_ctl(
-                    epoll_fd.as_raw_fd(),
-                    libc::EPOLL_CTL_ADD,
-                    fd,
-                    &mut event,
-                )
+                libc::epoll_ctl(epoll_fd.as_raw_fd(), libc::EPOLL_CTL_ADD, fd, &mut event)
             };
             if ctl_res < 0 {
                 let err = io::Error::last_os_error();
@@ -164,12 +160,7 @@ impl ObservationOracle {
                 }
 
                 let wait_res = unsafe {
-                    libc::epoll_wait(
-                        epoll_fd.as_raw_fd(),
-                        events.as_mut_ptr(),
-                        1,
-                        timeout_ms,
-                    )
+                    libc::epoll_wait(epoll_fd.as_raw_fd(), events.as_mut_ptr(), 1, timeout_ms)
                 };
                 if wait_res < 0 {
                     let err = io::Error::last_os_error();
@@ -228,12 +219,7 @@ impl ObservationOracle {
             };
 
             let ctl_res = unsafe {
-                libc::epoll_ctl(
-                    epoll_fd.as_raw_fd(),
-                    libc::EPOLL_CTL_ADD,
-                    pidfd,
-                    &mut event,
-                )
+                libc::epoll_ctl(epoll_fd.as_raw_fd(), libc::EPOLL_CTL_ADD, pidfd, &mut event)
             };
             if ctl_res < 0 {
                 let err = io::Error::last_os_error();
@@ -258,12 +244,7 @@ impl ObservationOracle {
                 }
 
                 let wait_res = unsafe {
-                    libc::epoll_wait(
-                        epoll_fd.as_raw_fd(),
-                        events.as_mut_ptr(),
-                        1,
-                        timeout_ms,
-                    )
+                    libc::epoll_wait(epoll_fd.as_raw_fd(), events.as_mut_ptr(), 1, timeout_ms)
                 };
                 if wait_res < 0 {
                     let err = io::Error::last_os_error();
@@ -301,10 +282,14 @@ impl ObservationOracle {
             .take((MAX_EVENTS_BYTES + 1) as u64)
             .read_to_end(&mut buf)?;
         if buf.len() > MAX_EVENTS_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "cgroup.events exceeds size ceiling"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cgroup.events exceeds size ceiling",
+            ));
         }
-        let contents = std::str::from_utf8(&buf)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8"))?;
+        let contents = std::str::from_utf8(&buf).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8")
+        })?;
         let mut frozen = None;
         for line in contents.lines() {
             let mut fields = line.split_ascii_whitespace();
@@ -312,14 +297,27 @@ impl ObservationOracle {
                 let state = match (fields.next(), fields.next()) {
                     (Some("0"), None) => false,
                     (Some("1"), None) => true,
-                    _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed cgroup.events frozen state")),
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "malformed cgroup.events frozen state",
+                        ))
+                    }
                 };
                 if frozen.replace(state).is_some() {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate frozen state in cgroup.events"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "duplicate frozen state in cgroup.events",
+                    ));
                 }
             }
         }
-        frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events omitted frozen state"))
+        frozen.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cgroup.events omitted frozen state",
+            )
+        })
     }
 }
 
@@ -332,7 +330,8 @@ mod tests {
 
     #[test]
     fn test_verify_frozen_target_postcondition() {
-        let temp_dir = std::env::temp_dir().join(format!("test_oracle_cgroup_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_oracle_cgroup_{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp_dir);
         fs::create_dir_all(&temp_dir).unwrap();
 
@@ -350,18 +349,34 @@ mod tests {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
         let fd = unsafe { libc::open(path.as_ptr(), flags) };
         assert!(fd >= 0);
-        let handle = kargus_common::PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 10);
+        let handle =
+            kargus_common::PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 10);
 
-        let obs = ObservationOracle::verify_frozen_target_postcondition(&handle, 42, Duration::from_millis(10)).unwrap();
+        let obs = ObservationOracle::verify_frozen_target_postcondition(
+            &handle,
+            42,
+            Duration::from_millis(10),
+        )
+        .unwrap();
         assert!(matches!(obs, OracleObservation::EffectObserved { .. }));
 
         // Case 2: Frozen 1, but target PID 42 has migrated to another cgroup (SEC-TOCTOU-04) -> TargetMigrated
         fs::write(&procs_file, b"999\n").unwrap();
-        let obs_migrated = ObservationOracle::verify_frozen_target_postcondition(&handle, 42, Duration::from_millis(10)).unwrap();
+        let obs_migrated = ObservationOracle::verify_frozen_target_postcondition(
+            &handle,
+            42,
+            Duration::from_millis(10),
+        )
+        .unwrap();
         assert_eq!(obs_migrated, OracleObservation::TargetMigrated);
 
         // Case 3: Target PID 0 (unspecified target PID) -> EffectObserved
-        let obs_pid0 = ObservationOracle::verify_frozen_target_postcondition(&handle, 0, Duration::from_millis(10)).unwrap();
+        let obs_pid0 = ObservationOracle::verify_frozen_target_postcondition(
+            &handle,
+            0,
+            Duration::from_millis(10),
+        )
+        .unwrap();
         assert!(matches!(obs_pid0, OracleObservation::EffectObserved { .. }));
 
         let _ = fs::remove_dir_all(&temp_dir);

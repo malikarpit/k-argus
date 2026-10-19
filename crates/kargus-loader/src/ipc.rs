@@ -15,7 +15,8 @@ pub fn send_fd(socket_fd: RawFd, fd_to_send: RawFd) -> io::Result<()> {
             iov_len: 1,
         };
 
-        const CMSG_SPACE: usize = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as usize };
+        const CMSG_SPACE: usize =
+            unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as usize };
         let mut cmsg_buf = [0u8; CMSG_SPACE];
 
         let mut msghdr: libc::msghdr = std::mem::zeroed();
@@ -26,7 +27,10 @@ pub fn send_fd(socket_fd: RawFd, fd_to_send: RawFd) -> io::Result<()> {
 
         let cmsg = libc::CMSG_FIRSTHDR(&msghdr);
         if cmsg.is_null() {
-            return Err(io::Error::new(io::ErrorKind::Other, "CMSG_FIRSTHDR returned null"));
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "CMSG_FIRSTHDR returned null",
+            ));
         }
         (*cmsg).cmsg_level = libc::SOL_SOCKET;
         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
@@ -45,7 +49,10 @@ pub fn send_fd(socket_fd: RawFd, fd_to_send: RawFd) -> io::Result<()> {
     #[cfg(not(unix))]
     {
         let _ = (socket_fd, fd_to_send);
-        Err(io::Error::new(io::ErrorKind::Unsupported, "SCM_RIGHTS requires Unix OS"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SCM_RIGHTS requires Unix OS",
+        ))
     }
 }
 
@@ -59,7 +66,8 @@ pub fn recv_fd(socket_fd: RawFd) -> io::Result<OwnedFd> {
             iov_len: 1,
         };
 
-        const CMSG_SPACE: usize = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as usize };
+        const CMSG_SPACE: usize =
+            unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) as usize };
         let mut cmsg_buf = [0u8; CMSG_SPACE];
 
         let mut msghdr: libc::msghdr = std::mem::zeroed();
@@ -83,13 +91,19 @@ pub fn recv_fd(socket_fd: RawFd) -> io::Result<OwnedFd> {
             || (*cmsg).cmsg_level != libc::SOL_SOCKET
             || (*cmsg).cmsg_type != libc::SCM_RIGHTS
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "No SCM_RIGHTS descriptor received"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "No SCM_RIGHTS descriptor received",
+            ));
         }
 
         let data_ptr = libc::CMSG_DATA(cmsg).cast::<RawFd>();
         let received_fd = std::ptr::read_unaligned(data_ptr);
         if received_fd < 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Invalid descriptor received"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid descriptor received",
+            ));
         }
 
         #[cfg(not(target_os = "linux"))]
@@ -108,6 +122,9 @@ pub fn recv_fd(socket_fd: RawFd) -> io::Result<OwnedFd> {
     #[cfg(not(unix))]
     {
         let _ = socket_fd;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "SCM_RIGHTS requires Unix OS"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "SCM_RIGHTS requires Unix OS",
+        ))
     }
 }

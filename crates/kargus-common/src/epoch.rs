@@ -157,7 +157,10 @@ impl PersistentEpochStore {
             let mut b_bytes = [0u8; EpochSlot::SIZE];
             a_bytes.copy_from_slice(&buf[0..EpochSlot::SIZE]);
             b_bytes.copy_from_slice(&buf[EpochSlot::SIZE..EpochSlot::SIZE * 2]);
-            (Some(EpochSlot::from_bytes(&a_bytes)), Some(EpochSlot::from_bytes(&b_bytes)))
+            (
+                Some(EpochSlot::from_bytes(&a_bytes)),
+                Some(EpochSlot::from_bytes(&b_bytes)),
+            )
         } else if bytes_read >= EpochSlot::SIZE {
             let mut a_bytes = [0u8; EpochSlot::SIZE];
             a_bytes.copy_from_slice(&buf[0..EpochSlot::SIZE]);
@@ -197,10 +200,10 @@ impl PersistentEpochStore {
         let next_slot = if active_slot == 0 { 1 } else { 0 };
         let next_gen = active_gen
             .checked_add(1)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "Epoch generation counter overflow"))?;
+            .ok_or_else(|| std::io::Error::other("Epoch generation counter overflow"))?;
         let next_epoch = prev_epoch
             .checked_add(1)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "Monotonic epoch counter overflow"))?;
+            .ok_or_else(|| std::io::Error::other("Monotonic epoch counter overflow"))?;
 
         let new_record = EpochSlot::new(next_gen, next_epoch);
         let target_offset = (next_slot * EpochSlot::SIZE) as u64;
@@ -223,11 +226,11 @@ impl PersistentEpochStore {
         let next_gen = self
             .current_generation
             .checked_add(1)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "Epoch generation counter overflow"))?;
+            .ok_or_else(|| std::io::Error::other("Epoch generation counter overflow"))?;
         let next_epoch = self
             .current_epoch
             .checked_add(1)
-            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "Monotonic epoch counter overflow"))?;
+            .ok_or_else(|| std::io::Error::other("Monotonic epoch counter overflow"))?;
 
         let new_record = EpochSlot::new(next_gen, next_epoch);
         let target_offset = (next_slot * EpochSlot::SIZE) as u64;
@@ -299,7 +302,13 @@ mod tests {
     #[test]
     fn test_persistent_epoch_store_lifecycle() {
         let tmp_dir = std::env::temp_dir();
-        let path = tmp_dir.join(format!("kargus_test_epoch_{}.state", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let path = tmp_dir.join(format!(
+            "kargus_test_epoch_{}.state",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
 
         // 1. Initial boot: should start at epoch 1, gen 1 in Slot 0
         {
@@ -319,7 +328,8 @@ mod tests {
 
         // 3. Restart again: should advance to epoch 3, gen 3 in Slot 0
         {
-            let mut store = PersistentEpochStore::initialize(&path).expect("restart 3 initialize failed");
+            let mut store =
+                PersistentEpochStore::initialize(&path).expect("restart 3 initialize failed");
             assert_eq!(store.current_epoch(), 3);
             assert_eq!(store.current_generation(), 3);
             assert_eq!(store.active_slot(), 0);
@@ -334,7 +344,11 @@ mod tests {
 
         // 4. Simulate crash with torn write on Slot 1: corrupt Slot 1
         {
-            let mut file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
             let buf = [0xFFu8; EpochSlot::SIZE];
             file.seek(SeekFrom::Start(EpochSlot::SIZE as u64)).unwrap();
             file.write_all(&buf).unwrap();
@@ -351,7 +365,11 @@ mod tests {
 
         // 5. Simulate total corruption of both slots: fail-closed per INV-P11-09
         {
-            let mut file = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
             let buf = [0xFFu8; EpochSlot::SIZE * 2];
             file.seek(SeekFrom::Start(0)).unwrap();
             file.write_all(&buf).unwrap();

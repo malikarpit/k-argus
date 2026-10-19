@@ -27,11 +27,21 @@ fn test_inv_p11_02_e3_e5_freeze_and_e0_e2_degraded_continuation() {
 
     // In steady-state healthy condition, all tiers are permitted
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::Permitted
     );
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeNetworkIsolate,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::Permitted
     );
 
@@ -40,33 +50,63 @@ fn test_inv_p11_02_e3_e5_freeze_and_e0_e2_degraded_continuation() {
 
     // Tiers E0–E2 continue with DegradedLocalPermitted marker
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeSafeHold, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeSafeHold,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::DegradedLocalPermitted
     );
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::DegradedLocalPermitted
     );
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeBpfLsmBlock, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeBpfLsmBlock,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::DegradedLocalPermitted
     );
 
     // Tiers E3–E5 are strictly frozen (INV-P11-02)
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeNetworkIsolate,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeNetworkIsolate
         }
     );
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeProcessTerminate, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeProcessTerminate,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeProcessTerminate
         }
     );
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNodeDrain, t_now - 100, t_now),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeNodeDrain,
+            t_now - 100,
+            t_now
+        ),
         AuthorizationOutcome::FrozenPartitionRejected {
             action_type: ContainmentActionType::ActionTypeNodeDrain
         }
@@ -80,19 +120,34 @@ fn test_inv_p11_05_hard_stale_lease_expiration() {
 
     // Within lease window: permitted
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 499_999_999),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            issued_ns,
+            issued_ns + 499_999_999
+        ),
         AuthorizationOutcome::Permitted
     );
 
     // Exactly at expiry boundary: permitted
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_000),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            issued_ns,
+            issued_ns + 500_000_000
+        ),
         AuthorizationOutcome::Permitted
     );
 
     // 1 ns past expiry: expired lease rejected
     assert_eq!(
-        ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, issued_ns, issued_ns + 500_000_001),
+        ctrl.evaluate_local_monotonic_containment_request(
+            1,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            issued_ns,
+            issued_ns + 500_000_001
+        ),
         AuthorizationOutcome::ExpiredLeaseRejected
     );
 }
@@ -101,7 +156,10 @@ fn test_inv_p11_05_hard_stale_lease_expiration() {
 fn test_inv_p11_09_mr7_anti_resurrection_across_crash_restart() {
     let tmp_path = std::env::temp_dir().join(format!(
         "kargus_test_crash_recovery_{}.state",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
 
     // Phase 1: Pre-crash lifecycle
@@ -145,7 +203,10 @@ fn test_inv_p11_09_mr7_anti_resurrection_across_crash_restart() {
 fn test_torn_write_slot_corruption_fallback() {
     let tmp_path = std::env::temp_dir().join(format!(
         "kargus_test_torn_write_{}.state",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
 
     // Initialize: Slot 0 active (gen 1, epoch 1)
@@ -164,7 +225,11 @@ fn test_torn_write_slot_corruption_fallback() {
 
     // Simulate crash with torn write on Slot 1 by corrupting its bytes
     {
-        let mut file = OpenOptions::new().read(true).write(true).open(&tmp_path).unwrap();
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&tmp_path)
+            .unwrap();
         file.seek(SeekFrom::Start(EpochSlot::SIZE as u64)).unwrap();
         file.write_all(&[0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
         file.sync_all().unwrap();
@@ -204,7 +269,10 @@ fn test_dedup_and_sender_isolation_mr1() {
 fn test_history_ledger_recording_and_verification() {
     let tmp_path = std::env::temp_dir().join(format!(
         "kargus_test_ledger_{}.jsonl",
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
 
     let mut recorder = HistoryLedgerRecorder::new("ns-node1", 1);

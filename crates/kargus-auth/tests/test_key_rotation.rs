@@ -2,12 +2,12 @@
 //! Concurrency and Zero-Downtime Cryptographic Key Ring Rollover Tests.
 //! Validates Theorem 24.1, ADR-0005, and Invariants INV-KEY-01 through INV-KEY-05.
 
+use ed25519_dalek::Signer;
+use kargus_auth::rotation::KeyRotationManager;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use ed25519_dalek::Signer;
-use kargus_auth::rotation::KeyRotationManager;
 
 #[test]
 fn test_concurrent_zero_downtime_key_rotation() {
@@ -100,7 +100,9 @@ fn test_concurrent_zero_downtime_key_rotation() {
         let mut mgr = manager.write().unwrap();
         let _key3_id = mgr.stage_new_key();
         *ring_holder.write().unwrap() = mgr.export_public_key_ring();
-        let _ = mgr.rotate_active_key().expect("second rotation should succeed");
+        let _ = mgr
+            .rotate_active_key()
+            .expect("second rotation should succeed");
         *ring_holder.write().unwrap() = mgr.export_public_key_ring();
     }
 
@@ -144,7 +146,10 @@ fn test_neg_key_01_staged_key_rejection() {
     let sig = staged_key.signing_key.sign(payload).to_bytes();
 
     let ring = mgr.export_public_key_ring();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
 
     // Verification must fail closed because key is not yet active
     let res = ring.verify_signature(&staged_id, payload, &sig, now);
@@ -160,10 +165,15 @@ fn test_neg_key_02_expired_grace_period_rejection() {
     mgr.rotate_active_key().unwrap();
 
     let ring = mgr.export_public_key_ring();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
 
     // Within grace period (t = now + 5s): allowed
-    assert!(ring.verify_signature(&key1_id, b"CANONICAL_ACTION", &sig1, now + 5).is_ok());
+    assert!(ring
+        .verify_signature(&key1_id, b"CANONICAL_ACTION", &sig1, now + 5)
+        .is_ok());
 
     // Beyond grace period (t = now + 11s): vetoed
     assert_eq!(
@@ -176,7 +186,10 @@ fn test_neg_key_02_expired_grace_period_rejection() {
 fn test_neg_key_03_unknown_key_id_rejection() {
     let mgr = KeyRotationManager::new("auth-test".into(), 60);
     let ring = mgr.export_public_key_ring();
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
 
     let fake_sig = [0u8; 64];
     assert_eq!(
@@ -189,7 +202,10 @@ fn test_neg_key_03_unknown_key_id_rejection() {
 fn test_neg_key_04_revoked_key_rejection() {
     let mut mgr = KeyRotationManager::new("auth-test".into(), 60);
     let (key_id, sig) = mgr.sign_payload(b"AUTHORIZED_PAYLOAD");
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
 
     // Revoke key
     mgr.revoke_key(&key_id, now);

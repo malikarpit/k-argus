@@ -53,7 +53,9 @@ impl ConflictDomainLockTable {
         }
 
         state.active_locks.insert(domain.to_string());
-        state.fencing_watermarks.insert(domain.to_string(), fencing_token);
+        state
+            .fencing_watermarks
+            .insert(domain.to_string(), fencing_token);
         Ok(())
     }
 

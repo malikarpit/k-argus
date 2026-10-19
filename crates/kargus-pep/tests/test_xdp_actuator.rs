@@ -20,10 +20,16 @@ fn test_xdp_basic_lifecycle() {
     assert_eq!(actuator.interface_name(), "eth0");
     assert_eq!(actuator.mode(), XdpAttachmentMode::NativeDriver);
     // FIX-003: Constructor must NOT report attached without kernel verification
-    assert!(!actuator.is_attached(), "FIX-003: Constructor must not auto-attach");
+    assert!(
+        !actuator.is_attached(),
+        "FIX-003: Constructor must not auto-attach"
+    );
     // The adapter has no kernel link backend yet; explicit attach must fail closed.
     assert!(actuator.attach().is_err());
-    assert!(!actuator.is_attached(), "A userspace boolean is not kernel attachment evidence");
+    assert!(
+        !actuator.is_attached(),
+        "A userspace boolean is not kernel attachment evidence"
+    );
     assert_eq!(actuator.get_active_rules().len(), 0);
 }
 
@@ -35,7 +41,9 @@ fn test_xdp_packet_path_does_not_claim_enforcement_without_kernel_backend() {
 
     // Block 198.51.100.42/32
     let bad_host = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 42));
-    assert!(actuator.block_ip(bad_host.clone(), ThreatReason::C2Beacon, future_lease, now).is_err());
+    assert!(actuator
+        .block_ip(bad_host.clone(), ThreatReason::C2Beacon, future_lease, now)
+        .is_err());
 
     assert!(!actuator.is_blocked(Ipv4Addr::new(198, 51, 100, 42), now));
     assert!(!actuator.is_blocked(Ipv4Addr::new(198, 51, 100, 43), now));
@@ -62,7 +70,9 @@ fn test_xdp_prefix_rule_is_not_claimed_without_kernel_backend() {
 
     // Block entire /24 subnet: 203.0.113.0/24
     let subnet = IpPrefix::parse("203.0.113.0/24").expect("Invalid CIDR");
-    assert!(actuator.block_ip(subnet, ThreatReason::Exfiltration, lease, now).is_err());
+    assert!(actuator
+        .block_ip(subnet, ThreatReason::Exfiltration, lease, now)
+        .is_err());
 
     // All IPs in 203.0.113.0/24 must be blocked
     assert!(!actuator.is_blocked(Ipv4Addr::new(203, 0, 113, 1), now));
@@ -81,12 +91,18 @@ fn test_neg_p05_03_management_subnet_veto() {
     // Attempt to block loopback 127.0.0.1
     let loopback = IpPrefix::host(Ipv4Addr::new(127, 0, 0, 1));
     let err_loopback = actuator.block_ip(loopback, ThreatReason::PortScan, lease, now);
-    assert!(matches!(err_loopback, Err(XdpError::ManagementSubnetVeto(_))));
+    assert!(matches!(
+        err_loopback,
+        Err(XdpError::ManagementSubnetVeto(_))
+    ));
 
     // Attempt to block default gateway 10.0.0.1
     let gateway = IpPrefix::host(Ipv4Addr::new(10, 0, 0, 1));
     let err_gateway = actuator.block_ip(gateway, ThreatReason::PortScan, lease, now);
-    assert!(matches!(err_gateway, Err(XdpError::ManagementSubnetVeto(_))));
+    assert!(matches!(
+        err_gateway,
+        Err(XdpError::ManagementSubnetVeto(_))
+    ));
 }
 
 #[test]
@@ -116,7 +132,9 @@ fn test_neg_p05_07_stale_lease_never_creates_unbacked_rule() {
     let lease = t0 + 2_000_000_000; // expires at t0 + 2s
 
     let target = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 88));
-    assert!(actuator.block_ip(target, ThreatReason::C2Beacon, lease, t0).is_err());
+    assert!(actuator
+        .block_ip(target, ThreatReason::C2Beacon, lease, t0)
+        .is_err());
 
     // No kernel attachment means this simulation cannot claim an enforced drop.
     assert_eq!(
@@ -163,9 +181,15 @@ fn test_xdp_lease_pruning_does_not_claim_kernel_state() {
     let p2 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 11));
     let p3 = IpPrefix::host(Ipv4Addr::new(198, 51, 100, 12));
 
-    assert!(actuator.block_ip(p1, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0).is_err());
-    assert!(actuator.block_ip(p2, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0).is_err());
-    assert!(actuator.block_ip(p3, ThreatReason::C2Beacon, 0, t0).is_err());
+    assert!(actuator
+        .block_ip(p1, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0)
+        .is_err());
+    assert!(actuator
+        .block_ip(p2, ThreatReason::C2Beacon, t0 + 1_000_000_000, t0)
+        .is_err());
+    assert!(actuator
+        .block_ip(p3, ThreatReason::C2Beacon, 0, t0)
+        .is_err());
 
     assert!(actuator.get_active_rules().is_empty());
 

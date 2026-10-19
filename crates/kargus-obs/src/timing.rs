@@ -109,7 +109,11 @@ impl StageTimingAdapter {
     }
 
     /// Exports to canonical Protobuf StageTimingTrace.
-    pub fn to_stage_timing_trace(&self, trace_uuid: &str, correlation_id: &str) -> StageTimingTrace {
+    pub fn to_stage_timing_trace(
+        &self,
+        trace_uuid: &str,
+        correlation_id: &str,
+    ) -> StageTimingTrace {
         StageTimingTrace {
             trace_uuid: trace_uuid.to_string(),
             correlation_id: correlation_id.to_string(),
@@ -167,7 +171,10 @@ mod tests {
 
         assert!(adapter.coord.is_monotonic());
         assert!(adapter.l_obs_ns() == 2000);
-        assert!(adapter.l_obs_ns() <= 5000, "L_obs must be <= 5us (INV-P12-02)");
+        assert!(
+            adapter.l_obs_ns() <= 5000,
+            "L_obs must be <= 5us (INV-P12-02)"
+        );
 
         let trace = adapter.to_stage_timing_trace("tr-001", "corr-001");
         assert_eq!(trace.trace_uuid, "tr-001");

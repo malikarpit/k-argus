@@ -103,8 +103,7 @@ impl PartitionPolicyController {
         // Signed issuance time is UTC and comparable across hosts. Do not compare
         // it directly with this host's CLOCK_MONOTONIC epoch. The bounded wall-clock
         // discipline assumption is shared with target-side capability admission.
-        if token_issued_wall_unix_ns
-            > current_wall_unix_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+        if token_issued_wall_unix_ns > current_wall_unix_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
             || current_wall_unix_ns
                 > token_issued_wall_unix_ns.saturating_add(self.max_stale_lease_ns)
         {
@@ -145,15 +144,13 @@ impl PartitionPolicyController {
         }
 
         // Enforce INV-P11-05 & P5.5-11: Reject future token beyond clock dispersion
-        if token_issued_monotonic_ns
-            > current_monotonic_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+        if token_issued_monotonic_ns > current_monotonic_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
         {
             return AuthorizationOutcome::ExpiredLeaseRejected;
         }
 
         // Enforce INV-P11-05: Check hard token lease expiry (tau_st <= 500ms)
-        if current_monotonic_ns
-            > token_issued_monotonic_ns.saturating_add(self.max_stale_lease_ns)
+        if current_monotonic_ns > token_issued_monotonic_ns.saturating_add(self.max_stale_lease_ns)
         {
             return AuthorizationOutcome::ExpiredLeaseRejected;
         }
@@ -161,8 +158,7 @@ impl PartitionPolicyController {
         match self.partition_state {
             NodePartitionState::Healthy => AuthorizationOutcome::Permitted,
 
-            NodePartitionState::Suspect
-            | NodePartitionState::Partitioned => {
+            NodePartitionState::Suspect | NodePartitionState::Partitioned => {
                 match action_type {
                     // Tiers E0, E1, E2 continue autonomously with degraded-mode marker
                     ContainmentActionType::ActionTypeSafeHold
@@ -187,7 +183,11 @@ impl PartitionPolicyController {
 
             NodePartitionState::Recovering => {
                 // If anti-flapping dwell timer has elapsed, steady state is restored (ADR-0026)
-                if current_monotonic_ns >= self.recovery_entered_at_ns.saturating_add(self.recovery_dwell_ns) {
+                if current_monotonic_ns
+                    >= self
+                        .recovery_entered_at_ns
+                        .saturating_add(self.recovery_dwell_ns)
+                {
                     AuthorizationOutcome::Permitted
                 } else {
                     // While in recovery dwell window, high-impact actions remain frozen
@@ -267,15 +267,30 @@ mod tests {
     fn test_healthy_state_allows_all_tiers() {
         let ctrl = PartitionPolicyController::new(1, DEFAULT_MAX_STALE_LEASE_NS);
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::Permitted
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::Permitted
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeProcessTerminate, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeProcessTerminate,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::Permitted
         );
     }
@@ -287,33 +302,63 @@ mod tests {
 
         // Low-impact tiers continue autonomously (DegradedLocalPermitted)
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeSafeHold, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeSafeHold,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::DegradedLocalPermitted
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::DegradedLocalPermitted
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeBpfLsmBlock, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeBpfLsmBlock,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::DegradedLocalPermitted
         );
 
         // High-impact tiers strictly freeze (INV-P11-02)
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::FrozenPartitionRejected {
                 action_type: ContainmentActionType::ActionTypeNetworkIsolate
             }
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeProcessTerminate, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeProcessTerminate,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::FrozenPartitionRejected {
                 action_type: ContainmentActionType::ActionTypeProcessTerminate
             }
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNodeDrain, 1000, 1100),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeNodeDrain,
+                1000,
+                1100
+            ),
             AuthorizationOutcome::FrozenPartitionRejected {
                 action_type: ContainmentActionType::ActionTypeNodeDrain
             }
@@ -322,27 +367,43 @@ mod tests {
 
     #[test]
     fn test_recovery_dwell_window_behavior() {
-        let mut ctrl = PartitionPolicyController::with_dwell(1, DEFAULT_MAX_STALE_LEASE_NS, 5_000_000_000);
+        let mut ctrl =
+            PartitionPolicyController::with_dwell(1, DEFAULT_MAX_STALE_LEASE_NS, 5_000_000_000);
         let recovery_start = 10_000_000_000u64;
         ctrl.set_partition_state(NodePartitionState::Recovering, recovery_start);
 
         // At 2 seconds into recovery (dwell active), E3 is still frozen
         let during_dwell = recovery_start + 2_000_000_000;
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, during_dwell - 100, during_dwell),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                during_dwell - 100,
+                during_dwell
+            ),
             AuthorizationOutcome::FrozenPartitionRejected {
                 action_type: ContainmentActionType::ActionTypeNetworkIsolate
             }
         );
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, during_dwell - 100, during_dwell),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                during_dwell - 100,
+                during_dwell
+            ),
             AuthorizationOutcome::DegradedLocalPermitted
         );
 
         // At 5.1 seconds into recovery (dwell elapsed), E3 is permitted
         let after_dwell = recovery_start + 5_100_000_000;
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeNetworkIsolate, after_dwell - 100, after_dwell),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                after_dwell - 100,
+                after_dwell
+            ),
             AuthorizationOutcome::Permitted
         );
     }
@@ -355,21 +416,36 @@ mod tests {
         // Issued within 100ms tolerance in future: accepted
         let within_skew = current_ns + 50_000_000;
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, within_skew, current_ns),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                within_skew,
+                current_ns
+            ),
             AuthorizationOutcome::Permitted
         );
 
         // Issued at exact boundary (100ms in future): accepted
         let exact_skew = current_ns + CLOCK_SKEW_TOLERANCE_NS;
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, exact_skew, current_ns),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                exact_skew,
+                current_ns
+            ),
             AuthorizationOutcome::Permitted
         );
 
         // Issued 100ms + 1ns in future: rejected (ExpiredLeaseRejected)
         let beyond_skew = current_ns + CLOCK_SKEW_TOLERANCE_NS + 1;
         assert_eq!(
-            ctrl.evaluate_local_monotonic_containment_request(1, ContainmentActionType::ActionTypeCgroupFreeze, beyond_skew, current_ns),
+            ctrl.evaluate_local_monotonic_containment_request(
+                1,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                beyond_skew,
+                current_ns
+            ),
             AuthorizationOutcome::ExpiredLeaseRejected
         );
     }

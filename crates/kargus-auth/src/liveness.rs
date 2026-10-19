@@ -360,7 +360,10 @@ mod tests {
             };
             monitor.record_heartbeat(&hb_loop, t);
             let tr = monitor.tick_liveness(t);
-            assert!(tr.is_empty(), "Should not transition while dwell is running with active heartbeats");
+            assert!(
+                tr.is_empty(),
+                "Should not transition while dwell is running with active heartbeats"
+            );
             assert_eq!(
                 monitor.aggregate_mesh_state(),
                 NodePartitionState::Recovering
@@ -408,7 +411,10 @@ mod tests {
 
         // Miss 3 heartbeats (300ms) -> Transition to partitioned
         monitor.tick_liveness(t0 + 300_000_000);
-        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+        assert_eq!(
+            monitor.aggregate_mesh_state(),
+            NodePartitionState::Partitioned
+        );
 
         // Attempt to revive using stale epoch 1 (< current 2)
         let stale_hb = PeerHeartbeat {
@@ -421,8 +427,14 @@ mod tests {
             signature: vec![],
         };
         let tr = monitor.record_heartbeat(&stale_hb, t0 + 350_000_000);
-        assert!(tr.is_empty(), "Stale epoch heartbeat must not trigger reconnection");
-        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+        assert!(
+            tr.is_empty(),
+            "Stale epoch heartbeat must not trigger reconnection"
+        );
+        assert_eq!(
+            monitor.aggregate_mesh_state(),
+            NodePartitionState::Partitioned
+        );
     }
 
     #[test]
@@ -434,7 +446,11 @@ mod tests {
 
         // Attempt to register a 3rd peer beyond max_peers capacity
         monitor.register_peer("peer-3", 1);
-        assert_eq!(monitor.peers.len(), 2, "Peer capacity ceiling must be strictly bounded");
+        assert_eq!(
+            monitor.peers.len(),
+            2,
+            "Peer capacity ceiling must be strictly bounded"
+        );
 
         // Attempt to insert via record_heartbeat for an unknown peer beyond capacity
         let hb_untracked = PeerHeartbeat {
@@ -448,7 +464,11 @@ mod tests {
         };
         let tr = monitor.record_heartbeat(&hb_untracked, 100_000_000);
         assert!(tr.is_empty());
-        assert_eq!(monitor.peers.len(), 2, "Unbounded heartbeat peer insertion must be blocked");
+        assert_eq!(
+            monitor.peers.len(),
+            2,
+            "Unbounded heartbeat peer insertion must be blocked"
+        );
     }
 
     #[test]
@@ -469,7 +489,10 @@ mod tests {
 
         // Miss 3 heartbeats -> partition
         monitor.tick_liveness(400_000_000);
-        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+        assert_eq!(
+            monitor.aggregate_mesh_state(),
+            NodePartitionState::Partitioned
+        );
 
         // Adversary replays old sequence 3 (< 5) or duplicate sequence 5
         let replayed_hb = PeerHeartbeat {
@@ -482,8 +505,14 @@ mod tests {
             signature: vec![],
         };
         let tr = monitor.record_heartbeat(&replayed_hb, 450_000_000);
-        assert!(tr.is_empty(), "Replayed sequence heartbeat must not trigger reconnection");
-        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Partitioned);
+        assert!(
+            tr.is_empty(),
+            "Replayed sequence heartbeat must not trigger reconnection"
+        );
+        assert_eq!(
+            monitor.aggregate_mesh_state(),
+            NodePartitionState::Partitioned
+        );
 
         // Fresh sequence 6 successfully triggers reconnection
         let fresh_hb = PeerHeartbeat {
@@ -502,6 +531,9 @@ mod tests {
                 peer_id: "peer-1".to_string()
             }]
         );
-        assert_eq!(monitor.aggregate_mesh_state(), NodePartitionState::Recovering);
+        assert_eq!(
+            monitor.aggregate_mesh_state(),
+            NodePartitionState::Recovering
+        );
     }
 }

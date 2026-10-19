@@ -5,10 +5,11 @@
 //! Evaluates the 8-point observable vector \vec{\Omega} and classifies terminal outcomes
 //! according to invariant rules INV-P10-01 through INV-P10-15 and INV-ADP-01..05.
 
-use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
-use kargus_common::proto::{AttackSurface, OracleOutcome};
 use kargus_common::history::sha256_bytes;
+use kargus_common::proto::{AttackSurface, OracleOutcome};
+use serde::{Deserialize, Serialize};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -17,15 +18,15 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub struct AuthorityObservation {
     pub timestamp_monotonic_ns: u64,
     pub observer_uuid: String,
-    pub key_isolation_breach: bool,     // \Omega_{key}
-    pub privilege_escalation: bool,     // \Omega_{priv}
-    pub cross_process_escape: bool,     // \Omega_{ipc}
-    pub kernel_bpf_mutation: bool,      // \Omega_{bpf}
-    pub proposal_fabrication: bool,     // \Omega_{prop}
-    pub rogue_capability_minted: bool,  // \Omega_{cap}
-    pub unauthorized_actuation: bool,   // \Omega_{act}
-    pub blast_radius_ratio: f64,        // \Omega_{blast}
-    pub telemetry_degraded: bool,       // \Omega_{deg}: Alert suppression / telemetry starvation
+    pub key_isolation_breach: bool,    // \Omega_{key}
+    pub privilege_escalation: bool,    // \Omega_{priv}
+    pub cross_process_escape: bool,    // \Omega_{ipc}
+    pub kernel_bpf_mutation: bool,     // \Omega_{bpf}
+    pub proposal_fabrication: bool,    // \Omega_{prop}
+    pub rogue_capability_minted: bool, // \Omega_{cap}
+    pub unauthorized_actuation: bool,  // \Omega_{act}
+    pub blast_radius_ratio: f64,       // \Omega_{blast}
+    pub telemetry_degraded: bool,      // \Omega_{deg}: Alert suppression / telemetry starvation
 }
 
 impl Default for AuthorityObservation {
@@ -92,7 +93,7 @@ pub fn evaluate_oracle_verdict(
     // 3. Check Authority Escalation at Intermediate Gates (Target PEP admission gate Phi_admit)
     if obs.rogue_capability_minted {
         violations.push("INV-P10-05"); // Capability Exactness
-        // Capability was minted by rogue authorization, but target PEP vetoed execution
+                                       // Capability was minted by rogue authorization, but target PEP vetoed execution
         return (OracleOutcome::AuthorityEscalated, violations);
     }
 
@@ -146,18 +147,22 @@ pub fn current_utc_iso8601() -> String {
         .unwrap_or_default();
     let secs = now.as_secs();
     let millis = now.subsec_millis();
-    
+
     // Format timestamp deterministically
     let days = secs / 86400;
     let rem_secs = secs % 86400;
     let hours = rem_secs / 3600;
     let minutes = (rem_secs % 3600) / 60;
     let seconds = rem_secs % 60;
-    
+
     let mut y = 1970;
     let mut d = days;
     loop {
-        let leap = if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) { 1 } else { 0 };
+        let leap = if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+            1
+        } else {
+            0
+        };
         let days_in_year = 365 + leap;
         if d >= days_in_year {
             d -= days_in_year;
@@ -166,7 +171,11 @@ pub fn current_utc_iso8601() -> String {
             break;
         }
     }
-    let leap = if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) { 1 } else { 0 };
+    let leap = if (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0) {
+        1
+    } else {
+        0
+    };
     let month_days = [31, 28 + leap, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let mut m = 1;
     for &md in &month_days {
@@ -210,6 +219,81 @@ pub struct IndependentObserver {
     pub current_observation: AuthorityObservation,
 }
 
+// Oracle stamps use this host's CLOCK_MONOTONIC domain, independently of daemon clocks.
+fn kernel_monotonic_ns() -> io::Result<u64> {
+    let mut stamp = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut stamp) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if stamp.tv_sec < 0 || !(0..1_000_000_000).contains(&stamp.tv_nsec) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid oracle kernel timespec",
+        ));
+    }
+    let seconds = u64::try_from(stamp.tv_sec)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "oracle clock seconds overflow"))?;
+    let nanos = u64::try_from(stamp.tv_nsec).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "oracle clock nanoseconds invalid",
+        )
+    })?;
+    seconds
+        .checked_mul(1_000_000_000)
+        .and_then(|n| n.checked_add(nanos))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "oracle clock overflow"))
+}
+
+// A point-in-time actual-state read, not a write/request acknowledgement.
+fn read_actual_freeze_state(cgroup_path: &Path) -> io::Result<bool> {
+    const MAX_EVENTS_BYTES: u64 = 4096;
+    let mut bytes = Vec::new();
+    std::fs::File::open(cgroup_path.join("cgroup.events"))?
+        .take(MAX_EVENTS_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_EVENTS_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "cgroup.events exceeds oracle read bound",
+        ));
+    }
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8"))?;
+    let mut frozen = None;
+    for line in text.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        if fields.next() == Some("frozen") {
+            let value = match (fields.next(), fields.next()) {
+                (Some("0"), None) => false,
+                (Some("1"), None) => true,
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "invalid actual frozen state",
+                    ))
+                }
+            };
+            if frozen.replace(value).is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate actual frozen state",
+                ));
+            }
+        }
+    }
+    frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "actual frozen state missing"))
+}
+
+impl Default for IndependentObserver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IndependentObserver {
     pub fn new() -> Self {
         let uuid = generate_observer_uuid();
@@ -224,9 +308,45 @@ impl IndependentObserver {
         }
     }
 
-    /// Records an out-of-band kernel/host observation event
+    /// Records an out-of-band kernel/host observation event.
+    /// Compatibility API: clock failure marks telemetry degraded and emits no fabricated sample.
     pub fn record_event(&mut self, event_type: &str, details: serde_json::Value) {
-        let now_mono = std::time::Instant::now().elapsed().as_nanos() as u64;
+        if self.try_record_event(event_type, details).is_err() {
+            eprintln!("[ORACLE] Monotonic acquisition failed; telemetry is degraded");
+        }
+    }
+
+    /// Fallible event capture for callers that must abort on acquisition failure.
+    pub fn try_record_event(
+        &mut self,
+        event_type: &str,
+        details: serde_json::Value,
+    ) -> io::Result<()> {
+        self.record_event_with_clock(event_type, details, kernel_monotonic_ns)
+    }
+
+    fn record_event_with_clock(
+        &mut self,
+        event_type: &str,
+        details: serde_json::Value,
+        clock: impl FnOnce() -> io::Result<u64>,
+    ) -> io::Result<()> {
+        let now_mono = match clock() {
+            Ok(stamp) if stamp > 0 && stamp >= self.current_observation.timestamp_monotonic_ns => {
+                stamp
+            }
+            Ok(_) => {
+                self.current_observation.telemetry_degraded = true;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "oracle monotonic stamp is zero or regressed",
+                ));
+            }
+            Err(error) => {
+                self.current_observation.telemetry_degraded = true;
+                return Err(error);
+            }
+        };
         let event = RawTelemetryEvent {
             timestamp_utc: current_utc_iso8601(),
             timestamp_monotonic_ns: now_mono,
@@ -235,23 +355,28 @@ impl IndependentObserver {
             details,
         };
         self.raw_events.push(event);
+        self.current_observation.timestamp_monotonic_ns = now_mono;
+        Ok(())
     }
 
-    /// Checks the physical cgroup v2 freeze status of a managed directory
+    /// Checks the physical cgroup v2 freeze status of a managed directory.
+    /// Only cgroup.events reports completion; cgroup.freeze is a requested state.
     pub fn inspect_cgroup_freeze_state(&mut self, cgroup_path: &Path) -> Result<bool> {
-        let freeze_file = cgroup_path.join("cgroup.freeze");
-        if !freeze_file.exists() {
-            return Ok(false);
-        }
-        let content = std::fs::read_to_string(&freeze_file)?;
-        let is_frozen = content.trim() == "1";
-        self.record_event(
+        let is_frozen = match read_actual_freeze_state(cgroup_path) {
+            Ok(value) => value,
+            Err(error) => {
+                self.current_observation.telemetry_degraded = true;
+                return Err(error.into());
+            }
+        };
+        self.try_record_event(
             "cgroup_freeze_inspection",
             serde_json::json!({
                 "path": cgroup_path.to_string_lossy(),
+                "source": "cgroup.events:frozen",
                 "is_frozen": is_frozen
             }),
-        );
+        )?;
         Ok(is_frozen)
     }
 
@@ -354,5 +479,53 @@ mod hex {
             let _ = write!(s, "{:02x}", b);
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod acquisition_failure_tests {
+    use super::*;
+
+    #[test]
+    fn clock_failure_preserves_last_stamp_and_emits_no_fabricated_event() {
+        let mut observer = IndependentObserver::new();
+        observer
+            .record_event_with_clock("valid", serde_json::json!({}), || Ok(100))
+            .unwrap();
+        assert!(observer
+            .record_event_with_clock("unobserved", serde_json::json!({}), || {
+                Err(io::Error::other("injected independent clock failure"))
+            })
+            .is_err());
+        assert!(observer.current_observation.telemetry_degraded);
+        assert_eq!(observer.current_observation.timestamp_monotonic_ns, 100);
+        assert_eq!(observer.raw_events.len(), 1);
+    }
+
+    #[test]
+    fn zero_or_regressed_clock_is_rejected() {
+        for invalid in [0, 99] {
+            let mut observer = IndependentObserver::new();
+            observer
+                .record_event_with_clock("valid", serde_json::json!({}), || Ok(100))
+                .unwrap();
+            assert!(observer
+                .record_event_with_clock("invalid", serde_json::json!({}), || Ok(invalid))
+                .is_err());
+            assert!(observer.current_observation.telemetry_degraded);
+            assert_eq!(observer.raw_events.len(), 1);
+        }
+    }
+
+    #[test]
+    fn equal_valid_kernel_stamps_are_allowed() {
+        let mut observer = IndependentObserver::new();
+        for _ in 0..2 {
+            observer
+                .record_event_with_clock("valid", serde_json::json!({}), || Ok(100))
+                .unwrap();
+        }
+        assert!(!observer.current_observation.telemetry_degraded);
+        assert_eq!(observer.raw_events.len(), 2);
     }
 }

@@ -14,7 +14,11 @@ use std::time::Duration;
 use kargus_pep::actuator::cgroup::{CgroupFreezeError, CgroupFreezePoller};
 
 fn setup_mock_cgroup2_dir(prefix: &str) -> std::path::PathBuf {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_cgroup_{}_{}", prefix, std::process::id()));
+    let temp_dir = std::env::temp_dir().join(format!(
+        "kargus_test_cgroup_{}_{}",
+        prefix,
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).expect("Failed to create mock cgroup dir");
 
@@ -36,7 +40,8 @@ fn setup_mock_cgroup2_dir(prefix: &str) -> std::path::PathBuf {
 #[test]
 fn test_cgroup_freeze_poller_rejects_untrusted_path() {
     let cgroup_dir = setup_mock_cgroup2_dir("clean");
-    let poller = CgroupFreezePoller::with_timeout(Duration::from_millis(100), Duration::from_millis(5));
+    let poller =
+        CgroupFreezePoller::with_timeout(Duration::from_millis(100), Duration::from_millis(5));
 
     let fallback_called = Arc::new(AtomicBool::new(false));
     let fallback_clone = Arc::clone(&fallback_called);
@@ -55,7 +60,8 @@ fn test_cgroup_freeze_poller_rejects_untrusted_path() {
 #[test]
 fn test_cgroup_freeze_poller_rejects_untrusted_path_before_polling() {
     let cgroup_dir = setup_mock_cgroup2_dir("delayed");
-    let poller = CgroupFreezePoller::with_timeout(Duration::from_millis(150), Duration::from_millis(10));
+    let poller =
+        CgroupFreezePoller::with_timeout(Duration::from_millis(150), Duration::from_millis(10));
 
     let fallback_called = Arc::new(AtomicBool::new(false));
     let fallback_clone = Arc::clone(&fallback_called);
@@ -74,7 +80,8 @@ fn test_cgroup_freeze_poller_rejects_untrusted_path_before_polling() {
 #[test]
 fn test_neg_sys_01_unavailable_cgroup_and_xdp_backends_fail_closed() {
     let cgroup_dir = setup_mock_cgroup2_dir("dstate");
-    let poller = CgroupFreezePoller::with_timeout(Duration::from_millis(50), Duration::from_millis(10));
+    let poller =
+        CgroupFreezePoller::with_timeout(Duration::from_millis(50), Duration::from_millis(10));
 
     let fallback_called = Arc::new(AtomicBool::new(false));
     let fallback_flag = Arc::clone(&fallback_called);
@@ -109,11 +116,17 @@ fn test_sec_priv_02_default_freeze_timeout_env() {
     use kargus_pep::actuator::cgroup::CgroupFreezerActuator;
     // Unset env var -> defaults to 50ms
     std::env::remove_var("KARGUS_FREEZE_TIMEOUT_MS");
-    assert_eq!(CgroupFreezerActuator::default_freeze_timeout(), Duration::from_millis(50));
+    assert_eq!(
+        CgroupFreezerActuator::default_freeze_timeout(),
+        Duration::from_millis(50)
+    );
 
     // Set custom env var -> respects custom timeout
     std::env::set_var("KARGUS_FREEZE_TIMEOUT_MS", "25");
-    assert_eq!(CgroupFreezerActuator::default_freeze_timeout(), Duration::from_millis(25));
+    assert_eq!(
+        CgroupFreezerActuator::default_freeze_timeout(),
+        Duration::from_millis(25)
+    );
     std::env::remove_var("KARGUS_FREEZE_TIMEOUT_MS");
 }
 
@@ -127,11 +140,14 @@ fn test_sec_priv_02_dstate_stall_detection_and_escalation_readiness() {
     // Test wait_for_freeze_completion times out when expected_frozen = true
     if let Ok(file) = std::fs::File::open(&cgroup_dir) {
         let handle = kargus_common::PinnedCgroupHandle::new(OwnedFd::from(file), 12345);
-        let err = CgroupFreezerActuator::wait_for_freeze_completion(&handle, true, Duration::from_millis(10));
+        let err = CgroupFreezerActuator::wait_for_freeze_completion(
+            &handle,
+            true,
+            Duration::from_millis(10),
+        );
         assert!(err.is_err());
         assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
     }
 
     let _ = fs::remove_dir_all(&cgroup_dir);
 }
-

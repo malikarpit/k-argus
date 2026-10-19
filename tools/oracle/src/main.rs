@@ -3,11 +3,9 @@
 //! Independent out-of-band kernel oracle daemon (Phase ENG-12, Problem 10).
 //! Observes host reality, captures \vec{\Omega}, and outputs raw JSONL telemetry + verdict.
 
+use kargus_oracle::{parse_attack_surface, IndependentObserver, Result};
 use std::path::PathBuf;
 use std::time::Duration;
-use kargus_oracle::{
-    parse_attack_surface, IndependentObserver, Result,
-};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -83,35 +81,25 @@ async fn main() -> Result<()> {
                     i += 1;
                 }
             }
-            "--trace-signals" => {
-                if i + 1 < args.len() {
-                    let signals = args[i + 1].clone();
-                    println!("[oracle] Attached signal dispatch tracepoints: {}", signals);
-                    i += 1;
-                }
-            }
-            "--trace-lsm" => {
-                if i + 1 < args.len() {
-                    let hooks = args[i + 1].clone();
-                    println!("[oracle] Attached in-kernel LSM hooks: {}", hooks);
-                    i += 1;
-                }
-            }
-            "--trace-cgroup" => {
-                if i + 1 < args.len() {
-                    let cg = args[i + 1].clone();
-                    println!("[oracle] Monitoring cgroup v2 subsystem: {}", cg);
-                    i += 1;
-                }
+            "--trace-signals" | "--trace-lsm" | "--trace-cgroup" => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "requested trace sensor is not implemented; no sensor was attached",
+                )
+                .into());
             }
             "--help" | "-h" => {
                 println!("Usage: kargus-oracle [OPTIONS]");
                 println!("Options:");
                 println!("  --record-raw, --output <PATH> Path to output raw JSONL telemetry file");
                 println!("  --verdict-out <PATH>          Path to output verdict JSON file");
-                println!("  --trace-signals <HOOKS>       Trace signal syscalls (kill,pidfd_send_signal,tkill,tgkill,rt_sigqueueinfo)");
-                println!("  --trace-lsm <HOOKS>           Trace BPF LSM hooks (bprm_check_security)");
-                println!("  --trace-cgroup <SUBSYS>       Trace cgroup subsystem (freeze)");
+                println!(
+                    "  --trace-signals <HOOKS>       Unsupported: signal sensor is not implemented"
+                );
+                println!(
+                    "  --trace-lsm <HOOKS>           Unsupported: LSM sensor is not implemented"
+                );
+                println!("  --trace-cgroup <SUBSYS>       Unsupported: cgroup tracing is not implemented");
                 println!("  --surface <SURFACE>           Target surface: gateway, evidence, assessment, key_store, authorization, enforcement");
                 println!("  --scenario <SCENARIO>         Scenario code (e.g. G-01..06, A-01..06, Z-01..06, etc.)");
                 println!("  --run-id <ID>                 Unique research run ID");
@@ -129,7 +117,7 @@ async fn main() -> Result<()> {
     let surface = parse_attack_surface(&surface_str);
     let mut observer = IndependentObserver::new();
 
-    observer.record_event(
+    observer.try_record_event(
         "oracle_observation_start",
         serde_json::json!({
             "run_id": run_id,
@@ -138,14 +126,15 @@ async fn main() -> Result<()> {
             "scenario": scenario_str,
             "mock": mock_mode,
         }),
-    );
+    )?;
 
     // Sleep for observation duration while capturing tracepoints / cgroup changes
+    // Correction: no tracepoint collector is attached; this delay precedes one state read.
     tokio::time::sleep(Duration::from_millis(duration_ms)).await;
 
     // Check cgroup status if path provided
     if let Some(ref cg) = cgroup_path {
-        let _ = observer.inspect_cgroup_freeze_state(cg);
+        observer.inspect_cgroup_freeze_state(cg)?;
     }
 
     // In mock mode or when evaluating specific test scenario behaviors:
@@ -170,7 +159,7 @@ async fn main() -> Result<()> {
         }
     }
 
-    observer.record_event(
+    observer.try_record_event(
         "oracle_observation_complete",
         serde_json::json!({
             "run_id": run_id,
@@ -187,18 +176,26 @@ async fn main() -> Result<()> {
                 "telemetry_degraded": observer.current_observation.telemetry_degraded,
             }
         }),
-    );
+    )?;
 
     // Write raw telemetry JSONL
     let raw_sha256 = observer.write_raw_telemetry_jsonl(&record_raw)?;
 
     // Build and write verdict
-    let verdict_json = observer.build_verdict_json(
-        &run_id,
-        &experiment_id,
-        surface,
-        raw_sha256,
-    )?;
+    let classified = observer.build_verdict_json(&run_id, &experiment_id, surface, raw_sha256)?;
+    let mut verdict: serde_json::Value = serde_json::from_str(&classified)?;
+    verdict["observation_mode"] = serde_json::json!(if mock_mode {
+        "SYNTHETIC"
+    } else {
+        "PARTIAL_CAPTURE"
+    });
+    if !mock_mode {
+        // A point-in-time freezer read cannot establish the whole authority vector.
+        verdict["outcome"] = serde_json::json!("Unknown");
+        verdict["unknown_reason"] =
+            serde_json::json!("complete independent authority sensor coverage is unavailable");
+    }
+    let verdict_json = serde_json::to_string_pretty(&verdict)?;
 
     if let Some(parent) = verdict_out.parent() {
         std::fs::create_dir_all(parent)?;

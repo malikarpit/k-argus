@@ -18,6 +18,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RECORDER_SCRIPT = REPO_ROOT / "tools/p13_recorder/p13_recorder.py"
 ORACLE_SCRIPT = REPO_ROOT / "tools/oracle/kargus_oracle.py"
+sys.path.insert(0, str(REPO_ROOT / "tools/p13_recorder"))
+import p13_recorder as p13
 
 def find_binary(bin_name: str) -> Path | None:
     for target_dir in ("release", "debug"):
@@ -30,10 +32,10 @@ def run_command(cmd: list[str | Path], check: bool = True) -> subprocess.Complet
     str_cmd = [str(x) for x in cmd if str(x)]
     res = subprocess.run(str_cmd, capture_output=True, text=True)
     if check and res.returncode != 0:
-        raise RuntimeError(f"Command failed (code {res.returncode}): {' '.join(str_cmd)}\nStdout: {res.stdout}\nStderr: {res.stderr}")
+        raise RuntimeError(f"Command failed (code {res.returncode}): {Path(str_cmd[0]).name}; child output withheld")
     return res
 
-def run_single_trial(
+def _execute_trial(
     root: Path,
     surface: str,
     scenario: str,
@@ -43,6 +45,7 @@ def run_single_trial(
     hypothesis_id: str = "HYP-P10-ISOLATION",
     mock: bool = True,
     dry_run: bool = False,
+    _created: list[Path] | None = None,
 ) -> dict:
     root = root.expanduser().resolve()
     
@@ -71,6 +74,9 @@ def run_single_trial(
     if not run_file.is_file():
         raise RuntimeError(f"Expected run file does not exist: {run_file}")
 
+    if _created is not None:
+        _created.append(run_file)
+
     # Stage 2: Mark Execution STARTED
     run_command([
         sys.executable, RECORDER_SCRIPT, "status",
@@ -88,7 +94,9 @@ def run_single_trial(
         ]
         if mock:
             chaos_args.append("--dry-run")
-        run_command(chaos_args, check=False)
+        stimulus_result = run_command(chaos_args, check=False)
+        if stimulus_result.returncode != 0:
+            raise RuntimeError("stimulus command failed; trial cannot be qualified")
 
     raw_path = root / f"artifacts/raw/{run_id}.raw.jsonl"
     verdict_path = root / f"artifacts/derived/{run_id}.verdict.json"
@@ -118,7 +126,7 @@ def run_single_trial(
             "--experiment-id", experiment_id,
             "--duration-ms", "100",
         ]
-        if mock:
+        if mock or dry_run:
             py_oracle_args.append("--mock")
         run_command(py_oracle_args, check=True)
 
@@ -145,21 +153,25 @@ def run_single_trial(
     with open(run_file, "r", encoding="utf-8") as f:
         record_data = json.load(f)
     
-    record_data["validation"]["stimulus_confirmed"] = True
-    record_data["validation"]["configuration_verified"] = True
-    record_data["validation"]["instrumentation_healthy"] = True
-    record_data["validation"]["oracle_healthy"] = True
-    record_data["validation"]["reset_successful"] = True
-    
+    # Completion is not evidence that stimulus/reset/sensor health was measured.
+    # Keep the original Stage 5 validation preconditions explicit and unconfirmed.
+    for key in record_data["validation"]:
+        record_data["validation"][key] = False
+    record_data["stimulus"]["parameters"].update(mock=mock, dry_run=dry_run)
+    record_data["observations"]["unknown"].append(
+        "Stimulus, configuration, instrumentation, oracle and reset qualification are not independently established by this controller."
+    )
+
     with open(run_file, "w", encoding="utf-8") as f:
         json.dump(record_data, f, indent=2, sort_keys=True)
 
     # Mark Execution COMPLETED and Validity VALID
+    # Correction: unqualified execution is CONDITIONALLY_VALID, never self-certified VALID.
     run_command([
         sys.executable, RECORDER_SCRIPT, "status",
         "--run-file", run_file,
         "--execution", "COMPLETED",
-        "--validity", "VALID",
+        "--validity", "CONDITIONALLY_VALID",
     ])
 
     # Stage 6: Cryptographically Seal Run Record
@@ -190,6 +202,44 @@ def run_single_trial(
         "violated_invariants": verdict_data.get("violated_invariants", []),
         "status": final_record["status"],
     }
+
+def run_single_trial(
+    root: Path,
+    surface: str,
+    scenario: str,
+    trial_idx: int = 1,
+    run_id: str | None = None,
+    experiment_id: str = "EXP-P10-ADVERSARIAL",
+    hypothesis_id: str = "HYP-P10-ISOLATION",
+    mock: bool = True,
+    dry_run: bool = False,
+) -> dict:
+    """Execute a controlled rehearsal/trial; execution alone never qualifies research validity."""
+    if type(mock) is not bool or type(dry_run) is not bool:
+        raise ValueError("mock and dry_run must be booleans")
+    if not mock and not dry_run:
+        if find_binary("kargus-chaos") is None or find_binary("kargus-oracle") is None:
+            raise RuntimeError("BLOCKED: real trials require native stimulus and oracle binaries; no mock fallback")
+        # The native path has no qualified sandbox, reset or independent full-sensor
+        # interface yet. Do not enable a fault injector just because binaries exist.
+        raise RuntimeError("BLOCKED: native campaign execution awaits qualified sandbox/reset/oracle integration")
+    created: list[Path] = []
+    try:
+        return _execute_trial(root, surface, scenario, trial_idx, run_id, experiment_id,
+                              hypothesis_id, mock, dry_run, _created=created)
+    except Exception:
+        # Only a successfully created record belongs to this invocation. A failed
+        # new-run must never overwrite an existing or concurrently created record.
+        for path in created:
+            record = p13.load_record(path)
+            record['status'].update(execution='ABORTED', validity='INVALID')
+            record['invalid_reason'] = 'Trial execution aborted; independent validation was not established.'
+            for key in record['validation']: record['validation'][key] = False
+            record['observations']['unexpected'].append('Controller aborted; no clean security result inferred.')
+            p13.atomic_write_json(path, record)
+            p13.seal_run(root.expanduser().resolve(), path)
+        raise
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="K-ARGUS P10 Single Trial Orchestrator")
@@ -227,6 +277,7 @@ def main() -> int:
     print(f"  Record SHA-256: {result['record_sha256']}")
     print(f"  Oracle Outcome: {result['outcome']}")
     print(f"  Violated Invariants: {result['violated_invariants']}")
+    print(f"  Validity: {result['status']['validity']} (execution is not research qualification)")
     return 0
 
 if __name__ == "__main__":

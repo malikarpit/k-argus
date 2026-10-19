@@ -10,17 +10,15 @@ use std::os::unix::io::AsRawFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kargus_common::enforcement::{
-    ActionContract, ContainmentInstruction,
-};
+use kargus_common::enforcement::{ActionContract, ContainmentInstruction};
 use kargus_common::{
     ActionAuditRecord, CapabilityEnvelope, CapabilityToken, ConfirmationLevel,
     ContainmentActionType, ExecutionOutcome,
 };
 
 use crate::actuator::bpf::{KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET};
-use crate::actuator::{BpfLsmActuator, CgroupFreezerActuator};
 use crate::actuator::xdp::{IpPrefix, XdpActuator};
+use crate::actuator::{BpfLsmActuator, CgroupFreezerActuator};
 use crate::admission::{evaluate_admission, AdmissionContext, MAX_LEASE_DURATION_NS};
 use crate::audit::AuditLogger;
 use crate::conflict::ConflictDomainLockTable;
@@ -66,8 +64,7 @@ impl AdmittedCgroupMutation {
             || ctx.current_wall_time_unix_ns < validity.not_before_ns
             || ctx.current_wall_time_unix_ns >= validity.not_after_ns
             || validity.not_after_ns < validity.not_before_ns
-            || validity.not_after_ns.saturating_sub(validity.not_before_ns)
-                > MAX_LEASE_DURATION_NS
+            || validity.not_after_ns.saturating_sub(validity.not_before_ns) > MAX_LEASE_DURATION_NS
         {
             return None;
         }
@@ -132,12 +129,14 @@ impl AdmittedBpfMutation {
                 // Rollback Tier E2 escalation flags upon thawing
                 (KARGUS_DENY_SOCKET, true)
             }
-            ContainmentActionType::ActionTypeBpfLsmBlock => {
-                (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE, false)
-            }
-            ContainmentActionType::ActionTypeBpfLsmRelease => {
-                (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE, true)
-            }
+            ContainmentActionType::ActionTypeBpfLsmBlock => (
+                KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
+                false,
+            ),
+            ContainmentActionType::ActionTypeBpfLsmRelease => (
+                KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
+                true,
+            ),
             // Other action types do not authorize a BPF map write. In
             // particular, SAFE_HOLD is not an alias for a socket-deny bit.
             _ => return None,
@@ -148,8 +147,7 @@ impl AdmittedBpfMutation {
             || ctx.current_wall_time_unix_ns == 0
             || ctx.current_wall_time_unix_ns < validity.not_before_ns
             || ctx.current_wall_time_unix_ns >= validity.not_after_ns
-            || validity.not_after_ns.saturating_sub(validity.not_before_ns)
-                > MAX_LEASE_DURATION_NS
+            || validity.not_after_ns.saturating_sub(validity.not_before_ns) > MAX_LEASE_DURATION_NS
         {
             return None;
         }
@@ -197,19 +195,23 @@ impl AdmittedBpfMutation {
 /// and its suspend-aware kernel lease deadline.
 pub(crate) struct AdmittedXdpMutation {
     prefix: IpPrefix,
+    #[cfg(target_os = "linux")]
     lease_expiry_monotonic_ns: u64,
+    #[cfg(target_os = "linux")]
     lease_expiry_boottime_ns: u64,
+    #[cfg(target_os = "linux")]
     block: bool,
 }
 
 impl AdmittedXdpMutation {
     fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
-        let block = match token.action_type() {
-            ContainmentActionType::ActionTypeNetworkIsolate if !token.target_resource.is_empty() => true,
-            ContainmentActionType::ActionTypeNetworkRelease if !token.target_resource.is_empty() => false,
-            ContainmentActionType::ActionTypeCgroupFreeze if !token.target_resource.is_empty() => true,
+        match token.action_type() {
+            ContainmentActionType::ActionTypeNetworkIsolate
+            | ContainmentActionType::ActionTypeNetworkRelease
+            | ContainmentActionType::ActionTypeCgroupFreeze
+                if !token.target_resource.is_empty() => {}
             _ => return None,
-        };
+        }
         if ctx.current_time_ns == 0 || ctx.current_wall_time_unix_ns == 0 {
             return None;
         }
@@ -225,9 +227,13 @@ impl AdmittedXdpMutation {
         {
             return None;
         }
-        let remaining_lease_ns = validity.not_after_ns.checked_sub(ctx.current_wall_time_unix_ns)?;
+        let remaining_lease_ns = validity
+            .not_after_ns
+            .checked_sub(ctx.current_wall_time_unix_ns)?;
         let lease_expiry_monotonic_ns = ctx.current_time_ns.checked_add(remaining_lease_ns)?;
-        let lease_expiry_boottime_ns = kargus_common::try_boottime_now_ns().ok()?.checked_add(remaining_lease_ns)?;
+        let lease_expiry_boottime_ns = kargus_common::try_boottime_now_ns()
+            .ok()?
+            .checked_add(remaining_lease_ns)?;
         if kargus_common::try_monotonic_now_ns().ok()? >= lease_expiry_monotonic_ns
             || kargus_common::try_boottime_now_ns().ok()? >= lease_expiry_boottime_ns
         {
@@ -235,19 +241,23 @@ impl AdmittedXdpMutation {
         }
         Some(Self {
             prefix,
+            #[cfg(target_os = "linux")]
             lease_expiry_monotonic_ns,
+            #[cfg(target_os = "linux")]
             lease_expiry_boottime_ns,
-            block,
+            #[cfg(target_os = "linux")]
+            block: token.action_type() != ContainmentActionType::ActionTypeNetworkRelease,
         })
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn permits(&self, prefix: &IpPrefix) -> bool {
         self.prefix == *prefix
             && kargus_common::try_monotonic_now_ns()
                 .map(|now| now < self.lease_expiry_monotonic_ns)
                 .unwrap_or(false)
             && kargus_common::try_boottime_now_ns()
-            .map(|now| now < self.lease_expiry_boottime_ns)
+                .map(|now| now < self.lease_expiry_boottime_ns)
                 .unwrap_or(false)
     }
 
@@ -255,10 +265,12 @@ impl AdmittedXdpMutation {
         &self.prefix
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn lease_expiry_ns(&self) -> u64 {
         self.lease_expiry_boottime_ns
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn is_block(&self) -> bool {
         self.block
     }
@@ -299,15 +311,18 @@ impl<'a> TargetPepPipeline<'a> {
 
     /// Generates a fresh 16-byte target challenge nonce bound to the target's current CLOCK_BOOTTIME.
     /// Conforms to FIX-039, FIX-042, and REQ-TIME-002.
-    pub fn issue_challenge(ttl_ms: u32) -> Result<kargus_common::clock::TargetChallenge, std::io::Error> {
+    pub fn issue_challenge(
+        ttl_ms: u32,
+    ) -> Result<kargus_common::clock::TargetChallenge, std::io::Error> {
         let mut nonce = [0u8; 16];
         let mut f = std::fs::File::open("/dev/urandom")?;
         use std::io::Read;
         f.read_exact(&mut nonce)?;
         let now_boot = kargus_common::try_boottime_now_ns()?;
-        Ok(kargus_common::clock::TargetChallenge::new(nonce, now_boot, ttl_ms))
+        Ok(kargus_common::clock::TargetChallenge::new(
+            nonce, now_boot, ttl_ms,
+        ))
     }
-
 
     fn record_audit(
         &mut self,
@@ -332,7 +347,10 @@ impl<'a> TargetPepPipeline<'a> {
         ) {
             Ok(record) => (outcome, confirmation_level, record),
             Err(e) => {
-                eprintln!("[PEP-AUDIT] CRITICAL: Durable audit WAL append failed: {}", e);
+                eprintln!(
+                    "[PEP-AUDIT] CRITICAL: Durable audit WAL append failed: {}",
+                    e
+                );
                 // FAIL-CLOSED: If durable WAL append fails, high-impact actuation outcomes
                 // are strictly downgraded to SafeHold to prevent unaccountable execution.
                 let safe_outcome = ExecutionOutcome::SafeHold;
@@ -368,7 +386,10 @@ impl<'a> TargetPepPipeline<'a> {
                     self.audit_logger.emergency_dir(),
                     &emergency_record,
                 ) {
-                    eprintln!("[PEP-AUDIT] CRITICAL: Emergency spill write failed: {}", spill_err);
+                    eprintln!(
+                        "[PEP-AUDIT] CRITICAL: Emergency spill write failed: {}",
+                        spill_err
+                    );
                 }
                 (safe_outcome, safe_level, emergency_record)
             }
@@ -468,7 +489,13 @@ impl<'a> TargetPepPipeline<'a> {
 
         // Stage 2: Conflict Domain Mutual Exclusion & Monotonic Fencing (P5.7-09, P5.6-11)
         let domain_id = if token.target_resource.is_empty() {
-            format!("domain:{}", token.target_process.as_ref().map_or("none", |t| &t.cgroup_uuid))
+            format!(
+                "domain:{}",
+                token
+                    .target_process
+                    .as_ref()
+                    .map_or("none", |t| &t.cgroup_uuid)
+            )
         } else {
             format!("domain:xdp:{}", token.target_resource)
         };
@@ -515,7 +542,10 @@ impl<'a> TargetPepPipeline<'a> {
         };
 
         let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
-            Ok(RecheckResult::Verified { pinned_pidfd, pinned_cgroup }) => (pinned_pidfd, pinned_cgroup),
+            Ok(RecheckResult::Verified {
+                pinned_pidfd,
+                pinned_cgroup,
+            }) => (pinned_pidfd, pinned_cgroup),
             Ok(RecheckResult::TargetExited) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
@@ -559,30 +589,31 @@ impl<'a> TargetPepPipeline<'a> {
         };
 
         // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
-        let target_cgroup_id = if let Some(numeric_id) = kargus_common::parse_cgroup_id(&target.cgroup_uuid) {
-            numeric_id
-        } else {
-            // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
-            // Never substitute host_pid, preventing BPF map key corruption.
-            self.conflict_table.release(&domain_id);
-            let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
-                ExecutionOutcome::RejectedParameterOutOfBounds,
-                admission_time_ns,
-                latency_ns,
-                ConfirmationLevel::Accepted,
-                fencing_token,
-            );
-            return PipelineExecutionResult {
-                outcome,
-                confirmation_level,
-                audit_record: audit,
-                latency_ns,
+        let target_cgroup_id =
+            if let Some(numeric_id) = kargus_common::parse_cgroup_id(&target.cgroup_uuid) {
+                numeric_id
+            } else {
+                // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
+                // Never substitute host_pid, preventing BPF map key corruption.
+                self.conflict_table.release(&domain_id);
+                let latency_ns = t_start.elapsed().as_nanos() as u64;
+                let (outcome, confirmation_level, audit) = self.record_audit(
+                    audit_id,
+                    token.capability_id.clone(),
+                    proposal_id,
+                    ExecutionOutcome::RejectedParameterOutOfBounds,
+                    admission_time_ns,
+                    latency_ns,
+                    ConfirmationLevel::Accepted,
+                    fencing_token,
+                );
+                return PipelineExecutionResult {
+                    outcome,
+                    confirmation_level,
+                    audit_record: audit,
+                    latency_ns,
+                };
             };
-        };
 
         // A numeric cgroup ID identifies a kernel object; it is not a filesystem
         // path. When freeze/thaw is requested, a descriptor-pinned cgroup resolver (openat2 +
@@ -590,9 +621,11 @@ impl<'a> TargetPepPipeline<'a> {
         // If no handle is available, fail closed rather than turn an untrusted identifier into a path.
         if matches!(
             token.action_type(),
-            ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold
+            ContainmentActionType::ActionTypeCgroupFreeze
+                | ContainmentActionType::ActionTypeSafeHold
                 | ContainmentActionType::ActionTypeCgroupThaw
-        ) && pinned_cgroup.is_none() {
+        ) && pinned_cgroup.is_none()
+        {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
@@ -618,16 +651,10 @@ impl<'a> TargetPepPipeline<'a> {
         // they let admission reject an unavailable backend without consuming
         // a valid capability. Cgroup freeze/thaw uses the already pinned
         // handle, while BPF and XDP require a live verified link/map binding.
-        let admitted_bpf_mutation = AdmittedBpfMutation::from_admitted_token(
-            token,
-            target_cgroup_id,
-            admission_ctx,
-        );
-        let admitted_cgroup_mutation = AdmittedCgroupMutation::from_admitted_token(
-            token,
-            target_cgroup_id,
-            admission_ctx,
-        );
+        let admitted_bpf_mutation =
+            AdmittedBpfMutation::from_admitted_token(token, target_cgroup_id, admission_ctx);
+        let admitted_cgroup_mutation =
+            AdmittedCgroupMutation::from_admitted_token(token, target_cgroup_id, admission_ctx);
         let admitted_xdp_mutation = AdmittedXdpMutation::from_admitted_token(token, admission_ctx);
         let action_actuator_ready = match token.action_type() {
             ContainmentActionType::ActionTypeCgroupFreeze
@@ -644,7 +671,10 @@ impl<'a> TargetPepPipeline<'a> {
             ContainmentActionType::ActionTypeNetworkIsolate
             | ContainmentActionType::ActionTypeNetworkRelease => {
                 admitted_xdp_mutation.is_some()
-                    && self.xdp_actuator.map(XdpActuator::is_attached).unwrap_or(false)
+                    && self
+                        .xdp_actuator
+                        .map(XdpActuator::is_attached)
+                        .unwrap_or(false)
             }
             ContainmentActionType::ActionTypeBpfLsmBlock
             | ContainmentActionType::ActionTypeBpfLsmRelease => {
@@ -750,10 +780,17 @@ impl<'a> TargetPepPipeline<'a> {
                     let freeze_timeout = token
                         .parameter_bounds
                         .as_ref()
-                        .and_then(|p| (p.max_duration_ms > 0).then_some(Duration::from_millis(p.max_duration_ms.min(50))))
+                        .and_then(|p| {
+                            (p.max_duration_ms > 0)
+                                .then_some(Duration::from_millis(p.max_duration_ms.min(50)))
+                        })
                         .unwrap_or_else(CgroupFreezerActuator::default_freeze_timeout);
 
-                    match CgroupFreezerActuator::freeze_pinned_with_timeout(handle, receipt, freeze_timeout) {
+                    match CgroupFreezerActuator::freeze_pinned_with_timeout(
+                        handle,
+                        receipt,
+                        freeze_timeout,
+                    ) {
                         Ok(()) => Ok(()),
                         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                             // D-State Freeze Stall Detected (SEC-PRIV-02, ADR-0024)!
@@ -764,11 +801,15 @@ impl<'a> TargetPepPipeline<'a> {
                             // 1. Try In-Kernel eBPF LSM socket denial
                             if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
                                 if self.bpf_actuator.verify_attachment() {
-                                    if self.bpf_actuator.set_containment_flags_after_admission(
-                                        bpf_receipt,
-                                        target_cgroup_id,
-                                        KARGUS_DENY_SOCKET,
-                                    ).is_ok() {
+                                    if self
+                                        .bpf_actuator
+                                        .set_containment_flags_after_admission(
+                                            bpf_receipt,
+                                            target_cgroup_id,
+                                            KARGUS_DENY_SOCKET,
+                                        )
+                                        .is_ok()
+                                    {
                                         fallback_success = true;
                                         escalated_to_tier_e2 = true;
                                     }
@@ -777,9 +818,17 @@ impl<'a> TargetPepPipeline<'a> {
 
                             // 2. Try XDP line-rate network drop if IP/prefix target is bound
                             if !fallback_success {
-                                if let (Some(actuator), Some(xdp_receipt)) = (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
+                                if let (Some(actuator), Some(xdp_receipt)) =
+                                    (self.xdp_actuator, admitted_xdp_mutation.as_ref())
+                                {
                                     if actuator.is_attached() {
-                                        if actuator.block_ip_after_admission(xdp_receipt, xdp_receipt.prefix()).is_ok() {
+                                        if actuator
+                                            .block_ip_after_admission(
+                                                xdp_receipt,
+                                                xdp_receipt.prefix(),
+                                            )
+                                            .is_ok()
+                                        {
                                             fallback_success = true;
                                             escalated_to_tier_e2 = true;
                                         }
@@ -842,7 +891,9 @@ impl<'a> TargetPepPipeline<'a> {
                                 target_cgroup_id,
                                 KARGUS_DENY_SOCKET,
                             )
-                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
+                            .map_err(|e| {
+                                std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
+                            }),
                         None => Err(std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
                             "canonical BPF admission receipt unavailable",
@@ -852,7 +903,9 @@ impl<'a> TargetPepPipeline<'a> {
                     match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                         (Some(actuator), Some(receipt)) => actuator
                             .block_ip_after_admission(receipt, receipt.prefix())
-                            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
+                            .map_err(|e| {
+                                std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
+                            }),
                         _ => Err(std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
                             "exact XDP scope or verified XDP actuator unavailable",
@@ -865,29 +918,29 @@ impl<'a> TargetPepPipeline<'a> {
                     (Some(actuator), Some(receipt)) => actuator
                         .unblock_ip_after_admission(receipt, receipt.prefix())
                         .map(|_| ())
-                        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+                        .map_err(|error| {
+                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
+                        }),
                     _ => Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "exact XDP release scope or verified XDP actuator unavailable",
                     )),
                 }
             }
-            ContainmentActionType::ActionTypeBpfLsmBlock => {
-                match admitted_bpf_mutation.as_ref() {
-                    Some(receipt) => self
-                        .bpf_actuator
-                        .set_containment_flags_after_admission(
-                            receipt,
-                            target_cgroup_id,
-                            KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
-                        )
-                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
-                    None => Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "canonical BPF admission receipt unavailable",
-                    )),
-                }
-            }
+            ContainmentActionType::ActionTypeBpfLsmBlock => match admitted_bpf_mutation.as_ref() {
+                Some(receipt) => self
+                    .bpf_actuator
+                    .set_containment_flags_after_admission(
+                        receipt,
+                        target_cgroup_id,
+                        KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
+                    )
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
+                None => Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "canonical BPF admission receipt unavailable",
+                )),
+            },
             ContainmentActionType::ActionTypeBpfLsmRelease => {
                 match admitted_bpf_mutation.as_ref() {
                     Some(receipt) => self
@@ -897,7 +950,9 @@ impl<'a> TargetPepPipeline<'a> {
                             target_cgroup_id,
                             KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
                         )
-                        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+                        .map_err(|error| {
+                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
+                        }),
                     None => Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "canonical BPF release receipt unavailable",
@@ -932,18 +987,30 @@ impl<'a> TargetPepPipeline<'a> {
         }
 
         // Stage 6: Independent Observation Oracle (Level 2 OBSERVED)
-        let oracle_timeout = Duration::from_millis(token.parameter_bounds.as_ref().map_or(2_000, |p| p.max_duration_ms));
+        let oracle_timeout = Duration::from_millis(
+            token
+                .parameter_bounds
+                .as_ref()
+                .map_or(2_000, |p| p.max_duration_ms),
+        );
         let obs_res = match token.action_type() {
-            ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeSafeHold => {
+            ContainmentActionType::ActionTypeCgroupFreeze
+            | ContainmentActionType::ActionTypeSafeHold => {
                 if escalated_to_tier_e2 {
                     // SEC-PRIV-02: Verify Tier E2 containment effect (BPF LSM socket denial or XDP block)
-                    let bpf_verified = self.bpf_actuator.get_containment_flags(target_cgroup_id).map(|flags| {
-                        flags.map_or(false, |v| v & KARGUS_DENY_SOCKET != 0)
-                    }).unwrap_or(false);
+                    let bpf_verified = self
+                        .bpf_actuator
+                        .get_containment_flags(target_cgroup_id)
+                        .map(|flags| flags.map_or(false, |v| v & KARGUS_DENY_SOCKET != 0))
+                        .unwrap_or(false);
 
-                    let xdp_verified = if let (Some(actuator), Some(receipt)) = (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
+                    let xdp_verified = if let (Some(actuator), Some(receipt)) =
+                        (self.xdp_actuator, admitted_xdp_mutation.as_ref())
+                    {
                         let now_ns = kargus_common::try_boottime_now_ns().unwrap_or(0);
-                        actuator.try_has_exact_block(receipt.prefix(), now_ns).unwrap_or(false)
+                        actuator
+                            .try_has_exact_block(receipt.prefix(), now_ns)
+                            .unwrap_or(false)
                     } else {
                         false
                     };
@@ -971,31 +1038,46 @@ impl<'a> TargetPepPipeline<'a> {
                 }
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
-                ObservationOracle::verify_process_terminated(pinned_pidfd.as_raw_fd(), oracle_timeout)
+                ObservationOracle::verify_process_terminated(
+                    pinned_pidfd.as_raw_fd(),
+                    oracle_timeout,
+                )
             }
-            ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => self
-                .bpf_actuator
-                .get_containment_flags(target_cgroup_id)
-                .map(|flags| match flags {
-                    Some(value) if value & KARGUS_DENY_SOCKET != 0 => {
-                        OracleObservation::EffectObserved { latency_micros: 0 }
-                    }
-                    _ => OracleObservation::TimeoutOrUnknown,
-                })
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+            ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
+                self.bpf_actuator
+                    .get_containment_flags(target_cgroup_id)
+                    .map(|flags| match flags {
+                        Some(value) if value & KARGUS_DENY_SOCKET != 0 => {
+                            OracleObservation::EffectObserved { latency_micros: 0 }
+                        }
+                        _ => OracleObservation::TimeoutOrUnknown,
+                    })
+                    .map_err(|error| {
+                        std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
+                    })
+            }
             ContainmentActionType::ActionTypeNetworkIsolate => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                     (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
-                        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
+                        .map_err(|error| {
+                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
+                        })
                         .and_then(|now_ns| {
                             actuator
                                 .try_has_exact_block(receipt.prefix(), now_ns)
-                                .map(|active| if active {
-                                    OracleObservation::EffectObserved { latency_micros: 0 }
-                                } else {
-                                    OracleObservation::TimeoutOrUnknown
+                                .map(|active| {
+                                    if active {
+                                        OracleObservation::EffectObserved { latency_micros: 0 }
+                                    } else {
+                                        OracleObservation::TimeoutOrUnknown
+                                    }
                                 })
-                                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
+                                .map_err(|error| {
+                                    std::io::Error::new(
+                                        std::io::ErrorKind::Other,
+                                        error.to_string(),
+                                    )
+                                })
                         }),
                     _ => Ok(OracleObservation::TimeoutOrUnknown),
                 }
@@ -1003,16 +1085,25 @@ impl<'a> TargetPepPipeline<'a> {
             ContainmentActionType::ActionTypeNetworkRelease => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                     (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
-                        .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
+                        .map_err(|error| {
+                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
+                        })
                         .and_then(|now_ns| {
                             actuator
                                 .try_has_exact_block(receipt.prefix(), now_ns)
-                                .map(|active| if !active {
-                                    OracleObservation::EffectObserved { latency_micros: 0 }
-                                } else {
-                                    OracleObservation::TimeoutOrUnknown
+                                .map(|active| {
+                                    if !active {
+                                        OracleObservation::EffectObserved { latency_micros: 0 }
+                                    } else {
+                                        OracleObservation::TimeoutOrUnknown
+                                    }
                                 })
-                                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string()))
+                                .map_err(|error| {
+                                    std::io::Error::new(
+                                        std::io::ErrorKind::Other,
+                                        error.to_string(),
+                                    )
+                                })
                         }),
                     _ => Ok(OracleObservation::TimeoutOrUnknown),
                 }
@@ -1022,8 +1113,7 @@ impl<'a> TargetPepPipeline<'a> {
                 .get_containment_flags(target_cgroup_id)
                 .map(|flags| match flags {
                     Some(value)
-                        if value
-                            & (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE)
+                        if value & (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE)
                             == (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE) =>
                     {
                         OracleObservation::EffectObserved { latency_micros: 0 }
@@ -1036,7 +1126,8 @@ impl<'a> TargetPepPipeline<'a> {
                 .get_containment_flags(target_cgroup_id)
                 .map(|flags| match flags {
                     Some(value)
-                        if value & (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE) != 0 =>
+                        if value & (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE)
+                            != 0 =>
                     {
                         OracleObservation::TimeoutOrUnknown
                     }
@@ -1047,9 +1138,10 @@ impl<'a> TargetPepPipeline<'a> {
         };
 
         let (final_outcome, final_level) = match obs_res {
-            Ok(OracleObservation::EffectObserved { .. }) => {
-                (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Observed)
-            }
+            Ok(OracleObservation::EffectObserved { .. }) => (
+                ExecutionOutcome::AdmittedAndEnforced,
+                ConfirmationLevel::Observed,
+            ),
             Ok(OracleObservation::TargetMigrated) => {
                 // SEC-TOCTOU-04: Target process migrated to an unconfined cgroup before freeze took effect!
                 // ADR-0024: Reversible rollback: Thaw the evacuated cgroup to prevent DoS on innocent workloads.
@@ -1058,14 +1150,20 @@ impl<'a> TargetPepPipeline<'a> {
                 {
                     let _ = CgroupFreezerActuator::thaw_pinned(handle, receipt);
                 }
-                (ExecutionOutcome::RejectedTargetMismatch, ConfirmationLevel::Accepted)
+                (
+                    ExecutionOutcome::RejectedTargetMismatch,
+                    ConfirmationLevel::Accepted,
+                )
             }
             Ok(OracleObservation::TimeoutOrUnknown) | Err(_) => {
                 // Do not clear enforcement on uncertain observation: removing
                 // all map bits could erase pre-existing denials and make a
                 // failed oracle result expand authority. Keep the target
                 // confined and report that the postcondition was not observed.
-                (ExecutionOutcome::RejectedLocalInvariantVeto, ConfirmationLevel::Committed)
+                (
+                    ExecutionOutcome::RejectedLocalInvariantVeto,
+                    ConfirmationLevel::Committed,
+                )
             }
         };
 
@@ -1094,7 +1192,8 @@ impl<'a> TargetPepPipeline<'a> {
                 outcome_code: final_outcome as u32,
                 message: format!("{:?}", final_level),
             };
-            self.dedup_store.record(dedup_key, contract.idempotency, receipt);
+            self.dedup_store
+                .record(dedup_key, contract.idempotency, receipt);
         } else if final_outcome == ExecutionOutcome::SafeHold {
             // Post-actuation WAL failure rollback: fail-closed containment to enforce SafeHold
             eprintln!("[PEP-FAILSAFE] Post-actuation audit failure: enforcing safe-hold rollback containment");
@@ -1112,7 +1211,10 @@ impl<'a> TargetPepPipeline<'a> {
                                 }
                             }
                             Err(e) => {
-                                eprintln!("[PEP-CRITICAL] Post-actuation rollback execution failed: {}", e);
+                                eprintln!(
+                                    "[PEP-CRITICAL] Post-actuation rollback execution failed: {}",
+                                    e
+                                );
                             }
                         }
                     }
@@ -1121,8 +1223,12 @@ impl<'a> TargetPepPipeline<'a> {
                     if let (Some(actuator), Some(receipt)) =
                         (self.xdp_actuator, admitted_xdp_mutation.as_ref())
                     {
-                        if let Err(e) = actuator.block_ip_after_admission(receipt, receipt.prefix()) {
-                            eprintln!("[PEP-CRITICAL] Post-actuation network rollback failed: {}", e);
+                        if let Err(e) = actuator.block_ip_after_admission(receipt, receipt.prefix())
+                        {
+                            eprintln!(
+                                "[PEP-CRITICAL] Post-actuation network rollback failed: {}",
+                                e
+                            );
                         } else {
                             eprintln!("[PEP-FAILSAFE] Post-actuation network rollback verified: IP re-blocked");
                         }

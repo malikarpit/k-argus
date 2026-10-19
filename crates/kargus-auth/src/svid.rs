@@ -42,7 +42,10 @@ impl SpiffeId {
             return Err(SvidValidationError::InvalidSpiffeUri(uri.to_string()));
         }
         let remainder = &uri[prefix.len()..];
-        if remainder.chars().any(|character| matches!(character, '?' | '#' | '%')) {
+        if remainder
+            .chars()
+            .any(|character| matches!(character, '?' | '#' | '%'))
+        {
             return Err(SvidValidationError::InvalidSpiffeUri(uri.to_string()));
         }
         let parts: Vec<&str> = remainder.splitn(2, '/').collect();
@@ -66,10 +69,9 @@ impl SpiffeId {
             segment.is_empty()
                 || segment == "."
                 || segment == ".."
-                || !segment.bytes().all(|b| {
-                    b.is_ascii_alphanumeric()
-                        || b"-._~!$&'()*+,;=:@".contains(&b)
-                })
+                || !segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@".contains(&b))
         }) {
             return Err(SvidValidationError::InvalidSpiffeUri(uri.to_string()));
         }
@@ -153,9 +155,7 @@ fn verify_ca_signature(
         .map(|usage| {
             usage
                 .map(|value| {
-                    value.critical
-                        && value.value.key_cert_sign()
-                        && value.value.flags & !0x60 == 0
+                    value.critical && value.value.key_cert_sign() && value.value.flags & !0x60 == 0
                 })
                 .unwrap_or(false)
         })
@@ -228,7 +228,9 @@ impl SvidValidator {
         }
         let canonical_id = SpiffeId::parse(&svid.spiffe_id.to_uri())?;
         if canonical_id != svid.spiffe_id {
-            return Err(SvidValidationError::InvalidSpiffeUri(svid.spiffe_id.to_uri()));
+            return Err(SvidValidationError::InvalidSpiffeUri(
+                svid.spiffe_id.to_uri(),
+            ));
         }
 
         // 2. Validate temporal validity window
@@ -241,7 +243,10 @@ impl SvidValidator {
         }
 
         if svid.raw_der_chain.len() != 1
-            || svid.raw_der_chain.iter().any(|c| c.is_empty() || c.len() > MAX_SVID_CERT_DER_BYTES)
+            || svid
+                .raw_der_chain
+                .iter()
+                .any(|c| c.is_empty() || c.len() > MAX_SVID_CERT_DER_BYTES)
         {
             return Err(SvidValidationError::ChainVerificationFailed(
                 "only a single bounded leaf certificate directly signed by an enrolled root is supported".into(),
@@ -254,17 +259,18 @@ impl SvidValidator {
             .iter()
             .filter(|b| b.trust_domain == expected_trust_domain);
         let bundle = matching_bundles.next().ok_or_else(|| {
-                SvidValidationError::ChainVerificationFailed(format!(
-                    "No root trust bundle found for domain: {}",
-                    expected_trust_domain
-                ))
-            })?;
+            SvidValidationError::ChainVerificationFailed(format!(
+                "No root trust bundle found for domain: {}",
+                expected_trust_domain
+            ))
+        })?;
         if matching_bundles.next().is_some()
             || bundle.root_certificates_der.is_empty()
             || bundle.root_certificates_der.len() > MAX_TRUST_ROOTS
-            || bundle.root_certificates_der.iter().any(|root| {
-                root.is_empty() || root.len() > MAX_SVID_CERT_DER_BYTES
-            })
+            || bundle
+                .root_certificates_der
+                .iter()
+                .any(|root| root.is_empty() || root.len() > MAX_SVID_CERT_DER_BYTES)
         {
             return Err(SvidValidationError::ChainVerificationFailed(
                 "Trust bundle is ambiguous, empty, or exceeds certificate limits".into(),
@@ -274,12 +280,15 @@ impl SvidValidator {
         // 4. Parse all certificates in chain with x509-parser
         let mut parsed_chain = Vec::with_capacity(svid.raw_der_chain.len());
         for (idx, cert_der) in svid.raw_der_chain.iter().enumerate() {
-            let (remainder, cert) = x509_parser::parse_x509_certificate(cert_der)
-                .map_err(|e| SvidValidationError::ChainVerificationFailed(format!("Invalid certificate DER at index {idx}: {e}")))?;
+            let (remainder, cert) = x509_parser::parse_x509_certificate(cert_der).map_err(|e| {
+                SvidValidationError::ChainVerificationFailed(format!(
+                    "Invalid certificate DER at index {idx}: {e}"
+                ))
+            })?;
             if !remainder.is_empty() {
-                return Err(SvidValidationError::ChainVerificationFailed(
-                    format!("Certificate at index {idx} contains trailing bytes after DER encoding"),
-                ));
+                return Err(SvidValidationError::ChainVerificationFailed(format!(
+                    "Certificate at index {idx} contains trailing bytes after DER encoding"
+                )));
             }
             parsed_chain.push(cert);
         }
@@ -288,10 +297,18 @@ impl SvidValidator {
         // Public metadata must not become a second, unauthenticated source of
         // certificate identity or key material. Bind each exposed field back
         // to the parsed DER certificate before returning success.
-        let cert_not_before = u64::try_from(leaf_cert.validity.not_before.timestamp())
-            .map_err(|_| SvidValidationError::ChainVerificationFailed("Leaf validity predates Unix epoch".into()))?;
-        let cert_not_after = u64::try_from(leaf_cert.validity.not_after.timestamp())
-            .map_err(|_| SvidValidationError::ChainVerificationFailed("Leaf validity predates Unix epoch".into()))?;
+        let cert_not_before =
+            u64::try_from(leaf_cert.validity.not_before.timestamp()).map_err(|_| {
+                SvidValidationError::ChainVerificationFailed(
+                    "Leaf validity predates Unix epoch".into(),
+                )
+            })?;
+        let cert_not_after =
+            u64::try_from(leaf_cert.validity.not_after.timestamp()).map_err(|_| {
+                SvidValidationError::ChainVerificationFailed(
+                    "Leaf validity predates Unix epoch".into(),
+                )
+            })?;
         let leaf_public_key = leaf_cert.public_key();
         let public_key_bytes: &[u8] = leaf_public_key.subject_public_key.data.as_ref();
         if svid.not_before_unix != cert_not_before
@@ -335,8 +352,13 @@ impl SvidValidator {
             ));
         }
 
-        let (_, san) = x509_parser::extensions::SubjectAlternativeName::from_der(san_extension.value)
-            .map_err(|e| SvidValidationError::ChainVerificationFailed(format!("Invalid SAN extension: {e}")))?;
+        let (_, san) =
+            x509_parser::extensions::SubjectAlternativeName::from_der(san_extension.value)
+                .map_err(|e| {
+                    SvidValidationError::ChainVerificationFailed(format!(
+                        "Invalid SAN extension: {e}"
+                    ))
+                })?;
 
         let mut uris = Vec::new();
         for gn in &san.general_names {
@@ -354,7 +376,8 @@ impl SvidValidator {
                 }
                 _ => {
                     return Err(SvidValidationError::ChainVerificationFailed(
-                        "Non-URI SAN form is strictly forbidden in RFC 5280 SPIFFE X.509-SVID".into(),
+                        "Non-URI SAN form is strictly forbidden in RFC 5280 SPIFFE X.509-SVID"
+                            .into(),
                     ));
                 }
             }
@@ -369,30 +392,56 @@ impl SvidValidator {
         if uris[0] != svid.spiffe_id.to_uri() {
             return Err(SvidValidationError::ChainVerificationFailed(format!(
                 "Leaf certificate SAN URI '{}' does not match declared SPIFFE ID '{}'",
-                uris[0], svid.spiffe_id.to_uri()
+                uris[0],
+                svid.spiffe_id.to_uri()
             )));
         }
 
         let leaf_constraints = leaf_cert
             .basic_constraints()
-            .map_err(|e| SvidValidationError::ChainVerificationFailed(format!("Invalid leaf basic constraints: {e}")))?
-            .ok_or_else(|| SvidValidationError::ChainVerificationFailed("Leaf certificate is missing basic constraints".into()))?;
+            .map_err(|e| {
+                SvidValidationError::ChainVerificationFailed(format!(
+                    "Invalid leaf basic constraints: {e}"
+                ))
+            })?
+            .ok_or_else(|| {
+                SvidValidationError::ChainVerificationFailed(
+                    "Leaf certificate is missing basic constraints".into(),
+                )
+            })?;
         if leaf_constraints.value.ca {
-            return Err(SvidValidationError::ChainVerificationFailed("A signing CA certificate cannot authenticate as a leaf SVID".into()));
+            return Err(SvidValidationError::ChainVerificationFailed(
+                "A signing CA certificate cannot authenticate as a leaf SVID".into(),
+            ));
         }
         let leaf_key_usage = leaf_cert
             .key_usage()
-            .map_err(|e| SvidValidationError::ChainVerificationFailed(format!("Invalid leaf key usage: {e}")))?
-            .ok_or_else(|| SvidValidationError::ChainVerificationFailed("Leaf certificate is missing key usage".into()))?;
+            .map_err(|e| {
+                SvidValidationError::ChainVerificationFailed(format!("Invalid leaf key usage: {e}"))
+            })?
+            .ok_or_else(|| {
+                SvidValidationError::ChainVerificationFailed(
+                    "Leaf certificate is missing key usage".into(),
+                )
+            })?;
         if !leaf_key_usage.critical || leaf_key_usage.value.flags != 1 {
             return Err(SvidValidationError::ChainVerificationFailed(
-                "Leaf key usage must be critical digitalSignature and must not grant CA signing".into(),
+                "Leaf key usage must be critical digitalSignature and must not grant CA signing"
+                    .into(),
             ));
         }
         let leaf_eku = leaf_cert
             .extended_key_usage()
-            .map_err(|e| SvidValidationError::ChainVerificationFailed(format!("Invalid leaf extended key usage: {e}")))?
-            .ok_or_else(|| SvidValidationError::ChainVerificationFailed("Leaf certificate is missing extended key usage".into()))?;
+            .map_err(|e| {
+                SvidValidationError::ChainVerificationFailed(format!(
+                    "Invalid leaf extended key usage: {e}"
+                ))
+            })?
+            .ok_or_else(|| {
+                SvidValidationError::ChainVerificationFailed(
+                    "Leaf certificate is missing extended key usage".into(),
+                )
+            })?;
         if !leaf_eku.value.client_auth
             || !leaf_eku.value.server_auth
             || leaf_eku.value.any
@@ -509,15 +558,30 @@ mod tests {
 
         // Until RFC 5280 path validation is wired, metadata-only SVIDs are
         // deliberately rejected rather than authenticated.
-        let err = validator.validate_svid(&svid, "kargus.mesh.internal", 1500).unwrap_err();
-        assert!(matches!(err, SvidValidationError::ChainVerificationFailed(_)));
+        let err = validator
+            .validate_svid(&svid, "kargus.mesh.internal", 1500)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SvidValidationError::ChainVerificationFailed(_)
+        ));
 
         // Domain mismatch
-        let err = validator.validate_svid(&svid, "foreign.domain", 1500).unwrap_err();
-        assert!(matches!(err, SvidValidationError::TrustDomainMismatch { .. }));
+        let err = validator
+            .validate_svid(&svid, "foreign.domain", 1500)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SvidValidationError::TrustDomainMismatch { .. }
+        ));
 
         // Expired case
-        let err = validator.validate_svid(&svid, "kargus.mesh.internal", 2500).unwrap_err();
-        assert!(matches!(err, SvidValidationError::ValidityWindowExpired { .. }));
+        let err = validator
+            .validate_svid(&svid, "kargus.mesh.internal", 2500)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SvidValidationError::ValidityWindowExpired { .. }
+        ));
     }
 }

@@ -11,15 +11,15 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::actuator::bpf::BpfLsmActuator;
+use crate::actuator::xdp::{IpPrefix, XdpActuator};
+use crate::admission::AdmissionContext;
+use crate::pipeline::{PipelineExecutionResult, TargetPepPipeline};
+use crate::replay::PepReplayTracker;
 use kargus_common::{
     CapabilityEnvelope, CapabilityToken, CgroupDescriptorResolver, ConfirmationLevel,
     ContainmentActionType, ExecutionOutcome,
 };
-use crate::admission::AdmissionContext;
-use crate::actuator::bpf::BpfLsmActuator;
-use crate::actuator::xdp::{IpPrefix, XdpActuator};
-use crate::pipeline::{PipelineExecutionResult, TargetPepPipeline};
-use crate::replay::PepReplayTracker;
 
 /// Status of a continuous drift reconciliation execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,15 +288,20 @@ impl PepReconciliationActuator {
                     Some(auth)
                         if auth.token.epochs.as_ref().map_or(false, |epochs| {
                             epochs.policy_epoch >= desired.policy_epoch
-                        }) => self.apply_authorized_repair_through_pep(
+                        }) =>
+                    {
+                        self.apply_authorized_repair_through_pep(
                             &action,
                             auth,
                             pipeline,
                             replay_tracker,
                             admission_ctx,
                             cgroup_fs_root,
-                        ),
-                    Some(_) => Ok(ReconciliationStatus::AdmissionVetoed("STALE_DESIRED_POLICY_EPOCH")),
+                        )
+                    }
+                    Some(_) => Ok(ReconciliationStatus::AdmissionVetoed(
+                        "STALE_DESIRED_POLICY_EPOCH",
+                    )),
                     None => Ok(ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")),
                 };
                 (action, result)
@@ -326,7 +331,9 @@ impl PepReconciliationActuator {
                     ContainmentActionType::ActionTypeCgroupThaw
                 };
                 if action_type != expected_action {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("ACTION_TYPE_SCOPE_MISMATCH"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "ACTION_TYPE_SCOPE_MISMATCH",
+                    ));
                 }
                 let resolver = self
                     .cgroup_resolver
@@ -345,32 +352,46 @@ impl PepReconciliationActuator {
                     .unwrap_or(target_path);
                 resolver
                     .resolve_and_verify(rel_path, cgroup_id)
-                    .map_err(|error| format!("reconciliation path does not resolve to signed target: {error}"))?;
+                    .map_err(|error| {
+                        format!("reconciliation path does not resolve to signed target: {error}")
+                    })?;
             }
             ReconciliationAction::ReassertBpfDrop(prefix) => {
                 if action_type != ContainmentActionType::ActionTypeNetworkIsolate
                     || auth.token.target_resource != format!("{}/{}", prefix.addr, prefix.prefixlen)
                 {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("ACTION_RESOURCE_SCOPE_MISMATCH"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "ACTION_RESOURCE_SCOPE_MISMATCH",
+                    ));
                 }
                 let Some(xdp) = pipeline.xdp_actuator else {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("XDP_BACKEND_UNAVAILABLE"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "XDP_BACKEND_UNAVAILABLE",
+                    ));
                 };
                 if !std::ptr::eq(self.xdp.as_ref(), xdp) {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("XDP_BACKEND_MISMATCH"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "XDP_BACKEND_MISMATCH",
+                    ));
                 }
             }
             ReconciliationAction::ReleaseXdpBlock(prefix) => {
                 if action_type != ContainmentActionType::ActionTypeNetworkRelease
                     || auth.token.target_resource != format!("{}/{}", prefix.addr, prefix.prefixlen)
                 {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("ACTION_RESOURCE_SCOPE_MISMATCH"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "ACTION_RESOURCE_SCOPE_MISMATCH",
+                    ));
                 }
                 let Some(xdp) = pipeline.xdp_actuator else {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("XDP_BACKEND_UNAVAILABLE"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "XDP_BACKEND_UNAVAILABLE",
+                    ));
                 };
                 if !std::ptr::eq(self.xdp.as_ref(), xdp) {
-                    return Ok(ReconciliationStatus::AdmissionVetoed("XDP_BACKEND_MISMATCH"));
+                    return Ok(ReconciliationStatus::AdmissionVetoed(
+                        "XDP_BACKEND_MISMATCH",
+                    ));
                 }
             }
             ReconciliationAction::TransitionSafeHold => {
@@ -381,7 +402,10 @@ impl PepReconciliationActuator {
         let proof = auth.proof_of_possession_sig;
         let presenter = auth.presenter_pubkey;
         let result = pipeline.execute_containment(
-            format!("reconcile-{}-{}", auth.token.capability_id, admission_ctx.current_time_ns),
+            format!(
+                "reconcile-{}-{}",
+                auth.token.capability_id, admission_ctx.current_time_ns
+            ),
             format!("reconcile-{}", action.action_type()),
             auth.envelope,
             auth.token,
@@ -451,7 +475,9 @@ impl PepReconciliationActuator {
                 Ok(ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"))
             }
             "TRANSITION_SAFE_HOLD" => Ok(ReconciliationStatus::SafeHoldUnavailable),
-            _ => Ok(ReconciliationStatus::AdmissionVetoed("UNKNOWN_REPAIR_ACTION")),
+            _ => Ok(ReconciliationStatus::AdmissionVetoed(
+                "UNKNOWN_REPAIR_ACTION",
+            )),
         }
     }
 }
@@ -478,21 +504,34 @@ mod tests {
     #[test]
     fn test_reconciliation_plan_no_drift() {
         let mut desired = DeclaredSecurityPosture::new(1);
-        desired.cgroup_freeze_targets.insert("/sys/fs/cgroup/victim_01".to_string());
-        desired.xdp_block_rules.push(IpPrefix::parse("192.0.2.1/32").unwrap());
+        desired
+            .cgroup_freeze_targets
+            .insert("/sys/fs/cgroup/victim_01".to_string());
+        desired
+            .xdp_block_rules
+            .push(IpPrefix::parse("192.0.2.1/32").unwrap());
 
         let mut observed = ObservedSecurityState::default();
-        observed.frozen_cgroups.insert("/sys/fs/cgroup/victim_01".to_string());
-        observed.active_xdp_blocks.insert(IpPrefix::parse("192.0.2.1/32").unwrap());
+        observed
+            .frozen_cgroups
+            .insert("/sys/fs/cgroup/victim_01".to_string());
+        observed
+            .active_xdp_blocks
+            .insert(IpPrefix::parse("192.0.2.1/32").unwrap());
 
         let plan = plan_reconciliation_diff(&desired, &observed);
-        assert!(plan.is_empty(), "Desired matches observed; plan should be empty");
+        assert!(
+            plan.is_empty(),
+            "Desired matches observed; plan should be empty"
+        );
     }
 
     #[test]
     fn test_reconciliation_plan_detects_unfrozen_cgroup() {
         let mut desired = DeclaredSecurityPosture::new(1);
-        desired.cgroup_freeze_targets.insert("/sys/fs/cgroup/victim_01".to_string());
+        desired
+            .cgroup_freeze_targets
+            .insert("/sys/fs/cgroup/victim_01".to_string());
 
         let observed = ObservedSecurityState::default(); // Not frozen!
 
@@ -508,7 +547,9 @@ mod tests {
     fn test_reconciliation_plan_thaws_cgroup_removed_from_desired_state() {
         let desired = DeclaredSecurityPosture::new(2);
         let mut observed = ObservedSecurityState::default();
-        observed.frozen_cgroups.insert("/sys/fs/cgroup/old-workload".to_string());
+        observed
+            .frozen_cgroups
+            .insert("/sys/fs/cgroup/old-workload".to_string());
 
         assert_eq!(
             plan_reconciliation_diff(&desired, &observed),
@@ -548,7 +589,9 @@ mod tests {
     fn test_reconciliation_plan_safe_hold_priority() {
         let mut desired = DeclaredSecurityPosture::new(1);
         desired.safe_hold_active = true;
-        desired.cgroup_freeze_targets.insert("/sys/fs/cgroup/victim_01".to_string());
+        desired
+            .cgroup_freeze_targets
+            .insert("/sys/fs/cgroup/victim_01".to_string());
 
         let observed = ObservedSecurityState::default();
 
@@ -563,7 +606,8 @@ mod tests {
         let actuator = PepReconciliationActuator::new(xdp);
 
         // Destructive actions must be vetoed autonomously
-        let res = actuator.apply_reconciliation_repair("KILL_CGROUP", "/sys/fs/cgroup/victim", 100, 200);
+        let res =
+            actuator.apply_reconciliation_repair("KILL_CGROUP", "/sys/fs/cgroup/victim", 100, 200);
         assert_eq!(
             res.unwrap(),
             ReconciliationStatus::AdmissionVetoed("DESTRUCTIVE_ACTION_AUTONOMOUS_VETO")
@@ -588,7 +632,9 @@ mod tests {
         let envelope = CapabilityEnvelope::default();
         let auth = ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-        let res = actuator.apply_authorized_repair(&action, &auth, 1_000, 2_000).unwrap();
+        let res = actuator
+            .apply_authorized_repair(&action, &auth, 1_000, 2_000)
+            .unwrap();
         assert_eq!(
             res,
             ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
@@ -608,7 +654,9 @@ mod tests {
         let envelope = CapabilityEnvelope::default();
         let auth = ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-        let res = actuator.apply_authorized_repair(&action, &auth, 1_000, 2_000).unwrap();
+        let res = actuator
+            .apply_authorized_repair(&action, &auth, 1_000, 2_000)
+            .unwrap();
         assert_eq!(
             res,
             ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
@@ -625,7 +673,9 @@ mod tests {
         let envelope = CapabilityEnvelope::default();
         let auth = ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-        let res = actuator.apply_authorized_repair(&action, &auth, 1_000, 2_000).unwrap();
+        let res = actuator
+            .apply_authorized_repair(&action, &auth, 1_000, 2_000)
+            .unwrap();
         assert_eq!(
             res,
             ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
@@ -643,7 +693,9 @@ mod tests {
         let envelope = CapabilityEnvelope::default();
         let auth = ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-        let res = actuator.apply_authorized_repair(&action, &auth, 1_000, 2_000).unwrap();
+        let res = actuator
+            .apply_authorized_repair(&action, &auth, 1_000, 2_000)
+            .unwrap();
         assert_eq!(
             res,
             ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")

@@ -27,7 +27,10 @@ impl PinnedBpfMapManager {
 
         let meta = fs::metadata(&base_dir)?;
         if !meta.is_dir() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "BPF pin path is not a directory"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "BPF pin path is not a directory",
+            ));
         }
         #[cfg(target_os = "linux")]
         {
@@ -55,7 +58,10 @@ impl PinnedBpfMapManager {
             }
         }
 
-        Ok(Self { base_dir, lock_file })
+        Ok(Self {
+            base_dir,
+            lock_file,
+        })
     }
 
     pub fn map_path(&self, map_name: &str) -> PathBuf {

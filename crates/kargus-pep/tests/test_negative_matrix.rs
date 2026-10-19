@@ -4,9 +4,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
-use kargus_common::{
-    ActionProposalObject, ContainmentActionType, ExecutionOutcome, ProcessAnchor,
-};
+use kargus_common::{ActionProposalObject, ContainmentActionType, ExecutionOutcome, ProcessAnchor};
 use kargus_pep::{evaluate_admission, AdmissionContext, SlidingBitmaskReplayTracker};
 
 const TEST_BOOT_UUID: &str = "11111111-1111-1111-1111-111111111111";
@@ -41,7 +39,14 @@ fn setup_test_rig() -> (
     );
 
     let tracker = SlidingBitmaskReplayTracker::new(1);
-    (auth_key, auth_pubkey, pres_key, pres_pubkey, minter, tracker)
+    (
+        auth_key,
+        auth_pubkey,
+        pres_key,
+        pres_pubkey,
+        minter,
+        tracker,
+    )
 }
 
 fn valid_proposal() -> ActionProposalObject {
@@ -58,7 +63,8 @@ fn valid_proposal() -> ActionProposalObject {
         estimated_availability_impact: 0.05,
         estimated_security_benefit: 0.90,
         supporting_evidence_ids: vec!["ev-1".to_string()],
-        consequence_certificate_hash: "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
+        consequence_certificate_hash:
+            "a1b2c3d4e5f67890123456789abcdef0123456789abcdef0123456789abcdef0".to_string(),
         proposal_time_ns: 1_000_000_000,
         analytical_model_version: "T1-v2.1.0".to_string(),
         target_resource: String::new(),
@@ -98,7 +104,6 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
     }
 }
 
-
 fn sign_dpop(pres_key: &SigningKey, payload: &[u8], t_exec: u64) -> Vec<u8> {
     let mut msg = blake3::hash(payload).as_bytes().to_vec();
     msg.extend_from_slice(&t_exec.to_be_bytes());
@@ -134,7 +139,15 @@ fn test_t13_capability_theft_rejected_phi_2() {
     let (_, auth_pubkey, _, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000013", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000013",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let thief_key = SigningKey::from_bytes(&[0x99u8; 32]);
@@ -161,7 +174,15 @@ fn test_t14_temporal_replay_rejected_phi_5() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000014", 1_000_000_000, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000014",
+            1_000_000_000,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -188,7 +209,15 @@ fn test_t15_cross_target_replay_rejected_phi_3() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000015", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000015",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -214,7 +243,15 @@ fn test_t16_parameter_escalation_rejected_phi_4() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (mut token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000016", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000016",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     // Attacker modifies max_duration_ms without recomputing digest
@@ -244,7 +281,15 @@ fn test_t17_missing_signature_rejected_phi_1() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, mut envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000017", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000017",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     envelope.signatures.clear(); // Stripped signature
@@ -271,7 +316,15 @@ fn test_t18_essential_service_veto_phi_8() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000018", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000018",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -297,7 +350,15 @@ fn test_t19_policy_drift_rejected_phi_6() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000019", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000019",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -323,7 +384,15 @@ fn test_t20_revocation_lag_rejected_phi_6() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000020", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000020",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -350,7 +419,15 @@ fn test_t21_topology_epoch_mismatch_rejected_phi_6() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000021", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000021",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -376,7 +453,15 @@ fn test_t22_unauthorized_issuer_key_rejected_phi_1() {
     let (_, _, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000022", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000022",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let wrong_auth_key = SigningKey::from_bytes(&[0xEEu8; 32]);
@@ -404,7 +489,15 @@ fn test_t22b_unauthorized_issuer_empty_rejected_phi_1() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (mut token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000022", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000022",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     token.issuer_authority_id = "".to_string(); // Empty/unauthorized issuer identity
@@ -431,7 +524,15 @@ fn test_t23_blast_radius_exceeded_rejected_phi_10() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000023", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000023",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -457,7 +558,15 @@ fn test_t24_actuator_unavailable_rejected_phi_9() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000024", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000024",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -483,7 +592,15 @@ fn test_t25_pid_aliasing_rejected_phi_3() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000025", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000025",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let mut ctx = standard_context(&auth_pubkey);
@@ -509,7 +626,15 @@ fn test_t26_nonce_replay_rejected_phi_7() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000026", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000026",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let ctx = standard_context(&auth_pubkey);
@@ -546,7 +671,15 @@ fn test_t27_unspecified_action_rejected_phi_4() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (mut token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000027", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000027",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     token.action_type = ContainmentActionType::ActionTypeUnspecified as i32;
@@ -573,7 +706,15 @@ fn test_happy_path_admitted_and_enforced() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000099", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000099",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     let ctx = standard_context(&auth_pubkey);
@@ -598,7 +739,15 @@ fn test_v1_field_substitution_presenter_hash_rejected_phi_1() {
     let (_, auth_pubkey, _, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (mut token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000091", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000091",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     // Attacker modifies presenter_key_hash in token to match attacker key
@@ -629,7 +778,15 @@ fn test_v1_field_substitution_blast_radius_escalation_rejected_phi_1() {
     let (_, auth_pubkey, pres_key, pres_pubkey, minter, mut tracker) = setup_test_rig();
     let proposal = valid_proposal();
     let (mut token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000092", 1_000_000_500, 5000)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000092",
+            1_000_000_500,
+            5000,
+        )
         .unwrap();
 
     // Attacker inflates blast radius from 1 to 100 in token
@@ -659,7 +816,15 @@ fn test_v2_symmetric_clock_skew_tolerance_at_expiry_boundary() {
     let issue_time = 1_000_000_000u64;
     let lease_duration_ms = 5000u64;
     let (token, envelope) = minter
-        .mint_capability(&proposal, "spiffe://enforcer", &pres_pubkey, 1, "00000000-0000-0000-0000-000000000093", issue_time, lease_duration_ms)
+        .mint_capability(
+            &proposal,
+            "spiffe://enforcer",
+            &pres_pubkey,
+            1,
+            "00000000-0000-0000-0000-000000000093",
+            issue_time,
+            lease_duration_ms,
+        )
         .unwrap();
 
     let not_after_ns = token.validity.as_ref().unwrap().not_after_ns;
@@ -710,7 +875,8 @@ use kargus_common::enforcement::{
 use kargus_pep::{
     BpfLsmActuator, CgroupFreezerActuator, ConflictDomainLockTable, DedupCheckResult,
     DeduplicationStore, ExecutionReceipt, ObservationOracle, RecheckResult,
-    RollbackSagaCoordinator, SagaOutcome, StateRechecker, TargetPepPipeline, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED,
+    RollbackSagaCoordinator, SagaOutcome, StateRechecker, TargetPepPipeline,
+    ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED,
 };
 use std::fs;
 use std::time::Duration;
@@ -745,15 +911,14 @@ fn test_neg_02_jiffies_dimensionality_and_exact_tick_bucket() {
         anchor_birth_same_bucket,
         starttime_ticks,
         clk_tck
-    ).is_ok());
+    )
+    .is_ok());
 
     // 2. The next USER_HZ bucket must be rejected; there is no multi-tick tolerance.
     let anchor_birth_next_bucket = 50_010_000_000u64;
-    let err = StateRechecker::verify_process_timing(
-        anchor_birth_next_bucket,
-        starttime_ticks,
-        clk_tck
-    ).unwrap_err();
+    let err =
+        StateRechecker::verify_process_timing(anchor_birth_next_bucket, starttime_ticks, clk_tck)
+            .unwrap_err();
     assert!(err.contains("bucket mismatch"));
 }
 
@@ -764,10 +929,13 @@ fn test_sec_flow_01_user_hz_parameterization() {
         let clk_tck = 250u64;
         let starttime_ticks = 12_500u64; // 50 seconds since boot
         let same_bucket = 50_003_999_999u64;
-        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+        assert!(
+            StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok()
+        );
 
         let next_bucket = 50_004_000_000u64;
-        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck)
+            .unwrap_err();
         assert!(err.contains("bucket mismatch"));
     }
 
@@ -776,10 +944,13 @@ fn test_sec_flow_01_user_hz_parameterization() {
         let clk_tck = 300u64;
         let starttime_ticks = 15_000u64; // 50 seconds since boot
         let same_bucket = 50_003_333_333u64;
-        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+        assert!(
+            StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok()
+        );
 
         let next_bucket = 50_003_333_334u64;
-        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck)
+            .unwrap_err();
         assert!(err.contains("bucket mismatch"));
     }
 
@@ -788,10 +959,13 @@ fn test_sec_flow_01_user_hz_parameterization() {
         let clk_tck = 1000u64;
         let starttime_ticks = 50_000u64; // 50 seconds since boot
         let same_bucket = 50_000_999_999u64;
-        assert!(StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok());
+        assert!(
+            StateRechecker::verify_process_timing(same_bucket, starttime_ticks, clk_tck).is_ok()
+        );
 
         let next_bucket = 50_001_000_000u64;
-        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck).unwrap_err();
+        let err = StateRechecker::verify_process_timing(next_bucket, starttime_ticks, clk_tck)
+            .unwrap_err();
         assert!(err.contains("bucket mismatch"));
     }
 
@@ -805,7 +979,8 @@ fn test_sec_flow_01_user_hz_parameterization() {
 
     // 5. Zero clock tick rate fails closed
     {
-        let err = StateRechecker::verify_process_timing(50_000_000_000u64, 5_000u64, 0).unwrap_err();
+        let err =
+            StateRechecker::verify_process_timing(50_000_000_000u64, 5_000u64, 0).unwrap_err();
         assert!(err.contains("zero clock-tick rate"));
     }
 }
@@ -842,7 +1017,8 @@ fn test_neg_03_pid_recycling_and_handle_pinning() {
 // -----------------------------------------------------------------------------
 #[test]
 fn test_neg_04_cgroup_mount_spoofing_rejected() {
-    let temp_cgroup = std::env::temp_dir().join(format!("kargus_spoof_cgroup_{}", std::process::id()));
+    let temp_cgroup =
+        std::env::temp_dir().join(format!("kargus_spoof_cgroup_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_cgroup);
 
     // Marker files are data, not proof of the mounted kernel filesystem.
@@ -865,7 +1041,8 @@ fn test_neg_04_cgroup_mount_spoofing_rejected() {
 // -----------------------------------------------------------------------------
 #[test]
 fn test_neg_05_d_state_freeze_hang_timeout() {
-    let temp_cgroup = std::env::temp_dir().join(format!("kargus_dstate_cgroup_{}", std::process::id()));
+    let temp_cgroup =
+        std::env::temp_dir().join(format!("kargus_dstate_cgroup_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_cgroup);
 
     // cgroup.events indicates workload is NOT frozen ("frozen 0")
@@ -874,7 +1051,8 @@ fn test_neg_05_d_state_freeze_hang_timeout() {
 
     // Path-only observation is unavailable; only the descriptor-pinned oracle
     // used by the admitted pipeline may inspect kernel cgroup state.
-    let res = ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_millis(30));
+    let res =
+        ObservationOracle::verify_frozen_postcondition(&temp_cgroup, Duration::from_millis(30));
     assert_eq!(res.unwrap_err().kind(), std::io::ErrorKind::Unsupported);
 
     let _ = fs::remove_dir_all(&temp_cgroup);
@@ -885,7 +1063,8 @@ fn test_neg_05_d_state_freeze_hang_timeout() {
 // -----------------------------------------------------------------------------
 #[test]
 fn test_neg_06_epoll_zero_spin_and_read_before_wait() {
-    let temp_cgroup = std::env::temp_dir().join(format!("kargus_readbeforewait_{}", std::process::id()));
+    let temp_cgroup =
+        std::env::temp_dir().join(format!("kargus_readbeforewait_{}", std::process::id()));
     let _ = fs::create_dir_all(&temp_cgroup);
 
     // cgroup.events ALREADY asserts "frozen 1"
@@ -947,8 +1126,12 @@ fn test_neg_08_ebpf_lsm_backend_unavailable_is_not_reported_as_enforced() {
         | kargus_pep::actuator::bpf::KARGUS_DENY_SOCKET
         | kargus_pep::actuator::bpf::KARGUS_DENY_FILE;
 
-    assert!(bpf_actuator.set_containment_flags(target_cgroup_id, flags).is_err());
-    assert!(bpf_actuator.get_containment_flags(target_cgroup_id).is_err());
+    assert!(bpf_actuator
+        .set_containment_flags(target_cgroup_id, flags)
+        .is_err());
+    assert!(bpf_actuator
+        .get_containment_flags(target_cgroup_id)
+        .is_err());
 
     // Rollback also refuses to claim success without the kernel backend.
     assert!(bpf_actuator.remove_containment(target_cgroup_id).is_err());
@@ -965,7 +1148,10 @@ fn test_dedup_store_class_i_ii_iii_semantics() {
     let key = DeduplicationStore::derive_key(cap_id, &action_digest);
 
     // 1. Initial check: NewExecution
-    assert_eq!(dedup.check(&key, IdempotencyClass::ClassI), DedupCheckResult::NewExecution);
+    assert_eq!(
+        dedup.check(&key, IdempotencyClass::ClassI),
+        DedupCheckResult::NewExecution
+    );
 
     // Record receipt
     let receipt = ExecutionReceipt {
@@ -1010,7 +1196,9 @@ fn test_rollback_saga_does_not_claim_unavailable_safe_hold() {
         SagaOutcome::CompensationFailed { reason } => {
             assert!(reason.contains("SAFE_HOLD could not be engaged"));
         }
-        SagaOutcome::CompensatedSuccessfully { .. } => panic!("unverified cgroup path was accepted"),
+        SagaOutcome::CompensatedSuccessfully { .. } => {
+            panic!("unverified cgroup path was accepted")
+        }
     }
 
     // Failure on a nonexistent target must report failure, not a fabricated
@@ -1027,7 +1215,6 @@ fn test_rollback_saga_does_not_claim_unavailable_safe_hold() {
 
     let _ = fs::remove_dir_all(&temp_cgroup);
 }
-
 
 // -----------------------------------------------------------------------------
 // TEST-NEG-09: Concurrent In-Flight Mutation Lock Conflict (P5.7-09)
@@ -1103,16 +1290,29 @@ fn test_target_pep_pipeline_end_to_end() {
         &bpf_actuator,
     );
 
-    let temp_cgroup_root = std::env::temp_dir().join(format!("kargus_pipeline_{}", std::process::id()));
+    let temp_cgroup_root =
+        std::env::temp_dir().join(format!("kargus_pipeline_{}", std::process::id()));
     let target_cg_dir = temp_cgroup_root.join(TEST_CGROUP_UUID);
     let _ = fs::create_dir_all(&target_cg_dir);
-    fs::write(target_cg_dir.join(".cgroup2_magic"), "0x63677270
-").unwrap();
-    fs::write(target_cg_dir.join("cgroup.freeze"), "0
-").unwrap();
-    fs::write(target_cg_dir.join("cgroup.events"), "populated 1
+    fs::write(
+        target_cg_dir.join(".cgroup2_magic"),
+        "0x63677270
+",
+    )
+    .unwrap();
+    fs::write(
+        target_cg_dir.join("cgroup.freeze"),
+        "0
+",
+    )
+    .unwrap();
+    fs::write(
+        target_cg_dir.join("cgroup.events"),
+        "populated 1
 frozen 1
-").unwrap();
+",
+    )
+    .unwrap();
 
     let result = pipeline.execute_containment(
         "audit-pip-01".to_string(),
@@ -1129,7 +1329,10 @@ frozen 1
     // Numeric cgroup IDs must not be converted to cgroupfs paths.
     // Target PID 42 is unanchored in synthetic testbed, so Stage 3 fails closed.
     assert_eq!(result.outcome, ExecutionOutcome::RejectedTargetMismatch);
-    assert_eq!(result.confirmation_level, kargus_common::ConfirmationLevel::Accepted);
+    assert_eq!(
+        result.confirmation_level,
+        kargus_common::ConfirmationLevel::Accepted
+    );
     assert_eq!(result.audit_record.audit_id, "audit-pip-01");
 
     let _ = fs::remove_dir_all(&temp_cgroup_root);
@@ -1146,16 +1349,15 @@ fn test_pipeline_cgroup_traversal_sanitization() {
         target.cgroup_uuid = "../escape_attempt".to_string();
     }
 
-    let mint_result = minter
-        .mint_capability(
-            &proposal,
-            "spiffe://enforcer",
-            &pres_pubkey,
-            1,
-            "00000000-0000-0000-0000-000000000088",
-            1_000_000_500,
-            5000,
-        );
+    let mint_result = minter.mint_capability(
+        &proposal,
+        "spiffe://enforcer",
+        &pres_pubkey,
+        1,
+        "00000000-0000-0000-0000-000000000088",
+        1_000_000_500,
+        5000,
+    );
 
     // The authority rejects path-shaped cgroup input; no signed capability can
     // reach the PEP with a filesystem traversal string.
@@ -1169,16 +1371,18 @@ fn test_sec_flow_02_verify_process_timing_overflow_rejected() {
     // 1. Underflowed anchor birth nsec (u64::MAX)
     let res_max = StateRechecker::verify_process_timing(u64::MAX, 100, 100);
     assert!(res_max.is_err());
-    assert!(res_max.unwrap_err().contains("exceeds maximum sane ceiling"));
+    assert!(res_max
+        .unwrap_err()
+        .contains("exceeds maximum sane ceiling"));
 
     // 2. Ceiling boundary: 10_000_000_000_000_000_000
     let res_ceiling = StateRechecker::verify_process_timing(10_000_000_000_000_000_000, 100, 100);
     assert!(res_ceiling.is_err());
-    assert!(res_ceiling.unwrap_err().contains("exceeds maximum sane ceiling"));
+    assert!(res_ceiling
+        .unwrap_err()
+        .contains("exceeds maximum sane ceiling"));
 
     // 3. Normal valid timing (1 second uptime at 100 Hz -> 100 ticks)
     let res_valid = StateRechecker::verify_process_timing(1_000_000_000, 100, 100);
     assert!(res_valid.is_ok());
 }
-
-

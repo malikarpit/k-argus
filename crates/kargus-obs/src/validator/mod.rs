@@ -70,42 +70,62 @@ impl ObservationValidator {
             return Err(ValidationError::FrameExceedsCeiling(frame_len));
         }
 
-        let temporal = event.temporal.as_ref().ok_or(ValidationError::MissingTemporal)?;
+        let temporal = event
+            .temporal
+            .as_ref()
+            .ok_or(ValidationError::MissingTemporal)?;
 
         // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
         if temporal.event_time_ns > temporal.observe_time_ns {
-            return Err(ValidationError::TemporalCausalityInversion(
-                format!("te ({}) > to ({})", temporal.event_time_ns, temporal.observe_time_ns),
-            ));
+            return Err(ValidationError::TemporalCausalityInversion(format!(
+                "te ({}) > to ({})",
+                temporal.event_time_ns, temporal.observe_time_ns
+            )));
         }
         if temporal.observe_time_ns > temporal.receive_time_ns {
-            return Err(ValidationError::TemporalCausalityInversion(
-                format!("to ({}) > tr ({})", temporal.observe_time_ns, temporal.receive_time_ns),
-            ));
+            return Err(ValidationError::TemporalCausalityInversion(format!(
+                "to ({}) > tr ({})",
+                temporal.observe_time_ns, temporal.receive_time_ns
+            )));
         }
         if temporal.receive_time_ns > temporal.process_time_ns {
-            return Err(ValidationError::TemporalCausalityInversion(
-                format!("tr ({}) > tp ({})", temporal.receive_time_ns, temporal.process_time_ns),
-            ));
+            return Err(ValidationError::TemporalCausalityInversion(format!(
+                "tr ({}) > tp ({})",
+                temporal.receive_time_ns, temporal.process_time_ns
+            )));
         }
         if now_ns >= temporal.validity_time_ns {
-            return Err(ValidationError::ValidityExpired(now_ns, temporal.validity_time_ns));
+            return Err(ValidationError::ValidityExpired(
+                now_ns,
+                temporal.validity_time_ns,
+            ));
         }
-        let ttl_ns = temporal.validity_time_ns.saturating_sub(temporal.receive_time_ns);
+        let ttl_ns = temporal
+            .validity_time_ns
+            .saturating_sub(temporal.receive_time_ns);
         if ttl_ns > Self::MAX_TTL_NS {
             return Err(ValidationError::ExcessiveTtl(ttl_ns));
         }
 
         // 2. Validate payload presence and process anchor
-        let payload = event.payload.as_ref().ok_or(ValidationError::MissingPayload)?;
+        let payload = event
+            .payload
+            .as_ref()
+            .ok_or(ValidationError::MissingPayload)?;
         match payload {
             ObservationPayload::Exec(exec) => {
-                let anchor = exec.anchor.as_ref().ok_or(ValidationError::MissingPayload)?;
+                let anchor = exec
+                    .anchor
+                    .as_ref()
+                    .ok_or(ValidationError::MissingPayload)?;
                 Self::validate_anchor(anchor)?;
                 Self::validate_path(&exec.binary_path)?;
             }
             ObservationPayload::Connect(conn) => {
-                let anchor = conn.anchor.as_ref().ok_or(ValidationError::MissingPayload)?;
+                let anchor = conn
+                    .anchor
+                    .as_ref()
+                    .ok_or(ValidationError::MissingPayload)?;
                 Self::validate_anchor(anchor)?;
             }
         }
@@ -116,7 +136,9 @@ impl ObservationValidator {
     /// Validates canonical 5-tuple process anchor completeness and format (ADR-0017).
     pub fn validate_anchor(anchor: &ProcessAnchor) -> Result<(), ValidationError> {
         if !Self::is_valid_rfc4122_uuid(&anchor.host_boot_uuid) {
-            return Err(ValidationError::InvalidBootUuid(anchor.host_boot_uuid.clone()));
+            return Err(ValidationError::InvalidBootUuid(
+                anchor.host_boot_uuid.clone(),
+            ));
         }
         if kargus_common::parse_cgroup_id(&anchor.cgroup_uuid).is_none() {
             return Err(ValidationError::InvalidCgroupId(anchor.cgroup_uuid.clone()));
@@ -227,7 +249,10 @@ mod tests {
             t.observe_time_ns = 500; // to < te (1000)
         }
         let res = ObservationValidator::validate(&event, 5000);
-        assert!(matches!(res, Err(ValidationError::TemporalCausalityInversion(_))));
+        assert!(matches!(
+            res,
+            Err(ValidationError::TemporalCausalityInversion(_))
+        ));
     }
 
     #[test]

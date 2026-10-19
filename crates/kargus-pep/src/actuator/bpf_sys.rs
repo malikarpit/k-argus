@@ -6,8 +6,10 @@
 //! Conforms to ADR-0003, ADR-0010, ADR-0015, and ADR-0020.
 
 use std::io;
+#[cfg(target_os = "linux")]
+use std::os::unix::io::{AsRawFd, FromRawFd};
 #[cfg(unix)]
-use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::io::{OwnedFd, RawFd};
 #[cfg(unix)]
 use std::path::Path;
 
@@ -46,6 +48,7 @@ pub struct BpfAttrMapElem {
 
 #[repr(C, align(8))]
 #[derive(Copy, Clone, Default)]
+#[cfg(target_os = "linux")]
 struct BpfAttrMapBatch {
     in_batch: u64,
     out_batch: u64,
@@ -76,6 +79,7 @@ pub struct BpfAttrObjInfo {
 
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
+#[cfg(target_os = "linux")]
 struct BpfProgGetFdByIdAttr {
     prog_id: u32,
     next_id: u32,
@@ -86,6 +90,7 @@ struct BpfProgGetFdByIdAttr {
 /// Newer kernel fields are intentionally not represented or read.
 #[repr(C, align(8))]
 #[derive(Copy, Clone, Default)]
+#[cfg(target_os = "linux")]
 struct BpfProgInfoMapIds {
     prog_type: u32,
     id: u32,

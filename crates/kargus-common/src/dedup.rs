@@ -23,11 +23,24 @@ impl std::fmt::Display for DeduplicationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EpochMismatch => write!(f, "sequence belongs to mismatched epoch"),
-            Self::ExpiredSequence(seq) => write!(f, "sequence {} is older than sliding window base", seq),
-            Self::DuplicateSequence(seq) => write!(f, "sequence {} has already been seen (duplicate)", seq),
-            Self::ExcessiveJump(seq) => write!(f, "sequence {} jumped forward beyond safety threshold (DoS protection)", seq),
-            Self::ArithmeticOverflow => write!(f, "arithmetic overflow while updating deduplication window"),
-            Self::SenderCapacityExceeded => write!(f, "maximum tracked senders capacity exceeded (DoS protection)"),
+            Self::ExpiredSequence(seq) => {
+                write!(f, "sequence {} is older than sliding window base", seq)
+            }
+            Self::DuplicateSequence(seq) => {
+                write!(f, "sequence {} has already been seen (duplicate)", seq)
+            }
+            Self::ExcessiveJump(seq) => write!(
+                f,
+                "sequence {} jumped forward beyond safety threshold (DoS protection)",
+                seq
+            ),
+            Self::ArithmeticOverflow => {
+                write!(f, "arithmetic overflow while updating deduplication window")
+            }
+            Self::SenderCapacityExceeded => write!(
+                f,
+                "maximum tracked senders capacity exceeded (DoS protection)"
+            ),
         }
     }
 }
@@ -160,10 +173,13 @@ impl PerSenderDeduplicator {
             return Err(DeduplicationError::SenderCapacityExceeded);
         }
 
-        let dedup = self.senders.entry(sender_id.to_string()).or_insert_with(|| {
-            // Full 1,024-bit window initialization avoids premature sequence expiration
-            SlidingBitmaskDeduplicator::new(epoch, seq.saturating_sub(DEDUP_WINDOW_BITS as u64))
-        });
+        let dedup = self
+            .senders
+            .entry(sender_id.to_string())
+            .or_insert_with(|| {
+                // Full 1,024-bit window initialization avoids premature sequence expiration
+                SlidingBitmaskDeduplicator::new(epoch, seq.saturating_sub(DEDUP_WINDOW_BITS as u64))
+            });
 
         // If peer rebooted and started a newer epoch, reset its deduplicator
         if epoch > dedup.epoch() {

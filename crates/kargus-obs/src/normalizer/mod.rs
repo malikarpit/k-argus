@@ -8,7 +8,9 @@ pub use proto::*;
 
 use bytes::BytesMut;
 use kargus_common::try_monotonic_now_ns;
-use kargus_common::{cgroup_id_from_raw, KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC};
+use kargus_common::{
+    cgroup_id_from_raw, KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
+};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
@@ -42,7 +44,11 @@ pub fn hash_binary_file(path: &str) -> Vec<u8> {
 /// Opens an executable file either through the procfs magic link `/proc/<host_pid>/exe`
 /// (resolving container mount namespaces, overlayfs, and chroot environments) or falling
 /// back to the provided host `path` (SEC-KERN-03).
-pub fn open_executable_file(path: &str, host_pid: u32, mnt_ns_id: u64) -> std::io::Result<std::fs::File> {
+pub fn open_executable_file(
+    path: &str,
+    host_pid: u32,
+    mnt_ns_id: u64,
+) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         // 1. If host_pid > 0 and running in an environment with procfs (Linux):
@@ -77,7 +83,10 @@ pub fn open_executable_file(path: &str, host_pid: u32, mnt_ns_id: u64) -> std::i
 
         // 2. Fall back to opening path directly with O_NOFOLLOW to defend against symlink attacks
         if path.is_empty() {
-            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "empty path"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "empty path",
+            ));
         }
         OpenOptions::new()
             .read(true)
@@ -87,7 +96,10 @@ pub fn open_executable_file(path: &str, host_pid: u32, mnt_ns_id: u64) -> std::i
     #[cfg(not(unix))]
     {
         if path.is_empty() {
-            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "empty path"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "empty path",
+            ));
         }
         OpenOptions::new().read(true).open(path)
     }
@@ -163,7 +175,11 @@ pub fn hash_executable_from_pinned_handle(
 
 /// Computes SHA-256 and retrieves the opened inode to prevent TOCTOU race conditions (R-10, SEC-KERN-03, SEC-TOCTOU-03).
 /// Safely resolves container mount namespaces via procfs magic link when host_pid > 0.
-pub fn hash_executable_file_with_inode(path: &str, host_pid: u32, mnt_ns_id: u64) -> (Vec<u8>, u64) {
+pub fn hash_executable_file_with_inode(
+    path: &str,
+    host_pid: u32,
+    mnt_ns_id: u64,
+) -> (Vec<u8>, u64) {
     if path.is_empty() && host_pid == 0 {
         return (Vec::new(), 0);
     }
@@ -457,15 +473,30 @@ impl AsyncHashEnricher {
 
     /// Creates an enricher with standard bounded queue capacity (256) and 4 worker threads.
     pub fn new() -> Self {
-        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()), None)
+        Self::with_config_store_callback(
+            Self::DEFAULT_CAPACITY,
+            Self::DEFAULT_WORKERS,
+            Arc::new(HashStore::new()),
+            None,
+        )
     }
 
     pub fn with_callback(callback: HashEnrichmentCallback) -> Self {
-        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, Arc::new(HashStore::new()), Some(callback))
+        Self::with_config_store_callback(
+            Self::DEFAULT_CAPACITY,
+            Self::DEFAULT_WORKERS,
+            Arc::new(HashStore::new()),
+            Some(callback),
+        )
     }
 
     pub fn with_store(hash_store: Arc<HashStore>) -> Self {
-        Self::with_config_store_callback(Self::DEFAULT_CAPACITY, Self::DEFAULT_WORKERS, hash_store, None)
+        Self::with_config_store_callback(
+            Self::DEFAULT_CAPACITY,
+            Self::DEFAULT_WORKERS,
+            hash_store,
+            None,
+        )
     }
 
     /// Creates an enricher with configurable capacity and worker thread count.
@@ -473,7 +504,11 @@ impl AsyncHashEnricher {
         Self::with_config_store_callback(capacity, worker_count, Arc::new(HashStore::new()), None)
     }
 
-    pub fn with_config_and_store(capacity: usize, worker_count: usize, hash_store: Arc<HashStore>) -> Self {
+    pub fn with_config_and_store(
+        capacity: usize,
+        worker_count: usize,
+        hash_store: Arc<HashStore>,
+    ) -> Self {
         Self::with_config_store_callback(capacity, worker_count, hash_store, None)
     }
 
@@ -506,7 +541,11 @@ impl AsyncHashEnricher {
                                 job.inode,
                             )
                         } else {
-                            hash_executable_file_with_inode(&job.binary_path, job.host_pid, job.mnt_ns_id)
+                            hash_executable_file_with_inode(
+                                &job.binary_path,
+                                job.host_pid,
+                                job.mnt_ns_id,
+                            )
                         };
 
                         if !hash.is_empty() {
@@ -545,7 +584,8 @@ impl AsyncHashEnricher {
     }
 
     pub fn record_queue_drop(&self) {
-        self.dropped_jobs.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.dropped_jobs
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn dropped_jobs(&self) -> u64 {
@@ -680,9 +720,11 @@ impl ReusableNormalizer {
         let validity_time_ns = receive_time_ns.saturating_add(10_000_000_000);
 
         // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017, VULN-07)
-        let clock_dispersion_ns = kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor)
-            .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
-            .unwrap_or(1_000_000);
+        let clock_dispersion_ns = kargus_common::clock::ClockQualityAssessor::assess_clock(
+            &kargus_common::clock::SystemClockQualityAssessor,
+        )
+        .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
+        .unwrap_or(1_000_000);
 
         let temporal = TemporalCoordinate {
             event_time_ns,
@@ -696,7 +738,8 @@ impl ReusableNormalizer {
         let sequence = if record.sequence > 0 {
             record.sequence
         } else {
-            self.seq_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            self.seq_counter
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         };
 
         let event_id = format!("ev-{}-{}", sequence, record.anchor.host_pid);
@@ -742,10 +785,7 @@ impl ReusableNormalizer {
 
                             if file_size <= 65536 {
                                 let (fast_hash, _) = hash_executable_from_pinned_handle(
-                                    file,
-                                    file_size,
-                                    file_mtime,
-                                    inode,
+                                    file, file_size, file_mtime, inode,
                                 );
                                 if !fast_hash.is_empty() {
                                     if inode > 0 {
@@ -867,7 +907,8 @@ impl ReusableNormalizer {
         }
 
         self.frame_buf.clear();
-        self.frame_buf.extend_from_slice(&(payload_len as u32).to_be_bytes());
+        self.frame_buf
+            .extend_from_slice(&(payload_len as u32).to_be_bytes());
         self.frame_buf.extend_from_slice(&self.encode_buf);
 
         Ok(&self.frame_buf)
@@ -887,7 +928,8 @@ mod tests {
     #[test]
     fn test_format_uuid_bytes() {
         let bytes = [
-            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66,
+            0x77, 0x88,
         ];
         let s = format_uuid_bytes(&bytes);
         assert_eq!(s, "12345678-9abc-def0-1122-334455667788");
@@ -912,7 +954,9 @@ mod tests {
             payload: None,
         };
 
-        let framed = normalizer.serialize_framed(&event).expect("serialization succeeds");
+        let framed = normalizer
+            .serialize_framed(&event)
+            .expect("serialization succeeds");
 
         // Verify 4-byte big-endian framing
         assert!(framed.len() >= 4);
@@ -931,21 +975,23 @@ mod tests {
     fn test_normalize_kargus_record() {
         let normalizer = ReusableNormalizer::new();
 
-        let mut record = KargusEventRecord::default();
-        record.magic = KARGUS_EVENT_MAGIC;
-        record.event_type = KARGUS_EVENT_EXEC;
-        record.timestamp_ns = 50_000_000;
-        record.sequence = 101;
-        record.ppid = 1;
-        record.uid = 1000;
-        record.gid = 1000;
-        record.anchor = CanonicalProcessAnchor {
-            host_boot_uuid: [0xAA; 16],
-            cgroup_uuid: [0xBB; 16],
-            pidfd_birth_nsec: 123456,
-            host_pid: 4321,
-            reserved0: 0,
-            mnt_ns_id: 4026531840,
+        let mut record = KargusEventRecord {
+            magic: KARGUS_EVENT_MAGIC,
+            event_type: KARGUS_EVENT_EXEC,
+            timestamp_ns: 50_000_000,
+            sequence: 101,
+            ppid: 1,
+            uid: 1000,
+            gid: 1000,
+            anchor: CanonicalProcessAnchor {
+                host_boot_uuid: [0xAA; 16],
+                cgroup_uuid: [0xBB; 16],
+                pidfd_birth_nsec: 123456,
+                host_pid: 4321,
+                reserved0: 0,
+                mnt_ns_id: 4026531840,
+            },
+            ..Default::default()
         };
 
         // Write a test path into payload
@@ -972,8 +1018,14 @@ mod tests {
             assert_eq!(anchor.host_pid, 4321);
             assert_eq!(anchor.pidfd_birth_nsec, 123456);
             assert_eq!(anchor.mnt_ns_id, 4026531840);
-            assert_eq!(anchor.host_boot_uuid, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
-            assert_eq!(anchor.cgroup_uuid, cgroup_id_from_raw(&[0xBB; 16]).to_string());
+            assert_eq!(
+                anchor.host_boot_uuid,
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+            );
+            assert_eq!(
+                anchor.cgroup_uuid,
+                cgroup_id_from_raw(&[0xBB; 16]).to_string()
+            );
         } else {
             panic!("Expected exec payload");
         }
@@ -1016,12 +1068,16 @@ mod tests {
         let job = HashJob::new("ev-test-1", "/bin/sh").with_host_pid(1234);
 
         let submit_res = enricher.try_submit(job);
-        assert!(submit_res.is_ok(), "Job submission should succeed on unsaturated queue");
+        assert!(
+            submit_res.is_ok(),
+            "Job submission should succeed on unsaturated queue"
+        );
     }
 
     #[test]
     fn test_async_hash_enricher_off_path_behavior() {
-        let temp_bin = std::env::temp_dir().join(format!("kargus_test_offpath_{}", std::process::id()));
+        let temp_bin =
+            std::env::temp_dir().join(format!("kargus_test_offpath_{}", std::process::id()));
         std::fs::write(&temp_bin, b"kargus off-path test executable payload").unwrap();
         let temp_path = temp_bin.to_str().unwrap();
 
@@ -1031,7 +1087,10 @@ mod tests {
 
         // Cache miss in async mode must return empty without blocking
         let initial_hash = store.get_or_compute(temp_path);
-        assert!(initial_hash.is_empty(), "Cache miss under async mode must return empty pending digest");
+        assert!(
+            initial_hash.is_empty(),
+            "Cache miss under async mode must return empty pending digest"
+        );
 
         // Submit job to background enricher
         let job = HashJob::new("test-ev-02", temp_path).with_host_pid(0);
@@ -1047,7 +1106,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
 
-        assert_eq!(cached_hash.len(), 32, "Background worker must compute 32-byte SHA-256");
+        assert_eq!(
+            cached_hash.len(),
+            32,
+            "Background worker must compute 32-byte SHA-256"
+        );
         // Next get_or_compute hits the cache
         assert_eq!(store.get_or_compute(temp_path), cached_hash);
         let _ = std::fs::remove_file(temp_bin);
@@ -1102,7 +1165,11 @@ mod tests {
         // Verify SLA: Under release mode, must execute in well under 500 µs (typically < 15 µs on local disk);
         // allow up to 25,000 µs under unoptimized debug test builds.
         let ceiling_us = if cfg!(debug_assertions) { 25_000 } else { 500 };
-        assert!(elapsed.as_micros() < ceiling_us, "Hashing 64KB file took {} µs", elapsed.as_micros());
+        assert!(
+            elapsed.as_micros() < ceiling_us,
+            "Hashing 64KB file took {} µs",
+            elapsed.as_micros()
+        );
 
         let _ = std::fs::remove_file(temp_bin);
     }
@@ -1128,12 +1195,16 @@ mod tests {
 
     #[test]
     fn test_pinned_file_descriptor_preserves_content_across_unlink() {
-        let temp_bin = std::env::temp_dir().join(format!("kargus_test_unlink_{}", std::process::id()));
+        let temp_bin =
+            std::env::temp_dir().join(format!("kargus_test_unlink_{}", std::process::id()));
         let payload = vec![0x37u8; 131072]; // 128 KiB
         std::fs::write(&temp_bin, &payload).unwrap();
 
         let job = HashJob::from_exec_event("ev-unlink-1", temp_bin.to_str().unwrap(), 0, 0);
-        assert!(job.pinned_file.is_some(), "Job must synchronously pin file handle");
+        assert!(
+            job.pinned_file.is_some(),
+            "Job must synchronously pin file handle"
+        );
         let expected_size = job.expected_size;
         let expected_mtime = job.expected_mtime;
         let expected_inode = job.inode;
@@ -1149,13 +1220,18 @@ mod tests {
             expected_mtime,
             expected_inode,
         );
-        assert_eq!(hash.len(), 32, "Must compute valid SHA-256 from pinned handle despite unlinking");
+        assert_eq!(
+            hash.len(),
+            32,
+            "Must compute valid SHA-256 from pinned handle despite unlinking"
+        );
         assert_eq!(inode, expected_inode);
     }
 
     #[test]
     fn test_hash_executable_rejects_in_place_truncation() {
-        let temp_bin = std::env::temp_dir().join(format!("kargus_test_trunc_{}", std::process::id()));
+        let temp_bin =
+            std::env::temp_dir().join(format!("kargus_test_trunc_{}", std::process::id()));
         let payload = vec![0x99u8; 131072]; // 128 KiB
         std::fs::write(&temp_bin, &payload).unwrap();
 
@@ -1183,13 +1259,12 @@ mod tests {
         file.set_len(10).unwrap();
 
         // Must reject tampered/truncated file and return empty hash
-        let (hash, _) = hash_executable_from_pinned_handle(
-            file,
-            expected_size,
-            expected_mtime,
-            expected_inode,
+        let (hash, _) =
+            hash_executable_from_pinned_handle(file, expected_size, expected_mtime, expected_inode);
+        assert!(
+            hash.is_empty(),
+            "In-place truncation must be detected and rejected"
         );
-        assert!(hash.is_empty(), "In-place truncation must be detected and rejected");
 
         let _ = std::fs::remove_file(temp_bin);
     }

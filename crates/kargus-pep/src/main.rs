@@ -20,8 +20,8 @@ use kargus_common::{
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
-    DurablePepReplayStore, PendingChallenges, TargetPepPipeline,
-    XdpActuator, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
+    DurablePepReplayStore, PendingChallenges, TargetPepPipeline, XdpActuator,
+    DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
 
@@ -32,28 +32,42 @@ fn print_help() {
     println!("  kargus-pep [OPTIONS]\n");
     println!("OPTIONS:");
     println!("  -h, --help               Print this help menu and exit");
-    println!("  --socket-path <PATH>     Unix domain socket path (default: /run/kargus/kargus-pep.sock)");
-    println!("  --cgroup-root <PATH>     Cgroup v2 unified hierarchy root (default: /sys/fs/cgroup)");
+    println!(
+        "  --socket-path <PATH>     Unix domain socket path (default: /run/kargus/kargus-pep.sock)"
+    );
+    println!(
+        "  --cgroup-root <PATH>     Cgroup v2 unified hierarchy root (default: /sys/fs/cgroup)"
+    );
     println!("  --state-dir <PATH>       Private replay state directory (default: /var/lib/kargus/kargus-pep)");
     println!("  --xdp-interface <IFACE>  Use a verified, pre-attached XDP datapath for signed CIDR scopes");
     println!("  --bpf-map <PATH>         Pinned BPF LSM denial map (pair with --bpf-link)");
     println!("  --bpf-link <PATH>        Pinned BPF LSM link using the selected denial map");
     println!("  --deny-network-release   Locally veto signed exact-prefix NETWORK_RELEASE actions (default: allowed)");
-    println!("  --deny-bpf-release       Locally veto signed BPF_LSM_RELEASE actions (default: allowed)");
+    println!(
+        "  --deny-bpf-release       Locally veto signed BPF_LSM_RELEASE actions (default: allowed)"
+    );
     println!("  --auth-pubkey <HEX>      32-byte hex-encoded Ed25519 authority public key");
     println!("  --allowed-client-uid <UID>  Required daemon-mode SO_PEERCRED allow-list entry");
     println!("  --allowed-client-user <USER> Daemon-mode client username (resolves dynamically via getpwnam)");
-    println!("  --node-id <ID>           Node identifier for audit logging (default: kargus-node-local)");
+    println!(
+        "  --node-id <ID>           Node identifier for audit logging (default: kargus-node-local)"
+    );
     println!("  --is-essential-service   Declare local node as critical infrastructure (enables local veto)");
     println!("  --dry-run                Run in non-actuating simulation mode (suppresses live kernel mutations)");
     println!("  --target-incarnation-epoch <N> Target incarnation epoch for monotonic replay fencing (default: 1)");
     println!("  --allow-in-memory-audit  Permit ephemeral in-memory audit ledger (TESTING ONLY)");
-    println!("  --daemon                 Run continuous IPC server listening on Unix Domain Socket");
+    println!(
+        "  --daemon                 Run continuous IPC server listening on Unix Domain Socket"
+    );
     println!("\nSECURITY INVARIANTS (ADR-0020, ADR-0024, Lemma 7.2-A):");
     println!("  - Target-Side Absolute Sovereignty (Phi_admit): Target PEP independently evaluates all 10 admission gates");
-    println!("  - Workload anchors are checked with pidfd/procfs and descriptor-pinned cgroup identity");
+    println!(
+        "  - Workload anchors are checked with pidfd/procfs and descriptor-pinned cgroup identity"
+    );
     println!("  - Monotonic Fencing: ConflictDomainLockTable defeats concurrent split-brain mutations (P5.7-09)");
-    println!("  - Cryptographic Audit Chaining: Every actuation emits a BLAKE3 tamper-evident receipt");
+    println!(
+        "  - Cryptographic Audit Chaining: Every actuation emits a BLAKE3 tamper-evident receipt"
+    );
 }
 
 fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
@@ -133,30 +147,47 @@ fn handle_client(
         }
     }
 
-    let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) = if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
-        if let Some(env) = req.envelope {
-            let pk = if req.presenter_public_key.len() == 32 {
-                let mut arr = [0u8; 32];
-                arr.copy_from_slice(&req.presenter_public_key);
-                Some(arr)
+    let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) =
+        if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
+            if let Some(env) = req.envelope {
+                let pk = if req.presenter_public_key.len() == 32 {
+                    let mut arr = [0u8; 32];
+                    arr.copy_from_slice(&req.presenter_public_key);
+                    Some(arr)
+                } else {
+                    None
+                };
+                let pop = if req.proof_of_possession_sig.is_empty() {
+                    None
+                } else {
+                    Some(req.proof_of_possession_sig)
+                };
+                (env, pk, pop, Some(req.execution_time_ns))
             } else {
-                None
-            };
-            let pop = if req.proof_of_possession_sig.is_empty() { None } else { Some(req.proof_of_possession_sig) };
-            (env, pk, pop, Some(req.execution_time_ns))
+                let env = CapabilityEnvelope::decode(&payload[..]).map_err(|e| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Protobuf decode error: {}", e),
+                    )
+                })?;
+                (env, None, None, None)
+            }
         } else {
-            let env = CapabilityEnvelope::decode(&payload[..])
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
+            let env = CapabilityEnvelope::decode(&payload[..]).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Protobuf decode error: {}", e),
+                )
+            })?;
             (env, None, None, None)
-        }
-    } else {
-        let env = CapabilityEnvelope::decode(&payload[..])
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf decode error: {}", e)))?;
-        (env, None, None, None)
-    };
+        };
 
-    let token = CapabilityToken::decode(&envelope.payload[..])
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Capability token decode error: {}", e)))?;
+    let token = CapabilityToken::decode(&envelope.payload[..]).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Capability token decode error: {}", e),
+        )
+    })?;
 
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
@@ -171,7 +202,9 @@ fn handle_client(
     request_admission_ctx.presenter_execution_time_ns = presenter_execution_time_ns;
     request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
     request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
-    if let Ok(fresh_clock) = kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor) {
+    if let Ok(fresh_clock) = kargus_common::clock::ClockQualityAssessor::assess_clock(
+        &kargus_common::clock::SystemClockQualityAssessor,
+    ) {
         request_admission_ctx.clock_assessment = Some(fresh_clock);
     } else {
         request_admission_ctx.clock_assessment = Some(kargus_common::clock::ClockAssessment {
@@ -192,7 +225,8 @@ fn handle_client(
             pending_challenges.retain(|_, c| c.is_fresh(now_boot));
             if let Some(challenge) = pending_challenges.remove(&nonce_arr) {
                 request_admission_ctx.pending_challenge_nonce = Some(challenge.nonce);
-                request_admission_ctx.challenge_issued_boottime_ns = Some(challenge.issued_boottime_ns);
+                request_admission_ctx.challenge_issued_boottime_ns =
+                    Some(challenge.issued_boottime_ns);
                 request_admission_ctx.challenge_ttl_ms = Some(challenge.ttl_ms);
             }
         }
@@ -244,7 +278,9 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let result = unsafe {
             libc::getsockopt(
-                stream.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
                 &mut cred as *mut libc::ucred as *mut libc::c_void,
                 &mut len,
             )
@@ -253,7 +289,10 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
             return Err(io::Error::last_os_error());
         }
         if cred.uid != allowed_uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer UID is not authorized",
+            ));
         }
         Ok(cred.uid)
     }
@@ -266,14 +305,25 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
             return Err(io::Error::last_os_error());
         }
         if euid != allowed_uid {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "UDS peer UID is not authorized"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "UDS peer UID is not authorized",
+            ));
         }
         Ok(euid)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd"
+    )))]
     {
         let _ = (stream, allowed_uid);
-        Err(io::Error::new(io::ErrorKind::Unsupported, "secure peer credential validation is required"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "secure peer credential validation is required",
+        ))
     }
 }
 
@@ -488,11 +538,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(ref username) = allowed_client_user {
             match resolve_user_uid(username) {
                 Ok(uid) => {
-                    println!("[PEP] Resolved allowed client user '{}' -> UID {}", username, uid);
+                    println!(
+                        "[PEP] Resolved allowed client user '{}' -> UID {}",
+                        username, uid
+                    );
                     allowed_client_uid = Some(uid);
                 }
                 Err(e) => {
-                    eprintln!("[PEP] Dynamic user resolution for '{}' ({}); checking UID fallback", username, e);
+                    eprintln!(
+                        "[PEP] Dynamic user resolution for '{}' ({}); checking UID fallback",
+                        username, e
+                    );
                 }
             }
         }
@@ -503,15 +559,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let trusted_auth_pubkey = auth_pubkey_bytes.ok_or("--auth-pubkey is required; built-in authority keys are forbidden")?;
-    let hex_pubkey: String = trusted_auth_pubkey.iter().map(|b| format!("{:02x}", b)).collect();
+    let trusted_auth_pubkey = auth_pubkey_bytes
+        .ok_or("--auth-pubkey is required; built-in authority keys are forbidden")?;
+    let hex_pubkey: String = trusted_auth_pubkey
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect();
     println!("[PEP] Configured Trusted Authority Pubkey: {}", hex_pubkey);
 
     let conflict_table = ConflictDomainLockTable::new();
     let dedup_store = DeduplicationStore::new(4096);
     let mut audit_logger = match AuditLogger::open(node_id.clone(), state_dir.join("audit.wal")) {
         Ok(logger) => {
-            println!("[PEP] Durable audit ledger initialized at {}", state_dir.join("audit.wal").display());
+            println!(
+                "[PEP] Durable audit ledger initialized at {}",
+                state_dir.join("audit.wal").display()
+            );
             logger
         }
         Err(e) => {
@@ -527,8 +590,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     };
-    let bpf_map_pin = bpf_map_pin.or_else(|| std::env::var("KARGUS_BPF_MAP_PIN").ok().map(std::path::PathBuf::from));
-    let bpf_link_pin = bpf_link_pin.or_else(|| std::env::var("KARGUS_BPF_LINK_PIN").ok().map(std::path::PathBuf::from));
+    let bpf_map_pin = bpf_map_pin.or_else(|| {
+        std::env::var("KARGUS_BPF_MAP_PIN")
+            .ok()
+            .map(std::path::PathBuf::from)
+    });
+    let bpf_link_pin = bpf_link_pin.or_else(|| {
+        std::env::var("KARGUS_BPF_LINK_PIN")
+            .ok()
+            .map(std::path::PathBuf::from)
+    });
 
     let bpf_actuator = match (bpf_map_pin, bpf_link_pin) {
         (Some(map), Some(link)) => BpfLsmActuator::open_pinned(map, link)?,
@@ -572,7 +643,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
 
-    let clock_assessment = match kargus_common::clock::ClockQualityAssessor::assess_clock(&kargus_common::clock::SystemClockQualityAssessor) {
+    let clock_assessment = match kargus_common::clock::ClockQualityAssessor::assess_clock(
+        &kargus_common::clock::SystemClockQualityAssessor,
+    ) {
         Ok(assessment) => Some(assessment),
         Err(e) => {
             eprintln!("[PEP] Warning: System clock quality assessment failed: {}. Defaulting to unsynchronized state (fail-closed under uncertainty).", e);
@@ -608,7 +681,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // In production (dry_run_mode == false), KARGUS_ACTUATOR_READY is strictly
         // ignored; readiness requires verified kernel attachment (R-11, R-16).
         actuator_ready: bpf_actuator.verify_attachment()
-            || (dry_run_mode && std::env::var("KARGUS_ACTUATOR_READY").map(|v| v == "1").unwrap_or(false)),
+            || (dry_run_mode
+                && std::env::var("KARGUS_ACTUATOR_READY")
+                    .map(|v| v == "1")
+                    .unwrap_or(false)),
         active_affected_nodes: 0,
         is_essential_service,
         allow_network_release,
@@ -621,7 +697,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         local_target_incarnation_epoch: target_incarnation_epoch,
     };
 
-
     println!("[PEP] Initialized local admission and audit state.");
     println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain gated on a verified runtime actuator.");
 
@@ -631,9 +706,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let mut replay_tracker = DurablePepReplayStore::open(&state_dir)?;
-    println!("[PEP] Durable replay opened at {} with {} target records", state_dir.display(), replay_tracker.tracked_targets());
+    println!(
+        "[PEP] Durable replay opened at {} with {} target records",
+        state_dir.display(),
+        replay_tracker.tracked_targets()
+    );
 
-    let allowed_client_uid = allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
+    let allowed_client_uid =
+        allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
 
     // Prepare Unix Domain Socket
     let parent = socket_path.parent().ok_or("socket path has no parent")?;
@@ -654,7 +734,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let listener = UnixListener::bind(&socket_path)?;
     fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o660))?;
-    println!("[IPC] Zone 3E UDS listener bound on: {}", socket_path.display());
+    println!(
+        "[IPC] Zone 3E UDS listener bound on: {}",
+        socket_path.display()
+    );
 
     PEP_RUNNING.store(true, Ordering::SeqCst);
     install_signal_handlers();

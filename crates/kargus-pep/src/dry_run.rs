@@ -70,7 +70,11 @@ impl DryRunTracer {
             ExecutionOutcome::Unspecified => "UNSPECIFIED",
         };
 
-        let pid = token.target_process.as_ref().map(|p| p.host_pid).unwrap_or(0);
+        let pid = token
+            .target_process
+            .as_ref()
+            .map(|p| p.host_pid)
+            .unwrap_or(0);
 
         DryRunDecisionTrace {
             capability_id: token.capability_id.clone(),

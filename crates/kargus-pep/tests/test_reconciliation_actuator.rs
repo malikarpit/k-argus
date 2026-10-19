@@ -14,7 +14,11 @@ use kargus_pep::actuator::reconciliation::{PepReconciliationActuator, Reconcilia
 use kargus_pep::actuator::xdp::{XdpActuator, XdpAttachmentMode};
 
 fn setup_mock_cgroup_dir(prefix: &str) -> std::path::PathBuf {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_recon_test_{}_{}", prefix, std::process::id()));
+    let temp_dir = std::env::temp_dir().join(format!(
+        "kargus_recon_test_{}_{}",
+        prefix,
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).expect("Failed to create mock cgroup dir");
 
@@ -36,17 +40,23 @@ fn test_reconciliation_refreeze_cgroup_rejects_unanchored_path() {
     let events_file = cgroup_dir.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 1\n").unwrap();
 
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let res = reconciler.apply_reconciliation_repair(
-        "REFREEZE_CGROUP",
-        cgroup_dir.to_str().unwrap(),
-        1_000_000_000,
-        2_000_000_000,
-    ).expect("Reconciliation execution failed");
+    let res = reconciler
+        .apply_reconciliation_repair(
+            "REFREEZE_CGROUP",
+            cgroup_dir.to_str().unwrap(),
+            1_000_000_000,
+            2_000_000_000,
+        )
+        .expect("Reconciliation execution failed");
 
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")
+    );
 
     let content = fs::read_to_string(cgroup_dir.join("cgroup.freeze")).unwrap();
     assert_eq!(content.trim(), "0");
@@ -58,24 +68,36 @@ fn test_reconciliation_refreeze_cgroup_does_not_touch_unanchored_target() {
     let events_file = cgroup_dir.join("cgroup.events");
     fs::write(&events_file, "populated 1\nfrozen 0\n").unwrap();
 
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let res = reconciler.apply_reconciliation_repair(
-        "REFREEZE_CGROUP",
-        cgroup_dir.to_str().unwrap(),
-        1_000_000_000,
-        2_000_000_000,
-    ).expect("Reconciliation execution failed");
+    let res = reconciler
+        .apply_reconciliation_repair(
+            "REFREEZE_CGROUP",
+            cgroup_dir.to_str().unwrap(),
+            1_000_000_000,
+            2_000_000_000,
+        )
+        .expect("Reconciliation execution failed");
 
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
-    assert_eq!(fs::read_to_string(cgroup_dir.join("cgroup.freeze")).unwrap().trim(), "0");
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")
+    );
+    assert_eq!(
+        fs::read_to_string(cgroup_dir.join("cgroup.freeze"))
+            .unwrap()
+            .trim(),
+        "0"
+    );
 }
 
 #[test]
 fn test_reconciliation_reassert_bpf_drop_fails_without_kernel_backend() {
     // NEG-DRIFT-01: Missing kernel link/map must not be reported as repair success.
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
     let res = reconciler.apply_reconciliation_repair(
@@ -85,23 +107,29 @@ fn test_reconciliation_reassert_bpf_drop_fails_without_kernel_backend() {
         5_000_000_000,
     );
 
-    assert_eq!(res.unwrap(), ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED"));
+    assert_eq!(
+        res.unwrap(),
+        ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")
+    );
 }
 
 #[test]
 fn test_reconciliation_destructive_action_autonomous_veto() {
     // NEG-DRIFT-06: Autonomous destructive action veto (ADR-0024, INV-DRIFT-03)
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
     let actions = ["KILL_CGROUP", "CGROUP_KILL", "SIGKILL", "DELETE_ROUTE"];
     for action in actions {
-        let res = reconciler.apply_reconciliation_repair(
-            action,
-            "/sys/fs/cgroup/suspect",
-            1_000_000_000,
-            2_000_000_000,
-        ).expect("Reconciliation execution failed");
+        let res = reconciler
+            .apply_reconciliation_repair(
+                action,
+                "/sys/fs/cgroup/suspect",
+                1_000_000_000,
+                2_000_000_000,
+            )
+            .expect("Reconciliation execution failed");
 
         assert_eq!(
             res,
@@ -113,15 +141,18 @@ fn test_reconciliation_destructive_action_autonomous_veto() {
 #[test]
 fn test_reconciliation_protected_management_subnet_veto() {
     // NEG-DRIFT-15: Dropping protected loopback subnet is vetoed by target PEP (ADR-0020)
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let res = reconciler.apply_reconciliation_repair(
-        "REASSERT_BPF_DROP",
-        "127.0.0.1/32",
-        1_000_000_000,
-        2_000_000_000,
-    ).expect("Reconciliation execution failed");
+    let res = reconciler
+        .apply_reconciliation_repair(
+            "REASSERT_BPF_DROP",
+            "127.0.0.1/32",
+            1_000_000_000,
+            2_000_000_000,
+        )
+        .expect("Reconciliation execution failed");
 
     assert_eq!(
         res,
@@ -131,30 +162,36 @@ fn test_reconciliation_protected_management_subnet_veto() {
 
 #[test]
 fn test_reconciliation_does_not_claim_unavailable_safe_hold() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let res = reconciler.apply_reconciliation_repair(
-        "TRANSITION_SAFE_HOLD",
-        "GLOBAL_NODE_TOPOLOGY",
-        1_000_000_000,
-        2_000_000_000,
-    ).expect("Reconciliation execution failed");
+    let res = reconciler
+        .apply_reconciliation_repair(
+            "TRANSITION_SAFE_HOLD",
+            "GLOBAL_NODE_TOPOLOGY",
+            1_000_000_000,
+            2_000_000_000,
+        )
+        .expect("Reconciliation execution failed");
 
     assert_eq!(res, ReconciliationStatus::SafeHoldUnavailable);
 }
 
 #[test]
 fn test_reconciliation_unknown_action_veto() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let res = reconciler.apply_reconciliation_repair(
-        "UNKNOWN_MYSTERY_ACTION",
-        "resource",
-        1_000_000_000,
-        2_000_000_000,
-    ).expect("Reconciliation execution failed");
+    let res = reconciler
+        .apply_reconciliation_repair(
+            "UNKNOWN_MYSTERY_ACTION",
+            "resource",
+            1_000_000_000,
+            2_000_000_000,
+        )
+        .expect("Reconciliation execution failed");
 
     assert_eq!(
         res,
@@ -164,7 +201,8 @@ fn test_reconciliation_unknown_action_veto() {
 
 #[test]
 fn test_reconciliation_authorized_repair_rejects_unvalidated_capability() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
     let prefix = kargus_pep::actuator::IpPrefix::parse("198.51.100.42/32").unwrap();
@@ -174,14 +212,20 @@ fn test_reconciliation_authorized_repair_rejects_unvalidated_capability() {
     let envelope = kargus_common::CapabilityEnvelope::default();
     let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    let res = reconciler
+        .apply_authorized_repair(&action, &auth, 1_000, 5_000)
+        .unwrap();
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
+    );
     assert!(!reconciler.xdp().is_blocked(prefix.addr, 1_000));
 }
 
 #[test]
 fn test_reconciliation_authorized_repair_rejects_unimplemented_safe_hold() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
     let action = kargus_pep::actuator::ReconciliationAction::TransitionSafeHold;
@@ -189,20 +233,33 @@ fn test_reconciliation_authorized_repair_rejects_unimplemented_safe_hold() {
     let envelope = kargus_common::CapabilityEnvelope::default();
     let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    let res = reconciler
+        .apply_authorized_repair(&action, &auth, 1_000, 5_000)
+        .unwrap();
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
+    );
 }
 
 #[test]
 fn test_reconciliation_authorized_repair_rejects_unvalidated_refreeze() {
-    let xdp = Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
+    let xdp =
+        Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
     let reconciler = PepReconciliationActuator::new(xdp);
 
-    let action = kargus_pep::actuator::ReconciliationAction::RefreezeCgroup("/sys/fs/cgroup/victim".to_string());
+    let action = kargus_pep::actuator::ReconciliationAction::RefreezeCgroup(
+        "/sys/fs/cgroup/victim".to_string(),
+    );
     let token = kargus_common::CapabilityToken::default();
     let envelope = kargus_common::CapabilityEnvelope::default();
     let auth = kargus_pep::actuator::ReconciliationAuthContext::new(&token, &envelope, None, None);
 
-    let res = reconciler.apply_authorized_repair(&action, &auth, 1_000, 5_000).unwrap();
-    assert_eq!(res, ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED"));
+    let res = reconciler
+        .apply_authorized_repair(&action, &auth, 1_000, 5_000)
+        .unwrap();
+    assert_eq!(
+        res,
+        ReconciliationStatus::AdmissionVetoed("CANONICAL_ADMISSION_CONTEXT_REQUIRED")
+    );
 }

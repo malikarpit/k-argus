@@ -20,7 +20,11 @@ impl std::fmt::Display for BackpressureError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::QueueSaturated { dropped_total } => {
-                write!(f, "STREAM_DEGRADATION: event queue saturated (total drops: {})", dropped_total)
+                write!(
+                    f,
+                    "STREAM_DEGRADATION: event queue saturated (total drops: {})",
+                    dropped_total
+                )
             }
             Self::RateLimited => write!(f, "STREAM_DEGRADATION: CPU quota burst rate limited"),
         }
@@ -156,7 +160,8 @@ impl RecoveryRateLimiter {
 
     /// Attempts to consume tokens. Returns true if permitted, false if throttled.
     pub fn try_consume(&mut self, tokens: f64, current_ns: u64) -> bool {
-        let elapsed_secs = (current_ns.saturating_sub(self.last_update_ns) as f64) / 1_000_000_000.0;
+        let elapsed_secs =
+            (current_ns.saturating_sub(self.last_update_ns) as f64) / 1_000_000_000.0;
         self.last_update_ns = current_ns;
 
         self.tokens = (self.tokens + elapsed_secs * self.refill_rate_per_sec).min(self.max_tokens);

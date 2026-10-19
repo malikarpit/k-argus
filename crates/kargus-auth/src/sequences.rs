@@ -52,13 +52,18 @@ impl PersistentTargetSequenceStore {
     pub fn open(directory: impl AsRef<Path>) -> io::Result<Self> {
         let directory = directory.as_ref().to_path_buf();
         let mut options = OpenOptions::new();
-        options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        options
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
         let directory_fd = options.open(&directory)?;
         validate_directory(&directory_fd)?;
 
         let lock_file = open_private(&directory.join("target-sequences.lock"), true, false)?;
         if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(io::Error::new(io::ErrorKind::WouldBlock, "another authority process owns the sequence store"));
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "another authority process owns the sequence store",
+            ));
         }
 
         let (mut last_sequences, mut tombstones, snapshot_generation) = load_snapshot(&directory)?;
@@ -74,9 +79,13 @@ impl PersistentTargetSequenceStore {
         }
         wal_file.seek(SeekFrom::Start(0))?;
         let mut bytes = Vec::with_capacity(wal_len as usize);
-        (&mut wal_file).take(WAL_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        (&mut wal_file)
+            .take(WAL_MAX_BYTES + 1)
+            .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > WAL_MAX_BYTES {
-            return Err(invalid("target sequence WAL grew beyond its configured maximum while being read"));
+            return Err(invalid(
+                "target sequence WAL grew beyond its configured maximum while being read",
+            ));
         }
         if wal_file.metadata()?.len() != bytes.len() as u64 {
             return Err(invalid("target sequence WAL changed while being recovered"));
@@ -97,7 +106,9 @@ impl PersistentTargetSequenceStore {
                 match parse_wal_entry(record)? {
                     WalEntry::Allocation(key, sequence) => {
                         if tombstones.contains_key(&key) {
-                            return Err(invalid("target sequence WAL contains allocation for tombstoned target"));
+                            return Err(invalid(
+                                "target sequence WAL contains allocation for tombstoned target",
+                            ));
                         }
                         apply_recovered_sequence(&mut last_sequences, key, sequence)?;
                     }
@@ -131,18 +142,33 @@ impl PersistentTargetSequenceStore {
     /// Strictly rejects retired/tombstoned targets and refuses LRU eviction.
     pub fn allocate(&mut self, target_key: &[u8; 32]) -> io::Result<u64> {
         if self.poisoned {
-            return Err(io::Error::new(io::ErrorKind::Other, "sequence store poisoned after uncertain persistence"));
+            return Err(io::Error::other(
+                "sequence store poisoned after uncertain persistence",
+            ));
         }
         if self.tombstones.contains_key(target_key) {
-            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "cannot allocate sequence for retired/tombstoned target"));
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "cannot allocate sequence for retired/tombstoned target",
+            ));
         }
         let previous = match self.last_sequences.get(target_key) {
             Some(value) => *value,
             None if self.last_sequences.len() < MAX_TARGETS => 0,
-            None => return Err(io::Error::new(io::ErrorKind::Other, "target sequence store reached its bounded capacity")),
+            None => {
+                return Err(io::Error::other(
+                    "target sequence store reached its bounded capacity",
+                ))
+            }
         };
-        let next = previous.checked_add(1).ok_or_else(|| invalid("target sequence exhausted"))?;
-        let projected_len = self.wal_file.metadata()?.len().saturating_add(RECORD_LEN as u64);
+        let next = previous
+            .checked_add(1)
+            .ok_or_else(|| invalid("target sequence exhausted"))?;
+        let projected_len = self
+            .wal_file
+            .metadata()?
+            .len()
+            .saturating_add(RECORD_LEN as u64);
         if projected_len > WAL_MAX_BYTES {
             if let Err(error) = self.compact() {
                 self.poisoned = true;
@@ -150,7 +176,11 @@ impl PersistentTargetSequenceStore {
             }
         }
         let record = make_record(target_key, next);
-        if let Err(error) = self.wal_file.write_all(&record).and_then(|_| self.wal_file.sync_data()) {
+        if let Err(error) = self
+            .wal_file
+            .write_all(&record)
+            .and_then(|_| self.wal_file.sync_data())
+        {
             self.poisoned = true;
             return Err(error);
         }
@@ -161,14 +191,26 @@ impl PersistentTargetSequenceStore {
     /// Records an auditable tombstone for a retired target process.
     /// Once tombstoned, the target cannot be re-allocated, and it becomes
     /// eligible for pruning during compaction without LRU eviction.
-    pub fn record_tombstone(&mut self, target_key: &[u8; 32], retirement_epoch: u64) -> io::Result<()> {
+    pub fn record_tombstone(
+        &mut self,
+        target_key: &[u8; 32],
+        retirement_epoch: u64,
+    ) -> io::Result<()> {
         if self.poisoned {
-            return Err(io::Error::new(io::ErrorKind::Other, "sequence store poisoned after uncertain persistence"));
+            return Err(io::Error::other(
+                "sequence store poisoned after uncertain persistence",
+            ));
         }
-        if !self.last_sequences.contains_key(target_key) && !self.tombstones.contains_key(target_key) {
+        if !self.last_sequences.contains_key(target_key)
+            && !self.tombstones.contains_key(target_key)
+        {
             return Ok(()); // Unknown target, nothing to retire
         }
-        let projected_len = self.wal_file.metadata()?.len().saturating_add(RECORD_LEN as u64);
+        let projected_len = self
+            .wal_file
+            .metadata()?
+            .len()
+            .saturating_add(RECORD_LEN as u64);
         if projected_len > WAL_MAX_BYTES {
             if let Err(error) = self.compact() {
                 self.poisoned = true;
@@ -176,7 +218,11 @@ impl PersistentTargetSequenceStore {
             }
         }
         let record = make_tombstone_record(target_key, retirement_epoch);
-        if let Err(error) = self.wal_file.write_all(&record).and_then(|_| self.wal_file.sync_data()) {
+        if let Err(error) = self
+            .wal_file
+            .write_all(&record)
+            .and_then(|_| self.wal_file.sync_data())
+        {
             self.poisoned = true;
             return Err(error);
         }
@@ -185,7 +231,11 @@ impl PersistentTargetSequenceStore {
     }
 
     /// Convenience alias for `record_tombstone`.
-    pub fn retire_target(&mut self, target_key: &[u8; 32], retirement_epoch: u64) -> io::Result<()> {
+    pub fn retire_target(
+        &mut self,
+        target_key: &[u8; 32],
+        retirement_epoch: u64,
+    ) -> io::Result<()> {
         self.record_tombstone(target_key, retirement_epoch)
     }
 
@@ -204,16 +254,21 @@ impl PersistentTargetSequenceStore {
     /// Compacts WAL into snapshot. Prunes tombstoned targets from active sequences
     /// while durably persisting tombstones in the snapshot to prevent re-allocation.
     pub fn compact(&mut self) -> io::Result<()> {
-        let generation = self.generation.checked_add(1).ok_or_else(|| invalid("sequence snapshot generation exhausted"))?;
+        let generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| invalid("sequence snapshot generation exhausted"))?;
         // Prune only tombstoned targets from active sequences during compaction.
-        self.last_sequences.retain(|key, _| !self.tombstones.contains_key(key));
+        self.last_sequences
+            .retain(|key, _| !self.tombstones.contains_key(key));
 
         let mut active_targets: Vec<_> = self.last_sequences.iter().collect();
         active_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut tombstone_targets: Vec<_> = self.tombstones.iter().collect();
         tombstone_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
 
-        let mut payload = Vec::with_capacity((active_targets.len() + tombstone_targets.len()) * ENTRY_LEN);
+        let mut payload =
+            Vec::with_capacity((active_targets.len() + tombstone_targets.len()) * ENTRY_LEN);
         for (&key, sequence) in &active_targets {
             payload.extend_from_slice(&key);
             payload.extend_from_slice(&sequence.to_be_bytes());
@@ -235,7 +290,10 @@ impl PersistentTargetSequenceStore {
         file.write_all(&header)?;
         file.write_all(&payload)?;
         file.sync_all()?;
-        fs::rename(&snapshot_next, self.directory.join("target-sequences.snapshot"))?;
+        fs::rename(
+            &snapshot_next,
+            self.directory.join("target-sequences.snapshot"),
+        )?;
         sync_dir(&self.directory)?;
         replace_wal(&self.directory, generation)?;
         self.wal_file = open_private(&self.directory.join("target-sequences.wal"), true, false)?;
@@ -246,40 +304,68 @@ impl PersistentTargetSequenceStore {
 }
 
 impl Drop for PersistentTargetSequenceStore {
-    fn drop(&mut self) { unsafe { libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN); } }
+    fn drop(&mut self) {
+        unsafe {
+            libc::flock(self.lock_file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
 }
 
-fn invalid(message: &str) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message) }
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
 
 fn validate_directory(file: &File) -> io::Result<()> {
     let meta = file.metadata()?;
-    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "authority state directory must be service-owned and private"));
+    if !meta.is_dir()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.permissions().mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "authority state directory must be service-owned and private",
+        ));
     }
     Ok(())
 }
 
 fn validate_file(file: &File) -> io::Result<()> {
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } || meta.permissions().mode() & 0o077 != 0 {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "authority state file must be private and owner-controlled"));
+    if !meta.is_file()
+        || meta.nlink() != 1
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.permissions().mode() & 0o077 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "authority state file must be private and owner-controlled",
+        ));
     }
     Ok(())
 }
 
 fn open_private(path: &Path, create: bool, truncate: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.read(true).write(true).create(create).truncate(false).mode(0o600)
+    options
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
         .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
     let file = options.open(path)?;
     validate_file(&file)?;
-    if truncate { file.set_len(0)?; }
+    if truncate {
+        file.set_len(0)?;
+    }
     Ok(file)
 }
 
 fn sync_dir(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
-    options.read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
+    options
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW);
     options.open(path)?.sync_all()
 }
 
@@ -301,12 +387,17 @@ fn write_header(file: &mut File, generation: u64) -> io::Result<()> {
 }
 
 fn parse_header(bytes: &[u8]) -> io::Result<u64> {
-    if bytes.len() < HEADER_LEN || &bytes[0..8] != WAL_MAGIC
+    if bytes.len() < HEADER_LEN
+        || &bytes[0..8] != WAL_MAGIC
         || u32::from_be_bytes(bytes[8..12].try_into().unwrap()) != 1
         || u32::from_be_bytes(bytes[12..16].try_into().unwrap()) as usize != HEADER_LEN
         || bytes[56..64].iter().any(|b| *b != 0)
         || &bytes[24..56] != blake3::hash(&bytes[..24]).as_bytes()
-    { return Err(invalid("target sequence WAL header is corrupt or unsupported")); }
+    {
+        return Err(invalid(
+            "target sequence WAL header is corrupt or unsupported",
+        ));
+    }
     Ok(u64::from_be_bytes(bytes[16..24].try_into().unwrap()))
 }
 
@@ -337,7 +428,9 @@ fn make_tombstone_record(key: &[u8; 32], retirement_epoch: u64) -> [u8; RECORD_L
 
 fn parse_wal_entry(record: &[u8]) -> io::Result<WalEntry> {
     if record.len() != RECORD_LEN {
-        return Err(invalid("target sequence WAL record is corrupt or unsupported"));
+        return Err(invalid(
+            "target sequence WAL record is corrupt or unsupported",
+        ));
     }
     let magic = &record[0..8];
     if &record[48..80] != blake3::hash(&record[..48]).as_bytes() {
@@ -350,7 +443,9 @@ fn parse_wal_entry(record: &[u8]) -> io::Result<WalEntry> {
     } else if magic == TOMBSTONE_RECORD_MAGIC {
         Ok(WalEntry::Tombstone(key, value))
     } else {
-        Err(invalid("target sequence WAL record magic is corrupt or unsupported"))
+        Err(invalid(
+            "target sequence WAL record magic is corrupt or unsupported",
+        ))
     }
 }
 
@@ -362,31 +457,55 @@ fn parse_record(record: &[u8]) -> io::Result<([u8; 32], u64)> {
     }
 }
 
-fn apply_recovered_sequence(state: &mut HashMap<[u8; 32], u64>, key: [u8; 32], sequence: u64) -> io::Result<()> {
+fn apply_recovered_sequence(
+    state: &mut HashMap<[u8; 32], u64>,
+    key: [u8; 32],
+    sequence: u64,
+) -> io::Result<()> {
     let previous = match state.get(&key) {
         Some(value) => *value,
         None if state.len() < MAX_TARGETS => 0,
         None => return Err(invalid("sequence WAL exceeds target bound")),
     };
-    if sequence != previous.checked_add(1).ok_or_else(|| invalid("target sequence exhausted"))? {
-        return Err(invalid("target sequence WAL contains a gap, regression, or duplicate"));
+    if sequence
+        != previous
+            .checked_add(1)
+            .ok_or_else(|| invalid("target sequence exhausted"))?
+    {
+        return Err(invalid(
+            "target sequence WAL contains a gap, regression, or duplicate",
+        ));
     }
     state.insert(key, sequence);
     Ok(())
 }
 
-fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, HashMap<[u8; 32], u64>, u64)> {
+// Active sequence high-water marks, retired target high-water marks, snapshot generation.
+// A type alias preserves the existing tuple representation and persistence contract.
+type LoadedSequenceSnapshot = (HashMap<[u8; 32], u64>, HashMap<[u8; 32], u64>, u64);
+
+fn load_snapshot(directory: &Path) -> io::Result<LoadedSequenceSnapshot> {
     let path = directory.join("target-sequences.snapshot");
-    let mut file = match OpenOptions::new().read(true).custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW).open(&path) {
+    let mut file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(&path)
+    {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), HashMap::new(), 0)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((HashMap::new(), HashMap::new(), 0))
+        }
         Err(error) => return Err(error),
     };
     validate_file(&file)?;
     let length = file.metadata()?.len();
-    if length < HEADER_LEN as u64 || length > SNAPSHOT_MAX_BYTES { return Err(invalid("sequence snapshot is outside size bounds")); }
+    if length < HEADER_LEN as u64 || length > SNAPSHOT_MAX_BYTES {
+        return Err(invalid("sequence snapshot is outside size bounds"));
+    }
     let mut bytes = Vec::with_capacity(length as usize);
-    (&mut file).take(SNAPSHOT_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    (&mut file)
+        .take(SNAPSHOT_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 != length || file.metadata()?.len() != length {
         return Err(invalid("sequence snapshot changed while being read"));
     }
@@ -397,12 +516,15 @@ fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, HashMa
         let generation = u64::from_be_bytes(bytes[8..16].try_into().unwrap());
         let active_count = u64::from_be_bytes(bytes[16..24].try_into().unwrap()) as usize;
         let tombstone_count = u64::from_be_bytes(bytes[24..32].try_into().unwrap()) as usize;
-        let total_count = active_count.checked_add(tombstone_count)
+        let total_count = active_count
+            .checked_add(tombstone_count)
             .ok_or_else(|| invalid("overflow in snapshot target count"))?;
-        let expected_payload_len = total_count.checked_mul(ENTRY_LEN)
+        let expected_payload_len = total_count
+            .checked_mul(ENTRY_LEN)
             .ok_or_else(|| invalid("overflow in snapshot payload calculation"))?;
 
-        if active_count > MAX_TARGETS || tombstone_count > MAX_TARGETS
+        if active_count > MAX_TARGETS
+            || tombstone_count > MAX_TARGETS
             || payload.len() != expected_payload_len
             || &bytes[32..64] != blake3::hash(payload).as_bytes()
         {
@@ -440,7 +562,9 @@ fn load_snapshot(directory: &Path) -> io::Result<(HashMap<[u8; 32], u64>, HashMa
             || payload.len() != count * ENTRY_LEN
             || &bytes[32..64] != blake3::hash(payload).as_bytes()
         {
-            return Err(invalid("legacy sequence snapshot header or checksum is invalid"));
+            return Err(invalid(
+                "legacy sequence snapshot header or checksum is invalid",
+            ));
         }
         let mut active_state = HashMap::with_capacity(count);
         for entry in payload.chunks_exact(ENTRY_LEN) {

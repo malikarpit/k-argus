@@ -11,9 +11,9 @@
 //! reported as enforcement unless the live link/program/map binding verifies.
 
 use super::bpf_sys::{
-    bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info,
-    bpf_map_lookup_elem, bpf_map_update_elem, bpf_obj_get, BPF_ANY,
-    BPF_ATTACH_TYPE_LSM_MAC, BPF_LINK_TYPE_TRACING, BPF_MAP_TYPE_HASH, BPF_PROG_TYPE_LSM,
+    bpf_link_program_uses_map, bpf_map_delete_elem, bpf_map_get_info, bpf_map_lookup_elem,
+    bpf_map_update_elem, bpf_obj_get, BPF_ANY, BPF_ATTACH_TYPE_LSM_MAC, BPF_LINK_TYPE_TRACING,
+    BPF_MAP_TYPE_HASH, BPF_PROG_TYPE_LSM,
 };
 use super::ActuatorError;
 use crate::pipeline::AdmittedBpfMutation;
@@ -142,7 +142,10 @@ impl BpfLsmKernelBackend {
                 if info.map_type == BPF_MAP_TYPE_HASH
                     && info.key_size == 8
                     && info.value_size == 32
-                    && info.max_entries == 1024 => info,
+                    && info.max_entries == 1024 =>
+            {
+                info
+            }
             _ => return false,
         };
         let Some(link) = self.link_fd.as_ref() else {
@@ -168,16 +171,20 @@ impl BpfLsmKernelBackend {
         let key_bytes = cgroup_id.to_ne_bytes();
         // Keep each denial class and its independent lease. Expired bits are
         // pruned opportunistically so unrelated active classes are preserved.
-        let now_boot_ns = kargus_common::try_boottime_now_ns()
-            .map_err(|error| ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}")))?;
+        let now_boot_ns = kargus_common::try_boottime_now_ns().map_err(|error| {
+            ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}"))
+        })?;
         let mut policy = self.lookup_cgroup_policy(cgroup_id)?.unwrap_or_default();
         for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
-            let expired = policy.expiry_mut(flag)
+            let expired = policy
+                .expiry_mut(flag)
                 .map(|expiry| *expiry != 0 && now_boot_ns >= *expiry)
                 .unwrap_or(false);
             if expired {
                 policy.flags &= !flag;
-                if let Some(expiry) = policy.expiry_mut(flag) { *expiry = 0; }
+                if let Some(expiry) = policy.expiry_mut(flag) {
+                    *expiry = 0;
+                }
             }
         }
         let lease_expiry = admission.lease_expiry_boottime_ns();
@@ -239,7 +246,9 @@ impl BpfLsmKernelBackend {
         policy.flags = remaining;
         for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
             if flags & flag != 0 {
-                if let Some(expiry) = policy.expiry_mut(flag) { *expiry = 0; }
+                if let Some(expiry) = policy.expiry_mut(flag) {
+                    *expiry = 0;
+                }
             }
         }
         let key_bytes = cgroup_id.to_ne_bytes();
@@ -267,19 +276,28 @@ impl BpfLsmKernelBackend {
 
     /// Queries active containment policy flags directly from the in-kernel map.
     fn lookup_cgroup_flags(&self, cgroup_id: u64) -> Result<Option<u32>, ActuatorError> {
-        let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else { return Ok(None); };
-        let now_boot_ns = kargus_common::try_boottime_now_ns()
-            .map_err(|error| ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}")))?;
+        let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else {
+            return Ok(None);
+        };
+        let now_boot_ns = kargus_common::try_boottime_now_ns().map_err(|error| {
+            ActuatorError::BpfError(format!("CLOCK_BOOTTIME unavailable: {error}"))
+        })?;
         for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
-            let expired = policy.expiry_mut(flag)
+            let expired = policy
+                .expiry_mut(flag)
                 .map(|expiry| *expiry != 0 && now_boot_ns >= *expiry)
                 .unwrap_or(false);
-            if expired { policy.flags &= !flag; }
+            if expired {
+                policy.flags &= !flag;
+            }
         }
         Ok(Some(policy.flags))
     }
 
-    fn lookup_cgroup_policy(&self, cgroup_id: u64) -> Result<Option<BpfLsmPolicyValue>, ActuatorError> {
+    fn lookup_cgroup_policy(
+        &self,
+        cgroup_id: u64,
+    ) -> Result<Option<BpfLsmPolicyValue>, ActuatorError> {
         let key_bytes = cgroup_id.to_ne_bytes();
         let mut val_bytes = [0u8; 32];
 
@@ -356,10 +374,7 @@ impl BpfLsmActuator {
             ));
         }
 
-        let backend = BpfLsmKernelBackend {
-            map_fd,
-            link_fd,
-        };
+        let backend = BpfLsmKernelBackend { map_fd, link_fd };
         if !backend.verify() {
             return Self::unavailable();
         }
@@ -487,7 +502,8 @@ impl BpfLsmActuator {
         }
         if !admission.permits(cgroup_id, flags, true) {
             return Err(ActuatorError::BpfError(
-                "admission receipt does not authorize this target, release set, or live lease".into(),
+                "admission receipt does not authorize this target, release set, or live lease"
+                    .into(),
             ));
         }
         #[cfg(unix)]

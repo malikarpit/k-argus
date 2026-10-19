@@ -6,13 +6,13 @@
 //! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
 use kargus_common::{
-    try_monotonic_now_ns, CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
-    KargusEventRecord, PersistentEpochStore,
+    try_monotonic_now_ns, CanonicalProcessAnchor, KargusEventRecord, PersistentEpochStore,
+    KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
 };
 use kargus_ebpf::BpfObserver;
 use kargus_obs::evidence::{
-    EvidenceObject, EvidenceSigner, ShardedReplayCache,
-    DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO,
+    EvidenceObject, EvidenceSigner, ShardedReplayCache, DSSE_PAYLOAD_TYPE_JSON,
+    DSSE_PAYLOAD_TYPE_PROTO,
 };
 use kargus_obs::normalizer::{AsyncHashEnricher, HashJob, ReusableNormalizer};
 use kargus_obs::validator::ObservationValidator;
@@ -207,7 +207,11 @@ impl DaemonConfig {
 #[cfg(target_os = "linux")]
 fn verify_socket_peer_uid(stream: &UnixStream, expected_uid: u32) -> std::io::Result<()> {
     use std::os::unix::io::AsRawFd;
-    let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
     let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let result = unsafe {
         libc::getsockopt(
@@ -248,7 +252,12 @@ fn verify_socket_peer_uid(stream: &UnixStream, expected_uid: u32) -> std::io::Re
     Ok(())
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "freebsd", target_os = "openbsd")))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd"
+)))]
 fn verify_socket_peer_uid(_stream: &UnixStream, _expected_uid: u32) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
@@ -271,14 +280,20 @@ fn main() {
         {
             Ok(file) => file,
             Err(e) => {
-                eprintln!("[FATAL] Failed to securely open key file '{}': {}. Failing closed.", path, e);
+                eprintln!(
+                    "[FATAL] Failed to securely open key file '{}': {}. Failing closed.",
+                    path, e
+                );
                 std::process::exit(1);
             }
         };
         let metadata = match key_file.metadata() {
             Ok(metadata) => metadata,
             Err(e) => {
-                eprintln!("[FATAL] Failed to inspect opened key file '{}': {}. Failing closed.", path, e);
+                eprintln!(
+                    "[FATAL] Failed to inspect opened key file '{}': {}. Failing closed.",
+                    path, e
+                );
                 std::process::exit(1);
             }
         };
@@ -294,7 +309,10 @@ fn main() {
         let mut seed = [0u8; 32];
         if let Err(error) = key_file.read_exact(&mut seed) {
             seed.zeroize();
-            eprintln!("[FATAL] Failed to read exact observation key '{}': {}. Failing closed.", path, error);
+            eprintln!(
+                "[FATAL] Failed to read exact observation key '{}': {}. Failing closed.",
+                path, error
+            );
             std::process::exit(1);
         }
         // Stat+read is bound to this already-open inode. Detect growth after the
@@ -304,12 +322,18 @@ fn main() {
             Ok(0) => {}
             Ok(_) => {
                 seed.zeroize();
-                eprintln!("[FATAL] Observation key '{}' changed or contains trailing bytes.", path);
+                eprintln!(
+                    "[FATAL] Observation key '{}' changed or contains trailing bytes.",
+                    path
+                );
                 std::process::exit(1);
             }
             Err(error) => {
                 seed.zeroize();
-                eprintln!("[FATAL] Failed to verify observation key length '{}': {}.", path, error);
+                eprintln!(
+                    "[FATAL] Failed to verify observation key length '{}': {}.",
+                    path, error
+                );
                 std::process::exit(1);
             }
         }
@@ -337,18 +361,30 @@ fn main() {
         match PersistentEpochStore::initialize(path) {
             Ok(store) => Some(store),
             Err(error) => {
-                eprintln!("[FATAL] Cannot safely initialize persistent epoch store '{}': {}.", path, error);
+                eprintln!(
+                    "[FATAL] Cannot safely initialize persistent epoch store '{}': {}.",
+                    path, error
+                );
                 std::process::exit(1);
             }
         }
     };
-    let session_epoch = epoch_store.as_ref().map_or(1, PersistentEpochStore::current_epoch);
+    let session_epoch = epoch_store
+        .as_ref()
+        .map_or(1, PersistentEpochStore::current_epoch);
     let replay_cache = ShardedReplayCache::new();
 
     eprintln!("=== K-ARGUS Zone 1 Ingress Observation Broker ===");
     eprintln!("  BPF Object: {}", config.bpf_obj_path);
     eprintln!("  Poll Timeout: {} ms", config.timeout_ms);
-    eprintln!("  Max Events: {}", if config.max_count == 0 { "unlimited".to_string() } else { config.max_count.to_string() });
+    eprintln!(
+        "  Max Events: {}",
+        if config.max_count == 0 {
+            "unlimited".to_string()
+        } else {
+            config.max_count.to_string()
+        }
+    );
     eprintln!("  JSON Output: {}", config.json_output);
     eprintln!("  DSSE Mode: {}", config.dsse_mode);
     eprintln!("  Session Epoch: {}", session_epoch);
@@ -360,20 +396,22 @@ fn main() {
         let mut obs = BpfObserver::new_mock();
         // Inject 3 canary events for automated verification
         for seq in 1..=3 {
-            let mut rec = KargusEventRecord::default();
-            rec.magic = KARGUS_EVENT_MAGIC;
-            rec.event_type = KARGUS_EVENT_EXEC;
-            rec.timestamp_ns = 1_000_000 * seq;
-            rec.sequence = seq;
-            rec.uid = 1000;
-            rec.gid = 1000;
-            rec.anchor = CanonicalProcessAnchor {
-                host_boot_uuid: [0x11; 16],
-                cgroup_uuid: [0x22; 16],
-                pidfd_birth_nsec: 10_000,
-                host_pid: 1000 + seq as u32,
-                reserved0: 0,
-                mnt_ns_id: 4026531840,
+            let mut rec = KargusEventRecord {
+                magic: KARGUS_EVENT_MAGIC,
+                event_type: KARGUS_EVENT_EXEC,
+                timestamp_ns: 1_000_000 * seq,
+                sequence: seq,
+                uid: 1000,
+                gid: 1000,
+                anchor: CanonicalProcessAnchor {
+                    host_boot_uuid: [0x11; 16],
+                    cgroup_uuid: [0x22; 16],
+                    pidfd_birth_nsec: 10_000,
+                    host_pid: 1000 + seq as u32,
+                    reserved0: 0,
+                    mnt_ns_id: 4026531840,
+                },
+                ..Default::default()
             };
             let canary_path = match seq {
                 1 => b"/bin/date\0".as_slice(),
@@ -386,18 +424,22 @@ fn main() {
         }
         obs
     } else {
-        let pin_dir = std::env::var("KARGUS_BPF_PIN_DIR").unwrap_or_else(|_| "/sys/fs/bpf/kargus".to_string());
+        let pin_dir = std::env::var("KARGUS_BPF_PIN_DIR")
+            .unwrap_or_else(|_| "/sys/fs/bpf/kargus".to_string());
         let pin_path = std::path::Path::new(&pin_dir);
         // Mandatory loader trust boundary check (R-03):
         // On Linux, the privileged kargus-loader service must first initialize and pin maps.
         // Direct probe loading by the unprivileged observer daemon is prohibited unless explicitly allowed.
-        if !config.allow_direct_bpf_load && std::path::Path::new("/sys/fs/bpf").exists() {
-            if !pin_path.exists() {
-                eprintln!("[FATAL] Mandatory loader boundary violation (R-03): Pinned BPF maps missing in {}.", pin_dir);
-                eprintln!("        kargus-loader.service must execute first to load and pin BPF programs.");
-                eprintln!("        To bypass this boundary for testing, specify --allow-direct-bpf-load or KARGUS_ALLOW_DIRECT_BPF_LOAD=1.");
-                std::process::exit(1);
-            }
+        if !config.allow_direct_bpf_load
+            && std::path::Path::new("/sys/fs/bpf").exists()
+            && !pin_path.exists()
+        {
+            eprintln!("[FATAL] Mandatory loader boundary violation (R-03): Pinned BPF maps missing in {}.", pin_dir);
+            eprintln!(
+                "        kargus-loader.service must execute first to load and pin BPF programs."
+            );
+            eprintln!("        To bypass this boundary for testing, specify --allow-direct-bpf-load or KARGUS_ALLOW_DIRECT_BPF_LOAD=1.");
+            std::process::exit(1);
         }
         match BpfObserver::load_and_attach_with_pins(&config.bpf_obj_path, Some(&pin_dir)) {
             Ok(obs) => {
@@ -413,14 +455,14 @@ fn main() {
     };
 
     // Standard AsyncHashEnricher::new() pool configured with audit enrichment logging callback
-    let hash_enricher = Arc::new(AsyncHashEnricher::with_callback(
-        Arc::new(|event_id: &str, binary_path: &str, hash: &[u8]| {
+    let hash_enricher = Arc::new(AsyncHashEnricher::with_callback(Arc::new(
+        |event_id: &str, binary_path: &str, hash: &[u8]| {
             eprintln!(
                 "[OBS-HASH-ENRICH] Asynchronously enriched event {} with binary digest for {} ({} bytes)",
                 event_id, binary_path, hash.len()
             );
-        })
-    ));
+        },
+    )));
     let normalizer = ReusableNormalizer::with_hash_store(hash_enricher.hash_store())
         .with_enricher(Arc::clone(&hash_enricher));
     let mut ipc_stream: Option<UnixStream> = None;
@@ -433,15 +475,22 @@ fn main() {
     if let Some(ref path) = config.socket_path {
         match UnixStream::connect(path) {
             Ok(stream) => {
-                if let Err(error) = verify_socket_peer_uid(&stream, config.socket_peer_uid.unwrap()) {
-                    eprintln!("[FATAL] Refusing unauthenticated Zone 2 socket peer: {}", error);
+                if let Err(error) = verify_socket_peer_uid(&stream, config.socket_peer_uid.unwrap())
+                {
+                    eprintln!(
+                        "[FATAL] Refusing unauthenticated Zone 2 socket peer: {}",
+                        error
+                    );
                     std::process::exit(1);
                 }
                 eprintln!("  Connected to Zone 2 UDS socket: {}", path);
                 ipc_stream = Some(stream);
             }
             Err(e) => {
-                eprintln!("[FATAL] Could not connect to configured Zone 2 socket {}: {}", path, e);
+                eprintln!(
+                    "[FATAL] Could not connect to configured Zone 2 socket {}: {}",
+                    path, e
+                );
                 std::process::exit(1);
             }
         }
@@ -464,7 +513,9 @@ fn main() {
                                 let _ = s.set_read_timeout(Some(Duration::from_millis(1000)));
                                 if s.write_all(&frame).is_ok() {
                                     let mut ack = [0u8; 4];
-                                    if s.read_exact(&mut ack).is_ok() && u32::from_be_bytes(ack) == 0 {
+                                    if s.read_exact(&mut ack).is_ok()
+                                        && u32::from_be_bytes(ack) == 0
+                                    {
                                         sent = true;
                                         break;
                                     }
@@ -624,7 +675,10 @@ fn main() {
         }
 
         if config.max_count > 0 && total_processed >= config.max_count {
-            eprintln!("Reached requested event count ({} events). Exiting.", config.max_count);
+            eprintln!(
+                "Reached requested event count ({} events). Exiting.",
+                config.max_count
+            );
             break;
         }
 
@@ -650,6 +704,9 @@ fn main() {
     }
 
     if drop_count > 0 {
-        eprintln!("[WARN INV-E06] Observable drop threshold breached: {} drops detected!", drop_count);
+        eprintln!(
+            "[WARN INV-E06] Observable drop threshold breached: {} drops detected!",
+            drop_count
+        );
     }
 }

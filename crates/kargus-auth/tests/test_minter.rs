@@ -38,7 +38,8 @@ fn test_mint_capability_roundtrip() {
         required_target_incarnation: 1,
         require_human_override: false,
     };
-    proposal.consequence_certificate_hash = kargus_auth::compute_consequence_certificate_hash(&proposal);
+    proposal.consequence_certificate_hash =
+        kargus_auth::compute_consequence_certificate_hash(&proposal);
 
     let result = minter.mint_capability(
         &proposal,
@@ -55,7 +56,10 @@ fn test_mint_capability_roundtrip() {
 
     assert_eq!(envelope.payload_type, CAPABILITY_PAYLOAD_TYPE);
     assert_eq!(envelope.signatures.len(), 1);
-    assert_eq!(token.action_type(), ContainmentActionType::ActionTypeCgroupFreeze);
+    assert_eq!(
+        token.action_type(),
+        ContainmentActionType::ActionTypeCgroupFreeze
+    );
     assert_eq!(token.target_sequence_number, 1);
     assert_eq!(token.nonce_uuid, "d8e7f6a5-b4c3-2d1e-0f9a-8b7c6d5e4f3a");
     assert_eq!(minter.authority_public_key_bytes(), auth_pubkey);
@@ -95,7 +99,8 @@ fn test_sec_flow_02_anchor_birth_overflow_rejected() {
         required_target_incarnation: 1,
         require_human_override: false,
     };
-    proposal.consequence_certificate_hash = kargus_auth::compute_consequence_certificate_hash(&proposal);
+    proposal.consequence_certificate_hash =
+        kargus_auth::compute_consequence_certificate_hash(&proposal);
 
     let result = minter.mint_capability(
         &proposal,
@@ -109,7 +114,8 @@ fn test_sec_flow_02_anchor_birth_overflow_rejected() {
 
     assert!(matches!(
         result,
-        Err(kargus_auth::MintingError::PolicyRejected(kargus_auth::PolicyEvaluationError::InvalidTargetAnchor))
+        Err(kargus_auth::MintingError::PolicyRejected(
+            kargus_auth::PolicyEvaluationError::InvalidTargetAnchor
+        ))
     ));
 }
-

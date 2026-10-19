@@ -45,7 +45,12 @@ mod tests {
         let pae = PaeEncoder::encode_to_vec(payload_type, payload);
         let pae_str = std::str::from_utf8(&pae).expect("valid utf8 prefix");
 
-        let expected_prefix = format!("DSSEv1 {} {} {} ", payload_type.len(), payload_type, payload.len());
+        let expected_prefix = format!(
+            "DSSEv1 {} {} {} ",
+            payload_type.len(),
+            payload_type,
+            payload.len()
+        );
         assert!(pae_str.starts_with(&expected_prefix));
         assert!(pae.ends_with(payload));
     }

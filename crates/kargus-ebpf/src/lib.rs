@@ -3,6 +3,7 @@
 //! Conforms to ADR-0003, ADR-0006, and ADR-0015.
 
 use kargus_common::{KargusEventRecord, RecordParseError};
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
 use std::path::Path;
 use thiserror::Error;
@@ -23,6 +24,7 @@ pub enum BpfObserverError {
 }
 
 // C ABI extern declarations
+#[cfg(target_os = "linux")]
 extern "C" {
     fn kargus_bpf_init(obj_path: *const std::os::raw::c_char) -> *mut std::ffi::c_void;
     fn kargus_bpf_init_with_pins(
@@ -31,23 +33,31 @@ extern "C" {
     ) -> *mut std::ffi::c_void;
     fn kargus_bpf_set_callback(
         ctx: *mut std::ffi::c_void,
-        cb: extern "C" fn(*mut std::ffi::c_void, *const std::ffi::c_void, usize) -> std::os::raw::c_int,
+        cb: extern "C" fn(
+            *mut std::ffi::c_void,
+            *const std::ffi::c_void,
+            usize,
+        ) -> std::os::raw::c_int,
         cb_ctx: *mut std::ffi::c_void,
     );
-    fn kargus_bpf_poll(ctx: *mut std::ffi::c_void, timeout_ms: std::os::raw::c_int) -> std::os::raw::c_int;
+    fn kargus_bpf_poll(
+        ctx: *mut std::ffi::c_void,
+        timeout_ms: std::os::raw::c_int,
+    ) -> std::os::raw::c_int;
     fn kargus_bpf_consume(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_get_drops(ctx: *mut std::ffi::c_void) -> u64;
     fn kargus_bpf_get_denied_map_fd(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_close(ctx: *mut std::ffi::c_void);
 }
 
-
 /// Trampoline context passed to libbpf C callbacks
+#[cfg(target_os = "linux")]
 struct TrampolineContext<'a, F> {
     callback: &'a mut F,
     processed_count: usize,
 }
 
+#[cfg(target_os = "linux")]
 extern "C" fn ringbuf_sample_trampoline<F>(
     ctx: *mut std::ffi::c_void,
     data: *const std::ffi::c_void,
@@ -104,8 +114,8 @@ impl BpfObserver {
                 .as_ref()
                 .to_str()
                 .ok_or_else(|| BpfObserverError::InitFailed("Invalid path UTF-8".to_string()))?;
-            let c_path = CString::new(path_str)
-                .map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
+            let c_path =
+                CString::new(path_str).map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
 
             let raw = unsafe { kargus_bpf_init(c_path.as_ptr()) };
 
@@ -144,18 +154,23 @@ impl BpfObserver {
                 .as_ref()
                 .to_str()
                 .ok_or_else(|| BpfObserverError::InitFailed("Invalid path UTF-8".to_string()))?;
-            let c_path = CString::new(path_str)
-                .map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
+            let c_path =
+                CString::new(path_str).map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
 
             let c_pin_dir = match pin_dir {
                 Some(ref p) => {
-                    let s = p.as_ref().to_str().ok_or_else(|| BpfObserverError::InitFailed("Invalid pin dir UTF-8".to_string()))?;
+                    let s = p.as_ref().to_str().ok_or_else(|| {
+                        BpfObserverError::InitFailed("Invalid pin dir UTF-8".to_string())
+                    })?;
                     Some(CString::new(s).map_err(|e| BpfObserverError::InitFailed(e.to_string()))?)
                 }
                 None => None,
             };
 
-            let pin_ptr = c_pin_dir.as_ref().map(|c| c.as_ptr()).unwrap_or(std::ptr::null());
+            let pin_ptr = c_pin_dir
+                .as_ref()
+                .map(|c| c.as_ptr())
+                .unwrap_or(std::ptr::null());
             let raw = unsafe { kargus_bpf_init_with_pins(c_path.as_ptr(), pin_ptr) };
 
             if raw.is_null() {
@@ -196,7 +211,6 @@ impl BpfObserver {
         None
     }
 
-
     /// Creates a mock observer for unit and integration testing without attaching to the kernel.
     pub fn new_mock() -> Self {
         #[cfg(target_os = "linux")]
@@ -219,7 +233,11 @@ impl BpfObserver {
     /// Polls or drains events using hybrid consumption.
     /// In Linux mode (with active BPF): Drains with `kargus_bpf_consume` first; if empty, falls back to `kargus_bpf_poll`.
     /// In mock mode: Drains queued mock records.
-    pub fn poll_events<F>(&mut self, timeout_ms: i32, mut callback: F) -> Result<usize, BpfObserverError>
+    pub fn poll_events<F>(
+        &mut self,
+        timeout_ms: i32,
+        mut callback: F,
+    ) -> Result<usize, BpfObserverError>
     where
         F: FnMut(&KargusEventRecord) -> Result<(), ()>,
     {
@@ -326,21 +344,23 @@ mod tests {
         let mut observer = BpfObserver::new_mock();
         assert_eq!(observer.query_drop_count().unwrap(), 0);
 
-        let mut record = KargusEventRecord::default();
-        record.magic = KARGUS_EVENT_MAGIC;
-        record.event_type = KARGUS_EVENT_EXEC;
-        record.timestamp_ns = 1_000_000;
-        record.sequence = 1;
-        record.ppid = 100;
-        record.uid = 1000;
-        record.gid = 1000;
-        record.anchor = CanonicalProcessAnchor {
-            host_boot_uuid: [1u8; 16],
-            cgroup_uuid: [2u8; 16],
-            pidfd_birth_nsec: 500,
-            host_pid: 1234,
-            reserved0: 0,
-            mnt_ns_id: 4026531840,
+        let record = KargusEventRecord {
+            magic: KARGUS_EVENT_MAGIC,
+            event_type: KARGUS_EVENT_EXEC,
+            timestamp_ns: 1_000_000,
+            sequence: 1,
+            ppid: 100,
+            uid: 1000,
+            gid: 1000,
+            anchor: CanonicalProcessAnchor {
+                host_boot_uuid: [1u8; 16],
+                cgroup_uuid: [2u8; 16],
+                pidfd_birth_nsec: 500,
+                host_pid: 1234,
+                reserved0: 0,
+                mnt_ns_id: 4026531840,
+            },
+            ..Default::default()
         };
 
         observer.inject_mock_event(record);

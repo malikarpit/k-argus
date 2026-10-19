@@ -108,6 +108,9 @@ mod tests {
         adapter.mark_actuation_end();
 
         assert!(adapter.satisfies_actuation_sla());
-        assert!(adapter.l_act_ns() <= 2_000_000, "L_act must be <= 2ms (INV-P12-03)");
+        assert!(
+            adapter.l_act_ns() <= 2_000_000,
+            "L_act must be <= 2ms (INV-P12-03)"
+        );
     }
 }

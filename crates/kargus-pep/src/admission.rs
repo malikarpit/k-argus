@@ -2,15 +2,18 @@
 //! Target-Side Admission Gate evaluating the 10-Point Admission Predicate (Phi_admit).
 //! Conforms to ADR-0004, ADR-0005, ADR-0017, ADR-0020, and Grand Safety Composition Lemma 7.2-A.
 
+use crate::actuator::xdp::IpPrefix;
 use crate::replay::{target_replay_key, PepReplayTracker};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use kargus_auth::canonical::{action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding};
-use kargus_common::{
-    parse_cgroup_id, parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
+use kargus_auth::canonical::{
+    action_type_subsystem, compute_canonical_action_digest, dsse_pre_authentication_encoding,
 };
-use crate::actuator::xdp::IpPrefix;
-use std::net::Ipv4Addr;
+use kargus_common::{
+    parse_cgroup_id, parse_uuid_to_bytes, CapabilityEnvelope, CapabilityToken,
+    ContainmentActionType, ExecutionOutcome,
+};
 use prost::Message;
+use std::net::Ipv4Addr;
 
 pub const MAX_LEASE_DURATION_NS: u64 = 10_000_000_000; // 10 seconds ceiling (INV-AUTH-11)
 pub const CLOCK_SKEW_TOLERANCE_NS: u64 = 100_000_000; // 100ms clock dispersion tolerance (P5.5-11)
@@ -61,7 +64,6 @@ pub struct AdmissionContext<'a> {
     pub local_target_incarnation_epoch: u64,
 }
 
-
 /// Evaluates the 10-point admission predicate Phi_admit on the target PEP.
 pub fn evaluate_admission<R: PepReplayTracker>(
     envelope: &CapabilityEnvelope,
@@ -103,7 +105,9 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             let Ok(sig_bytes) = <[u8; 64]>::try_from(sig_entry.sig.as_slice()) else {
                 return false;
             };
-            authority_vk.verify(&pae, &Signature::from_bytes(&sig_bytes)).is_ok()
+            authority_vk
+                .verify(&pae, &Signature::from_bytes(&sig_bytes))
+                .is_ok()
         })
     };
     if !sig_valid {
@@ -140,7 +144,6 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     {
         return ExecutionOutcome::RejectedSignatureInvalid;
     }
-
 
     // -------------------------------------------------------------------------
     // Phi_2: Presenter Proof-of-Possession DPoP (INV-AUTH-04, Safeguard 1)
@@ -231,8 +234,7 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     if action == ContainmentActionType::ActionTypeBpfLsmRelease && !ctx.allow_bpf_release {
         return ExecutionOutcome::RejectedLocalInvariantVeto;
     }
-    if action == ContainmentActionType::ActionTypeNetworkRelease
-        && token.target_resource.is_empty()
+    if action == ContainmentActionType::ActionTypeNetworkRelease && token.target_resource.is_empty()
     {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
     }
@@ -305,7 +307,9 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             return ExecutionOutcome::RejectedChallengeMismatch;
         }
         let issued_boot = ctx.challenge_issued_boottime_ns.unwrap_or(0);
-        let ttl_ms = ctx.challenge_ttl_ms.unwrap_or(kargus_common::clock::TargetChallenge::DEFAULT_TTL_MS);
+        let ttl_ms = ctx
+            .challenge_ttl_ms
+            .unwrap_or(kargus_common::clock::TargetChallenge::DEFAULT_TTL_MS);
         let ttl_ns = (ttl_ms as u64).saturating_mul(1_000_000);
         let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(ctx.current_time_ns);
         if now_boot < issued_boot || now_boot.saturating_sub(issued_boot) > ttl_ns {
@@ -330,8 +334,12 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             if val.not_after_ns.saturating_sub(val.not_before_ns) > MAX_LEASE_DURATION_NS {
                 return ExecutionOutcome::RejectedLeaseExpired;
             }
-            if ctx.current_wall_time_unix_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS) < val.not_before_ns
-                || ctx.current_wall_time_unix_ns > val.not_after_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+            if ctx
+                .current_wall_time_unix_ns
+                .saturating_add(CLOCK_SKEW_TOLERANCE_NS)
+                < val.not_before_ns
+                || ctx.current_wall_time_unix_ns
+                    > val.not_after_ns.saturating_add(CLOCK_SKEW_TOLERANCE_NS)
             {
                 return ExecutionOutcome::RejectedLeaseExpired;
             }
@@ -339,7 +347,6 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             return ExecutionOutcome::RejectedLeaseExpired;
         }
     }
-
 
     // -------------------------------------------------------------------------
     // Phi_6: Epoch Freshness (INV-AUTH-10) & Incarnation Fencing (REQ-REPLAY-003)
@@ -394,7 +401,8 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     // -------------------------------------------------------------------------
     // Phi_8: Local Invariant Veto (Grand Safety Composition Lemma 7.2-A, ADR-0020)
     // -------------------------------------------------------------------------
-    if ctx.is_essential_service && token.action_type() != ContainmentActionType::ActionTypeSafeHold {
+    if ctx.is_essential_service && token.action_type() != ContainmentActionType::ActionTypeSafeHold
+    {
         return ExecutionOutcome::RejectedLocalInvariantVeto;
     }
 
@@ -445,18 +453,38 @@ pub fn evaluate_admission<R: PepReplayTracker>(
 /// Admission errors for epoch freshness and sequence fencing (INV-P11-09).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AdmissionError {
-    StaleEpochRejected { token_epoch: u64, node_current_epoch: u64 },
-    FutureEpochRejected { token_epoch: u64, node_current_epoch: u64 },
+    StaleEpochRejected {
+        token_epoch: u64,
+        node_current_epoch: u64,
+    },
+    FutureEpochRejected {
+        token_epoch: u64,
+        node_current_epoch: u64,
+    },
 }
 
 impl std::fmt::Display for AdmissionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::StaleEpochRejected { token_epoch, node_current_epoch } => {
-                write!(f, "stale epoch rejected: token {} < node {}", token_epoch, node_current_epoch)
+            Self::StaleEpochRejected {
+                token_epoch,
+                node_current_epoch,
+            } => {
+                write!(
+                    f,
+                    "stale epoch rejected: token {} < node {}",
+                    token_epoch, node_current_epoch
+                )
             }
-            Self::FutureEpochRejected { token_epoch, node_current_epoch } => {
-                write!(f, "future epoch rejected: token {} > node {}", token_epoch, node_current_epoch)
+            Self::FutureEpochRejected {
+                token_epoch,
+                node_current_epoch,
+            } => {
+                write!(
+                    f,
+                    "future epoch rejected: token {} > node {}",
+                    token_epoch, node_current_epoch
+                )
             }
         }
     }
@@ -550,7 +578,8 @@ mod tests {
             current_time_ns: 1_000_000_000,
             presenter_execution_time_ns: None,
             current_wall_time_unix_ns: 1_000_000_000,
-            key_lifecycle_time_unix_sec: kargus_common::try_wall_clock_now_ns().unwrap() / 1_000_000_000,
+            key_lifecycle_time_unix_sec: kargus_common::try_wall_clock_now_ns().unwrap()
+                / 1_000_000_000,
             authority_public_key: &dummy_pubkey, // Dummy: should match via ring, not this pubkey
             key_ring: Some(&ring),
             dry_run_mode: false,
@@ -572,14 +601,7 @@ mod tests {
 
         // Even though authority_public_key is zeroed dummy bytes, signature validation succeeds
         // via key_ring (fails later at payload binding because payload is not a valid CapabilityToken proto)
-        let outcome = evaluate_admission(
-            &envelope,
-            &token,
-            None,
-            None,
-            &mut replay_tracker,
-            &ctx,
-        );
+        let outcome = evaluate_admission(&envelope, &token, None, None, &mut replay_tracker, &ctx);
         // If signature check failed, it would return RejectedSignatureInvalid.
         // It proceeded past signature check and rejected due to missing authority id / payload.
         assert_ne!(outcome, ExecutionOutcome::RejectedSignatureInvalid);
@@ -644,9 +666,11 @@ mod tests {
 
         // Verified: Degraded / unsynchronized clock assessment field correctly preserved in context
         assert!(base_ctx.clock_assessment.is_some());
-        assert_eq!(base_ctx.clock_assessment.as_ref().unwrap().sync_state, ClockSyncState::Unsynchronized);
+        assert_eq!(
+            base_ctx.clock_assessment.as_ref().unwrap().sync_state,
+            ClockSyncState::Unsynchronized
+        );
         assert_eq!(base_ctx.pending_challenge_nonce, Some([0xAA; 16]));
         assert_eq!(base_ctx.local_target_incarnation_epoch, 1);
     }
 }
-

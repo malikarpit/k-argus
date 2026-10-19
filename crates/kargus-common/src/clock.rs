@@ -42,7 +42,10 @@ pub fn try_boottime_now_ns() -> std::io::Result<u64> {
 }
 
 fn try_clock_ns(clock_id: libc::clockid_t, clock_name: &str) -> std::io::Result<u64> {
-    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     let result = unsafe { libc::clock_gettime(clock_id, &mut ts) };
     if result != 0 {
         return Err(std::io::Error::last_os_error());
@@ -53,14 +56,27 @@ fn try_clock_ns(clock_id: libc::clockid_t, clock_name: &str) -> std::io::Result<
             format!("{clock_name} returned an invalid timespec"),
         ));
     }
-    let seconds = u64::try_from(ts.tv_sec)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} seconds overflow")))?;
-    let nanoseconds = u64::try_from(ts.tv_nsec)
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} nanoseconds invalid")))?;
+    let seconds = u64::try_from(ts.tv_sec).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{clock_name} seconds overflow"),
+        )
+    })?;
+    let nanoseconds = u64::try_from(ts.tv_nsec).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{clock_name} nanoseconds invalid"),
+        )
+    })?;
     seconds
         .checked_mul(1_000_000_000)
         .and_then(|base| base.checked_add(nanoseconds))
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{clock_name} timestamp overflow")))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("{clock_name} timestamp overflow"),
+            )
+        })
 }
 
 /// Returns fallible Unix-epoch nanoseconds for validity intervals that are
@@ -70,8 +86,12 @@ pub fn try_wall_clock_now_ns() -> std::io::Result<u64> {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    u64::try_from(duration.as_nanos())
-        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "wall-clock timestamp overflow"))
+    u64::try_from(duration.as_nanos()).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "wall-clock timestamp overflow",
+        )
+    })
 }
 
 /// Compatibility convenience for non-security display and metrics paths.
@@ -298,7 +318,12 @@ mod tests {
         let mut prev = monotonic_now_ns();
         for _ in 0..10_000 {
             let next = monotonic_now_ns();
-            assert!(next >= prev, "Monotonic clock moved backwards: prev={}, next={}", prev, next);
+            assert!(
+                next >= prev,
+                "Monotonic clock moved backwards: prev={}, next={}",
+                prev,
+                next
+            );
             prev = next;
         }
     }
@@ -311,7 +336,7 @@ mod tests {
         let real_wall = wall_clock_now_ns();
 
         // Converted wall time should be within 100ms of real wall time
-        let diff = if wall > real_wall { wall - real_wall } else { real_wall - wall };
+        let diff = wall.abs_diff(real_wall);
         assert!(diff < 100_000_000, "Offset drift too large: {} ns", diff);
     }
 
@@ -349,7 +374,9 @@ mod tests {
     #[test]
     fn test_system_clock_quality_assessor() {
         let assessor = SystemClockQualityAssessor;
-        let assessment = assessor.assess_clock().expect("Clock assessment must succeed");
+        let assessment = assessor
+            .assess_clock()
+            .expect("Clock assessment must succeed");
         assert!(assessment.wall_unix_ns > 0);
         assert!(assessment.monotonic_ns > 0);
         assert!(assessment.boottime_ns > 0);
@@ -363,7 +390,12 @@ mod tests {
 
         let deg_mock = MockClockQualityAssessor::degraded(120_000_000);
         let a2 = deg_mock.assess_clock().unwrap();
-        assert_eq!(a2.sync_state, ClockSyncState::Degraded { uncertainty_ns: 120_000_000 });
+        assert_eq!(
+            a2.sync_state,
+            ClockSyncState::Degraded {
+                uncertainty_ns: 120_000_000
+            }
+        );
 
         let unsync_mock = MockClockQualityAssessor::unsynchronized();
         let a3 = unsync_mock.assess_clock().unwrap();

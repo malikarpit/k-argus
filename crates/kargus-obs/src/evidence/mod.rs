@@ -43,11 +43,7 @@ pub struct EvidenceObject {
 
 impl EvidenceObject {
     /// Wraps payload bytes into a signed in-toto DSSE envelope.
-    pub fn create_signed(
-        signer: &EvidenceSigner,
-        payload_type: &str,
-        payload: Vec<u8>,
-    ) -> Self {
+    pub fn create_signed(signer: &EvidenceSigner, payload_type: &str, payload: Vec<u8>) -> Self {
         let mut pae = Vec::new();
         PaeEncoder::encode(payload_type, &payload, &mut pae);
         let sig_bytes = signer.sign_pae(&pae);
@@ -63,7 +59,10 @@ impl EvidenceObject {
     }
 
     /// Verifies the first signature entry against the provided verifying key.
-    pub fn verify_signature(&self, verifying_key: &ed25519_dalek::VerifyingKey) -> Result<(), DsseError> {
+    pub fn verify_signature(
+        &self,
+        verifying_key: &ed25519_dalek::VerifyingKey,
+    ) -> Result<(), DsseError> {
         if self.signatures.is_empty() {
             return Err(DsseError::InvalidSignature);
         }
@@ -88,7 +87,10 @@ impl EvidenceObject {
     }
 
     /// Serializes the EvidenceObject into 4-byte big-endian length-prefixed bytes for UDS streaming (ADR-0006).
-    pub fn serialize_framed(&self, out: &mut Vec<u8>) -> Result<(), crate::normalizer::FramingError> {
+    pub fn serialize_framed(
+        &self,
+        out: &mut Vec<u8>,
+    ) -> Result<(), crate::normalizer::FramingError> {
         let mut encoded = Vec::new();
         self.encode(&mut encoded)?;
         let len = encoded.len();
@@ -107,10 +109,11 @@ impl EvidenceObject {
 pub mod serde_bytes_base64 {
     use serde::{Deserializer, Serializer};
 
-    const B64_CHARS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const B64_CHARS: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
     pub fn encode_b64(input: &[u8]) -> String {
-        let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
         let mut i = 0;
         while i < input.len() {
             let b0 = input[i];
@@ -191,7 +194,8 @@ mod tests {
         let signer = EvidenceSigner::from_bytes(&[0x12u8; 32]);
         let payload = b"{\"event\": \"exec_intercepted\"}".to_vec();
 
-        let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_JSON, payload.clone());
+        let evidence =
+            EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_JSON, payload.clone());
 
         assert_eq!(evidence.payload_type, DSSE_PAYLOAD_TYPE_JSON);
         assert_eq!(evidence.payload, payload);
@@ -205,9 +209,14 @@ mod tests {
     fn test_dsse_payload_type_mismatch() {
         let signer = EvidenceSigner::from_bytes(&[0x12u8; 32]);
         let payload = b"{\"event\": \"exec_intercepted\"}".to_vec();
-        let evidence = EvidenceObject::create_signed(&signer, "application/vnd.kargus.capability.v1+json", payload);
+        let evidence = EvidenceObject::create_signed(
+            &signer,
+            "application/vnd.kargus.capability.v1+json",
+            payload,
+        );
 
-        let res = evidence.verify_signature_with_type(signer.verifying_key(), DSSE_PAYLOAD_TYPE_JSON);
+        let res =
+            evidence.verify_signature_with_type(signer.verifying_key(), DSSE_PAYLOAD_TYPE_JSON);
         assert!(matches!(res, Err(DsseError::PayloadTypeMismatch { .. })));
     }
 
@@ -223,8 +232,11 @@ mod tests {
         assert!(json_str.contains("\"keyId\":"));
         assert!(json_str.contains("\"sig\":"));
 
-        let deserialized: EvidenceObject = serde_json::from_str(&json_str).expect("deserialize json");
+        let deserialized: EvidenceObject =
+            serde_json::from_str(&json_str).expect("deserialize json");
         assert_eq!(deserialized.payload, b"hello world");
-        assert!(deserialized.verify_signature(signer.verifying_key()).is_ok());
+        assert!(deserialized
+            .verify_signature(signer.verifying_key())
+            .is_ok());
     }
 }

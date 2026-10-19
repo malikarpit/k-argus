@@ -262,30 +262,48 @@ mod tests {
 
     #[test]
     fn test_action_contracts() {
-        let freeze_contract = ActionContract::for_instruction(ContainmentInstruction::Freeze, "test-container");
+        let freeze_contract =
+            ActionContract::for_instruction(ContainmentInstruction::Freeze, "test-container");
         assert_eq!(freeze_contract.tier, ContainmentTier::E1ReversibleFreeze);
         assert_eq!(freeze_contract.idempotency, IdempotencyClass::ClassI);
-        assert_eq!(freeze_contract.undo_saga_instruction, Some(ContainmentInstruction::Thaw));
+        assert_eq!(
+            freeze_contract.undo_saga_instruction,
+            Some(ContainmentInstruction::Thaw)
+        );
         assert_eq!(freeze_contract.conflict_domain, "cgroup:test-container");
 
-        let isolate_contract = ActionContract::for_instruction(ContainmentInstruction::Isolate, "test-pod");
-        assert_eq!(isolate_contract.undo_saga_instruction, Some(ContainmentInstruction::Release));
+        let isolate_contract =
+            ActionContract::for_instruction(ContainmentInstruction::Isolate, "test-pod");
+        assert_eq!(
+            isolate_contract.undo_saga_instruction,
+            Some(ContainmentInstruction::Release)
+        );
 
-        let force_kill = ActionContract::for_instruction(ContainmentInstruction::ForceTerminate, "rogue-cgroup");
+        let force_kill =
+            ActionContract::for_instruction(ContainmentInstruction::ForceTerminate, "rogue-cgroup");
         assert_eq!(force_kill.tier, ContainmentTier::E4WorkloadDestruction);
         assert_eq!(force_kill.undo_saga_instruction, None);
     }
 
     #[test]
     fn test_confirmation_hierarchy() {
-        assert!(EpistemicConfirmationLevel::Level0Accepted < EpistemicConfirmationLevel::Level1Committed);
-        assert!(EpistemicConfirmationLevel::Level1Committed < EpistemicConfirmationLevel::Level2Observed);
-        assert!(EpistemicConfirmationLevel::Level2Observed < EpistemicConfirmationLevel::Level3Outcome);
+        assert!(
+            EpistemicConfirmationLevel::Level0Accepted
+                < EpistemicConfirmationLevel::Level1Committed
+        );
+        assert!(
+            EpistemicConfirmationLevel::Level1Committed
+                < EpistemicConfirmationLevel::Level2Observed
+        );
+        assert!(
+            EpistemicConfirmationLevel::Level2Observed < EpistemicConfirmationLevel::Level3Outcome
+        );
     }
 
     #[test]
     fn test_serde_roundtrip() {
-        let contract = ActionContract::for_instruction(ContainmentInstruction::Freeze, "workload-1");
+        let contract =
+            ActionContract::for_instruction(ContainmentInstruction::Freeze, "workload-1");
         let serialized = serde_json::to_string(&contract).unwrap();
         let deserialized: ActionContract = serde_json::from_str(&serialized).unwrap();
         assert_eq!(contract, deserialized);

@@ -17,7 +17,9 @@ pub const MAX_TARGET_RESOURCE_BYTES: usize = 64;
 
 /// Maps ContainmentActionType to its canonical Linux kernel subsystem identifier.
 /// Returns error if action_type is unspecified or unmapped (INV-AUTH-17).
-pub fn action_type_subsystem(action_type: ContainmentActionType) -> Result<&'static str, CanonicalError> {
+pub fn action_type_subsystem(
+    action_type: ContainmentActionType,
+) -> Result<&'static str, CanonicalError> {
     match action_type {
         ContainmentActionType::ActionTypeCgroupFreeze => Ok("cgroup"),
         ContainmentActionType::ActionTypeBpfLsmBlock => Ok("bpf_lsm"),

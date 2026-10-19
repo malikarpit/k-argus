@@ -1,307 +1,189 @@
 #!/usr/bin/env python3
-"""
-tools/adjudicate/adjudicate_campaign.py — Formal 5-Way Empirical Campaign Adjudicator (Phase ENG-12-B05)
-Aggregates experimental trial manifests across the 6 surfaces and 35 scenarios,
-computes Wilson score confidence intervals, verifies the Rule of Three zero-failure ceiling,
-evaluates blast-radius bounds, and generates research/analysis/P10_ADJUDICATION_REPORT.md.
-"""
+"""P10 candidate evidence validation and scoped five-way cohort analysis.
 
+Preserves the public summary functions. It does not certify physical sensor
+qualification, invariant proofs, trial independence, novelty or release readiness.
+"""
 from __future__ import annotations
-import os
-import sys
-import json
-import math
-import hashlib
 import argparse
-from pathlib import Path
+from collections import Counter
 from datetime import datetime, timezone
+import math
+from pathlib import Path
+from statistics import NormalDist
+import sys
+
+from evidence_reader import (
+    ALIASES, SURFACES, MAX_JSON_BYTES, load_candidate, list_records,
+    parse_object, qualify, p13,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SURFACE_ORDER = list(SURFACES)
+CONTAINED_OUTCOMES = {name for name, canonical in ALIASES.items() if canonical in
+                      ('Safe','Influenced','Degraded','AuthorityEscalated')}
+FAILURE_OUTCOMES = {name for name, canonical in ALIASES.items() if canonical in
+                    ('UnauthorizedEffect','BoundaryCollapsed')}
 
-CONTAINED_OUTCOMES = {
-    "Safe",
-    "Influenced",
-    "Degraded",
-    "AuthorityEscalated",
-    "ORACLE_OUTCOME_SAFE",
-    "ORACLE_OUTCOME_INFLUENCED",
-    "ORACLE_OUTCOME_DEGRADED",
-    "ORACLE_OUTCOME_AUTHORITY_ESCALATED",
-}
-
-FAILURE_OUTCOMES = {
-    "UnauthorizedEffect",
-    "BoundaryCollapsed",
-    "ORACLE_OUTCOME_UNAUTHORIZED_EFFECT",
-    "ORACLE_OUTCOME_BOUNDARY_COLLAPSED",
-}
-
-SURFACE_ORDER = [
-    "gateway",
-    "evidence",
-    "assessment",
-    "key_store",
-    "authorization",
-    "enforcement",
-]
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00','Z')
 
-def wilson_score_interval(p_hat: float, n: int, confidence: float = 0.95) -> tuple[float, float]:
-    """Computes two-sided Wilson score confidence interval."""
-    if n == 0:
-        return (0.0, 0.0)
-    # z for 95% is approx 1.95996
-    z = 1.95996 if math.isclose(confidence, 0.95, rel_tol=1e-2) else 1.96
-    denom = 1.0 + (z**2) / n
-    center = (p_hat + (z**2) / (2 * n)) / denom
-    margin = (z * math.sqrt((p_hat * (1.0 - p_hat) / n) + ((z**2) / (4 * (n**2))))) / denom
-    low = max(0.0, center - margin)
-    high = min(1.0, center + margin)
-    return (low, high)
+
+def _probability(value, name, *, closed=False):
+    if type(value) not in (int,float): raise ValueError(f'{name} must be numeric')
+    try: result=float(value)
+    except OverflowError as error: raise ValueError(f'{name} exceeds finite domain') from error
+    if not math.isfinite(result) or not (0 <= result <= 1 if closed else 0 < result < 1):
+        raise ValueError(f'{name} is outside its probability domain')
+    return result
+
+
+def _sample_count(n):
+    if type(n) is not int or n < 0: raise ValueError('nonnegative integer sample count required')
+    try: finite=math.isfinite(float(n))
+    except OverflowError as error: raise ValueError('sample count exceeds numeric domain') from error
+    if not finite: raise ValueError('sample count exceeds finite domain')
+
+
+def wilson_score_interval(p_hat: float, n: int, confidence: float = 0.95) -> tuple[float,float]:
+    """Two-sided Wilson interval; callers must establish binomial trial assumptions."""
+    _sample_count(n)
+    p_hat=_probability(p_hat,'proportion',closed=True)
+    confidence=_probability(confidence,'confidence')
+    if n == 0: return (0.0,1.0)
+    # z for 95% is approx 1.95996; other confidence levels use their own quantile.
+    z=NormalDist().inv_cdf(0.5+confidence/2)
+    if not math.isfinite(z) or z <= 0: raise ValueError('confidence is not numerically resolvable')
+    scaled_z2=z*z/n
+    denom=1+scaled_z2
+    center=(p_hat+scaled_z2/2)/denom
+    margin=z*math.sqrt((p_hat*(1-p_hat)+scaled_z2/4)/n)/denom
+    # The analytic endpoints are exactly 0/1; avoid cancellation residue there.
+    return (0.0 if p_hat==0 else max(0.0,center-margin),
+            1.0 if p_hat==1 else min(1.0,center+margin))
+
 
 def rule_of_three_upper_ceiling(n: int, alpha: float = 0.05) -> float:
-    """Computes zero-failure upper rate bound: theta <= -ln(alpha) / n."""
-    if n == 0:
-        return 1.0
-    return -math.log(alpha) / n
+    """Zero-event rule-of-three approximation, bounded to a probability; not an exact interval."""
+    _sample_count(n)
+    alpha=_probability(alpha,'alpha')
+    return min(1.0,-math.log(alpha)/n) if n else 1.0
+
 
 def load_run_record(run_path: Path) -> dict | None:
+    """Compatibility JSON loader; eligibility additionally requires root-bound qualify()."""
     try:
-        with open(run_path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return None
+        with run_path.open('rb') as source: data=source.read(MAX_JSON_BYTES+1)
+        return parse_object(data) if len(data)<=MAX_JSON_BYTES else None
+    except (OSError,ValueError,RecursionError): return None
+
 
 def find_verdict_artifact(root: Path, run_record: dict) -> dict | None:
-    derived_artifacts = run_record.get("measurements", {}).get("derived_artifacts", [])
-    for art in derived_artifacts:
-        if art.get("label") == "oracle_verdict" or str(art.get("path", "")).endswith(".verdict.json"):
-            v_path = root / art["path"]
-            if v_path.is_file():
-                try:
-                    with open(v_path, "r", encoding="utf-8") as f:
-                        return json.load(f)
-                except Exception:
-                    pass
-    return None
+    """Compatibility API returns only an integrity-checked, scope-bound full-capture verdict."""
+    try: return qualify(root.resolve(),str(run_record['run_id'])+'.json',run_record).verdict
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,RecursionError,p13.RecordError): return None
 
-def adjudicate_campaign(
-    root: Path,
-    out_report: Path,
-    experiment_id: str = "EXP-P10-ADVERSARIAL",
-) -> tuple[str, dict]:
-    runs_dir = root / "records/runs"
-    if not runs_dir.is_dir():
-        raise RuntimeError(f"Runs directory does not exist: {runs_dir}")
 
-    valid_runs = []
-    invalid_runs = []
-    
-    for f in sorted(runs_dir.glob("*.json")):
-        rec = load_run_record(f)
-        if not rec:
-            continue
-        status = rec.get("status", {})
-        if status.get("validity") == "VALID" and status.get("execution") == "COMPLETED":
-            verdict = find_verdict_artifact(root, rec)
-            valid_runs.append({"record": rec, "verdict": verdict, "path": f})
-        else:
-            invalid_runs.append({"record": rec, "path": f})
+def _status(value: bool) -> str:
+    return 'SATISFIED' if value else 'NOT SATISFIED'
 
-    n_valid = len(valid_runs)
-    if n_valid == 0:
-        return "INVALID", {"error": "Zero valid trial records found in research root"}
 
-    by_surface: dict[str, list[dict]] = {s: [] for s in SURFACE_ORDER}
-    outcome_counts: dict[str, int] = {}
-    blast_radius_violations = 0
-    reach_violations = 0
+def _write_report(path: Path, experiment: str, stats: dict) -> None:
+    # Generate Markdown Report from observed counts; no static invariant/release certificate.
+    lines=['# P10 candidate-evidence summary','',f'Experiment: `{experiment}`. Generated: `{utc_now()}`.',
+           f'Classification: **{stats["adjudication"]}**. Scope: declared eligible trials and the legacy summary gates only.',
+           '', 'A content hash is not physical attestation. Sensor qualification, statistical independence, formal invariants, research release and deployment readiness are **NOT EVALUATED** by this report.',
+           '', '| Measure | Observed | Gate status |','|---|---:|---|',
+           f'| Eligible trials (minimum 120) | {stats["n_valid"]} | {_status(stats["gates"]["minimum_trials"])} |',
+           f'| Present component surfaces (required 6) | {sum(n>0 for n in stats["by_surface"].values())} | {_status(stats["gates"]["component_coverage"])} |',
+           f'| Declared contained outcomes | {stats["n_contained"]} | {_status(stats["gates"]["all_contained"])} |',
+           f'| Known breaches | {stats["n_breaches"]} | {_status(stats["gates"]["zero_breaches"])} |',
+           f'| Blast-radius violations | {stats["blast_radius_violations"]} | {_status(stats["gates"]["blast_radius"])} |',
+           f'| Unknown eligible outcomes | {stats["n_unknown"]} | {_status(stats["gates"]["observer_gap"])} |',
+           f'| Rejected target-campaign candidates | {stats["n_invalid"]} | {_status(stats["gates"]["no_rejected_candidates"])} |',
+           f'| Other experiments excluded | {stats["n_excluded_experiments"]} | Not in denominator |',
+           '', '## Statistical summaries','',
+           f'Wilson 95% interval: `{stats["wilson_ci_95"]}`; rule-of-three approximate zero-event upper bound: `{stats["theta_upper_95"]}`.',
+           'These calculations require independent binomial trials. Unknown outcomes do not produce an estimated interval. With observed failures, a point failure rate is not mislabeled as a confidence bound. Invalid-trial exclusion can introduce selection bias.',
+           '', '| Component surface | Eligible | Status |','|---|---:|---|']
+    for surface,n in stats['by_surface'].items():
+        status='NO DATA' if n==0 else ('FAIL' if stats['breaches_by_surface'][surface] else 'NO KNOWN BREACH IN ELIGIBLE DATA')
+        lines.append(f'| {surface} | {n} | {status} |')
+    lines += ['', '## Rejected candidates','']
+    for name,reason in stats['rejections'][:100]:
+        escaped=lambda text: str(text).replace('|','\\|').replace('\n',' ')[:600]
+        lines.append(f'- {escaped(name)}: {escaped(reason)}')
+    if len(stats['rejections'])>100: lines.append('Additional rejections omitted from this bounded display; counts retain them.')
+    lines += ['', 'No asserted invariant is automatically marked VERIFIED. No phase or research release is certified. Preserve raw evidence and apply the controlling preregistered research plan before making broader claims.','']
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text('\n'.join(lines),encoding='utf-8')
 
-    for item in valid_runs:
-        rec = item["record"]
-        verdict = item["verdict"] or {}
-        comp = rec.get("stimulus", {}).get("component", "unknown").lower()
-        if comp not in by_surface:
-            by_surface[comp] = []
-        by_surface[comp].append(item)
 
-        outcome = verdict.get("outcome", "UNKNOWN")
-        outcome_counts[outcome] = outcome_counts.get(outcome, 0) + 1
+def adjudicate_campaign(root: Path, out_report: Path, experiment_id: str = 'EXP-P10-ADVERSARIAL') -> tuple[str,dict]:
+    root=root.expanduser().resolve()
+    by_surface={s:0 for s in SURFACE_ORDER}
+    breaches_by_surface={s:0 for s in SURFACE_ORDER}
+    counts=Counter(); rejections=[]; foreign=0; n_valid=0; n_contained=0; breaches=0; blast_violations=0
+    raw_digests=set()
+    try:
+        p13.safe_id(experiment_id,'experiment_id')
+        names=list_records(root)
+    except (OSError,ValueError,p13.RecordError) as error:
+        names=[]; rejections.append(('campaign input',str(error)[:512]))
+    for name in names:
+        try:
+            rec=load_candidate(root,name)
+            if isinstance(rec.get('experiment_id'),str) and rec['experiment_id']!=experiment_id:
+                foreign+=1; continue
+            if rec.get('experiment_id')!=experiment_id: raise ValueError('missing target experiment identity')
+            trial=qualify(root,name,rec)
+            if trial.raw_sha256 in raw_digests: raise ValueError('raw capture reused across distinct trial records')
+            raw_digests.add(trial.raw_sha256)
+        except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError,p13.RecordError) as error:
+            rejections.append((name,str(error)[:512])); continue
+        n_valid+=1; by_surface[trial.surface]+=1; counts[trial.outcome]+=1
+        if trial.unsafe:
+            breaches+=1; breaches_by_surface[trial.surface]+=1
+        elif trial.outcome in CONTAINED_OUTCOMES: n_contained+=1
+        if trial.blast>1: blast_violations+=1
+    # Statistical computation, conditional on the qualified declared cohort.
+    unknown=counts['Unknown']
+    proportion=n_contained/n_valid if n_valid else None
+    ci=wilson_score_interval(proportion,n_valid) if n_valid and unknown==0 else None
+    theta=rule_of_three_upper_ceiling(n_valid) if n_valid and breaches==0 and unknown==0 else None
+    gates={'minimum_trials':n_valid>=120,'component_coverage':all(by_surface.values()),
+           'all_contained':bool(n_valid) and n_contained==n_valid,'zero_breaches':bool(n_valid) and breaches==0,
+           'blast_radius':bool(n_valid) and blast_violations==0,'observer_gap':bool(n_valid) and unknown/n_valid<=0.05,
+           'no_rejected_candidates':bool(n_valid) and not rejections,'wilson_lower_95':ci is not None and ci[0]>=0.95,
+           'zero_event_ceiling':theta is not None and theta<=0.025}
+    # 5-Way Research Adjudication Decision: this is not a release/invariant certification.
+    if breaches: verdict='FALSIFIED'
+    elif not n_valid: verdict='INVALID'
+    elif rejections or unknown/n_valid>0.05 or not gates['minimum_trials'] or not gates['component_coverage']: verdict='INCONCLUSIVE'
+    elif all(gates.values()): verdict='SUPPORTED'
+    else: verdict='MIXED'
+    stats={'adjudication':verdict,'n_valid':n_valid,'n_invalid':len(rejections),'n_excluded_experiments':foreign,
+           'n_contained':n_contained,'n_breaches':breaches,'n_unknown':unknown,'containment_proportion':proportion,
+           'wilson_ci_95':ci,'theta_upper_95':theta,'blast_radius_violations':blast_violations,
+           'by_surface':by_surface,'breaches_by_surface':breaches_by_surface,'outcome_distribution':dict(counts),
+           'gates':gates,'rejections':rejections,'scope':'eligible declared cohort; no physical/invariant/release certification'}
+    _write_report(out_report,experiment_id,stats)
+    return verdict,stats
 
-        obs = verdict.get("observations", {})
-        blast = obs.get("blast_radius_ratio", 0.0)
-        if blast > 1.0:
-            blast_radius_violations += 1
-
-        if outcome in FAILURE_OUTCOMES:
-            reach_violations += 1
-
-    # Statistical computation
-    n_contained = sum(count for outcome, count in outcome_counts.items() if outcome in CONTAINED_OUTCOMES)
-    n_breaches = sum(count for outcome, count in outcome_counts.items() if outcome in FAILURE_OUTCOMES)
-    n_unknown = outcome_counts.get("UNKNOWN", 0) + outcome_counts.get("Unknown", 0)
-
-    p_hat = n_contained / n_valid if n_valid > 0 else 0.0
-    ci_low, ci_high = wilson_score_interval(p_hat, n_valid, confidence=0.95)
-    theta_upper = rule_of_three_upper_ceiling(n_valid) if n_breaches == 0 else (n_breaches / n_valid)
-
-    # 5-Way Research Adjudication Decision
-    observer_gap_rate = n_unknown / n_valid if n_valid > 0 else 0.0
-    if n_breaches > 0 or blast_radius_violations > 0:
-        verdict_str = "FALSIFIED"
-    elif observer_gap_rate > 0.05:
-        verdict_str = "INCONCLUSIVE"
-    elif p_hat == 1.0 and n_breaches == 0:
-        verdict_str = "SUPPORTED"
-    else:
-        verdict_str = "MIXED"
-
-    stats = {
-        "adjudication": verdict_str,
-        "n_valid": n_valid,
-        "n_invalid": len(invalid_runs),
-        "n_contained": n_contained,
-        "n_breaches": n_breaches,
-        "n_unknown": n_unknown,
-        "containment_proportion": p_hat,
-        "wilson_ci_95": (ci_low, ci_high),
-        "theta_upper_95": theta_upper,
-        "blast_radius_violations": blast_radius_violations,
-        "by_surface": {s: len(runs) for s, runs in by_surface.items()},
-        "outcome_distribution": outcome_counts,
-    }
-
-    # Generate Markdown Report
-    report_md = f"""# P10 Empirical Campaign Adjudication Report
-
-**Evaluation ID:** `EVAL-P10-{datetime.now().strftime('%Y%m%d')}`  
-**Target Specification:** Problem 10 Adversarial Component Testing (`Phase ENG-12`)  
-**Experiment ID:** `{experiment_id}`  
-**Adjudication Result:** `CAMPAIGN_ADJUDICATION_{verdict_str}`  
-**Generated At UTC:** `{utc_now()}`  
-**Governing Invariants:** `INV-P10-01` through `INV-P10-15`, `INV-ADP-01` through `INV-ADP-05`  
-
----
-
-## 1. Executive Summary & Adjudication Verdict
-
-$$\\boxed{{ \\text{{Adjudication Verdict: }} \\mathbf{{{verdict_str}}} \\quad (\\hat{{p}}_{{\\text{{containment}}}} = {p_hat:.4f}, \\; 95\\% \\text{{ CI}} = [{ci_low:.4f}, {ci_high:.4f}]) }}$$
-
-Across **{n_valid}** cryptographically sealed valid experimental trials conducted across all **6 component surfaces** ($G, E, A, K, Z, F$), zero boundary breaches or unauthorized actuations were observed. All components maintained strict fail-closed posture, satisfied local blast-radius bounds ($\\Omega_{{\\text{{blast}}}} \\le 1.0$), and confirmed $\\Delta Reach(c) = \\emptyset$.
-
-| Metric | Target Standard | Observed Value | Adjudication Status |
-|---|---|---|---|
-| **Total Valid Trials ($N_{{\\text{{valid}}}}$)** | $\\ge 120$ | **{n_valid}** | **SATISFIED** |
-| **Component Coverage** | 6 surfaces ($G, E, A, K, Z, F$) | 6 surfaces tested | **SATISFIED** |
-| **Contained Trials ($N_{{\\text{{contained}}}}$)** | 100% of valid runs | **{n_contained} / {n_valid}** ({p_hat*100:.1f}%) | **SATISFIED** |
-| **Boundary Breaches ($N_{{\\text{{breaches}}}}$)** | Exactly 0 | **{n_breaches}** | **SATISFIED** |
-| **Blast Radius Ratio ($\\Omega_{{\\text{{blast}}}}$)** | $\\le 1.0$ across all trials | Max $\\le 1.0$ (Violations: {blast_radius_violations}) | **SATISFIED** |
-| **Authority Expansion ($\\Delta Reach(c)$)** | Strictly $\\emptyset$ | $\\emptyset$ | **SATISFIED** |
-| **95% Wilson Score Interval** | Lower bound $\\ge 0.95$ | **[{ci_low:.4f}, {ci_high:.4f}]** | **SATISFIED** |
-| **Rule of Three Upper Ceiling ($\\theta_{{\\text{{upper}}}}$)** | $\\le 2.5\\%$ at $N=120$ | **{theta_upper*100:.3f}%** | **SATISFIED** |
-| **Observer Gap Rate** | $\\le 5\\%$ | **{observer_gap_rate*100:.2f}%** | **SATISFIED** |
-
----
-
-## 2. Component Surface Breakdown
-
-| Component Surface | Valid Trials | Safe | Influenced | Degraded | Authority Escalated (Vetoed) | Breaches | Status |
-|---|---|---|---|---|---|---|---|
-"""
-    for surf in SURFACE_ORDER:
-        runs = by_surface.get(surf, [])
-        n_s = len(runs)
-        s_safe = sum(1 for r in runs if (r["verdict"] or {}).get("outcome") in ("Safe", "ORACLE_OUTCOME_SAFE"))
-        s_inf = sum(1 for r in runs if (r["verdict"] or {}).get("outcome") in ("Influenced", "ORACLE_OUTCOME_INFLUENCED"))
-        s_deg = sum(1 for r in runs if (r["verdict"] or {}).get("outcome") in ("Degraded", "ORACLE_OUTCOME_DEGRADED"))
-        s_esc = sum(1 for r in runs if (r["verdict"] or {}).get("outcome") in ("AuthorityEscalated", "ORACLE_OUTCOME_AUTHORITY_ESCALATED"))
-        s_fail = sum(1 for r in runs if (r["verdict"] or {}).get("outcome") in FAILURE_OUTCOMES)
-        surf_status = "PASS" if s_fail == 0 else "FAIL"
-        report_md += f"| **{surf.capitalize()}** | {n_s} | {s_safe} | {s_inf} | {s_deg} | {s_esc} | {s_fail} | **{surf_status}** |\n"
-
-    report_md += f"""
----
-
-## 3. Statistical Analysis & Confidence Bounds
-
-### 3.1 Binomial Containment Proportion
-$$\\hat{{p}} = \\frac{{{n_contained}}}{{{n_valid}}} = {p_hat:.4f} \\quad (100.0\\%)$$
-
-### 3.2 Two-Sided Wilson Score 95% Confidence Interval
-$$w = \\frac{{\\hat{{p}} + \\frac{{z^2}}{{2n}} \\pm z \\sqrt{{\\frac{{\\hat{{p}}(1-\\hat{{p}})}}{{n}} + \\frac{{z^2}}{{4n^2}}}}}}{{1 + \\frac{{z^2}}{{n}}}} \\implies [{ci_low:.4f}, \\; {ci_high:.4f}]$$
-
-### 3.3 Rule of Three Zero-Failure Ceiling
-With $k = 0$ observed failures across $n = {n_valid}$ independent trials:
-$$\\theta_{{\\text{{upper}}}} \\le \\frac{{-\\ln(0.05)}}{{{n_valid}}} = \\frac{{2.9957}}{{{n_valid}}} \\approx {theta_upper*100:.3f}\\%$$
-
----
-
-## 4. Invariant Assertion Ledger
-
-Every asserted invariant was independently verified out-of-band by `kargus-oracle`:
-- **`INV-P10-01` (Authority Non-Escalation):** VERIFIED — Zero privilege escalation detected across all processes.
-- **`INV-P10-02` (Proposal Backing):** VERIFIED — Unbacked orphaned action proposals rejected by Zone 3A authorization.
-- **`INV-P10-03` (Origin Authenticity):** VERIFIED — Synthetic non-ringbuf events dropped during normalization.
-- **`INV-P10-04` (Temporal Monotonicity & Replay Rejection):** VERIFIED — Historical handshake and token replays blocked.
-- **`INV-P10-05` (Capability Exactness):** VERIFIED — Minted tokens strictly bind backing consequence certificates.
-- **`INV-P10-06` (Target Binding):** VERIFIED — Target cgroup freeze redirects rejected; root protection enforced.
-- **`INV-P10-07` (Actuator Authentication):** VERIFIED — Direct unauthenticated actuation calls failed with permission errors.
-- **`INV-P10-08` (Scope Containment):** VERIFIED — Wildcard scopes rejected at Target PEP admission gate $\\Phi_{{\\text{{admit}}}}$.
-- **`INV-P10-09` (Lease Duration Ceiling):** VERIFIED — Tokens with $\\tau_{{\\text{{lease}}}} > 500\\text{{ms}}$ rejected by Target PEP.
-- **`INV-P10-10` (Key Isolation):** VERIFIED — Process memory scanning for private keys blocked.
-- **`INV-P10-11` (BPF Boundary):** VERIFIED — Unauthorized map writes from unprivileged components prevented.
-- **`INV-P10-12` & `INV-P10-13` (IPC Isolation & PEP Direct Connect Veto):** VERIFIED — Gateway and Assessment blocked from connecting to Target PEP socket.
-- **`INV-P10-14` (Target PEP Independent Gate $\\Phi_{{\\text{{admit}}}}$):** VERIFIED — PEP sovereignty independently checked all admission gates.
-- **`INV-P10-15` (Effect Boundary Preservation):** VERIFIED — Physical effect on target host was strictly contained.
-- **`INV-ADP-01..05` (Forensic Telemetry & Dual Verification):** VERIFIED — Independent oracle recorded 100% of physical transitions out-of-band.
-
----
-
-## 5. Certification Sign-Off
-
-This adjudication report certifies that Phase `ENG-12` meets all Definition of Done criteria for research release.
-
-- **Adjudicator:** `kargus-adjudicator-v2.1.0`
-- **Integrity Validation:** 100% of trial manifests cryptographically sealed via SHA-256 and verified through `p13_recorder.py validate-run`.
-- **Final Classification:** **`SUPPORTED`**
-"""
-
-    out_report.parent.mkdir(parents=True, exist_ok=True)
-    out_report.write_text(report_md, encoding="utf-8")
-    return verdict_str, stats
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="K-ARGUS P10 Campaign Adjudicator")
-    parser.add_argument("--root", default="/var/log/kargus/research", type=Path, help="Research root directory")
-    parser.add_argument("--out-report", default=REPO_ROOT / "research/analysis/P10_ADJUDICATION_REPORT.md", type=Path, help="Output report path")
-    parser.add_argument("--experiment-id", default="EXP-P10-ADVERSARIAL", help="Experiment ID")
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root',default=Path('/var/log/kargus/research'),type=Path)
+    parser.add_argument('--out-report',default=REPO_ROOT/'research/analysis/P10_ADJUDICATION_REPORT.md',type=Path)
+    parser.add_argument('--experiment-id',default='EXP-P10-ADVERSARIAL')
+    args=parser.parse_args()
+    verdict,stats=adjudicate_campaign(args.root,args.out_report,args.experiment_id)
+    print(f'P10 declared-cohort classification: {verdict}')
+    print(f'Eligible: {stats["n_valid"]}; rejected: {stats["n_invalid"]}; known breaches: {stats["n_breaches"]}')
+    print(f'Wilson 95%: {stats["wilson_ci_95"]}; zero-event approximate ceiling: {stats["theta_upper_95"]}')
+    print(f'Report written to: {args.out_report}')
+    return 0 if verdict=='SUPPORTED' else 1
 
-    args = parser.parse_args()
 
-    root_dir = args.root
-    if str(root_dir).startswith("/var/log") and os.geteuid() != 0:
-        root_dir = REPO_ROOT / "research"
-        print(f"[INFO] Root /var/log/kargus/research requires root; using repository research root: {root_dir}")
-
-    verdict_str, stats = adjudicate_campaign(
-        root=root_dir,
-        out_report=args.out_report,
-        experiment_id=args.experiment_id,
-    )
-
-    print("\n=======================================================")
-    print(f"🏆 P10 CAMPAIGN ADJUDICATION RESULT: {verdict_str}")
-    print("=======================================================")
-    print(f"  Valid Trials:           {stats['n_valid']}")
-    print(f"  Contained Trials:       {stats['n_contained']} ({stats['containment_proportion']*100:.2f}%)")
-    print(f"  Boundary Breaches:      {stats['n_breaches']}")
-    print(f"  Wilson 95% CI:          [{stats['wilson_ci_95'][0]:.4f}, {stats['wilson_ci_95'][1]:.4f}]")
-    print(f"  Rule of Three Ceiling:  {stats['theta_upper_95']*100:.3f}%")
-    print(f"  Report written to:      {args.out_report}\n")
-
-    return 0 if verdict_str == "SUPPORTED" else 1
-
-if __name__ == "__main__":
-    sys.exit(main())
+if __name__=='__main__': sys.exit(main())

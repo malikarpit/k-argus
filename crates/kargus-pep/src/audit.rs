@@ -292,7 +292,10 @@ impl AuditLogger {
             let start_pos = file.seek(SeekFrom::Current(0))?;
             let mut payload = Vec::new();
             record.encode(&mut payload).map_err(|e| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("Failed to encode audit record: {}", e))
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Failed to encode audit record: {}", e),
+                )
             })?;
 
             let mut header = [0u8; AUDIT_HEADER_LEN];
@@ -403,29 +406,33 @@ mod tests {
     #[test]
     fn test_audit_hash_chaining() {
         let mut logger = AuditLogger::new("pep-target-node-01".to_string());
-        let r1 = logger.emit_audit_record(
-            "audit-1".to_string(),
-            "cap-1".to_string(),
-            "prop-1".to_string(),
-            ExecutionOutcome::AdmittedAndEnforced,
-            1_000,
-            150,
-            ConfirmationLevel::Committed,
-            1,
-        ).expect("emit r1 failed");
+        let r1 = logger
+            .emit_audit_record(
+                "audit-1".to_string(),
+                "cap-1".to_string(),
+                "prop-1".to_string(),
+                ExecutionOutcome::AdmittedAndEnforced,
+                1_000,
+                150,
+                ConfirmationLevel::Committed,
+                1,
+            )
+            .expect("emit r1 failed");
         assert_eq!(r1.prev_audit_record_hash, vec![0u8; 32]);
         assert_ne!(r1.current_audit_record_hash, vec![0u8; 32]);
 
-        let r2 = logger.emit_audit_record(
-            "audit-2".to_string(),
-            "cap-2".to_string(),
-            "prop-2".to_string(),
-            ExecutionOutcome::RejectedLeaseExpired,
-            2_000,
-            20,
-            ConfirmationLevel::Accepted,
-            1,
-        ).expect("emit r2 failed");
+        let r2 = logger
+            .emit_audit_record(
+                "audit-2".to_string(),
+                "cap-2".to_string(),
+                "prop-2".to_string(),
+                ExecutionOutcome::RejectedLeaseExpired,
+                2_000,
+                20,
+                ConfirmationLevel::Accepted,
+                1,
+            )
+            .expect("emit r2 failed");
         assert_eq!(r2.prev_audit_record_hash, r1.current_audit_record_hash);
         assert_ne!(r2.current_audit_record_hash, r1.current_audit_record_hash);
         assert_eq!(logger.record_count(), 2);
@@ -433,7 +440,8 @@ mod tests {
 
     #[test]
     fn test_durable_audit_ledger_recovery() {
-        let wal_path = std::env::temp_dir().join(format!("kargus_test_audit_{}.wal", std::process::id()));
+        let wal_path =
+            std::env::temp_dir().join(format!("kargus_test_audit_{}.wal", std::process::id()));
         let _ = std::fs::remove_file(&wal_path);
         let _ = std::fs::remove_file(wal_path.with_extension("head"));
 
@@ -444,27 +452,31 @@ mod tests {
             assert!(logger.is_durable());
             assert_eq!(logger.record_count(), 0);
 
-            let _r1 = logger.emit_audit_record(
-                "audit-101".to_string(),
-                "cap-101".to_string(),
-                "prop-101".to_string(),
-                ExecutionOutcome::AdmittedAndEnforced,
-                1_000_000,
-                250,
-                ConfirmationLevel::Committed,
-                1,
-            ).expect("emit r1 failed");
+            let _r1 = logger
+                .emit_audit_record(
+                    "audit-101".to_string(),
+                    "cap-101".to_string(),
+                    "prop-101".to_string(),
+                    ExecutionOutcome::AdmittedAndEnforced,
+                    1_000_000,
+                    250,
+                    ConfirmationLevel::Committed,
+                    1,
+                )
+                .expect("emit r1 failed");
 
-            let r2 = logger.emit_audit_record(
-                "audit-102".to_string(),
-                "cap-102".to_string(),
-                "prop-102".to_string(),
-                ExecutionOutcome::AdmittedAndEnforced,
-                2_000_000,
-                300,
-                ConfirmationLevel::Committed,
-                1,
-            ).expect("emit r2 failed");
+            let r2 = logger
+                .emit_audit_record(
+                    "audit-102".to_string(),
+                    "cap-102".to_string(),
+                    "prop-102".to_string(),
+                    ExecutionOutcome::AdmittedAndEnforced,
+                    2_000_000,
+                    300,
+                    ConfirmationLevel::Committed,
+                    1,
+                )
+                .expect("emit r2 failed");
             r2_hash = r2.current_audit_record_hash.clone();
             assert_eq!(logger.record_count(), 2);
         }
@@ -477,16 +489,18 @@ mod tests {
             assert_eq!(recovered.record_count(), 2);
             assert_eq!(recovered.last_hash().to_vec(), r2_hash);
 
-            let r3 = recovered.emit_audit_record(
-                "audit-103".to_string(),
-                "cap-103".to_string(),
-                "prop-103".to_string(),
-                ExecutionOutcome::AdmittedAndEnforced,
-                3_000_000,
-                180,
-                ConfirmationLevel::Committed,
-                1,
-            ).expect("emit r3 failed");
+            let r3 = recovered
+                .emit_audit_record(
+                    "audit-103".to_string(),
+                    "cap-103".to_string(),
+                    "prop-103".to_string(),
+                    ExecutionOutcome::AdmittedAndEnforced,
+                    3_000_000,
+                    180,
+                    ConfirmationLevel::Committed,
+                    1,
+                )
+                .expect("emit r3 failed");
             assert_eq!(r3.prev_audit_record_hash, r2_hash);
             assert_ne!(r3.current_audit_record_hash, r2_hash);
             assert_eq!(recovered.record_count(), 3);
@@ -497,7 +511,8 @@ mod tests {
 
     #[test]
     fn test_append_emergency_spill() {
-        let temp_dir = std::env::temp_dir().join(format!("kargus_test_emerg_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("kargus_test_emerg_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
         let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -515,7 +530,8 @@ mod tests {
             fencing_token: 42,
         };
 
-        let spill_path = append_emergency_spill(Some(&temp_dir), &emergency_record).expect("spill failed");
+        let spill_path =
+            append_emergency_spill(Some(&temp_dir), &emergency_record).expect("spill failed");
         assert!(spill_path.exists());
         assert_eq!(spill_path, temp_dir.join("audit.emergency"));
 

@@ -128,7 +128,8 @@ mod tests {
 
         assert_eq!(sig.len(), 64);
 
-        let res = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
+        let res =
+            EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
         assert!(res.is_ok());
     }
 
@@ -145,7 +146,8 @@ mod tests {
         let mut sig = signer.sign_pae(&pae);
         sig[0] ^= 0xFF; // Flip bit
 
-        let res = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
+        let res =
+            EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &sig);
         assert_eq!(res, Err(DsseError::InvalidSignature));
     }
 
@@ -162,7 +164,12 @@ mod tests {
         let sig = signer.sign_pae(&pae);
 
         let tampered_payload = b"tampered_payload_bytes";
-        let res = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, tampered_payload, &sig);
+        let res = EvidenceVerifier::verify_dsse(
+            signer.verifying_key(),
+            payload_type,
+            tampered_payload,
+            &sig,
+        );
         assert_eq!(res, Err(DsseError::InvalidSignature));
     }
 
@@ -175,7 +182,12 @@ mod tests {
         let payload = b"canonical_payload_bytes_for_testing";
         let truncated_sig = [0u8; 32]; // 32 bytes instead of 64
 
-        let res = EvidenceVerifier::verify_dsse(signer.verifying_key(), payload_type, payload, &truncated_sig);
+        let res = EvidenceVerifier::verify_dsse(
+            signer.verifying_key(),
+            payload_type,
+            payload,
+            &truncated_sig,
+        );
         assert_eq!(res, Err(DsseError::MalformedSignatureBytes));
     }
 }

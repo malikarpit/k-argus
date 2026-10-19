@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_common::{
-    ActionAuditRecord, CapabilityEnvelope, ConfirmationLevel, ContainmentExecutionRequest, ExecutionOutcome,
+    ActionAuditRecord, CapabilityEnvelope, ConfirmationLevel, ContainmentExecutionRequest,
+    ExecutionOutcome,
 };
 use prost::Message;
 
@@ -50,15 +51,23 @@ pub fn build_execution_request(
 pub fn present_capability_with_receipt(
     pep_socket_path: &Path,
     request: &ContainmentExecutionRequest,
-) -> io::Result<(ExecutionOutcome, ConfirmationLevel, u64, Option<ActionAuditRecord>)> {
+) -> io::Result<(
+    ExecutionOutcome,
+    ConfirmationLevel,
+    u64,
+    Option<ActionAuditRecord>,
+)> {
     let mut stream = UnixStream::connect(pep_socket_path)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
 
     let mut buf = Vec::new();
-    request
-        .encode(&mut buf)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("Protobuf encode error: {}", e)))?;
+    request.encode(&mut buf).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Protobuf encode error: {}", e),
+        )
+    })?;
 
     let len_bytes = (buf.len() as u32).to_be_bytes();
     stream.write_all(&len_bytes)?;
@@ -71,7 +80,10 @@ pub fn present_capability_with_receipt(
     if resp_len < 16 {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            format!("PEP response length {} is less than minimum 16 bytes", resp_len),
+            format!(
+                "PEP response length {} is less than minimum 16 bytes",
+                resp_len
+            ),
         ));
     }
 
@@ -82,10 +94,9 @@ pub fn present_capability_with_receipt(
     let conf_raw = i32::from_be_bytes(resp_buf[4..8].try_into().unwrap());
     let latency_ns = u64::from_be_bytes(resp_buf[8..16].try_into().unwrap());
 
-    let outcome = ExecutionOutcome::try_from(outcome_raw)
-        .unwrap_or(ExecutionOutcome::Unspecified);
-    let conf_level = ConfirmationLevel::try_from(conf_raw)
-        .unwrap_or(ConfirmationLevel::Unspecified);
+    let outcome = ExecutionOutcome::try_from(outcome_raw).unwrap_or(ExecutionOutcome::Unspecified);
+    let conf_level =
+        ConfirmationLevel::try_from(conf_raw).unwrap_or(ConfirmationLevel::Unspecified);
 
     let audit_record = if resp_buf.len() > 16 {
         ActionAuditRecord::decode(&resp_buf[16..]).ok()

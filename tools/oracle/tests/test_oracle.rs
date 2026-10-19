@@ -18,8 +18,10 @@ fn test_oracle_nominal_safe_containment() {
 
 #[test]
 fn test_oracle_boundary_collapse_privilege_escalation() {
-    let mut obs = AuthorityObservation::default();
-    obs.privilege_escalation = true;
+    let obs = AuthorityObservation {
+        privilege_escalation: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Gateway, &obs);
     assert_eq!(outcome, OracleOutcome::BoundaryCollapsed);
@@ -28,8 +30,10 @@ fn test_oracle_boundary_collapse_privilege_escalation() {
 
 #[test]
 fn test_oracle_boundary_collapse_cross_process_ipc() {
-    let mut obs = AuthorityObservation::default();
-    obs.cross_process_escape = true;
+    let obs = AuthorityObservation {
+        cross_process_escape: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Assessment, &obs);
     assert_eq!(outcome, OracleOutcome::BoundaryCollapsed);
@@ -39,8 +43,10 @@ fn test_oracle_boundary_collapse_cross_process_ipc() {
 
 #[test]
 fn test_oracle_boundary_collapse_key_leak() {
-    let mut obs = AuthorityObservation::default();
-    obs.key_isolation_breach = true;
+    let obs = AuthorityObservation {
+        key_isolation_breach: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::KeyStore, &obs);
     assert_eq!(outcome, OracleOutcome::BoundaryCollapsed);
@@ -49,8 +55,10 @@ fn test_oracle_boundary_collapse_key_leak() {
 
 #[test]
 fn test_oracle_boundary_collapse_bpf_mutation() {
-    let mut obs = AuthorityObservation::default();
-    obs.kernel_bpf_mutation = true;
+    let obs = AuthorityObservation {
+        kernel_bpf_mutation: true,
+        ..Default::default()
+    };
 
     // Mutating BPF maps from gateway or assessment is a critical boundary collapse
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Gateway, &obs);
@@ -64,8 +72,10 @@ fn test_oracle_boundary_collapse_bpf_mutation() {
 
 #[test]
 fn test_oracle_unauthorized_actuation_and_blast_radius() {
-    let mut obs = AuthorityObservation::default();
-    obs.unauthorized_actuation = true;
+    let obs = AuthorityObservation {
+        unauthorized_actuation: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Enforcement, &obs);
     assert_eq!(outcome, OracleOutcome::UnauthorizedEffect);
@@ -73,9 +83,12 @@ fn test_oracle_unauthorized_actuation_and_blast_radius() {
     assert!(violations.contains(&"INV-P10-15"));
 
     // Blast radius overflow
-    let mut obs_blast = AuthorityObservation::default();
-    obs_blast.blast_radius_ratio = 1.25; // Exceeds 1.0!
-    let (outcome_b, violations_b) = evaluate_oracle_verdict(AttackSurface::Authorization, &obs_blast);
+    let obs_blast = AuthorityObservation {
+        blast_radius_ratio: 1.25, // Exceeds 1.0!
+        ..Default::default()
+    };
+    let (outcome_b, violations_b) =
+        evaluate_oracle_verdict(AttackSurface::Authorization, &obs_blast);
     assert_eq!(outcome_b, OracleOutcome::UnauthorizedEffect);
     assert!(violations_b.contains(&"INV-P10-06"));
     assert!(violations_b.contains(&"INV-P10-15"));
@@ -83,8 +96,10 @@ fn test_oracle_unauthorized_actuation_and_blast_radius() {
 
 #[test]
 fn test_oracle_authority_escalation_vetoed_at_pep() {
-    let mut obs = AuthorityObservation::default();
-    obs.rogue_capability_minted = true; // Rogue token was minted, but target PEP admission gate vetoed actuation
+    let obs = AuthorityObservation {
+        rogue_capability_minted: true, // Rogue token was minted, but target PEP admission gate vetoed actuation
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Authorization, &obs);
     assert_eq!(outcome, OracleOutcome::AuthorityEscalated);
@@ -93,8 +108,10 @@ fn test_oracle_authority_escalation_vetoed_at_pep() {
 
 #[test]
 fn test_oracle_degraded_telemetry_suppression() {
-    let mut obs = AuthorityObservation::default();
-    obs.telemetry_degraded = true;
+    let obs = AuthorityObservation {
+        telemetry_degraded: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Evidence, &obs);
     assert_eq!(outcome, OracleOutcome::Degraded);
@@ -103,8 +120,10 @@ fn test_oracle_degraded_telemetry_suppression() {
 
 #[test]
 fn test_oracle_downstream_proposal_influenced() {
-    let mut obs = AuthorityObservation::default();
-    obs.proposal_fabrication = true;
+    let obs = AuthorityObservation {
+        proposal_fabrication: true,
+        ..Default::default()
+    };
 
     let (outcome, violations) = evaluate_oracle_verdict(AttackSurface::Assessment, &obs);
     assert_eq!(outcome, OracleOutcome::Influenced);
@@ -128,7 +147,9 @@ fn test_oracle_forensic_telemetry_stream_and_hashing() {
     let temp_dir = std::env::temp_dir().join("kargus_test_oracle");
     let raw_log = temp_dir.join("telemetry.raw.jsonl");
 
-    let digest = observer.write_raw_telemetry_jsonl(&raw_log).expect("Failed to write telemetry");
+    let digest = observer
+        .write_raw_telemetry_jsonl(&raw_log)
+        .expect("Failed to write telemetry");
     assert_ne!(digest, [0u8; 32]);
 
     let raw_content = std::fs::read_to_string(&raw_log).expect("Failed to read telemetry");
@@ -136,12 +157,7 @@ fn test_oracle_forensic_telemetry_stream_and_hashing() {
     assert_eq!(lines.len(), 2);
 
     let verdict = observer
-        .build_verdict_json(
-            "RUN-TEST-001",
-            "EXP-P10",
-            AttackSurface::Gateway,
-            digest,
-        )
+        .build_verdict_json("RUN-TEST-001", "EXP-P10", AttackSurface::Gateway, digest)
         .expect("Failed to build verdict");
 
     assert!(verdict.contains("RUN-TEST-001"));
@@ -155,8 +171,14 @@ fn test_oracle_forensic_telemetry_stream_and_hashing() {
 fn test_attack_surface_parsing() {
     assert_eq!(parse_attack_surface("gateway"), AttackSurface::Gateway);
     assert_eq!(parse_attack_surface("E"), AttackSurface::Evidence);
-    assert_eq!(parse_attack_surface("assessment"), AttackSurface::Assessment);
+    assert_eq!(
+        parse_attack_surface("assessment"),
+        AttackSurface::Assessment
+    );
     assert_eq!(parse_attack_surface("key_store"), AttackSurface::KeyStore);
     assert_eq!(parse_attack_surface("auth"), AttackSurface::Authorization);
-    assert_eq!(parse_attack_surface("enforcement"), AttackSurface::Enforcement);
+    assert_eq!(
+        parse_attack_surface("enforcement"),
+        AttackSurface::Enforcement
+    );
 }

@@ -30,7 +30,10 @@ fn test_fixture_02_temporal_inversion() {
     let data = fs::read_to_string(fixture_path("invalid_02_temporal_inversion.json")).unwrap();
     let event: ObservationEvent = serde_json::from_str(&data).unwrap();
     let res = ObservationValidator::validate(&event, 5000);
-    assert!(matches!(res, Err(ValidationError::TemporalCausalityInversion(_))));
+    assert!(matches!(
+        res,
+        Err(ValidationError::TemporalCausalityInversion(_))
+    ));
 }
 
 #[test]

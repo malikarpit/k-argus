@@ -99,8 +99,9 @@ impl PinnedCgroupHandle {
                 "cgroup.events exceeds its bounded kernel-file size",
             ));
         }
-        let content = std::str::from_utf8(&content)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8"))?;
+        let content = std::str::from_utf8(&content).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "cgroup.events is not UTF-8")
+        })?;
         let mut frozen = None;
         for line in content.lines() {
             let mut fields = line.split_ascii_whitespace();
@@ -108,14 +109,27 @@ impl PinnedCgroupHandle {
                 let state = match (fields.next(), fields.next()) {
                     (Some("0"), None) => false,
                     (Some("1"), None) => true,
-                    _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed frozen state in cgroup.events")),
+                    _ => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "malformed frozen state in cgroup.events",
+                        ))
+                    }
                 };
                 if frozen.replace(state).is_some() {
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "duplicate frozen state in cgroup.events"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "duplicate frozen state in cgroup.events",
+                    ));
                 }
             }
         }
-        frozen.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "cgroup.events omitted frozen state"))
+        frozen.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cgroup.events omitted frozen state",
+            )
+        })
     }
 
     /// Opens `cgroup.procs` via `openat(O_RDONLY | O_NOFOLLOW)`.
@@ -144,7 +158,12 @@ impl PinnedCgroupHandle {
         }
         let text = match std::str::from_utf8(&content) {
             Ok(t) => t,
-            Err(_) => return Err(io::Error::new(io::ErrorKind::InvalidData, "cgroup.procs is not UTF-8")),
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "cgroup.procs is not UTF-8",
+                ))
+            }
         };
         for line in text.lines() {
             if let Ok(p) = line.trim().parse::<u32>() {
@@ -190,7 +209,10 @@ impl CgroupDescriptorResolver {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup v2 resolution requires Linux openat2"))
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "cgroup v2 resolution requires Linux openat2",
+            ))
         }
     }
 
@@ -224,7 +246,10 @@ impl CgroupDescriptorResolver {
             return Err(io::Error::last_os_error());
         }
         if statfs_buf.f_type != CGROUP2_SUPER_MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "resolver root is not a cgroup v2 filesystem"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "resolver root is not a cgroup v2 filesystem",
+            ));
         }
         Ok(())
     }
@@ -242,11 +267,16 @@ impl CgroupDescriptorResolver {
         expected_cgroup_id: u64,
     ) -> io::Result<PinnedCgroupHandle> {
         if expected_cgroup_id == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "zero cgroup identity is not actionable"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "zero cgroup identity is not actionable",
+            ));
         }
         if relative_path.is_empty()
             || relative_path.starts_with('/')
-            || relative_path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            || relative_path
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
         {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
@@ -262,7 +292,10 @@ impl CgroupDescriptorResolver {
             let how = OpenHow {
                 flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64,
                 mode: 0,
-                resolve: RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_NO_XDEV,
+                resolve: RESOLVE_BENEATH
+                    | RESOLVE_NO_SYMLINKS
+                    | RESOLVE_NO_MAGICLINKS
+                    | RESOLVE_NO_XDEV,
             };
 
             let raw_fd = unsafe {
@@ -283,7 +316,10 @@ impl CgroupDescriptorResolver {
             let dir_file = File::from(dir_fd);
             let metadata = dir_file.metadata()?;
             if !metadata.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "resolved cgroup target is not a directory"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "resolved cgroup target is not a directory",
+                ));
             }
             Self::verify_cgroup2_fd(dir_file.as_raw_fd())?;
             let observed_ino = metadata.ino();
@@ -307,7 +343,10 @@ impl CgroupDescriptorResolver {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (relative_c, expected_cgroup_id);
-            Err(io::Error::new(io::ErrorKind::Unsupported, "cgroup v2 resolution requires Linux openat2"))
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "cgroup v2 resolution requires Linux openat2",
+            ))
         }
     }
 }
@@ -351,15 +390,23 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_traversal_rejection() {
-        let temp_dir = std::env::temp_dir().join(format!("test_cgroup_trav_{}", std::process::id()));
+        let temp_dir =
+            std::env::temp_dir().join(format!("test_cgroup_trav_{}", std::process::id()));
         let _ = fs::create_dir_all(&temp_dir);
 
         let path = std::ffi::CString::new(temp_dir.as_os_str().as_bytes()).unwrap();
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
         assert!(fd >= 0);
         // The deliberately synthetic root exists only in this module-local test;
         // production callers can obtain roots only via `open_system()`.
-        let resolver = CgroupDescriptorResolver { root_fd: unsafe { OwnedFd::from_raw_fd(fd) } };
+        let resolver = CgroupDescriptorResolver {
+            root_fd: unsafe { OwnedFd::from_raw_fd(fd) },
+        };
         let res = resolver.resolve_and_verify("../etc", 1);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
@@ -377,7 +424,12 @@ mod tests {
         fs::write(&procs_file, b"100\n200\n300\n").unwrap();
 
         let path = std::ffi::CString::new(temp_dir.as_os_str().as_bytes()).unwrap();
-        let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+        let fd = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
         assert!(fd >= 0);
         let handle = PinnedCgroupHandle::new(unsafe { OwnedFd::from_raw_fd(fd) }, 42);
 

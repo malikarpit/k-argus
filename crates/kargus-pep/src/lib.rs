@@ -29,8 +29,8 @@ pub use audit::{compute_audit_record_hash, AuditLogger, AUDIT_HEAD_MAGIC, AUDIT_
 pub use challenge::{ChallengeStore, PendingChallenges, TrackedChallenge, DEFAULT_MAX_CHALLENGES};
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{
-    BoundedBloomFilter, DurablePepReplayStore, PepReplayTracker, SlidingBitmaskReplayTracker, TargetReplayManager,
-    TwoTierReplayStore, MAX_FORWARD_WINDOW,
+    BoundedBloomFilter, DurablePepReplayStore, PepReplayTracker, SlidingBitmaskReplayTracker,
+    TargetReplayManager, TwoTierReplayStore, MAX_FORWARD_WINDOW,
 };
 
 pub use actuator::{
@@ -38,16 +38,16 @@ pub use actuator::{
     CgroupFreezerActuator, DeclaredSecurityPosture, IpPrefix, KargusLpmKey, KargusLpmKeyV6,
     KargusXdpActionVal, ObservedSecurityState, PepReconciliationActuator, PidfdActuator,
     ReconciliationAction, ReconciliationAuthContext, ReconciliationStatus, ThreatReason, XdpAction,
-    XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LPM_MAP_PIN_PATH,
-    DEFAULT_XDP_LINK_PIN_PATH, KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
-    DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
+    XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_BPF_LSM_LINK_PIN_PATH,
+    DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
+    DEFAULT_XDP_LPM_MAP_PIN_PATH, KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
+pub use kargus_auth::presenter;
+pub use kargus_auth::presenter::{build_execution_request, present_capability_to_pep, sign_dpop};
 pub use oracle::{ObservationOracle, OracleObservation};
 pub use pipeline::{PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
 pub use timing::PepTimingAdapter;
-pub use kargus_auth::presenter;
-pub use kargus_auth::presenter::{build_execution_request, present_capability_to_pep, sign_dpop};

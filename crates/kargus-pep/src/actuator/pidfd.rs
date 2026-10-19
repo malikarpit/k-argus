@@ -15,7 +15,6 @@ impl PidfdActuator {
     /// Atomically pins process handle via Linux SYS_pidfd_open (Tier E3).
     /// Prevents PID recycling and TOCTOU races (P5.6-02).
     pub fn open_pidfd(_pid: u32) -> io::Result<OwnedFd> {
-
         #[cfg(target_os = "linux")]
         {
             let raw_pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, _pid as libc::pid_t, 0) };
