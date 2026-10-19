@@ -1,0 +1,620 @@
+{
+  "schema_version": 1,
+  "source_audit": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_audit_sha256": "4933e733d4476d3b0b01c08af1c367d77015cd3bdd78352d6d116161ab54c312",
+  "scope": "31 grouped must-have audit obligations; exhaustive formal invariant mapping belongs to C00-B03. No finding is closed by this inventory.",
+  "documents": [
+    {
+      "source": "docs/architecture-gap-and-evolution/00_MASTER_EXECUTIVE_INDEX.md",
+      "sha256": "f8710086f56ace60bcccd414d890062644e5cfed43bb0d46056186322a5ca0d3",
+      "retain": "Domain inventory and separation of evidence, assessment, authority",
+      "disposition": "Replace the ten-topic implementation order, 90% release threshold, hardware absolutes, and projection recommendation; point to evidence gates",
+      "work_destination": "C00; \u00a78\u2013\u00a79",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/01_ZONE_AND_CAPABILITY_GAP_MATRIX.md",
+      "sha256": "7d6d4ef8bdf092753bd758cfcda25dc2ecca6439e918df12fd0e3a90f729f698",
+      "retain": "Trust-boundary inventory, local/peer distinction, missing socket/file telemetry",
+      "disposition": "Refresh stale peer/independence/SCM absence claims; fix deployment capabilities, pinning and zero-race assertions",
+      "work_destination": "C00, C02\u2013C11",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/02_BARE_METAL_HARDWARE_AND_KERNEL_OBSERVABILITY.md",
+      "sha256": "714b1c9f58b60d91359af7545e676d96a26ae6074f4e806b5139f0acf19a725e",
+      "retain": "Selected LSM hooks and optional PMU research questions",
+      "disposition": "Quarantine universal IPC/LLC/Rowhammer attack thresholds, below-rootkit claims, invented latency guarantees, and direct PMU\u2192isolation",
+      "work_destination": "C02/C05; PMU C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/03_CONCURRENCY_DEADLOCK_RACE_AND_MEMORY_SAFETY.md",
+      "sha256": "f6b5e88d79c5194e2d938cf198b06564a3908b6dc22b6827e050569cca53b93d",
+      "retain": "Bounded queues, lifetime safety, freeze verification, overload state machine",
+      "disposition": "Correct BPF ringbuf locklessness, FD immutability, universal deadlock elimination, memory accounting, and automatic authority escalation",
+      "work_destination": "Every batch; C01/C10/C11",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/04_NEXT_GEN_MULTI_TIER_MESH_NETWORKING.md",
+      "sha256": "f4986d3b0e99935b66bde8669b8a8f079fde20ea49f841cb55b90a08aa169d17",
+      "retain": "Attributable peer exchange, bounded retry/outbox, service lifecycle",
+      "disposition": "Reject gossip\u2192map write; treat transport rankings as unmeasured opinions; resolve ADR-0006 before QUIC; remove absolute partition-delivery claims",
+      "work_destination": "C06/C11; transport C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/05_HIGH_PERF_DATA_STRUCTURES_AND_GRAPH_ALGORITHMS.md",
+      "sha256": "f7495083e1437a2facec199f7a1acfd2d87c1ecc899fc445a71638f847e6275b",
+      "retain": "Bounded arenas, typed graphs, profiling-driven data structures",
+      "disposition": "Reject spectral mutation and inverse formula, outgoing-edge deletion, O(depth) general reachability, filter-only replay authority, and benchmark baselines on production path",
+      "work_destination": "C04/C07/C08; experiments C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/06_MULTI_NODE_EVIDENCE_FUSION_AND_INDEPENDENCE.md",
+      "sha256": "c335e70c6681e09ef26b720e5a0f706ba62b2b4b9c7658938bc0c564b2017a47",
+      "retain": "Hypothesis scoping, provenance, separate dependent/independent fusion, preserved conflict",
+      "disposition": "Replace invalid math and unreachable `b*d \u2265 .5`; do not infer universal Sybil immunity; align ADR-0018 and P2/P3",
+      "work_destination": "C00/C07/C09",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/07_COUNTERFACTUAL_SCM_AND_ACTION_SIMULATION.md",
+      "sha256": "38b14631f29a3d1027378689427891ec7e823015ecfbbd949f0f005ab7363824",
+      "retain": "Incoming-mechanism intervention, typed dependencies, retries, uncertainty, outcome separation",
+      "disposition": "Refresh stale absence claims; condition causal identification on assumptions; distinguish sampled estimates from proved bounds and 50ms analysis from 10ms path",
+      "work_destination": "C08/C11",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/08_ADVANCED_ML_GNN_AND_FORMAL_SMT_SOLVERS.md",
+      "sha256": "0158a89524e9e298ad709928b03d9e69f647033c8ad93a66d094f48730b8d651",
+      "retain": "Model versioning, calibration, bounded solving, no model actuation",
+      "disposition": "Defer optional runtimes; remove monotonicity=evasion immunity and UNSAT=unconditional production safety; verify claimed invariant mappings",
+      "work_destination": "C13 after core release gates",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/09_CONTEXTUAL_AI_RAG_AND_MCP_SECURITY_BRIDGE.md",
+      "sha256": "75181b118d9766dc50ffde536704d96f29ed0dc14309e8893c10cc9d7c05cc02",
+      "retain": "Local confidentiality, read/propose separation, cited explanations",
+      "disposition": "RAG cannot compute authoritative projection (INV-PROJ-18); XML stripping is no security boundary; correct ATT&CK IDs, MCP transport/version claims, resource and compliance claims",
+      "work_destination": "C13; confidentiality throughout",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/10_END_TO_END_INTEGRATED_PIPELINE_AND_HARNESS.md",
+      "sha256": "e05e245ce01cdab96d4733c98c7dfb60e959e8d18141aa4dc936ee0793e74df3",
+      "retain": "Closed-loop effects, independent target checks, package lifecycle",
+      "disposition": "Integrate from the first slice; do not require optional AI or QUIC for core completion; reconcile unit privileges, tiers, timing, test-layer labels",
+      "work_destination": "C02\u2013C12",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/11_ANALYTICAL_AUDIT_DATA_AND_METRICS_DASHBOARD.md",
+      "sha256": "84999bb7ab8d944af85a405181cfbd0cd5594b5a6c0942a4d9fd691f2e27d4e5",
+      "retain": "Metric families and claim-to-run intent",
+      "disposition": "Quarantine unreferenced completion, measurements, remediation counts, and \u201call verified\u201d labels; fix arithmetic and stale eight-error claim",
+      "work_destination": "C00/C01/C12; \u00a711",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_01_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "3a8360d6ba0a5bfdc2fb352e14135b6abad12a4da5fb9a25b8f678a51ea1b8a7",
+      "retain": "Audience-specific views and architecture tradeoff review",
+      "disposition": "Uncheck unproved VERIFIED claims; correct DSSE PAE attribution, NIST role analogy, stale gaps and metrics",
+      "work_destination": "C00; presentation from \u00a712 evidence",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_02_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "ae12115363b95aa849ab6ecca83252c2e4f9b95f7cb9154ecbcdc13012e121f4",
+      "retain": "Hardware feature detection and modality-specific test questions",
+      "disposition": "Fix LSM pseudocode/API/layout details; no PMU score directly authorizes containment; defer hardware exclusivity/250k eps claims",
+      "work_destination": "C02/C05/C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_03_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "d3911e366a6c607e4f1631261aef3f0e2e9ab0797fb3916f790c4f4a70207432",
+      "retain": "Lifetime, contention, starvation and failure testing",
+      "disposition": "Loom/TSan VERIFIED needs run IDs; cgroup thaw writes `0` to `cgroup.freeze`; no immutable hash/zero-starvation guarantees",
+      "work_destination": "C01/C10/C11",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_04_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "6f148dcbf532b74cb4127c5f2e72857df65807b47255a6fd35a97a16c5bbf5c9",
+      "retain": "Peer enrollment, crash-safe evidence delivery, anti-equivocation proofs",
+      "disposition": "Reject direct shared-MAC actuation; fix wire length/header and dimensionless SWIM timing; resolve 48M service versus 32M host target",
+      "work_destination": "C06/C11/C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_05_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "454f4a3cb21d227bfb7b6437e2fa41f3e5daa90ea94285296057ae78220db04b",
+      "retain": "Arena/graph ownership and analytical interface planning",
+      "disposition": "Remove PSD test-as-acceptance, unreachable veto, unrun BENCHMARKED badges and universal algorithm rankings",
+      "work_destination": "C04/C07/C08",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_06_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "48a7e27b3e4fc2c26c526baa6e00256e28dfee4cc713f38811ed976d025cd52e",
+      "retain": "Conservative provenance and hypothesis-scoped corroboration",
+      "disposition": "Repair conflicting support formula variants, faulty Sybil inequality, dependence/independence naming and conflict mass; no Eigen requirement",
+      "work_destination": "C00/C07",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_07_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "565da50e740976d6dfbdcabe23f21d574950fa495794395884d5a0cfa72330a3",
+      "retain": "Consequence decision trace and event-triggered re-evaluation",
+      "disposition": "Checked boxes and sales narratives are not results; qualify bounds/causal identification, polynomial-time claims and recovery timing",
+      "work_destination": "C08/C11/C12",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_08_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "0ba5d5d903e6eb462a996dd83e88184f935f606dbf2b7d9727696264be9d3c66",
+      "retain": "Adaptive evaluation, solver counterexamples, safe model fallback",
+      "disposition": "USENIX adaptive-attack paper concerns LLM defenses, not proof all EDR/ML fails; unresolved NIST citation needs identifier; remove absolute robustness",
+      "work_destination": "C13; \u00a714",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_09_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "1625ba921b50b022bd92a496336f7544a116bd67bd8413db6560fb53945c9162",
+      "retain": "Unprivileged tooling, offline corpus provenance, human governance",
+      "disposition": "Fix ATT&CK taxonomy, standard/custom transport distinction, XML defense and hash-chain/compliance overclaims; preserve forensic bytes separately",
+      "work_destination": "C13",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    },
+    {
+      "source": "docs/architecture-gap-and-evolution/PHASE_10_DEEP_RESEARCH_AND_PRESENTATION_SPEC.md",
+      "sha256": "352b3b884d1ec001bca7990d366bfaadad17277f5aff15d0ddf5e8143b421511",
+      "retain": "Operational lifecycle and a final evidence review",
+      "disposition": "Remove completed-release narration absent results; fix memory omitted authority, target-versus-observed latency, canonical L0\u2013L9 mapping and distro support claims",
+      "work_destination": "C12",
+      "claim_state": "REVIEW_OVERLAY; original claims not promoted",
+      "owner": "receiving phase owner"
+    }
+  ],
+  "findings": [
+    {
+      "id": "EV-F01",
+      "title": "P0: gossip cannot authorize a kernel rule",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 146,
+      "obligation": "04 and Phase 04 propose immediate map injection after a BLAKE3-MAC threat packet. Authentication does not authorize an effect; a group MAC also does not prove which group member originated a packet. Replace this path with bounded threat/evidence hints \u2192 local assessment \u2192 independent authority \u2192 sovereign PEP admission. Bind target, boot/incarnation, exact scope, expiry, nonce, policy epoch and recovery. No mesh-held BPF descriptors. **Closure:** forged, replayed, valid-but-out-of-scope and compromised-peer packets produce zero unauthorized map changes. ADR-0020/0021; REQ-ENF-001/002.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F02",
+      "title": "P1: spectral mutation violates the independence contract",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 150,
+      "obligation": "00/01/05/06 and Phase 05/06 recommend PSD projection/clipping while citing ADR-0018. Its rejection is not merely a speed objection; semantic dependence must not be rewritten by numerical regularization. P2 uses a bounded nonnegative redundancy matrix; it is not an arbitrary covariance matrix. Also **ADR-0018's negative-eigenvalue fallback language and P2's non-PSD admissibility need explicit owner reconciliation**. Separate semantic `R` from any statistical covariance object. Until resolved, do not introduce spectral mutation or claim canonical mathematical closure. **Closure:** accepted clarification plus independent vectors and conservative unresolved-case behavior; C00/C07.",
+      "next_work": [
+        "C00",
+        "C07"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F03",
+      "title": "P1: the displayed effective-support formulas are inconsistent",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 154,
+      "obligation": "06 equates `1\u1d401/(1\u1d40C\u207b\u00b91)` with `n\u00b2/(1\u1d40C\u207b\u00b91)`; the numerator `1\u1d401` is `n`, not `n\u00b2`. For all-ones dependence `J`, ordinary inversion is undefined. Use the approved P2/P3 weighted semantic form `N_eff = (\u03a3 a_i)\u00b2 / (a\u1d40 R a)` for nonnegative weights, positive total weight, `R_ii=1`, and `R_ij\u2208[0,1]`, subject to EV-F02's decision gate. Zero-weight/invalid inputs require an explicit safe result. **Closure:** equal-weight identity\u2192n, all-ones\u21921, duplicates/permutation/missingness/nonfinite/budget tests; safety uses the conservative lower bound.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F04",
+      "title": "P1: conflict veto in the documents is unreachable",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 158,
+      "obligation": "For one normalized opinion `b+d+u=1`, `b*d \u2264 (b+d)\u00b2/4 \u2264 1/4`. Thus `b*d \u2265 .50`, `b>.5 AND d>.5`, and the claimed `.62` product example are impossible. The inspected implementation uses a different normalized conflict measure. Preserve contradictory support before fusion, specify a compatible conflict domain and threshold, and independently review it against P6; do not merely lower the threshold to make a test pass. **Closure:** contradictory and vacuous cases reach the intended gate with domain-valid values and no unjustified actuation.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F05",
+      "title": "P1: Sybil bounds and missingness semantics are misstated",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 162,
+      "obligation": "Phase 06 concludes `<1.3` from an expression that tends to 10. Under equal-weight constant redundancy `r`, the approved denominator gives `n/[1+(n-1)r]`; at `r=.9` its limit is `1/.9`, not `1/(1-.9)`. Exact hard duplicates require `R=1`. Missingness means unknown, conservatively `R\u207a=1`, not \u201ccoupling=0\u201d when zero coupling would mean independence. None of this defeats a compromised enrollment/provenance root. **Closure:** symbolic examples, uncertain-domain fixtures, Sybil insertion and domain-diversity gates agree; record limitations.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F06",
+      "title": "P1: critical \u201cabsent\u201d claims are stale",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 166,
+      "obligation": "The current peer socket, independence instances, SCM, queues and evaluator contradict several audit tables. Conversely, module presence does not prove live full-pipeline semantics. The eight-error compiler inventory is not reproduced by this audit's passing portable Rust compilation/tests. **Closure:** replace each absolute with a current symbol, call path, build target, test outcome and evidence level. Keep unresolved Linux-only behavior separate.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F07",
+      "title": "P1: metrics arithmetic and provenance are invalid",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 170,
+      "obligation": "11's observed stage entries sum to **7.0145 ms**, not 9.755 ms. **9.755 ms is the sum of the stage target ceilings.** Listed measured RSS adds to **32.30 MB**, not 30.20; listed component ceilings add to **34 MB**, not 32. Its \u201c51-item\u201d ledger later counts 59; these may also overlap. \u201c76.4%,\u201d \u201c100% sound,\u201d stack depths, zero drops, and latency figures lack linked raw run manifests in the document. **Closure:** regenerate arithmetic from retained inputs and replace unsupported facts with `NOT_MEASURED`; never fill a dashboard with target values marked measured.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F08",
+      "title": "P1: resource targets need a feasibility decision",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 174,
+      "obligation": "The 48M proposed mesh unit, actual 64M assessor unit, per-daemon 32M limits and a 42MB in-memory corpus cannot jointly demonstrate a 32MB total host footprint. At 10k signed events/s, a claimed **serial** 142.5\u00b5s signing service would demand 1.425 seconds of service per second; if that is CPU time, signing alone needs 142.5% of a core. If wall time, define batching/parallelism and separately measure CPU. Do not silently weaken security, drop events, or redefine the denominator to satisfy 0.5%. **Closure:** frozen workload and accounting model, measured capacity and owner disposition of infeasible budgets.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F09",
+      "title": "P1: ringbuf and zero-copy claims need precise scope",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 178,
+      "obligation": "BPF ringbuf is MPSC with a serialized reservation step; the kernel documents a reservation spinlock and lockless commits. It is not a universally contention-free MPMC queue. User-mode draining avoids a wait syscall per sample; parsing, signing, queue cloning, I/O and persistence are not thereby zero-copy/zero-syscall. Reservation order is not proof of global physical chronology. Retain flags=0 adaptive wakeups and bounded idle/active policy; measure the actual path. [Linux ringbuf design](https://www.kernel.org/doc/html/latest/bpf/ringbuf.html).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F10",
+      "title": "P1: descriptor pinning does not freeze bytes or identity in time",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 182,
+      "obligation": "An FD pins an open file description/inode reference, not a historical immutable content snapshot. Rename/unlink behavior differs from same-inode overwrite; pre/post size/mtime checks catch some mutations but are not an adversarial immutability proof. Delayed `/proc/<pid>/exe` opens may observe a later exec. Bind inode/device/mount, task incarnation, measurement time and hash status; use a reviewed immutable-content mechanism where required, or report `UNKNOWN/MUTATED`, not an authoritative event-time hash. `O_NOFOLLOW` alone protects the final component, not every ancestor. [open(2)](https://man7.org/linux/man-pages/man2/open.2.html), [fs-verity](https://www.kernel.org/doc/html/latest/filesystems/fsverity.html).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F11",
+      "title": "P1: LSM inspection narrows races; it does not eliminate every TOCTOU",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 186,
+      "obligation": "Kernel-resident objects avoid some mutable userspace-argument races. They do not eliminate task migration, namespace transitions, file mutation, lifecycle reuse or stale authorization. Review real hook prototypes, preceding return propagation and LSM stacking; current inspected hooks omit the chained `ret` parameter, so composition requires a targeted Linux negative test. Observation loss must not clear an already authorized deny. Pseudocode using `bpf_ringbuf_commit` needs validation against actual libbpf C helpers (`submit` is used here); sockaddr length/family and kernel byte order require bounded handling. [BPF LSM documentation](https://cdn.kernel.org/doc/html/latest/bpf/prog_lsm.html).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F12",
+      "title": "P1: identity and time are lifecycle-scoped",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 190,
+      "obligation": "Do not synthesize birth time from `now`, treat numeric cgroup IDs as globally unique UUIDs, or assume cgroup/mount membership stays immutable across a task's lifetime. `bpf_ktime_get_boot_ns()` at an arbitrary hook is not automatically task creation time; the code reads `start_boottime`. Bind birth source, boot, host, namespace and workload incarnation; preserve transitions. Host A's BOOTTIME is not directly comparable with host B's. No delayed enrichment may rewrite already signed temporal coordinates. [Lamport's ordering model](https://lamport.azurewebsites.net/pubs/time-clocks.pdf); C02/C03/C06.",
+      "next_work": [
+        "C02",
+        "C03",
+        "C06"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F13",
+      "title": "P1: freeze is asynchronous and recovery requires authority",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 194,
+      "obligation": "Writing `1` to `cgroup.freeze` requests freezing; completion is observed through `cgroup.events`. Tasks may enter/leave; ancestor freezes affect thaw. Write `0` to **the same `cgroup.freeze` interface** to request thaw; there is no `cgroup.thaw` file. A 500ms failure timeout is not a \u22642ms effect guarantee. Fallback network denial needs explicit authorized scope, fresh local admission and its own outcome; unknown effects cannot be treated as safe retries. cgroup.freeze has no built-in lease timer, so PEP death needs a tested recovery/watchdog design. [cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F14",
+      "title": "P1: privilege claims contradict deployment",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 198,
+      "obligation": "Actual Zone 2 ambient CAP_SYS_PTRACE conflicts with the zero-capability analytical domain. A seccomp syscall filter cannot enforce arbitrary path-level/cgroup-only semantics by inspecting pointed-to strings. JSON seccomp files do not protect a process unless loaded; production units and runtime status are the evidence. Move privileged inspection behind an approved narrow boundary rather than granting broad authority to complex analysis. **Closure:** deployed UID/capability/FD/path-access tests, with negative access to keys/BPF/actuation and required AF_UNIX IPC still functioning. [Seccomp limits](https://www.kernel.org/doc/html/latest/userspace-api/seccomp_filter.html).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F15",
+      "title": "P1: dependency graphs are not causal models automatically",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 202,
+      "obligation": "An OS parent-child relation is not a service availability equation. `do(X=x)` replaces the specified structural mechanism/incoming causal edges and preserves downstream mechanisms; 05's instruction to cut **outgoing** edges would hide consequences. Backdoor adjustment is valid only for a justified adjustment set/model. Quorum availability of a replicated database is distinct from prohibited \u201cvoting on truth.\u201d Model feedback with temporal unrolling or an explicitly supported cyclic model; do not delete real feedback edges to obtain a DAG. [Pearl overview](https://escholarship.org/uc/item/36w8n7pg).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F16",
+      "title": "P1: sampled scenarios are not certified robust bounds",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 206,
+      "obligation": "The inspected evaluator checks five scenarios, labels a result `ROBUST_PROBABILITY_BOUND`, and builds queue chains from available node properties. Its arrival perturbation column is declared but the displayed perturbation loop changes only service and retry parameters. The fluid simulator converts overflow severity to hardcoded \u201cprobabilities.\u201d These are empirical/model estimates until a sound bounding argument and calibrated inputs exist. Missing service parameters must not imply zero consequence. **Closure:** soundness/coverage tests and honest guarantee tags; no authority gained from a sampled certificate.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F17",
+      "title": "P1: protocol edits require semantic validation",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 210,
+      "obligation": "Do not replace `exec && !connect` with a Boolean OR and call the decoder fixed. Require exactly one supported modality, matching discriminator/schema version, field lengths/ranges, anchor/time and reserved-field rules, before conversion. Resolve the docs' 1MB generic ceiling versus canonical message-family limits. The \u201c8-byte\u201d peer header contains a variable string plus 4+8 fixed bytes, and the shown packed gossip fields total **59 bytes**, not 64. Use versioned schema-defined envelopes, not native packed structs on the wire. C03/C05/C06.",
+      "next_work": [
+        "C03",
+        "C05",
+        "C06"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F18",
+      "title": "P1: DSSE is not a causal or authority proof",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 214,
+      "obligation": "DSSE PAE comes from the DSSE protocol, not RFC 9421 (HTTP Message Signatures). DSSE authenticates opaque payload bytes and type; an in-toto statement has its own required semantics. Deterministic Protobuf serialization alone is not a cross-language canonical format. Specify the exact signed bytes and semantic digest profile, preserve received signed bytes, and test cross-language vectors; do not decode/re-encode before verifying a signature. A digest of a simulation is not proof the simulation is sound. [DSSE](https://github.com/secure-systems-lab/dsse/blob/master/protocol.md), [Protobuf caveat](https://protobuf.dev/programming-guides/serialization-not-canonical/).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F19",
+      "title": "P1: partitions and transport features have bounded guarantees",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 218,
+      "obligation": "SWIM membership dissemination is not a guarantee of delivery across disconnected components, nor a dimensioned <500\u00b5s fleet guarantee. QUIC avoids transport head-of-line coupling between streams but still shares congestion, connection flow control and host resources. TLS/QUIC early data has replay considerations; disable 0-RTT for privileged and other non-replay-safe requests. Protocol scores and RDMA \u201czero CPU\u201d claims require measurements, not decimals assigned to incomparable mechanisms. [SWIM](https://www.cs.cornell.edu/projects/Quicksilver/public_pdfs/SWIM.pdf), [QUIC](https://www.rfc-editor.org/rfc/rfc9000), [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F20",
+      "title": "P1: PMUs are fallible observations in a declared trust model",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 222,
+      "obligation": "PMU availability, event meaning, multiplexing, attribution and sampling vary by CPU/kernel/hypervisor. Generic IPC, branch-miss, LLC, TLB, AER or bandwidth thresholds are not universal attack signatures. Ordinary perf collection still depends on the kernel; it does not solve full kernel compromise. `tREFI` is a refresh-command interval, not a universal 64ms full refresh-window constant. Rowhammer susceptibility and effective patterns vary; no uncore counter automatically identifies malicious per-process row accesses. **Closure:** hardware-specific calibrated experiment with benign confounders and disabled autonomy. [perf_event_open](https://man7.org/linux/man-pages/man2/perf_event_open.2.html), [TRRespass](https://www.vusec.net/projects/trrespass/), DOC-04 \u00a724.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F21",
+      "title": "P1: neither lock-free nor Rust means bug-free",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 226,
+      "obligation": "Lock ordering addresses cycles only within its actual resource/ownership model; IPC waits, async cancellation, kernel calls and recovery can create other deadlocks. Deadline wrappers do not preempt arbitrary synchronous code. Generational handles need bounds, live-bit and wraparound policies plus reclamation safe for readers. Rust ownership does not eliminate logical races/deadlocks or unsafe/FFI failures. TSan/Loom prove only what their instrumentation/explored model covers. [Rust races](https://doc.rust-lang.org/nomicon/races.html), [C++ data races](https://eel.is/c++draft/intro.races), [Loom](https://docs.rs/loom/latest/loom/).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F22",
+      "title": "P1: algorithm bounds and replay structures are misstated",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 230,
+      "obligation": "Kahn topological sorting is O(V+E); general ancestor reachability is not bounded solely by depth D. Differential dataflow does not make every update O(number of changed input records); affected outputs and maintained state matter. Bloom/cuckoo membership false positives can suppress novel evidence, and eviction can lose replay history. They may accelerate an exact bounded authority check, never replace it. **Closure:** adversarial wide/deep graph tests, explicit work budgets, exact replay identity retention and saturation outcomes.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F23",
+      "title": "P1: formal solvers certify the encoded obligation only",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 234,
+      "obligation": "`UNSAT(Init \u2227 Transition \u2227 \u00acSafe(next))` does not prove all reachable states are safe. Prove initialization and an inductive preservation obligation under declared environment assumptions, or label bounded exploration honestly. Check model fidelity, non-vacuity, arithmetic semantics, resource bounds and refinements. A Merkle digest/signature is not an independently checked solver proof. Treat UNKNOWN, timeout, missing assumptions and stale proofs as insufficient. Keep expensive solving off the bounded action path unless its budget is independently established. [Z3 guide](https://microsoft.github.io/z3guide/docs/logic/intro/).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F24",
+      "title": "P1: ML/RAG cannot become privileged assessment authority",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 238,
+      "obligation": "Monotone constraints provide selected-feature nondecreasing behavior, not strict increase, calibrated truth or immunity to adaptive evasion. TGN memory/link prediction does not itself establish causal links. INV-PROJ-18 bars generative RAG from authoritative numeric projections. Quarantine models in unprivileged optional workers; review deterministic features/constraints with model versioning, independent calibration and OOD fallback. Arbitrary Brier\u2264.05, \u201c20 deciles\u201d and sub-microsecond inference are not validated acceptance thresholds. [XGBoost](https://xgboost.readthedocs.io/en/stable/tutorials/monotonic.html), [TGN paper](https://arxiv.org/abs/2006.10637).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F25",
+      "title": "P1: prompt formatting and citations do not enforce truth",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 242,
+      "obligation": "Stripping delimiters/XML wrapping cannot guarantee prompt-injection prevention and can destroy forensic meaning. Preserve bounded original evidence in access-controlled storage; present escaped/redacted views as untrusted data. Authenticate the caller, authorize each read/proposal, bound query work, keep keys/actuators inaccessible, and validate outputs independently. A signed lie is still a lie. A citation must entail a bounded claim, not merely exist. [MCP security](https://modelcontextprotocol.io/specification/2025-11-25/basic/security_best_practices), [adaptive prompt-injection research](https://www.usenix.org/conference/usenixsecurity26/presentation/nasr).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F26",
+      "title": "P2: external standards and product claims need exact scope",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 246,
+      "obligation": "The 2026 adaptive-attack paper is real, but concerns LLM jailbreak/prompt-injection defenses; its results cannot be generalized to all EDR or monotone classifiers. The DRL4Sec SoK is also identifiable; the vague \u201cNIST 2026 Continuous Autonomous Update Standards\u201d title was not resolved to a publication identifier in this audit. Do not call it nonexistent; obtain the identifier or remove the attribution. NIST role mapping is a design analogy, not a mandate for these exact four processes. No \u201conly system,\u201d \u201czero risk,\u201d SOC2/FedRAMP/ISO certification or competitor superiority claim follows from this dossier.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F27",
+      "title": "P2: MCP and ATT&CK references must be pinned",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 250,
+      "obligation": "Pin an implemented MCP revision; standard stdio/HTTP support is distinct from a custom UDS transport adapter. Schema validation alone is not authorization. T1036.005 is **Match Legitimate Resource Name or Location**; **Hidden Files and Directories is T1564.001**. Pin ATT&CK corpus version/digest/license rather than copying tactic counts from old slides. [MCP transports](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/transports.mdx), [T1036.005](https://attack.mitre.org/techniques/T1036/005/), [T1564.001](https://attack.mitre.org/techniques/T1564/001/).",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F28",
+      "title": "P1: test names, counts and source scans are not runtime oracles",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 254,
+      "obligation": "The verifier discovers selected Python suites, and five tests skip on this host. Its regex invariant count is neither proof of the advertised 1,055 invariants nor proof all identities are unique/correct. Some \u201clive\u201d tests use mocks, source checks or dry-run admission. CTest fixture lookup depends on working directory; root `make test-cpp` runs only two executables, although CMake registers 16. **Closure:** catalog every test's actual layer/oracle/environment and require all applicable registered suites with assertions active, explicit skip reasons and independent effect observations.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F29",
+      "title": "P1: tier, action, expiry and recovery contracts disagree",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 258,
+      "obligation": "Documents assign E1/E2/E3/E4/E5 inconsistently to freeze/isolate/kill/drain; some use 500ms, 5s or 60s leases. Source enums and wire action numbers must be audited independently of prose tier labels. Specify an authoritative action catalog, legal transitions, target ownership, expiry clock, nonce consumption point, fallback/undo scope, and critical-resource veto. Never widen a failed action's authority based only on its severity label. C00/C09/C10.",
+      "next_work": [
+        "C00",
+        "C09",
+        "C10"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F30",
+      "title": "P1: upstream gates remain real even when downstream code exists",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 262,
+      "obligation": "ADR-0002 still says **OPEN GATE**; provisional C++ code does not close it. ADR-0006 currently accepts SEQPACKET while the provided operating contract/current implementations prescribe framed STREAM. ADR-0018/P2 differ on non-PSD fallback. These need signed/owned reconciliations. Core completion must not depend on implementing every research idea. **Closure:** approved canonical gates and a requirement-by-requirement release scope; no premature production designation.",
+      "next_work": [
+        "C00-B03 traceability allocation"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    },
+    {
+      "id": "EV-F31",
+      "title": "P1, incompatible action enums",
+      "owner": "architecture/security verification; component owner assigned by receiving batch",
+      "evidence_state": "AUDITED_FINDING_NOT_CLOSED",
+      "source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+      "source_line": 370,
+      "obligation": "`services/kargus-assess/include/kargus/assess/scm_engine.hpp` defines SAFE_HOLD=0, RATE_LIMIT=2 and KILL_PROCESS=5. The wire [proposal enum](../../proto/kargus/v1/proposal.proto) assigns 0=UNSPECIFIED, 2=BPF_LSM_BLOCK, 5=NODE_DRAIN and 6=SAFE_HOLD. `baseline_b0.cpp` directly casts a selected internal action to `uint32_t`. These are different semantic operations. This is a confirmed representation mismatch; this audit did not establish a resulting unauthorized kernel effect. **Closure:** explicit exhaustive translation, rejection of unsupported mappings, language-neutral golden vectors and authority/PEP rejection tests for every action. Never fix it by renumbering deployed Protobuf fields or assuming names/comments enforce compatibility. C03/C08/C09.",
+      "next_work": [
+        "C03",
+        "C08",
+        "C09"
+      ],
+      "acceptance_status": "NOT_RUN in implementation loop"
+    }
+  ]
+}
