@@ -546,15 +546,15 @@ High-throughput, ultra-low-latency communication across local trust domains is i
 │   Kernel eBPF   │        (Sub-microsecond transport)          │ Observation     │
 └─────────────────┘                                             └────────┬────────┘
                                                                          │
-                                         Unix Domain Socket (SOCK_SEQPACKET)
+                                         Unix Domain Socket (SOCK_STREAM)
                                          Pre-authenticated DSSE Envelopes (O2)
                                                                          ▼
-┌─────────────────┐         Unix Domain Socket (SOCK_SEQPACKET)  ┌─────────────────┐
+┌─────────────────┐         Unix Domain Socket (SOCK_STREAM)  ┌─────────────────┐
 │     ZONE 3      │◄────────────────────────────────────────────┤     ZONE 2      │
 │  Authorization  │         Action Proposals (O4, ZERO auth)    │ Assessment      │
 └────────┬────────┘                                             └─────────────────┘
          │
-         │ Unix Domain Socket (SOCK_SEQPACKET)
+         │ Unix Domain Socket (SOCK_STREAM)
          │ Capability Tokens (O5: Leases, Nonces, Attenuation)
          ▼
 ┌─────────────────┐         Local Target Admission Gate (Φ_admit) ┌─────────────────┐
@@ -563,8 +563,8 @@ High-throughput, ultra-low-latency communication across local trust domains is i
 └─────────────────┘                                             └─────────────────┘
 ```
 
-### 5.1 Local IPC: Unix Domain Sockets (`SOCK_SEQPACKET`)
-1. **Message Framing:** Uses `SOCK_SEQPACKET` which preserves message boundaries, eliminating complex length-prefixed stream framing and stream-injection attacks.
+### 5.1 Local IPC: Unix Domain Sockets (`SOCK_STREAM`)
+1. **Message Framing:** Four-byte unsigned big-endian payload length followed by exactly the payload bytes (ADR-0006, reconciled 2026-10-20). STREAM does not preserve message boundaries: receivers handle fragmentation/coalescing, bound reassembly and timeouts, and reject zero/oversize frames before decoding. This retains the deployed contract; it is not proof of complete receiver verification.
 2. **Peer Identity Validation:** Every connection validates sender credentials at handshake time via kernel socket options:
    ```rust
    // Linux SO_PEERCRED check
@@ -573,7 +573,7 @@ High-throughput, ultra-low-latency communication across local trust domains is i
        return Err(KargusError::Unauthorized("Invalid peer UID"));
    }
    ```
-3. **Bounded Payloads:** All messages are capped at 64 KB (`MAX_IPC_MESSAGE_SIZE = 65536`). Any message exceeding this bound is dropped immediately without memory allocation.
+3. **Bounded Payloads:** The assessor outer-frame cap is 65,536 bytes; message-family limits may be stricter. Other endpoint limits remain a C03-B01 audit obligation. Reject an invalid prefix before allocating its declared payload. Buffered data, queued messages and incomplete-frame lifetime require separate limits.
 
 ### 5.2 Kernel to Userspace: Lock-Free Ring Buffer (`BPF_MAP_TYPE_RINGBUF`)
 1. **Zero-Copy Memory Mapping:** The userspace broker maps the kernel ring buffer directly into memory via `libbpf-rs`.
@@ -720,29 +720,13 @@ Security is not evaluated solely upon alert triggers. A background reconciliatio
 
 ---
 
-## 8. ADR-0002 Assessment Language Gate Implementation Topology
+## 8. ADR-0002 Accepted Assessment Language Topology
 
-Architecture Decision Record **ADR-0002** remains intentionally **OPEN** pending owner sign-off. The repository architecture is structured to support either resolution without rewrites of contracts or kernel code:
+The repository owner accepted **C++20 Zone 2 with Rust security boundaries** on 2026-10-20. This supersedes the historical open language choice. The canonical analytical core is `services/kargus-assess/`; Rust broker, cryptographic validation, mesh, authorization and PEP services retain separate operating-system processes. Language-neutral schemas remain in `contracts/protobuf/kargus/v1/` with existing mirrored schema compatibility checks.
 
-```text
-                               ┌────────────────────────────────┐
-                               │   Canonical Protocol Schema    │
-                               │  (contracts/protobuf/v1/*.proto)│
-                               └───────────────┬────────────────┘
-                                               │
-                       ┌───────────────────────┴───────────────────────┐
-                       ▼                                               ▼
-         [OPTION A: Pure Rust Userspace]                 [OPTION B: C++ Analytical Core]
-         crates/kargus-assess (Rust 2021)                services/assessment-cpp (C++20)
-         • Unified toolchain & borrow checker            • Preserves historical core
-         • Native prost / zero-copy IPC                  • CMake build & C++ sanitizers
-         • Shared data types with broker                 • UDS Protobuf wire protocol boundary
-```
+C++ namespaces and Rust crates are build boundaries. Independent UIDs, capability removal, bounded authenticated IPC and target-side admission provide the security boundaries. Zone 2 emits proposals without execution authority. The current CAP_SYS_PTRACE deployment mismatch must be resolved and verified under C04-B01 before expanded analysis.
 
-### Mandate for Agents:
-- **Do not** settle ADR-0002 unilaterally.
-- **Do not** write canonical assessment logic until ADR-0002 is signed off.
-- **Do** build language-neutral Protobuf/FlatBuffers schemas in `contracts/` and verify them via `tools/verify_project.py`.
+No parallel canonical Rust assessment engine is planned. P10 results are specific to the tested implementation, compiler flags and isolation configuration; they cannot be generalized to a different language variant. The owner closed language allocation only, leaving semantic correctness, performance, Linux isolation and downstream maturity gates open. See the decision register and `docs/project-state/decision-reconciliation.md`.
 
 ---
 

@@ -34,11 +34,11 @@ An Architecture Decision Record (ADR) is mandatory for any modification affectin
 | ID | Title / Domain | Status | Date Taken | Primary Driver / Invariant | Effected Subsystems & Crates |
 |---|---|---|---|---|---|
 | **ADR-0001** | Canonical Project Identity, Workspace Root & Provenance | ACCEPTED | 2026-08-26 / 2026-10-09 | DOC-00, P0–P5 Provenance | Root workspace, `AGENTS.md`, `README.md` |
-| **ADR-0002** | Zone 2 Analytical Core Language Compartmentalization Gate | OPEN GATE | 2026-08-26 / 2026-10-09 | C++ vs Rust attack surface, P10 | `contracts/protobuf/`, `services/kargus-assess` |
+| **ADR-0002** | C++20 Zone 2 Analytical Core with Rust Security Boundaries | ACCEPTED | 2026-10-20 | Human-approved language allocation; P10 scope | `contracts/protobuf/`, `services/kargus-assess` |
 | **ADR-0003** | Linux Target Baseline, Kernel Version & BPF Toolchain | ACCEPTED | 2026-08-26 / 2026-10-09 | Linux >= 5.15 LTS, BPF CO-RE | `kernel/bpf/`, `kernel/kargus-bpf`, `Makefile` |
 | **ADR-0004** | Contract Schemas, Serialization & Deterministic DSSE Bytes | ACCEPTED | 2026-08-26 / 2026-10-09 | RFC 8785, Protobuf v3, `INV-E03` | `contracts/protobuf/`, `crates/kargus-protocol` |
 | **ADR-0005** | Cryptographic Primitives, Key Custody & DSSE Envelopes | ACCEPTED | 2026-08-26 / 2026-10-09 | Ed25519, BLAKE3, `INV-E01`, `INV-E04` | `crates/kargus-crypto`, in-toto envelopes |
-| **ADR-0006** | IPC Framing (SEQPACKET) & Distributed Transport (mTLS) | ACCEPTED | 2026-08-26 / 2026-10-09 | Bounded datapath, `SO_PEERCRED` | `services/kargus-{obs,assess,auth,pep,mesh}` |
+| **ADR-0006** | Framed STREAM IPC & Distributed Transport (mTLS) | ACCEPTED | 2026-10-20 reconciliation | Bounded datapath, authenticated peers | `services/kargus-{obs,assess,auth,pep,mesh}` |
 | **ADR-0007** | Four-Zone Process Topology & Minimal Linux Capabilities | ACCEPTED | 2026-08-26 / 2026-10-09 | Zero-Trust Zone Isolation, DOC-02 | `deploy/systemd/`, `deploy/seccomp/` |
 | **ADR-0008** | Bounded Local Append-Only Persistence (No External DB) | ACCEPTED | 2026-08-26 / 2026-10-09 | Microsecond datapath, $\le 32\text{ MB}$ RSS | Local circular audit logs, `kargus-pep` |
 | **ADR-0009** | Declarative Policy Specifications & Safe Defaults | ACCEPTED | 2026-08-26 / 2026-10-09 | Versioned schemas, fail-closed | `config/defaults/`, `config/schema/` |
@@ -97,9 +97,9 @@ The repository is formally consolidated under `/Users/arpit/projects/k-mesh` wit
 
 ---
 
-### ADR-0002: Zone 2 Analytical Core Language Compartmentalization Gate
+### ADR-0002: C++20 Zone 2 Analytical Core with Rust Security Boundaries
 
-- **Status:** OPEN GATE
+- **Status:** ACCEPTED — human implementation instruction, 2026-10-20
 - **Date Taken:** 2026-08-26 (Identified in DOC-02), formalized 2026-10-09 in Decision Register
 - **Decision Owners:** Systems Architect, Security Lead
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-ASSESS-001`
@@ -123,14 +123,20 @@ A historical tension exists in the canonical source documentation:
 - **Option C (Dual implementation):** Build both. (Rejected unless comparing language vulnerabilities is a specifically funded research question).
 
 #### Explicit Decision Taken
-**The decision remains intentionally an OPEN GATE.** AI agents and contributors are strictly prohibited from settling this choice prematurely or claiming completion of canonical assessment algorithms. To decouple progress:
+**Option B is accepted.** On 2026-10-20 the repository owner explicitly instructed: "Retain the C++20 analytical core with Rust security boundaries and reconcile ADR-0002 accordingly." This supersedes the former open language gate; it is a human choice, not an agent-selected disposition. It does not certify existing algorithms or waive upstream evidence gates.
+
+The canonical Zone 2 engine is `services/kargus-assess/` (C++20). Observation, cryptographic verification, mesh ingress, authorization and target admission retain their Rust process boundaries. C++ assessment emits proposals with zero execution authority and runs without Linux capabilities. Existing deployment privilege mismatches remain blockers under C04-B01.
+
+Implementation consequences:
 1. All wire schemas are implemented in language-neutral Protocol Buffers v3 (`contracts/protobuf/kargus/v1/`).
-2. Zone 2 interacts exclusively over bounded Unix Domain Sockets (`SOCK_SEQPACKET`), ensuring that the analytical engine can be instantiated in either Rust or C++ without altering broker or authorization services.
+2. Zone 2 interacts over bounded, authenticated, length-prefixed Unix `SOCK_STREAM` IPC (ADR-0006); no cross-language FFI bypasses the process boundary.
+3. No second canonical Rust assessment engine is scheduled. P10 results apply only to the tested C++ build, compiler, sanitizer and sandbox configuration; language comparisons require a separately approved experiment.
+4. This allocation supersedes conflicting language choices or still-open gates in DOC-02/DOC-03, historical DOC-07 references, P10 language discussions and earlier blueprint text. Their historical provenance is retained. Other semantic and empirical gates remain active; see `docs/project-state/decision-reconciliation.md`.
 
 #### Effects & Changes Produced
 - Created language-neutral schema contracts in `contracts/protobuf/kargus/v1/`.
 - Isolated Zone 2 behind explicit IPC sockets and seccomp filters (`deploy/seccomp/kargus-assess.json`).
-- Added formal gate in `01_ENGINEERING_ROADMAP.md` blocking Phase ENG-07 until owner sign-off.
+- Closed only the language-allocation gate in `01_ENGINEERING_ROADMAP.md`; analytical correctness and operating-system isolation still require independent verification.
 
 ---
 
@@ -256,22 +262,26 @@ Using weak, outdated, or custom cryptographic primitives introduces catastrophic
 Streaming Unix domain sockets (`SOCK_STREAM`) require custom framing, length-prefix parsing, and dynamic buffer reassembly, opening surfaces for framing injection and buffer bloat. TCP without mutual authentication allows unauthorized local processes to spoof events.
 
 #### Decision Drivers
-- Native preservation of message boundaries without dynamic buffer allocation.
+- Explicit message boundaries with bounded stream reassembly and rejection before payload processing (2026-10-20 reconciliation).
 - Kernel-enforced sender identity authentication at socket connect time.
 - Low-latency datapath meeting the $L_{\text{norm}} \le 50\ \mu\text{s}$ budget.
 
 #### Considered Options
 1. *Shared Memory (POSIX shm):* Fast, but requires complex cross-process lock-free queues and offers weak trust boundary isolation between root and nobody. (Rejected for inter-zone IPC).
-2. *Unix Domain Sockets (`SOCK_STREAM`):* Vulnerable to stream desynchronization. (Rejected).
-3. *Unix Domain Sockets (`SOCK_SEQPACKET`):* Atomic message delivery preserving packet boundaries, kernel-enforced `SO_PEERCRED` credential checking, zero-copy support. (Accepted for local IPC).
+2. *Unix Domain Sockets (`SOCK_STREAM`):* Requires explicit bounded framing and partial-I/O handling. (Accepted in the 2026-10-20 human-approved reconciliation).
+3. *Unix Domain Sockets (`SOCK_SEQPACKET`):* Preserves message boundaries on supported platforms. (Historical choice superseded; not the deployed portable wire contract).
 4. *mTLS 1.3 / WireGuard:* Authenticated, encrypted cross-node peer transport. (Accepted for distributed mesh).
 
 #### Explicit Decision Taken
-Local inter-zone communication uses Unix Domain Sockets with `SOCK_SEQPACKET`. Connecting sockets must pass Linux `SO_PEERCRED` validation checking peer UID before message ingestion. Kernel-to-userspace uses `BPF_MAP_TYPE_RINGBUF`. Cross-node transport uses mutual TLS 1.3 or WireGuard tunnels.
+Local inter-zone communication retains Unix `SOCK_STREAM` with a four-byte unsigned big-endian payload length followed by exactly that many payload bytes. This records the owner's 2026-10-20 instruction to preserve the existing framed STREAM contract. Implementations must handle partial reads/writes and coalesced frames, reject zero or over-limit lengths before payload processing, bound buffered bytes and incomplete-frame lifetimes, and account for overload. A frame boundary does not authenticate its sender.
+
+Connections must validate the configured peer UID using Linux `SO_PEERCRED` or the platform-equivalent credential API before admitting messages. Unknown or unauthorized peers fail closed. Each message family also retains its stricter schema bounds; this decision does not expand any existing limit. The assessor's current outer-frame cap is 65,536 bytes. Inconsistent limits on other endpoints remain a C03-B01 audit obligation.
+
+Kernel-to-userspace uses `BPF_MAP_TYPE_RINGBUF`. Cross-node transport uses mutual TLS 1.3 or WireGuard tunnels; transport identity never grants actuation authority. Documentation reconciliation does not prove that every deployed receiver satisfies these requirements.
 
 #### Effects & Changes Produced
 - Specified in Section 5 of `02_REPOSITORY_ARCHITECTURE.md`.
-- Bounded local IPC buffers to 64 KB with backpressure drop accounting.
+- Retained the existing 64 KiB assessor frame cap; bounded reassembly, endpoint limit consistency and backpressure require receiving-boundary tests.
 - Eliminated TCP localhost port listening attack surfaces.
 
 ---
