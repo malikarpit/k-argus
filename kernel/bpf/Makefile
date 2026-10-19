@@ -17,24 +17,29 @@ XDP_SRC := src/kargus_xdp_filter.bpf.c
 XDP_OBJ := kargus_xdp_filter.bpf.o
 XDP_SKEL := include/kargus_xdp_filter.skel.h
 
-.PHONY: all build build-linux vmlinux skeleton syntax-check clean
+.PHONY: all build build-linux check-linux vmlinux skeleton syntax-check test-layout clean
+.DELETE_ON_ERROR:
 
 all: build
 
-build:
+build: build-linux
 	@echo "eBPF BPF CO-RE compilation target (requires Linux + Clang/LLVM)"
+
+check-linux:
+	@test "$$(uname -s)" = Linux || { echo "BLOCKED: real BPF compilation requires Linux; use syntax-check/test-layout for portable checks."; exit 1; }
 
 include/vmlinux.h:
 	@if [ -f /sys/kernel/btf/vmlinux ]; then \
-		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > include/vmlinux.h; \
+		$(BPFTOOL) btf dump file /sys/kernel/btf/vmlinux format c > include/vmlinux.h || exit 1; \
 		echo "Generated include/vmlinux.h from running kernel BTF."; \
 	else \
-		echo "Notice: /sys/kernel/btf/vmlinux not found (running on macOS or non-BTF kernel)."; \
+		echo "BLOCKED: /sys/kernel/btf/vmlinux not found; cannot generate a CO-RE header."; \
+		exit 1; \
 	fi
 
 vmlinux: include/vmlinux.h
 
-build-linux: include/vmlinux.h $(LSM_SRC) $(XDP_SRC)
+build-linux: check-linux include/vmlinux.h $(LSM_SRC) $(XDP_SRC)
 	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(LSM_SRC) -o $(LSM_OBJ)
 	$(LLVM_STRIP) -g $(LSM_OBJ)
 	$(CLANG) $(CFLAGS) $(INCLUDES) -c $(XDP_SRC) -o $(XDP_OBJ)
@@ -48,13 +53,13 @@ skeleton: build-linux
 
 syntax-check:
 	@echo "Running local syntax check on BPF headers and source..."
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra $(LSM_SRC)
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra $(XDP_SRC)
-	@echo "Local BPF syntax check passed with zero warnings for LSM and XDP."
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror $(LSM_SRC)
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror $(XDP_SRC)
+	@echo "Local BPF syntax check passed with zero warnings for LSM and XDP; Linux build/load/attach NOT_RUN."
 
 test-layout: tests/test_anchor_layout.c
 	@echo "Compiling and running BPF memory layout and alignment tests..."
-	@$(CLANG) $(INCLUDES) -Wall -Wextra $< -o test_anchor_layout
+	@$(CLANG) $(INCLUDES) -Wall -Wextra -Werror $< -o test_anchor_layout
 	@./test_anchor_layout
 	@rm -f test_anchor_layout
 

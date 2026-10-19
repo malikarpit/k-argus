@@ -172,7 +172,7 @@ def verify_core_problems_and_invariants():
         total_invariants_counted += count
 
         if count >= min_expected:
-            log_pass(f"{label} ({filename}): {count} formal invariants verified (min: {min_expected})")
+            log_pass(f"{label} ({filename}): {count} matched invariant identifiers (min: {min_expected}); source scan only")
         else:
             log_fail(f"{label} ({filename}): only {count} invariants found, expected at least {min_expected}")
             all_ok = False
@@ -192,7 +192,7 @@ def verify_core_problems_and_invariants():
         log_fail(f"P13 specification missing or truncated")
         all_ok = False
 
-    log_pass(f"Total formal invariants verified across specifications: {total_invariants_counted}")
+    log_pass(f"Sum of per-spec matched identifier counts: {total_invariants_counted}; not a deduplicated proof count")
     return all_ok
 
 def run_test_suites():
@@ -201,6 +201,10 @@ def run_test_suites():
         sys.path.insert(0, str(WORKSPACE))
     loader = unittest.TestLoader()
     suite = loader.discover(str(TOOLS / "p13_recorder"), top_level_dir=str(TOOLS / "p13_recorder"))
+    if (TOOLS / "adjudicate").exists():
+        suite.addTests(loader.discover(str(TOOLS / "adjudicate"), pattern="test_*.py", top_level_dir=str(TOOLS / "adjudicate")))
+    if (TOOLS / "deployment").exists():
+        suite.addTests(loader.discover(str(TOOLS / "deployment"), pattern="test_*.py", top_level_dir=str(TOOLS / "deployment")))
     if (TOOLS / "release").exists():
         suite.addTests(loader.discover(str(TOOLS / "release"), pattern="test_*.py", top_level_dir=str(TOOLS / "release")))
     if (WORKSPACE / "testbed" / "scripts").exists():
@@ -208,7 +212,7 @@ def run_test_suites():
     runner = unittest.TextTestRunner(verbosity=1)
     result = runner.run(suite)
     if result.wasSuccessful():
-        log_pass(f"Repository test suites passed ({result.testsRun} tests)")
+        log_pass(f"Selected Python suites passed ({result.testsRun} discovered, {len(result.skipped)} skipped)")
         return True
     else:
         log_fail(f"Test suites failed: {len(result.failures)} failures, {len(result.errors)} errors")
@@ -351,7 +355,9 @@ def main():
     
     print("\n======================================================================")
     if all(stages):
-        print("  \033[32m✔ ALL SYSTEM INVARIANTS, BLUEPRINTS, CONTRACTS & TESTS VERIFIED SUCCESSFULLY\033[0m")
+        print("  \033[32m✔ REPOSITORY SOURCE CHECKS AND SELECTED PYTHON SUITES PASSED\033[0m")
+        print("  NOT RUN here: Cargo/Clippy, CTest/sanitizers, Linux BPF build/load/attach, effects/recovery, performance.")
+        print("  Matched identifiers and file presence are not formal invariant or runtime proofs.")
         print("======================================================================")
         sys.exit(0)
     else:

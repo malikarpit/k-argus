@@ -7,6 +7,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 using namespace kargus::assess;
@@ -30,20 +31,18 @@ std::string extract_json_field(const std::string& json, const std::string& key) 
 
 std::string read_fixture_file(const std::string& relative_path) {
     // Try multiple search paths (from build or repo root)
-    const std::vector<std::string> search_bases = {
-        "contracts/fixtures/day-07/",
-        "../../contracts/fixtures/day-07/",
-        "../../../contracts/fixtures/day-07/"
-    };
-    for (const auto& base : search_bases) {
-        std::ifstream file(base + relative_path);
-        if (file.is_open()) {
-            std::stringstream buffer;
-            buffer << file.rdbuf();
-            return buffer.str();
-        }
+    // Historical fallback replaced by a single CMake-configured source root.
+    const std::string path = std::string(KARGUS_DAY07_FIXTURE_DIR) + "/" + relative_path;
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        throw std::runtime_error("Cannot open required Day 7 fixture: " + path);
     }
-    return "";
+    std::stringstream buffer;
+    buffer << file.rdbuf();
+    if (file.bad() || buffer.str().empty()) {
+        throw std::runtime_error("Cannot read nonempty Day 7 fixture: " + path);
+    }
+    return buffer.str();
 }
 
 void test_fixture_1_clean_diamond() {
@@ -263,7 +262,17 @@ void test_fixture_8_counterfactual_intervention() {
 }
 
 
-int main() {
+int main(int argc, char** argv) {
+    // A negative harness control: missing data must return nonzero in every build.
+    if (argc == 3 && std::string(argv[1]) == "--check-fixture") {
+        try {
+            (void)read_fixture_file(argv[2]);
+            return 0;
+        } catch (const std::runtime_error& error) {
+            std::cerr << error.what() << '\n';
+            return 1;
+        }
+    }
     std::cout << "=== Running Day 7 End-to-End Integration Suite (ENG-07-B05) ===\n";
     test_fixture_1_clean_diamond();
     test_fixture_2_circular_deadlock();

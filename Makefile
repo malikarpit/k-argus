@@ -2,7 +2,7 @@
 # Unified developer facade for verification, formatting, testing, and builds.
 
 SHELL := /bin/bash
-.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle
+.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint lint-rust fmt-check test-cpp-asan test-cpp-tsan fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle
 
 all: verify test test-bpf-layout test-cpp
 
@@ -15,8 +15,10 @@ help:
 	@echo "make test-cpp        - Build and execute Zone 2 C++20 DAG engine unit tests"
 	@echo "make test-obs        - Run Zone 1 eBPF and normalizer tests in Linux VM"
 	@echo "make build-cpp - Build Zone 2 C++20 analytical core and daemon"
-	@echo "make lint      - Run code style, secret scan & invariant checks"
-	@echo "make fmt       - Format Python and C/BPF code"
+	@echo "make lint      - Run repository checks, Rust format check and offline Clippy"
+	@echo "make fmt       - Format the Rust workspace with an installed toolchain"
+	@echo "make test-cpp-asan - Run complete CTest under ASan and UBSan"
+	@echo "make test-cpp-tsan - Run complete CTest under TSan in a separate build"
 	@echo "make clean     - Clean temporary test artifacts and build directories"
 	@echo "make vm-start  - Start local Linux kernel development VM via Lima"
 	@echo "make vm-shell  - Open shell in local Linux development VM"
@@ -31,6 +33,15 @@ export LIMA_HOME
 export PATH := /opt/homebrew/bin:$(PATH)
 LIMACTL ?= $(shell command -v limactl 2>/dev/null || echo /opt/homebrew/bin/limactl)
 VM_NAME ?= kargus-vm
+
+# Keep C++ checks reproducible from an unrelated out-of-tree build directory.
+CMAKE ?= cmake
+CTEST ?= ctest
+CPP_BUILD_DIR ?= services/kargus-assess/build
+CPP_BUILD_TYPE ?= Debug
+CPP_ASAN_BUILD_DIR ?= services/kargus-assess/build/asan
+CPP_TSAN_BUILD_DIR ?= services/kargus-assess/build/tsan
+CARGO ?= cargo
 
 vm-start:
 	@command -v $(LIMACTL) >/dev/null 2>&1 || (echo "Error: Lima not installed. Run 'brew install lima'" && exit 1)
@@ -73,20 +84,32 @@ test-bpf-layout:
 	make -C kernel/bpf test-layout
 
 build-cpp:
-	@mkdir -p services/kargus-assess/build
-	cmake -B services/kargus-assess/build -S services/kargus-assess
-	cmake --build services/kargus-assess/build
+	$(CMAKE) -B "$(CPP_BUILD_DIR)" -S services/kargus-assess -DCMAKE_BUILD_TYPE=$(CPP_BUILD_TYPE)
+	$(CMAKE) --build "$(CPP_BUILD_DIR)"
 
 test-cpp: build-cpp
-	./services/kargus-assess/build/kargus_assess_tests
-	./services/kargus-assess/build/kargus_b0_tests
+	$(CTEST) --test-dir "$(CPP_BUILD_DIR)" --build-config $(CPP_BUILD_TYPE) --output-on-failure --no-tests=error
 
-lint: verify
-	@echo "Linting checks passed."
+lint: verify fmt-check lint-rust
+
+fmt-check:
+	RUSTUP_AUTO_INSTALL=0 $(CARGO) fmt --all -- --check
+
+lint-rust:
+	RUSTUP_AUTO_INSTALL=0 $(CARGO) clippy --offline --locked --workspace --all-targets -- -D warnings
+
+test-cpp-asan:
+	$(CMAKE) -B "$(CPP_ASAN_BUILD_DIR)" -S services/kargus-assess -DCMAKE_BUILD_TYPE=Debug -DENABLE_ASAN=ON -DENABLE_TSAN=OFF
+	$(CMAKE) --build "$(CPP_ASAN_BUILD_DIR)"
+	$(CTEST) --test-dir "$(CPP_ASAN_BUILD_DIR)" --output-on-failure --no-tests=error
+
+test-cpp-tsan:
+	$(CMAKE) -B "$(CPP_TSAN_BUILD_DIR)" -S services/kargus-assess -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_TSAN=ON -DENABLE_ASAN=OFF
+	$(CMAKE) --build "$(CPP_TSAN_BUILD_DIR)"
+	$(CTEST) --test-dir "$(CPP_TSAN_BUILD_DIR)" --output-on-failure --no-tests=error
 
 fmt:
-	@command -v black >/dev/null 2>&1 && black tools/ Core_Problems/ || true
-	@command -v clang-format >/dev/null 2>&1 && find kernel/bpf/ -name "*.c" -o -name "*.h" | xargs clang-format -i || true
+	RUSTUP_AUTO_INSTALL=0 $(CARGO) fmt --all
 
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +
