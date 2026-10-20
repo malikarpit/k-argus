@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import glob
+import hashlib
 import unittest
 from pathlib import Path
 
@@ -27,6 +28,30 @@ TOOLS = WORKSPACE / "tools"
 CRATES = WORKSPACE / "crates"
 PUBLIC_DOCS = WORKSPACE / "docs"
 PROTO = WORKSPACE / "proto"
+
+# Reviewed public examples/documentation, never operational credentials.
+# Exact published archive SHA-256 and file-byte comparisons are recorded in
+# C01-B01-S02's sealed inventory. Sources: docs.rs/crate/{crate}/{version},
+# including https://docs.rs/crate/pem/3.0.6. No directory or key-pattern waiver.
+_PUBLIC_UPSTREAM_FILES = {
+    "pem-3.0.6/README.md": "0f96e3ccaadcaa6b59c2947e7148e12c762865db05802ba2d2f5e7edf3a7fc30",
+    "pem-3.0.6/benches/pem_benchmark.rs": "4c35fa1f0e33c100b947721ebee4746a6c8a9a9e470ac1b3d4098b932d302b04",
+    "pem-3.0.6/src/lib.rs": "be6a429443a8687241f20f9bd2511614b9b8a150e52ed89e445960fbd2ae1906",
+    "ed25519-2.2.3/src/pkcs8.rs": "bac999d6e9f48790857e63299c6cf6d570eda1a570e383813725ff8507a38fd8",
+    "ed25519-dalek-2.2.0/src/lib.rs": "a419b059459147b7ba6a9e52aec77cac0eac6c3a667c6e92c15751ebac70bc5f",
+    "pkcs8-0.10.2/README.md": "49fdb13fec069473cf11a797d4fe3dc2c3cb2c496652937ae7dab4a7b87cddfc",
+    "pkcs8-0.10.2/src/traits.rs": "fe016f54123d8bdcfd728ccba902033eccd546457cdba0d4d51f17c589df108a",
+    "rcgen-0.13.2/src/certificate.rs": "6b6fe40cee537c91a61d7e222815c35588fc5024cd2b055f0f1b69909ef50f4c",
+    "rcgen-0.13.2/tests/util.rs": "1b3cd4922077872c7dc8b169680cc31a5de49610bdbf097f3d4bae1cf9f64f0a",
+}
+PUBLIC_FIXTURE_FILE_HASHES = {
+    f"artifacts/roadmap-execution/C01-B01-S02/{prefix}/{name}": digest
+    for prefix in (
+        "vendor",
+        "seed-cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f",
+    )
+    for name, digest in _PUBLIC_UPSTREAM_FILES.items()
+}
 
 def log_pass(msg):
     print(f"  [\033[32mPASS\033[0m] {msg}")
@@ -209,6 +234,7 @@ def run_test_suites():
         suite.addTests(loader.discover(str(TOOLS / "release"), pattern="test_*.py", top_level_dir=str(TOOLS / "release")))
     if (WORKSPACE / "testbed" / "scripts").exists():
         suite.addTests(loader.discover(str(WORKSPACE / "testbed" / "scripts"), pattern="test_*.py", top_level_dir=str(WORKSPACE / "testbed" / "scripts")))
+    suite.addTests(loader.discover(str(TOOLS), pattern="test_secret_scan.py", top_level_dir=str(TOOLS)))
     runner = unittest.TextTestRunner(verbosity=1)
     result = runner.run(suite)
     if result.wasSuccessful():
@@ -311,12 +337,13 @@ def verify_confidentiality_and_quarantine():
     print("\n--- 8. Verifying Confidentiality, Zero-Telemetry & Secret Quarantine ---")
     # Patterns for potential secrets or disallowed external telemetry
     forbidden_patterns = [
-        (r"-----BEGIN (?:RSA|OPENSSH|EC|DSA) PRIVATE KEY-----", "Raw private key block"),
+        (r"-----BEGIN (?:(?:RSA|OPENSSH|EC|DSA|ENCRYPTED) )?PRIVATE KEY-----", "Raw private key block"),
         (r"AKIA[0-9A-Z]{16}", "AWS access key"),
         (r"https?://(?:www\.)?(?:google-analytics\.com|segment\.io|mixpanel\.com|sentry\.io)", "Disallowed external telemetry beacon"),
     ]
     all_ok = True
     checked_files = 0
+    public_fixtures = 0
     # Scan text files in workspace except git, pycache, .DS_Store
     for root, dirs, files in os.walk(WORKSPACE):
         dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "target", "archive"}]
@@ -325,16 +352,25 @@ def verify_confidentiality_and_quarantine():
                 fpath = Path(root) / fname
                 checked_files += 1
                 try:
-                    text = fpath.read_text(encoding="utf-8", errors="ignore")
+                    raw = fpath.read_bytes()
+                    text = raw.decode("utf-8", errors="ignore")
+                    relative = fpath.relative_to(WORKSPACE).as_posix()
                     for pattern, desc in forbidden_patterns:
                         if re.search(pattern, text):
+                            expected = PUBLIC_FIXTURE_FILE_HASHES.get(relative)
+                            if (desc == "Raw private key block" and expected is not None
+                                    and hashlib.sha256(raw).hexdigest() == expected):
+                                public_fixtures += 1
+                                log_pass(f"Reviewed public fixture: {relative} (SHA-256 {expected})")
+                                continue
                             log_fail(f"Violation in {fpath.relative_to(WORKSPACE)}: {desc}")
                             all_ok = False
                 except Exception as e:
-                    log_warn(f"Could not read {fpath}: {e}")
+                    log_fail(f"Could not scan {fpath.relative_to(WORKSPACE)}: {type(e).__name__}")
+                    all_ok = False
 
     if all_ok:
-        log_pass(f"Zero telemetry beacons or raw private credentials found across {checked_files} files")
+        log_pass(f"Secret/telemetry pattern checks passed across {checked_files} files; {public_fixtures} exact reviewed public fixtures")
     return all_ok
 
 def main():
