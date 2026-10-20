@@ -3,6 +3,8 @@ use kargus_oracle::IndependentObserver;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 struct OwnedFixture(PathBuf);
 impl OwnedFixture {
     fn new() -> Self {
@@ -10,9 +12,10 @@ impl OwnedFixture {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
+        let count = FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("kargus-oracle-{}-{nonce}", std::process::id()));
-        std::fs::create_dir(&path).unwrap();
+            std::env::temp_dir().join(format!("kargus-oracle-{}-{nonce}-{count}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
     fn path(&self) -> &Path {
