@@ -9,6 +9,7 @@ enum SyscallType {
   SYSCALL_TYPE_BPRM_EXEC = 1;
   SYSCALL_TYPE_SOCKET_CONNECT = 2;
   SYSCALL_TYPE_FILE_OPEN = 3;
+  SYSCALL_TYPE_PROCESS_LIFECYCLE = 4;
 }
 
 message ProcessExecutionEvent {
@@ -29,6 +30,29 @@ message SocketConnectEvent {
   uint32 family = 2;
   string remote_ip = 3;
   uint32 remote_port = 4;
+  uint32 protocol = 5;
+  uint32 connect_flags = 6;
+  string unix_path = 7;
+}
+
+message FileOpenEvent {
+  ProcessAnchor anchor = 1;
+  string file_path = 2;
+  uint32 open_flags = 3;
+  uint32 mode = 4;
+  uint64 inode = 5;
+  uint64 device_id = 6;
+  uint32 file_flags = 7;
+}
+
+message ProcessLifecycleEvent {
+  ProcessAnchor anchor = 1;
+  uint32 lifecycle_subtype = 2; // 1 = fork, 2 = exit, 3 = cred_change
+  uint32 child_pid = 3;
+  uint32 exit_code = 4;
+  uint32 new_uid = 5;
+  uint32 new_gid = 6;
+  ProcessAnchor child_anchor = 7;
 }
 
 // ObservationEvent (O1): Normalized event emitted by Zone 1 broker
@@ -40,5 +64,7 @@ message ObservationEvent {
   oneof payload {
     ProcessExecutionEvent exec = 5;
     SocketConnectEvent connect = 6;
+    FileOpenEvent file = 7;
+    ProcessLifecycleEvent lifecycle = 8;
   }
 }
