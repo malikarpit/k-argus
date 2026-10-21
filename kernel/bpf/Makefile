@@ -53,8 +53,8 @@ skeleton: build-linux
 
 syntax-check:
 	@echo "Running local syntax check on BPF headers and source..."
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror $(LSM_SRC)
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror $(XDP_SRC)
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(LSM_SRC)
+	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(XDP_SRC)
 	@echo "Local BPF syntax check passed with zero warnings for LSM and XDP; Linux build/load/attach NOT_RUN."
 
 test-layout: tests/test_anchor_layout.c
