@@ -50,6 +50,7 @@ pub enum SyscallType {
     BprmExec = 1,
     SocketConnect = 2,
     FileOpen = 3,
+    ProcessLifecycle = 4,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
@@ -78,6 +79,7 @@ pub struct ProcessExecutionEvent {
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SocketConnectEvent {
     #[prost(message, optional, tag = "1")]
     pub anchor: Option<ProcessAnchor>,
@@ -87,6 +89,50 @@ pub struct SocketConnectEvent {
     pub remote_ip: String,
     #[prost(uint32, tag = "4")]
     pub remote_port: u32,
+    #[prost(uint32, tag = "5")]
+    pub protocol: u32,
+    #[prost(uint32, tag = "6")]
+    pub connect_flags: u32,
+    #[prost(string, tag = "7")]
+    pub unix_path: String,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FileOpenEvent {
+    #[prost(message, optional, tag = "1")]
+    pub anchor: Option<ProcessAnchor>,
+    #[prost(string, tag = "2")]
+    pub file_path: String,
+    #[prost(uint32, tag = "3")]
+    pub open_flags: u32,
+    #[prost(uint32, tag = "4")]
+    pub mode: u32,
+    #[prost(uint64, tag = "5")]
+    pub inode: u64,
+    #[prost(uint64, tag = "6")]
+    pub device_id: u64,
+    #[prost(uint32, tag = "7")]
+    pub file_flags: u32,
+}
+
+#[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ProcessLifecycleEvent {
+    #[prost(message, optional, tag = "1")]
+    pub anchor: Option<ProcessAnchor>,
+    #[prost(uint32, tag = "2")]
+    pub lifecycle_subtype: u32,
+    #[prost(uint32, tag = "3")]
+    pub child_pid: u32,
+    #[prost(uint32, tag = "4")]
+    pub exit_code: u32,
+    #[prost(uint32, tag = "5")]
+    pub new_uid: u32,
+    #[prost(uint32, tag = "6")]
+    pub new_gid: u32,
+    #[prost(message, optional, tag = "7")]
+    pub child_anchor: Option<ProcessAnchor>,
 }
 
 #[derive(Clone, PartialEq, ::prost::Oneof, serde::Serialize, serde::Deserialize)]
@@ -95,6 +141,10 @@ pub enum ObservationPayload {
     Exec(ProcessExecutionEvent),
     #[prost(message, tag = "6")]
     Connect(SocketConnectEvent),
+    #[prost(message, tag = "7")]
+    File(FileOpenEvent),
+    #[prost(message, tag = "8")]
+    Lifecycle(ProcessLifecycleEvent),
 }
 
 /// ObservationEvent (O1): Normalized event emitted by Zone 1 broker
@@ -108,6 +158,6 @@ pub struct ObservationEvent {
     pub syscall_type: i32,
     #[prost(uint64, tag = "4")]
     pub kernel_sequence: u64,
-    #[prost(oneof = "ObservationPayload", tags = "5, 6")]
+    #[prost(oneof = "ObservationPayload", tags = "5, 6, 7, 8")]
     pub payload: Option<ObservationPayload>,
 }

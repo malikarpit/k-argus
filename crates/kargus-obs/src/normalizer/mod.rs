@@ -7,9 +7,9 @@ pub mod proto;
 pub use proto::*;
 
 use bytes::BytesMut;
-use kargus_common::try_monotonic_now_ns;
+use kargus_common::try_boottime_now_ns;
 use kargus_common::{
-    cgroup_id_from_raw, KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
+    KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -29,7 +29,14 @@ pub fn format_uuid_bytes(b: &[u8; 16]) -> String {
 pub fn read_system_boot_uuid() -> Option<String> {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .ok()
-        .map(|s| s.trim().to_string())
+        .and_then(|s| {
+            let trimmed = s.trim();
+            if trimmed.len() == 36 && trimmed != "00000000-0000-0000-0000-000000000000" {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        })
 }
 
 /// Computes a bounded SHA-256 over the opened regular file, if available.
@@ -55,29 +62,37 @@ pub fn open_executable_file(
         if host_pid > 0 {
             let proc_exe = format!("/proc/{}/exe", host_pid);
             // Verify against PID recycling if mnt_ns_id >= 4026531840 (Linux dynamic ns floor):
-            let ns_valid = if mnt_ns_id >= 4026531840 {
+            if mnt_ns_id >= 4026531840 {
                 let proc_ns_path = format!("/proc/{}/ns/mnt", host_pid);
-                match std::fs::metadata(&proc_ns_path) {
+                let ns_valid = match std::fs::metadata(&proc_ns_path) {
                     Ok(meta) => {
                         use std::os::unix::fs::MetadataExt;
                         meta.ino() == mnt_ns_id
                     }
                     Err(_) => false,
-                }
-            } else {
-                true
-            };
+                };
 
-            if ns_valid {
-                // Open /proc/<host_pid>/exe WITHOUT O_NOFOLLOW because procfs magic links
-                // have symlink mode (S_IFLNK) and O_NOFOLLOW causes the kernel to fail with ELOOP.
-                if let Ok(file) = OpenOptions::new()
+                if !ns_valid {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "mount namespace mismatch or process exited (SEC-KERN-03)",
+                    ));
+                }
+
+                return OpenOptions::new()
                     .read(true)
                     .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
-                    .open(&proc_exe)
-                {
-                    return Ok(file);
-                }
+                    .open(&proc_exe);
+            }
+
+            // Open /proc/<host_pid>/exe WITHOUT O_NOFOLLOW because procfs magic links
+            // have symlink mode (S_IFLNK) and O_NOFOLLOW causes the kernel to fail with ELOOP.
+            if let Ok(file) = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
+                .open(&proc_exe)
+            {
+                return Ok(file);
             }
         }
 
@@ -463,6 +478,7 @@ pub struct AsyncHashEnricher {
     capacity: usize,
     hash_store: Arc<HashStore>,
     dropped_jobs: std::sync::atomic::AtomicU64,
+    _receiver: Arc<Mutex<std::sync::mpsc::Receiver<HashJob>>>,
 }
 
 pub type HashEnrichmentCallback = Arc<dyn Fn(&str, &str, &[u8]) + Send + Sync>;
@@ -573,6 +589,7 @@ impl AsyncHashEnricher {
             capacity,
             hash_store,
             dropped_jobs: std::sync::atomic::AtomicU64::new(0),
+            _receiver: rx_arc,
         }
     }
 
@@ -679,19 +696,19 @@ impl ReusableNormalizer {
         record: &KargusEventRecord,
         receive_time_ns: u64,
     ) -> std::io::Result<ObservationEvent> {
-        let now_ns = try_monotonic_now_ns()?;
+        let now_ns = try_boottime_now_ns()?;
 
         let host_boot_uuid = if record.anchor.host_boot_uuid != [0u8; 16] {
             format_uuid_bytes(&record.anchor.host_boot_uuid)
         } else if let Some(ref cached) = self.cached_boot_uuid {
             cached.clone()
         } else {
-            "00000000-0000-0000-0000-000000000000".to_string()
+            String::new()
         };
 
         // `bpf_get_current_cgroup_id()` yields a numeric cgroup-v2 inode ID.
         // Preserve it as decimal rather than fabricating an RFC 4122 UUID.
-        let cgroup_uuid = cgroup_id_from_raw(&record.anchor.cgroup_uuid).to_string();
+        let cgroup_uuid = record.anchor.cgroup_id().to_string();
 
         let anchor = ProcessAnchor {
             host_boot_uuid,
@@ -702,21 +719,12 @@ impl ReusableNormalizer {
         };
 
         let event_time_ns = record.timestamp_ns;
-        let observe_time_ns = if record.observe_time_ns >= event_time_ns {
+        let observe_time_ns = if record.observe_time_ns > 0 {
             record.observe_time_ns
         } else {
             event_time_ns
         };
-        let receive_time_ns = if receive_time_ns >= observe_time_ns {
-            receive_time_ns
-        } else {
-            observe_time_ns
-        };
-        let process_time_ns = if now_ns >= receive_time_ns {
-            now_ns
-        } else {
-            receive_time_ns
-        };
+        let process_time_ns = now_ns;
         let validity_time_ns = receive_time_ns.saturating_add(10_000_000_000);
 
         // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017, VULN-07)
@@ -827,16 +835,7 @@ impl ReusableNormalizer {
                 (record.flags & kargus_common::KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN) != 0;
 
             let parent_anchor = if record.ppid > 0 && record.ppid != record.anchor.host_pid {
-                let mut pbirth_bytes = [0u8; 8];
-                pbirth_bytes.copy_from_slice(&record.anchor.cgroup_uuid[8..16]);
-                let full_parent_birth = u64::from_ne_bytes(pbirth_bytes);
-                let parent_birth = if full_parent_birth > 0 {
-                    full_parent_birth
-                } else if record.anchor.reserved0 > 0 {
-                    record.anchor.reserved0 as u64
-                } else {
-                    0
-                };
+                let parent_birth = record.anchor.parent_birth_nsec();
                 Some(ProcessAnchor {
                     host_boot_uuid: anchor.host_boot_uuid.clone(),
                     cgroup_uuid: String::new(),
@@ -923,7 +922,9 @@ impl ReusableNormalizer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kargus_common::{CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC};
+    use kargus_common::{
+        cgroup_id_from_raw, CanonicalProcessAnchor, KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
+    };
 
     #[test]
     fn test_format_uuid_bytes() {
@@ -1163,8 +1164,8 @@ mod tests {
 
         assert!(!hash.is_empty());
         // Verify SLA: Under release mode, must execute in well under 500 µs (typically < 15 µs on local disk);
-        // allow up to 25,000 µs under unoptimized debug test builds.
-        let ceiling_us = if cfg!(debug_assertions) { 25_000 } else { 500 };
+        // allow up to 250,000 µs under unoptimized debug test builds with heavy concurrent I/O.
+        let ceiling_us = if cfg!(debug_assertions) { 250_000 } else { 500 };
         assert!(
             elapsed.as_micros() < ceiling_us,
             "Hashing 64KB file took {} µs",

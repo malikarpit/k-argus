@@ -51,6 +51,9 @@ pub enum ValidationError {
 
     #[error("ERR_FRAME_EXCEEDS_CEILING: Frame size exceeds INV-E07 64KB ceiling: {0} bytes")]
     FrameExceedsCeiling(usize),
+
+    #[error("ERR_INVALID_REMOTE_IP: Malformed remote IP address: {0}")]
+    InvalidRemoteIp(String),
 }
 
 /// Ingress Semantic Validator.
@@ -75,6 +78,16 @@ impl ObservationValidator {
             .as_ref()
             .ok_or(ValidationError::MissingTemporal)?;
 
+        // Enforce all 5 temporal points are non-zero (INV-E03)
+        if temporal.event_time_ns == 0
+            || temporal.observe_time_ns == 0
+            || temporal.receive_time_ns == 0
+            || temporal.process_time_ns == 0
+            || temporal.validity_time_ns == 0
+        {
+            return Err(ValidationError::MissingTemporal);
+        }
+
         // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
         if temporal.event_time_ns > temporal.observe_time_ns {
             return Err(ValidationError::TemporalCausalityInversion(format!(
@@ -93,6 +106,12 @@ impl ObservationValidator {
                 "tr ({}) > tp ({})",
                 temporal.receive_time_ns, temporal.process_time_ns
             )));
+        }
+        if temporal.process_time_ns >= temporal.validity_time_ns {
+            return Err(ValidationError::ValidityExpired(
+                temporal.process_time_ns,
+                temporal.validity_time_ns,
+            ));
         }
         if now_ns >= temporal.validity_time_ns {
             return Err(ValidationError::ValidityExpired(
@@ -127,6 +146,31 @@ impl ObservationValidator {
                     .as_ref()
                     .ok_or(ValidationError::MissingPayload)?;
                 Self::validate_anchor(anchor)?;
+                if !conn.remote_ip.is_empty() && conn.remote_ip.parse::<std::net::IpAddr>().is_err() {
+                    return Err(ValidationError::InvalidRemoteIp(conn.remote_ip.clone()));
+                }
+            }
+            ObservationPayload::File(file) => {
+                let anchor = file
+                    .anchor
+                    .as_ref()
+                    .ok_or(ValidationError::MissingPayload)?;
+                Self::validate_anchor(anchor)?;
+                if !file.file_path.is_empty() {
+                    Self::validate_path(&file.file_path)?;
+                }
+            }
+            ObservationPayload::Lifecycle(lifecycle) => {
+                let anchor = lifecycle
+                    .anchor
+                    .as_ref()
+                    .ok_or(ValidationError::MissingPayload)?;
+                Self::validate_anchor(anchor)?;
+                if let Some(child_anchor) = &lifecycle.child_anchor {
+                    if child_anchor.host_pid > 0 && !child_anchor.host_boot_uuid.is_empty() {
+                        Self::validate_anchor(child_anchor)?;
+                    }
+                }
             }
         }
 
@@ -135,13 +179,18 @@ impl ObservationValidator {
 
     /// Validates canonical 5-tuple process anchor completeness and format (ADR-0017).
     pub fn validate_anchor(anchor: &ProcessAnchor) -> Result<(), ValidationError> {
-        if !Self::is_valid_rfc4122_uuid(&anchor.host_boot_uuid) {
+        if !Self::is_valid_rfc4122_uuid(&anchor.host_boot_uuid)
+            || anchor.host_boot_uuid == "00000000-0000-0000-0000-000000000000"
+        {
             return Err(ValidationError::InvalidBootUuid(
                 anchor.host_boot_uuid.clone(),
             ));
         }
-        if kargus_common::parse_cgroup_id(&anchor.cgroup_uuid).is_none() {
-            return Err(ValidationError::InvalidCgroupId(anchor.cgroup_uuid.clone()));
+        match kargus_common::parse_cgroup_id(&anchor.cgroup_uuid) {
+            Some(0) | None => {
+                return Err(ValidationError::InvalidCgroupId(anchor.cgroup_uuid.clone()));
+            }
+            Some(_) => {}
         }
         if anchor.host_pid == 0 {
             return Err(ValidationError::ZeroHostPid);
@@ -163,7 +212,7 @@ impl ObservationValidator {
         if path.len() > Self::MAX_PATH_LEN {
             return Err(ValidationError::PathOverflow(path.len()));
         }
-        if path.contains("..") || path.contains('\0') {
+        if !path.starts_with('/') || path.contains("..") || path.contains('\0') {
             return Err(ValidationError::PathTraversal(path.to_string()));
         }
         Ok(())
