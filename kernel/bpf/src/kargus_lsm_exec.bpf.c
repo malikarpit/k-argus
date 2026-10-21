@@ -348,7 +348,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     /* Step 7: Atomic Ring Buffer Submission
      * Strict Invariant: Always pass flags = 0; rely on kernel native waitqueue_active check.
      * Never pass BPF_RB_NO_WAKEUP to prevent userspace epoll sleep race conditions. */
-    record->observe_time_ns = bpf_ktime_get_ns();
+    record->observe_time_ns = bpf_ktime_get_boot_ns();
     bpf_ringbuf_submit(record, 0);
 
     /* Allow execution to proceed */

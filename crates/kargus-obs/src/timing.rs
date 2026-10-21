@@ -68,19 +68,19 @@ impl StageTimingAdapter {
     #[inline(always)]
     pub fn record_kernel_stamps(&mut self, t_e: u64, t_o: u64) {
         self.coord.t_e = t_e;
-        self.coord.t_o = t_o.max(t_e);
+        self.coord.t_o = t_o;
     }
 
     /// Records userspace ring buffer ingestion timestamp (t_r).
     #[inline(always)]
     pub fn mark_broker_receive(&mut self) {
-        self.coord.t_r = monotonic_raw_nanos().max(self.coord.t_o);
+        self.coord.t_r = monotonic_raw_nanos();
     }
 
     /// Records normalization and DSSE signature completion (t_p) with custom validity (t_v).
     #[inline(always)]
     pub fn mark_processing_complete(&mut self, validity_duration_ns: u64) {
-        self.coord.t_p = monotonic_raw_nanos().max(self.coord.t_r);
+        self.coord.t_p = monotonic_raw_nanos();
         self.coord.t_v = self.coord.t_p + validity_duration_ns;
     }
 
@@ -163,9 +163,12 @@ mod tests {
 
     #[test]
     fn test_stage_timing_adapter_flow() {
-        let sched = monotonic_raw_nanos();
+        let now = monotonic_raw_nanos();
+        let t_e = now.saturating_sub(5000);
+        let t_o = now.saturating_sub(3000);
+        let sched = t_e;
         let mut adapter = StageTimingAdapter::new(sched);
-        adapter.record_kernel_stamps(sched, sched + 2000);
+        adapter.record_kernel_stamps(t_e, t_o);
         adapter.mark_broker_receive();
         adapter.mark_processing_complete(500_000_000);
 
