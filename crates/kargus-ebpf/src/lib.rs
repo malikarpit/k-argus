@@ -301,6 +301,47 @@ impl BpfObserver {
         Ok(count)
     }
 
+    /// Drains available events directly from user-mapped ring buffer pages via `ring_buffer__consume`.
+    /// Executes ZERO syscalls and NEVER blocks or sleeps on kernel wait queues.
+    pub fn consume_events<F>(&mut self, mut callback: F) -> Result<usize, BpfObserverError>
+    where
+        F: FnMut(&KargusEventRecord) -> Result<(), ()>,
+    {
+        #[cfg(target_os = "linux")]
+        {
+            if !self.raw_ctx.is_null() {
+                let mut tramp_ctx = TrampolineContext {
+                    callback: &mut callback,
+                    processed_count: 0,
+                };
+
+                unsafe {
+                    kargus_bpf_set_callback(
+                        self.raw_ctx,
+                        ringbuf_sample_trampoline::<F>,
+                        &mut tramp_ctx as *mut _ as *mut std::ffi::c_void,
+                    );
+                    let _consumed = kargus_bpf_consume(self.raw_ctx);
+                    kargus_bpf_set_callback(
+                        self.raw_ctx,
+                        ringbuf_sample_trampoline::<F>,
+                        std::ptr::null_mut(),
+                    );
+                }
+
+                return Ok(tramp_ctx.processed_count);
+            }
+        }
+
+        let mut count = 0;
+        for event in self.mock_events.drain(..) {
+            if callback(&event).is_ok() {
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
     /// Queries the cumulative dropped-event counter (`INV-E06`).
     pub fn query_drop_count(&self) -> Result<u64, BpfObserverError> {
         #[cfg(target_os = "linux")]

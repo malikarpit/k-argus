@@ -175,6 +175,94 @@ impl RecoveryRateLimiter {
     }
 }
 
+/// Comprehensive loss and ingress accounting ledger (C02-B04, INV-E06, INV-P11-01).
+///
+/// Reconciles kernel drops (from BPF drop array / record snapshot) with broker queues,
+/// deduplication discards, and egress channel backpressure.
+/// Asserts the invariant: Total Inputs = Admitted + Dropped + Rejected.
+#[derive(Debug, Default)]
+pub struct LossAccountingLedger {
+    pub kernel_received: AtomicU64,
+    pub kernel_drops: AtomicU64,
+    pub broker_validated: AtomicU64,
+    pub broker_rejected: AtomicU64,
+    pub broker_queue_drops: AtomicU64,
+    pub dedup_duplicates: AtomicU64,
+    pub egress_sent: AtomicU64,
+    pub egress_drops: AtomicU64,
+}
+
+impl LossAccountingLedger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record_kernel_batch(&self, count: usize, drops_delta: u64) {
+        self.kernel_received.fetch_add(count as u64, Ordering::Relaxed);
+        if drops_delta > 0 {
+            self.kernel_drops.fetch_add(drops_delta, Ordering::Relaxed);
+        }
+    }
+
+    pub fn record_validation_admitted(&self) {
+        self.broker_validated.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_validation_rejected(&self) {
+        self.broker_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_broker_queue_drop(&self) {
+        self.broker_queue_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_dedup_duplicate(&self) {
+        self.dedup_duplicates.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_egress_success(&self) {
+        self.egress_sent.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_egress_drop(&self) {
+        self.egress_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_mesh_egress_success(&self) {
+        self.mesh_egress_sent.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_mesh_egress_drop(&self) {
+        self.mesh_egress_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Computes total telemetry lost across kernel and broker pipelines.
+    pub fn total_loss(&self) -> u64 {
+        self.kernel_drops.load(Ordering::Relaxed)
+            + self.broker_queue_drops.load(Ordering::Relaxed)
+            + self.egress_drops.load(Ordering::Relaxed)
+            + self.mesh_egress_drops.load(Ordering::Relaxed)
+    }
+
+    /// Checks if the accounting equation closes over a known injected workload:
+    /// Injected == kernel_received + kernel_drops
+    pub fn is_kernel_accounting_closed(&self, total_injected: u64) -> bool {
+        let received = self.kernel_received.load(Ordering::Relaxed);
+        let drops = self.kernel_drops.load(Ordering::Relaxed);
+        received.saturating_add(drops) == total_injected
+    }
+
+    /// Checks if broker internal accounting closes:
+    /// kernel_received == broker_validated + broker_rejected + broker_queue_drops
+    pub fn is_broker_accounting_closed(&self) -> bool {
+        let received = self.kernel_received.load(Ordering::Relaxed);
+        let validated = self.broker_validated.load(Ordering::Relaxed);
+        let rejected = self.broker_rejected.load(Ordering::Relaxed);
+        let q_drops = self.broker_queue_drops.load(Ordering::Relaxed);
+        received == validated + rejected + q_drops
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +324,42 @@ mod tests {
         // After 1 second (5 tokens refilled), can consume 5 tokens
         assert!(limiter.try_consume(5.0, 2_000_000_000));
         assert!(!limiter.try_consume(1.0, 2_000_000_000));
+    }
+
+    #[test]
+    fn test_loss_accounting_ledger_closure_and_invariants() {
+        let ledger = LossAccountingLedger::new();
+        assert_eq!(ledger.total_loss(), 0);
+
+        // Batch 1: 80 events received, 20 kernel drops
+        ledger.record_kernel_batch(80, 20);
+        assert_eq!(ledger.kernel_received.load(Ordering::Relaxed), 80);
+        assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 20);
+        assert!(ledger.is_kernel_accounting_closed(100));
+        assert!(!ledger.is_kernel_accounting_closed(99));
+
+        // Of the 80 received:
+        // 70 validated, 5 rejected by schema/validation, 5 queue drops
+        for _ in 0..70 {
+            ledger.record_validation_admitted();
+        }
+        for _ in 0..5 {
+            ledger.record_validation_rejected();
+        }
+        for _ in 0..5 {
+            ledger.record_broker_queue_drop();
+        }
+
+        assert!(ledger.is_broker_accounting_closed());
+        assert_eq!(ledger.total_loss(), 25); // 20 kernel + 5 broker queue
+
+        // Of the 70 validated: 65 sent to egress, 5 dropped due to egress saturation
+        for _ in 0..65 {
+            ledger.record_egress_success();
+        }
+        for _ in 0..5 {
+            ledger.record_egress_drop();
+        }
+        assert_eq!(ledger.total_loss(), 30); // 20 + 5 + 5
     }
 }
