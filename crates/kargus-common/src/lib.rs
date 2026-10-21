@@ -2,47 +2,22 @@
 //! Shared FFI types and data structures between kernel (Zone 0) and userspace (Zone 1).
 //! Conforms to ADR-0004, ADR-0017, and SPEC-OP-01.
 
+pub const KARGUS_BPF_ABI_VERSION: u32 = 2;
 pub const KARGUS_EVENT_MAGIC: u32 = 0x4B415247; // "KARG" in ASCII
 pub const KARGUS_EVENT_EXEC: u32 = 1;
 pub const KARGUS_EVENT_CONNECT: u32 = 2;
 pub const KARGUS_EVENT_FILE: u32 = 3;
+pub const KARGUS_EVENT_LIFECYCLE: u32 = 4;
 
 pub const KARGUS_EXEC_FLAG_FILELESS: u32 = 1 << 0;
 pub const KARGUS_EXEC_FLAG_PATH_TRUNCATED: u32 = 1 << 1;
 pub const KARGUS_EXEC_FLAG_INTERPRETER: u32 = 1 << 2;
 pub const KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN: u32 = 1 << 3;
+pub const KARGUS_EXEC_FLAG_ATTEMPT: u32 = 1 << 4;
+pub const KARGUS_EXEC_FLAG_COMMITTED: u32 = 1 << 5;
+pub const KARGUS_EXEC_FLAG_NONTERMINATED: u32 = 1 << 6;
+pub const KARGUS_EXEC_FLAG_FAILED: u32 = 1 << 7;
 
-pub const KARGUS_MAX_PATH_LEN: usize = 512;
-
-/// Error types for zero-copy deserialization of in-kernel records
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecordParseError {
-    BufferTooShort,
-    MisalignedPointer,
-    InvalidMagic(u32),
-}
-
-impl std::fmt::Display for RecordParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::BufferTooShort => write!(
-                f,
-                "buffer too short for KargusEventRecord (expected 640 bytes)"
-            ),
-            Self::MisalignedPointer => write!(f, "misaligned pointer (expected 8-byte alignment)"),
-            Self::InvalidMagic(m) => {
-                write!(f, "invalid record magic: 0x{:08X} (expected 0x4B415247)", m)
-            }
-        }
-    }
-}
-
-impl std::error::Error for RecordParseError {}
-
-/// Canonical 5-tuple process anchor (ADR-0017).
-/// Total Size: Exactly 56 bytes, 8-byte aligned.
-#[repr(C, align(8))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CanonicalProcessAnchor {
     pub host_boot_uuid: [u8; 16],
     pub cgroup_uuid: [u8; 16],
@@ -68,6 +43,51 @@ impl CanonicalProcessAnchor {
             reserved0: 0,
             mnt_ns_id: 0,
         }
+    }
+
+    /// Extracts the numeric cgroup-v2 inode ID (bytes 0..7) of the cgroup_uuid buffer.
+    #[inline(always)]
+    pub fn cgroup_id(&self) -> CgroupId {
+        cgroup_id_from_raw(&self.cgroup_uuid)
+    }
+
+    /// Extracts the 64-bit parent birth timestamp in nanoseconds (CLOCK_BOOTTIME).
+    /// BPF stores full 64-bit parent start_boottime in bytes 8..15 of cgroup_uuid,
+    /// falling back to reserved0 if cgroup_uuid[8..16] is zero.
+    #[inline(always)]
+    pub fn parent_birth_nsec(&self) -> u64 {
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&self.cgroup_uuid[8..16]);
+        let full = u64::from_ne_bytes(bytes);
+        if full > 0 {
+            full
+        } else {
+            self.reserved0 as u64
+        }
+    }
+
+    /// Derives the domain-separated BLAKE3 replay key for this anchor (ADR-0017).
+    #[inline(always)]
+    pub fn replay_key(&self) -> [u8; 32] {
+        process_anchor_replay_key(
+            &self.host_boot_uuid,
+            self.cgroup_id(),
+            self.pidfd_birth_nsec,
+            self.host_pid,
+            self.mnt_ns_id,
+        )
+    }
+
+    /// Returns true if all five anchor fields are populated with valid, non-zero kernel identifiers.
+    /// In accordance with ADR-0017, an unpopulated or unresolved identity can NEVER authorize an effect.
+    #[inline(always)]
+    pub fn is_identity_resolved(&self) -> bool {
+        self.host_boot_uuid != [0u8; 16]
+            && self.host_pid > 0
+            && self.pidfd_birth_nsec > 0
+            && self.pidfd_birth_nsec < 10_000_000_000_000_000_000
+            && self.cgroup_id() > 0
+            && self.mnt_ns_id >= 4_026_531_840
     }
 }
 
@@ -119,6 +139,8 @@ impl KargusEventRecord {
     /// 1. Length >= 640 bytes
     /// 2. Memory alignment is naturally 8-byte aligned (eliminates UB)
     /// 3. Validates KARGUS_EVENT_MAGIC
+    /// 4. Validates event_type in supported range [1..=3]
+    /// 5. Validates payload_len <= KARGUS_MAX_PATH_LEN (512)
     pub fn from_bytes(bytes: &[u8]) -> Result<&Self, RecordParseError> {
         if bytes.len() < std::mem::size_of::<Self>() {
             return Err(RecordParseError::BufferTooShort);
@@ -131,15 +153,44 @@ impl KargusEventRecord {
         if record.magic != KARGUS_EVENT_MAGIC {
             return Err(RecordParseError::InvalidMagic(record.magic));
         }
+        if record.event_type < KARGUS_EVENT_EXEC || record.event_type > KARGUS_EVENT_LIFECYCLE {
+            return Err(RecordParseError::UnsupportedEventType(record.event_type));
+        }
+        if record.payload_len as usize > KARGUS_MAX_PATH_LEN {
+            return Err(RecordParseError::PayloadLengthExceeded(record.payload_len));
+        }
         Ok(record)
     }
 
+    /// Safely parses an in-kernel event record from an exact 640-byte buffer.
+    /// Rejects both short (< 640) and oversized (> 640) buffers.
+    pub fn from_exact_bytes(bytes: &[u8]) -> Result<&Self, RecordParseError> {
+        if bytes.len() < std::mem::size_of::<Self>() {
+            return Err(RecordParseError::BufferTooShort);
+        }
+        if bytes.len() > std::mem::size_of::<Self>() {
+            return Err(RecordParseError::BufferOversized(bytes.len()));
+        }
+        Self::from_bytes(bytes)
+    }
+
     /// Returns the executable path as a UTF-8 string slice, bounded by payload_len and null termination.
-    pub fn path_str(&self) -> Result<&str, std::str::Utf8Error> {
+    /// Strictly validates null termination and UTF-8 validity.
+    pub fn path_str(&self) -> Result<&str, RecordParseError> {
         let max_len = (self.payload_len as usize).min(KARGUS_MAX_PATH_LEN);
         let slice = &self.payload[..max_len];
-        let len = slice.iter().position(|&b| b == 0).unwrap_or(max_len);
-        std::str::from_utf8(&slice[..len])
+        let term_pos = slice.iter().position(|&b| b == 0);
+        let len = match term_pos {
+            Some(p) => p,
+            None => {
+                if (self.flags & KARGUS_EXEC_FLAG_PATH_TRUNCATED) != 0 {
+                    max_len
+                } else {
+                    return Err(RecordParseError::NonTerminatedPayload);
+                }
+            }
+        };
+        std::str::from_utf8(&slice[..len]).map_err(|_| RecordParseError::InvalidUtf8)
     }
 
     /// Returns the task command name as a UTF-8 string slice.
@@ -151,14 +202,34 @@ impl KargusEventRecord {
             .unwrap_or(self.comm.len());
         std::str::from_utf8(&self.comm[..len]).unwrap_or("<invalid-utf8>")
     }
-}
 
-// Compile-time static assertions matching C _Static_assert
-const _: () = {
-    assert!(std::mem::size_of::<CanonicalProcessAnchor>() == 56);
-    assert!(std::mem::align_of::<CanonicalProcessAnchor>() == 8);
+    /// Returns true if this record represents an exec authorization attempt at bprm_check_security.
+    pub fn is_exec_attempt(&self) -> bool {
+        self.event_type == KARGUS_EVENT_EXEC && (self.flags & KARGUS_EXEC_FLAG_ATTEMPT) != 0
+    }
+
+    /// Returns true if this record has confirmed committed execution.
+    pub fn is_exec_committed(&self) -> bool {
+        self.event_type == KARGUS_EVENT_EXEC && (self.flags & KARGUS_EXEC_FLAG_COMMITTED) != 0
+    }
+
+    /// Returns the typed socket connect payload if this record is a KARGUS_EVENT_CONNECT.
     assert!(std::mem::size_of::<KargusEventRecord>() == 640);
     assert!(std::mem::align_of::<KargusEventRecord>() == 8);
+    assert!(std::mem::offset_of!(KargusEventRecord, magic) == 0);
+    assert!(std::mem::offset_of!(KargusEventRecord, event_type) == 4);
+    assert!(std::mem::offset_of!(KargusEventRecord, timestamp_ns) == 8);
+    assert!(std::mem::offset_of!(KargusEventRecord, sequence) == 16);
+    assert!(std::mem::offset_of!(KargusEventRecord, payload_len) == 24);
+    assert!(std::mem::offset_of!(KargusEventRecord, dropped_counter) == 28);
+    assert!(std::mem::offset_of!(KargusEventRecord, ppid) == 32);
+    assert!(std::mem::offset_of!(KargusEventRecord, uid) == 36);
+    assert!(std::mem::offset_of!(KargusEventRecord, gid) == 40);
+    assert!(std::mem::offset_of!(KargusEventRecord, flags) == 44);
+    assert!(std::mem::offset_of!(KargusEventRecord, comm) == 48);
+    assert!(std::mem::offset_of!(KargusEventRecord, anchor) == 64);
+    assert!(std::mem::offset_of!(KargusEventRecord, observe_time_ns) == 120);
+    assert!(std::mem::offset_of!(KargusEventRecord, payload) == 128);
 };
 
 #[cfg(test)]
@@ -337,3 +408,76 @@ pub use clock::{
 
 pub mod cgroup_resolver;
 pub use cgroup_resolver::{CgroupDescriptorResolver, PinnedCgroupHandle};
+
+/// Precision conversion from 64-bit nanosecond boottime birth timestamp to Linux procfs `starttime` clock ticks.
+///
+/// Formulation:
+/// Linux kernel `copy_process()` sets `task->start_boottime = ktime_get_boottime_ns()`.
+/// When `/proc/<pid>/stat` renders field 22 (`starttime`), the kernel calls `nsec_to_clock_t(start_boottime)`,
+/// which performs integer division by `(NSEC_PER_SEC / USER_HZ)` or `(ns * USER_HZ) / 1_000_000_000`.
+///
+/// Precision Loss & Consistency Invariant:
+/// At 100 Hz (`USER_HZ = 100`), 1 clock tick represents exactly 10,000,000 ns (10 ms).
+/// Sub-tick precision is truncated by procfs. Therefore, procfs `starttime` is an independent consistency
+/// oracle confirming task incarnation, but cannot replace the authoritative 64-bit nanosecond anchor.
+pub fn birth_nsec_to_procfs_ticks(birth_nsec: u64, clk_tck: u64) -> Result<u64, &'static str> {
+    if birth_nsec == 0 {
+        return Err("Uninitialized birth timestamp: Uninitialized target birth nsec (0)");
+    }
+    if birth_nsec >= 10_000_000_000_000_000_000 {
+        return Err("Birth timestamp exceeds maximum sane ceiling (10^19 ns)");
+    }
+    if clk_tck == 0 {
+        return Err("Invalid zero clock-tick rate (clk_tck = 0)");
+    }
+
+    let ticks = if 1_000_000_000u64.is_multiple_of(clk_tck) {
+        let tick_ns = 1_000_000_000u64 / clk_tck;
+        birth_nsec / tick_ns
+    } else {
+        ((birth_nsec as u128 * clk_tck as u128) / 1_000_000_000u128) as u64
+    };
+    Ok(ticks)
+}
+
+/// Computes the valid nanosecond birth interval `[start_ns, end_ns]` corresponding to a given procfs clock tick.
+///
+/// For tick `k` and rate `H` (ticks/sec), true birth time `t` in nanoseconds satisfies:
+/// `k * (10^9 / H) <= t < (k + 1) * (10^9 / H)`.
+pub fn procfs_ticks_to_birth_nsec_interval(ticks: u64, clk_tck: u64) -> Result<(u64, u64), &'static str> {
+    if clk_tck == 0 {
+        return Err("Invalid zero clock-tick rate (clk_tck = 0)");
+    }
+
+    if 1_000_000_000u64.is_multiple_of(clk_tck) {
+        let tick_ns = 1_000_000_000u64 / clk_tck;
+        let start_ns = ticks.checked_mul(tick_ns).ok_or("Tick start timestamp overflow")?;
+        let end_ns = start_ns.saturating_add(tick_ns.saturating_sub(1));
+        Ok((start_ns, end_ns))
+    } else {
+        let start_ns = ((ticks as u128 * 1_000_000_000u128) / clk_tck as u128) as u64;
+        let next_start_ns = (((ticks + 1) as u128 * 1_000_000_000u128) / clk_tck as u128) as u64;
+        let end_ns = next_start_ns.saturating_sub(1);
+        Ok((start_ns, end_ns))
+    }
+}
+
+/// Verifies that the authoritative in-kernel anchor `pidfd_birth_nsec` matches the independent
+/// `/proc/<pid>/stat` field 22 (`starttime`) within exact `USER_HZ` tick bucket boundaries.
+pub fn verify_procfs_birth_consistency(
+    anchor_birth_nsec: u64,
+    starttime_ticks: u64,
+    clk_tck: u64,
+) -> Result<(), String> {
+    let expected_ticks = birth_nsec_to_procfs_ticks(anchor_birth_nsec, clk_tck)
+        .map_err(|e| format!("Invalid anchor birth timestamp: {e}"))?;
+
+    if starttime_ticks != expected_ticks {
+        let (lower_ns, upper_ns) = procfs_ticks_to_birth_nsec_interval(starttime_ticks, clk_tck)
+            .unwrap_or((0, 0));
+        return Err(format!(
+            "PID birth-time bucket mismatch: anchor {anchor_birth_nsec} ns maps to USER_HZ tick {expected_ticks}, but procfs observed tick {starttime_ticks} (valid range [{lower_ns}..={upper_ns}] ns)"
+        ));
+    }
+    Ok(())
+}

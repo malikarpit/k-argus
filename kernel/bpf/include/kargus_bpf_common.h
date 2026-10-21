@@ -3,6 +3,7 @@
 
 #include "kargus_process_anchor.h"
 
+#define KARGUS_BPF_ABI_VERSION 2U
 #define KARGUS_EVENT_MAGIC 0x4B415247U /* "KARG" in ASCII */
 
 /* Event Types */
@@ -15,6 +16,10 @@
 #define KARGUS_EXEC_FLAG_PATH_TRUNCATED     (1U << 1) /* Path exceeded KARGUS_MAX_PATH_LEN */
 #define KARGUS_EXEC_FLAG_INTERPRETER        (1U << 2) /* Script shebang / dynamic linker execution */
 #define KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN (1U << 3) /* Cgroup ancestor traversal uncertain/failed (R-04) */
+#define KARGUS_EXEC_FLAG_ATTEMPT            (1U << 4) /* Pre-exec bprm_check_security authorization attempt */
+#define KARGUS_EXEC_FLAG_COMMITTED          (1U << 5) /* Post-exec confirmed binary execution */
+#define KARGUS_EXEC_FLAG_NONTERMINATED      (1U << 6) /* Path buffer was not null terminated at entry */
+#define KARGUS_EXEC_FLAG_FAILED             (1U << 7) /* Exec attempt failed or was denied */
 
 /* In-Kernel Containment Policy Flags (ADR-0015, Phase ENG-10) */
 #define KARGUS_DENY_EXEC    (1U << 0) /* Drop binary execution in bprm_check_security (-EPERM) */
@@ -71,6 +76,8 @@ struct kargus_event_record {
 _Static_assert(sizeof(struct kargus_process_anchor_raw) == 56, "kargus_process_anchor_raw must be exactly 56 bytes");
 _Static_assert(sizeof(struct kargus_event_record) == 640, "kargus_event_record must be exactly 640 bytes (10 * 64B cache lines)");
 _Static_assert(sizeof(struct kargus_lsm_policy_value) == 32, "kargus_lsm_policy_value must be exactly 32 bytes");
+_Static_assert(__builtin_offsetof(struct kargus_event_record, anchor) == 64, "anchor must start at offset 64");
+_Static_assert(__builtin_offsetof(struct kargus_event_record, payload) == 128, "payload must start at offset 128");
 #endif
 
 #endif /* __KARGUS_BPF_COMMON_H__ */

@@ -292,6 +292,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     record->uid = (__u32)uid_gid;
     record->gid = (__u32)(uid_gid >> 32);
     record->flags = traversal_uncertainty;
+    record->flags |= KARGUS_EXEC_FLAG_ATTEMPT; /* Execution attempt at bprm_check_security */
 
     bpf_get_current_comm(record->comm, sizeof(record->comm));
 
@@ -415,4 +416,3 @@ int BPF_PROG(kargus_file_open, struct file *file)
 
     return 0;
 }
-
