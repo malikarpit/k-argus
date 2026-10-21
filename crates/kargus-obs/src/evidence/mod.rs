@@ -3,13 +3,20 @@
 //! Transforms normalized ObservationEvent (O1) into tamper-evident in-toto DSSE EvidenceObject (O2).
 //! Conforms to ADR-0004, ADR-0005, ADR-0016, and INV-E01..INV-E07.
 
+pub mod framing;
 pub mod pae;
 pub mod replay;
 pub mod signer;
 
+pub use framing::{
+    verify_socket_peer_uid, DecoderError, FrameDecoder, DEFAULT_MAX_FRAME_SIZE,
+    HARD_MAX_FRAME_CEILING,
+};
 pub use pae::{PaeEncoder, DSSE_PAYLOAD_TYPE_JSON, DSSE_PAYLOAD_TYPE_PROTO};
-pub use replay::ShardedReplayCache;
-pub use signer::{DsseError, EvidenceSigner, EvidenceVerifier};
+pub use replay::{PersistentSequenceStore, ShardedReplayCache};
+pub use signer::{
+    DsseError, EnrolledKey, EnrolledSignerRegistry, EvidenceSigner, EvidenceVerifier, KeyStatus,
+};
 
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -39,6 +46,45 @@ pub struct EvidenceObject {
 
     #[prost(message, repeated, tag = "3")]
     pub signatures: Vec<SignatureEntry>,
+}
+
+/// Errors that can occur when attempting to admit a signed evidence assertion into authoritative state.
+#[derive(Debug, thiserror::Error)]
+pub enum AdmitError {
+    #[error("Failed to decode observation event payload: {0}")]
+    Decode(#[from] prost::DecodeError),
+    #[error("Observation failed invariant validation: {0}")]
+    Validation(#[from] crate::validator::ValidationError),
+}
+
+/// An unadmitted, signed assertion received across a trust boundary (INV-E01, ADR-0020).
+/// 
+/// Core Doctrine:
+/// Authentication != Trust  &&  Evidence != Authority  &&  Assessment != Execution.
+/// 
+/// A cryptographically valid signature over an EvidenceObject proves only that an enrolled
+/// sensor produced the claim; it does NOT prove that the claimed state is true or that
+/// the event is admitted into Zone 2 authoritative state. The receiving assessor must
+/// independently validate observation invariants (e.g. via ObservationValidator / Phi_admit).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EvidenceAssertion {
+    pub envelope: EvidenceObject,
+    pub verified_signer_key_id: String,
+}
+
+impl EvidenceAssertion {
+    /// Validates the assertion against the observation validator, admitting it only
+    /// if its internal state obeys all security invariants.
+    pub fn admit_observation(
+        &self,
+        now_ns: u64,
+    ) -> Result<crate::normalizer::ObservationEvent, AdmitError> {
+        let event = crate::normalizer::ObservationEvent::decode(&self.envelope.payload[..])
+            .map_err(AdmitError::Decode)?;
+        crate::validator::ObservationValidator::validate(&event, now_ns)
+            .map_err(AdmitError::Validation)?;
+        Ok(event)
+    }
 }
 
 impl EvidenceObject {
@@ -84,6 +130,20 @@ impl EvidenceObject {
             });
         }
         self.verify_signature(verifying_key)
+    }
+
+    /// Verifies the envelope against an EnrolledSignerRegistry and converts it into an EvidenceAssertion.
+    pub fn verify_against_registry(
+        &self,
+        registry: &EnrolledSignerRegistry,
+        expected_payload_type: &str,
+        current_time_ns: u64,
+    ) -> Result<EvidenceAssertion, DsseError> {
+        let key_entry = registry.verify_evidence(self, expected_payload_type, current_time_ns)?;
+        Ok(EvidenceAssertion {
+            envelope: self.clone(),
+            verified_signer_key_id: key_entry.key_id.clone(),
+        })
     }
 
     /// Serializes the EvidenceObject into 4-byte big-endian length-prefixed bytes for UDS streaming (ADR-0006).
