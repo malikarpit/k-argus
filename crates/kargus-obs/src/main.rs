@@ -6,7 +6,7 @@
 //! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
 use kargus_common::{
-    try_monotonic_now_ns, CanonicalProcessAnchor, KargusEventRecord, PersistentEpochStore,
+    try_boottime_now_ns, CanonicalProcessAnchor, KargusEventRecord, PersistentEpochStore,
     KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
 };
 use kargus_ebpf::BpfObserver;
@@ -16,6 +16,7 @@ use kargus_obs::evidence::{
 };
 use kargus_obs::normalizer::{AsyncHashEnricher, HashJob, ReusableNormalizer};
 use kargus_obs::validator::ObservationValidator;
+use kargus_obs::LossAccountingLedger;
 use prost::Message;
 use std::env;
 use std::fs::OpenOptions;
@@ -51,10 +52,13 @@ struct DaemonConfig {
     dsse_mode: bool,
     socket_path: Option<String>,
     socket_peer_uid: Option<u32>,
+    mesh_socket_path: Option<String>,
+    mesh_socket_peer_uid: Option<u32>,
     mock_mode: bool,
     key_file: Option<String>,
     epoch_file: Option<String>,
     allow_direct_bpf_load: bool,
+    consume_mode: bool,
 }
 
 impl DaemonConfig {
@@ -67,10 +71,13 @@ impl DaemonConfig {
         let mut dsse_mode = false;
         let mut socket_path = None;
         let mut socket_peer_uid = None;
+        let mut mesh_socket_path = None;
+        let mut mesh_socket_peer_uid = None;
         let mut mock_mode = false;
         let mut key_file = None;
         let mut epoch_file = None;
         let mut allow_direct_bpf_load = false;
+        let mut consume_mode = false;
 
         let mut i = 1;
         while i < args.len() {
@@ -134,6 +141,25 @@ impl DaemonConfig {
                     eprintln!("[FATAL] --socket-peer-uid requires a UID.");
                     std::process::exit(2);
                 }
+                "--mesh-socket-out" if i + 1 < args.len() => {
+                    mesh_socket_path = Some(args[i + 1].clone());
+                    i += 1;
+                }
+                "--mesh-socket-out" => {
+                    eprintln!("[FATAL] --mesh-socket-out requires a path.");
+                    std::process::exit(2);
+                }
+                "--mesh-socket-peer-uid" if i + 1 < args.len() => {
+                    mesh_socket_peer_uid = Some(args[i + 1].parse().unwrap_or_else(|_| {
+                        eprintln!("[FATAL] --mesh-socket-peer-uid must be a numeric UID.");
+                        std::process::exit(2);
+                    }));
+                    i += 1;
+                }
+                "--mesh-socket-peer-uid" => {
+                    eprintln!("[FATAL] --mesh-socket-peer-uid requires a UID.");
+                    std::process::exit(2);
+                }
                 "--mock" => {
                     mock_mode = true;
                 }
@@ -157,6 +183,9 @@ impl DaemonConfig {
                 "--allow-direct-bpf-load" => {
                     allow_direct_bpf_load = true;
                 }
+                "--consume" => {
+                    consume_mode = true;
+                }
                 "--help" | "-h" => {
                     println!("K-ARGUS Zone 1 Ingress Observation Broker Daemon");
                     println!("Usage: kargus-obs [OPTIONS]");
@@ -164,10 +193,13 @@ impl DaemonConfig {
                     println!("  --bpf-obj <PATH>          Path to compiled BPF object (default: kernel/bpf/kargus_lsm_exec.bpf.o)");
                     println!("  --timeout-ms <MS>         Ring buffer poll timeout (default: 100)");
                     println!("  --count <N>               Exit after processing N events (default: 0 for continuous)");
+                    println!("  --consume                 Drain via zero-syscall ring_buffer__consume (hybrid/fast-path)");
                     println!("  --json                    Emit structured JSON to stdout");
                     println!("  --dsse                    Emit in-toto DSSE signed evidence envelopes in JSON mode");
                     println!("  --socket-out <PATH>       Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
                     println!("  --socket-peer-uid <N>     Required peer UID when --socket-out is configured");
+                    println!("  --mesh-socket-out <PATH>  Stream framed DSSE Protobuf to mesh gateway UDS socket");
+                    println!("  --mesh-socket-peer-uid <N> Required peer UID when --mesh-socket-out is configured");
                     println!("  --key-file <PATH>         Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
                     println!("  --epoch-file <PATH>       Private persistent monotonic epoch state (required outside --mock)");
                     println!("  --allow-direct-bpf-load   Allow direct BPF probe loading without pre-pinned loader maps (R-03)");
@@ -196,10 +228,13 @@ impl DaemonConfig {
             dsse_mode,
             socket_path,
             socket_peer_uid,
+            mesh_socket_path,
+            mesh_socket_peer_uid,
             mock_mode,
             key_file,
             epoch_file,
             allow_direct_bpf_load,
+            consume_mode,
         }
     }
 }
@@ -496,10 +531,12 @@ fn main() {
         }
     }
 
+    let loss_ledger = Arc::new(LossAccountingLedger::new());
     let (egress_tx, egress_rx) = sync_channel::<Vec<u8>>(16384);
     let egress_thread = if let Some(stream) = ipc_stream {
         let sock_path = config.socket_path.clone();
         let peer_uid = config.socket_peer_uid;
+        let egress_ledger = Arc::clone(&loss_ledger);
         Some(
             std::thread::Builder::new()
                 .name("kargus-obs-egress".to_string())
@@ -530,13 +567,69 @@ fn main() {
                                 }
                             }
                         }
-                        if !sent {
+                        if sent {
+                            egress_ledger.record_egress_success();
+                        } else {
                             eprintln!("[OBS-EGRESS] Dropped frame or error writing to Zone 2 UDS");
                             EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
+                            egress_ledger.record_egress_drop();
                         }
                     }
                 })
                 .expect("Failed to spawn egress worker thread"),
+        )
+    } else {
+        None
+    };
+
+    if config.mesh_socket_path.is_some() && config.mesh_socket_peer_uid.is_none() {
+        eprintln!("[FATAL] --mesh-socket-peer-uid is required with --mesh-socket-out.");
+        std::process::exit(1);
+    }
+
+    let (mesh_egress_tx, mesh_egress_rx) = sync_channel::<Vec<u8>>(4096);
+    let mesh_egress_thread = if let Some(ref m_path) = config.mesh_socket_path {
+        let m_sock_path = m_path.clone();
+        let m_peer_uid = config.mesh_socket_peer_uid.unwrap();
+        let mesh_ledger = Arc::clone(&loss_ledger);
+        eprintln!("  Configured Mesh Gateway fanout UDS socket: {}", m_sock_path);
+        Some(
+            std::thread::Builder::new()
+                .name("kargus-obs-mesh-egress".to_string())
+                .spawn(move || {
+                    let mut current_stream: Option<UnixStream> = None;
+                    while let Ok(frame) = mesh_egress_rx.recv() {
+                        let mut sent = false;
+                        for _ in 0..2 {
+                            if let Some(ref mut s) = current_stream {
+                                let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
+                                let _ = s.set_read_timeout(Some(Duration::from_millis(1000)));
+                                if s.write_all(&frame).is_ok() {
+                                    let mut ack = [0u8; 4];
+                                    if s.read_exact(&mut ack).is_ok()
+                                        && u32::from_be_bytes(ack) == 0
+                                    {
+                                        sent = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            current_stream = None;
+                            if let Ok(new_s) = UnixStream::connect(&m_sock_path) {
+                                if verify_socket_peer_uid(&new_s, m_peer_uid).is_ok() {
+                                    current_stream = Some(new_s);
+                                }
+                            }
+                        }
+                        if sent {
+                            mesh_ledger.record_mesh_egress_success();
+                        } else {
+                            eprintln!("[OBS-MESH-EGRESS] Dropped frame or error writing to mesh UDS");
+                            mesh_ledger.record_mesh_egress_drop();
+                        }
+                    }
+                })
+                .expect("Failed to spawn mesh egress worker thread"),
         )
     } else {
         None
@@ -550,23 +643,28 @@ fn main() {
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
-        let poll_res = observer.poll_events(config.timeout_ms, |record| {
+        let mut event_handler = |record: &KargusEventRecord| -> Result<(), ()> {
             // Track in-kernel drop counter to detect upstream saturation or skew (SEC-KERN-04, INV-E06)
-            if record.dropped_counter > last_kernel_drops {
-                let delta = record.dropped_counter - last_kernel_drops;
+            let drops_delta = if record.dropped_counter > last_kernel_drops {
+                let delta = (record.dropped_counter - last_kernel_drops) as u64;
                 eprintln!("[OBS-KERNEL-DROPS] In-kernel drop detected: +{} (cumulative: {})", delta, record.dropped_counter);
                 last_kernel_drops = record.dropped_counter;
+                delta
             } else if record.dropped_counter < last_kernel_drops {
                 eprintln!("[WARN INV-E06] In-kernel drop counter non-monotonic: {} < {}", record.dropped_counter, last_kernel_drops);
-            }
+                0
+            } else {
+                0
+            };
+            loss_ledger.record_kernel_batch(1, drops_delta);
 
             // Stamp each callback when the broker actually receives this event;
             // sampling before poll would let an empty wait age every event in
             // the next batch and manufacture stale receive coordinates.
-            let receive_ns = match try_monotonic_now_ns() {
+            let receive_ns = match try_boottime_now_ns() {
                 Ok(timestamp) => timestamp,
                 Err(error) => {
-                    eprintln!("[FATAL] Monotonic clock unavailable on observation path: {}", error);
+                    eprintln!("[FATAL] Boottime clock unavailable on observation path: {}", error);
                     std::process::exit(1);
                 }
             };
@@ -598,6 +696,7 @@ fn main() {
             // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
             if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {
                 eprintln!("[REJECT INV-E07] Observation validation failed: {}", e);
+                loss_ledger.record_validation_rejected();
                 total_rejected += 1;
                 return Ok(());
             }
@@ -606,9 +705,12 @@ fn main() {
             let sensor_id = "kargus-node-local";
             if let Err(e) = replay_cache.check_sequence(sensor_id, session_epoch, obs.kernel_sequence) {
                 eprintln!("[REJECT INV-E07] Sequence check failed: {}", e);
+                loss_ledger.record_validation_rejected();
                 total_rejected += 1;
                 return Ok(());
             }
+
+            loss_ledger.record_validation_admitted();
 
             // 3. Serialize payload bytes for deduplication & DSSE envelope (Zero heap allocation arena)
             proto_encode_buf.clear();
@@ -622,6 +724,7 @@ fn main() {
             let digest: [u8; 32] = blake3::hash(&proto_encode_buf).into();
             if !replay_cache.check_and_insert(&digest) {
                 eprintln!("[REJECT INV-E06] Replay attack detected for event {} (duplicate digest)", obs.event_id);
+                loss_ledger.record_dedup_duplicate();
                 total_rejected += 1;
                 return Ok(());
             }
@@ -629,17 +732,34 @@ fn main() {
             // 5. Wrap in in-toto DSSE Signed EvidenceObject (Phase ENG-04-B03)
             let evidence = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, proto_encode_buf.clone());
 
-            // 6. Decoupled asynchronous IPC streaming to UDS (Option A, ADR-0006, VULN-06)
-            if egress_thread.is_some() {
+            // 6. Decoupled asynchronous IPC streaming to UDS (Option A, ADR-0006, VULN-06, C06-B02)
+            if egress_thread.is_some() || mesh_egress_thread.is_some() {
                 if let Ok(()) = evidence.serialize_framed(&mut framed_evidence_buf) {
-                    match egress_tx.try_send(framed_evidence_buf.clone()) {
-                        Ok(()) => {}
-                        Err(TrySendError::Full(_)) => {
-                            eprintln!("[DROP VULN-06] Egress buffer saturated; dropping frame to protect kernel ring buffer drain SLA");
-                            EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
+                    if egress_thread.is_some() {
+                        match egress_tx.try_send(framed_evidence_buf.clone()) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => {
+                                eprintln!("[DROP VULN-06] Local egress buffer saturated; dropping frame to protect kernel ring buffer drain SLA");
+                                EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
+                                loss_ledger.record_broker_queue_drop();
+                            }
+                            Err(TrySendError::Disconnected(_)) => {
+                                eprintln!("[ERROR] Local egress worker disconnected");
+                            }
                         }
-                        Err(TrySendError::Disconnected(_)) => {
-                            eprintln!("[ERROR] Egress worker disconnected");
+                    }
+
+                    if mesh_egress_thread.is_some() {
+                        match mesh_egress_tx.try_send(framed_evidence_buf.clone()) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => {
+                                eprintln!("[DROP MESH-FANOUT] Mesh fanout buffer saturated; dropping mesh frame without stalling local assessor delivery");
+                                loss_ledger.record_mesh_egress_drop();
+                            }
+                            Err(TrySendError::Disconnected(_)) => {
+                                eprintln!("[ERROR] Mesh egress worker disconnected");
+                                loss_ledger.record_mesh_egress_drop();
+                            }
                         }
                     }
                 }
@@ -667,7 +787,17 @@ fn main() {
 
             total_processed += 1;
             Ok(())
-        });
+        };
+
+        let poll_res = if config.consume_mode {
+            let res = observer.consume_events(&mut event_handler);
+            if res.as_ref().map(|&n| n == 0).unwrap_or(false) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            res
+        } else {
+            observer.poll_events(config.timeout_ms, &mut event_handler)
+        };
 
         if let Err(e) = poll_res {
             eprintln!("[ERROR] Observer polling error: {}", e);
@@ -702,6 +832,16 @@ fn main() {
     if egress_drops > 0 {
         eprintln!("  Total Egress Drops (Saturated IPC): {}", egress_drops);
     }
+    eprintln!("=== Loss Accounting Ledger ===");
+    eprintln!("  Kernel Received: {}", loss_ledger.kernel_received.load(Ordering::Relaxed));
+    eprintln!("  Kernel Drops: {}", loss_ledger.kernel_drops.load(Ordering::Relaxed));
+    eprintln!("  Broker Validated: {}", loss_ledger.broker_validated.load(Ordering::Relaxed));
+    eprintln!("  Broker Rejected: {}", loss_ledger.broker_rejected.load(Ordering::Relaxed));
+    eprintln!("  Dedup Duplicates: {}", loss_ledger.dedup_duplicates.load(Ordering::Relaxed));
+    eprintln!("  Egress Sent: {}", loss_ledger.egress_sent.load(Ordering::Relaxed));
+    eprintln!("  Egress Drops: {}", loss_ledger.egress_drops.load(Ordering::Relaxed));
+    eprintln!("  Total Telemetry Loss: {}", loss_ledger.total_loss());
+    eprintln!("  Broker Accounting Closed: {}", loss_ledger.is_broker_accounting_closed());
 
     if drop_count > 0 {
         eprintln!(

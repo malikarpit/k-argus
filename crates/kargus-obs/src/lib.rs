@@ -8,12 +8,14 @@ pub mod timing;
 pub mod validator;
 
 pub use backpressure::{
-    BackpressureError, BoundedDedupArena, BoundedEventQueue, RecoveryRateLimiter,
-    DEFAULT_MAX_DEDUP_CAPACITY, DEFAULT_MAX_QUEUE_CAPACITY,
+    BackpressureError, BoundedDedupArena, BoundedEventQueue, LossAccountingLedger,
+    RecoveryRateLimiter, DEFAULT_MAX_DEDUP_CAPACITY, DEFAULT_MAX_QUEUE_CAPACITY,
 };
 pub use evidence::{
-    EvidenceObject, EvidenceSigner, EvidenceVerifier, PaeEncoder, ShardedReplayCache,
-    SignatureEntry,
+    verify_socket_peer_uid, AdmitError, DecoderError, EnrolledKey, EnrolledSignerRegistry,
+    EvidenceAssertion, EvidenceObject, EvidenceSigner, EvidenceVerifier, FrameDecoder, KeyStatus,
+    PaeEncoder, PersistentSequenceStore, ShardedReplayCache, SignatureEntry, DEFAULT_MAX_FRAME_SIZE,
+    HARD_MAX_FRAME_CEILING,
 };
 pub use normalizer::{
     AsyncHashEnricher, FramingError, HashJob, HashStore, ObservationEvent, ReusableNormalizer,
