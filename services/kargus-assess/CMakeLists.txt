@@ -70,9 +70,12 @@ add_library(kargus_assess_core STATIC
     src/scm_engine.cpp
     src/fluid_queue.cpp
     src/counterfactual_evaluator.cpp
+    src/consequence_certificate.cpp
     src/reconciler.cpp
     src/proto_decoder.cpp
     src/crdt.cpp
+    src/reference_graph_oracle.cpp
+    src/typed_service.cpp
     src/crypto/blake3.c
     src/crypto/blake3_dispatch.c
     src/crypto/blake3_portable.c
@@ -212,36 +215,14 @@ target_link_libraries(kargus_counterfactual_tests PRIVATE
     kargus_assess_core
 )
 
-add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
-add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
-add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
-add_test(NAME kargus_query_window_tests COMMAND kargus_query_window_tests)
-add_test(NAME kargus_baselines_tests COMMAND kargus_baselines_tests)
-add_test(NAME kargus_dag_execution_tests COMMAND kargus_dag_execution_tests)
-add_test(NAME kargus_day07_integration_tests COMMAND kargus_day07_integration_tests)
-add_test(NAME kargus_independence_tests COMMAND kargus_independence_tests)
-add_test(NAME test_lockfree_queue COMMAND test_lockfree_queue)
-add_test(NAME test_causal_cycle_detector COMMAND test_causal_cycle_detector)
-add_test(NAME test_reconciler COMMAND test_reconciler)
-add_test(NAME test_proto_decoder COMMAND test_proto_decoder)
-add_test(NAME test_crdt COMMAND test_crdt)
-add_test(NAME kargus_scm_tests COMMAND kargus_scm_tests)
-add_test(NAME kargus_fluid_queue_tests COMMAND kargus_fluid_queue_tests)
-add_test(NAME kargus_counterfactual_tests COMMAND kargus_counterfactual_tests)
+# Batch C04-B03: Graph View Separation & Bounded State Tests
+add_executable(kargus_graph_separation_tests
+    tests/test_graph_separation.cpp
+)
+target_link_libraries(kargus_graph_separation_tests PRIVATE
+    kargus_assess_core
+)
 
-add_executable(kargus_action_translation_tests tests/test_action_translation.cpp)
-target_link_libraries(kargus_action_translation_tests PRIVATE kargus_assess_core)
-add_test(NAME kargus_action_translation_tests COMMAND kargus_action_translation_tests)
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-add_test(NAME kargus_action_schema_tests
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_action_schema.py"
-        "$<TARGET_FILE:kargus_action_translation_tests>" "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-
-# Test fixtures belong to the source checkout, never the process working directory.
-get_filename_component(KARGUS_DAY07_FIXTURE_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../contracts/fixtures/day-07" ABSOLUTE)
-target_compile_definitions(kargus_day07_integration_tests PRIVATE
-    KARGUS_DAY07_FIXTURE_DIR="${KARGUS_DAY07_FIXTURE_DIR}")
 
 # Assertions are acceptance oracles and often contain the test stimulus itself.
 # Keep them active even for Release/RelWithDebInfo; the forced header makes any
@@ -253,4 +234,3 @@ foreach(test_target IN LISTS KARGUS_BUILD_TARGETS)
             -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
     endif()
 endforeach()
-

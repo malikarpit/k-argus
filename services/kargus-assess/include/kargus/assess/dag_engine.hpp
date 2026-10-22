@@ -75,11 +75,15 @@ struct DagNode {
 };
 
 /**
- * Typed classification of causal graph edges (R-09).
+ * Typed classification of causal graph edges across separate architectural views (ADR-0014, C04-B03).
  */
 enum class EdgeType : uint8_t {
-    Lineage = 0,   // OS parent-to-child process spawning edge (fork/clone/exec)
-    Transition = 1 // Same-process temporal state transition edge (intra-process history)
+    Lineage = 0,            // OS parent-to-child process spawning edge (fork/clone/exec, G_lin)
+    Transition = 1,         // Same-process temporal state transition edge (intra-process history)
+    EvidenceDerivation = 2, // Evidence derived from upstream observation or transform (G_evid)
+    ServiceDependence = 3,  // Logical microservice / IPC dependence (G_svc, NEVER inferred from PPID)
+    Influence = 4,          // Corroboration, contradiction, or fault propagation (G_inf)
+    Assurance = 5           // Cryptographic signing, DSSE verification, and trust binding (G_ass)
 };
 
 /**
@@ -189,17 +193,32 @@ public:
      */
     [[nodiscard]] std::optional<NodeId> get_lineage_parent(const NodeId& id) const;
 
-    [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
-    [[nodiscard]] size_t edge_count() const noexcept { return edges_.size(); }
+    /**
+     * Returns list of child process node IDs via Lineage edges (G_lin view).
+     */
+    [[nodiscard]] std::vector<NodeId> get_lineage_children(const NodeId& id) const;
 
-    void clear() noexcept;
+    /**
+     * Adds an explicit logical service dependency edge (G_svc view).
+     * Enforces the architectural rule: Service dependencies CANNOT be inferred from PPID.
+     */
+    bool add_service_dependency(const NodeId& client, const NodeId& service, double weight = 1.0);
 
-private:
-    std::unordered_map<NodeId, DagNode> nodes_;
-    std::vector<DagEdge> edges_;
-    std::unordered_map<NodeId, std::vector<NodeId>> adj_;     // from -> [to]
-    std::unordered_map<NodeId, std::vector<NodeId>> rev_adj_; // to -> [from]
-    std::unordered_map<NodeId, size_t> in_degree_;
+    /**
+     * Returns true if client has a logical service dependency on service.
+     */
+    [[nodiscard]] bool has_service_dependency(const NodeId& client, const NodeId& service) const;
+
+    /**
+     * Returns list of logical service dependencies for the given client node (G_svc view).
+     */
+    [[nodiscard]] std::vector<NodeId> get_service_dependencies(const NodeId& id) const;
+
+    /**
+     * Returns all edges filtered by EdgeType (supporting view separation).
+     */
+    [[nodiscard]] std::vector<DagEdge> get_edges_by_type(EdgeType type) const;
+
 };
 
 // ============================================================================
@@ -294,4 +313,3 @@ private:
 };
 
 } // namespace kargus::assess
-

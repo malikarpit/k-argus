@@ -1,0 +1,128 @@
+{
+  "matrix_version": "2.1.0",
+  "description": "Deterministic test matrix for K-ARGUS Graph View Separation and Bounded State Invariants (Batch C04-B03)",
+  "scenarios": [
+    {
+      "scenario_id": "GRAPH-CHAIN-01",
+      "type": "chain",
+      "description": "Linear process dependency chain A -> B -> C -> D",
+      "nodes": ["A", "B", "C", "D"],
+      "edges": [
+        {"from": "A", "to": "B", "type": "Lineage"},
+        {"from": "B", "to": "C", "type": "Lineage"},
+        {"from": "C", "to": "D", "type": "Lineage"}
+      ],
+      "expected": {
+        "has_cycle": false,
+        "is_acyclic": true,
+        "topological_order": ["A", "B", "C", "D"],
+        "blast_radius_from_A": ["A", "B", "C", "D"],
+        "blast_radius_from_C": ["C", "D"]
+      }
+    },
+    {
+      "scenario_id": "GRAPH-DIAMOND-01",
+      "type": "diamond",
+      "description": "Diamond causal branch DAG A -> (B, C) -> D",
+      "nodes": ["A", "B", "C", "D"],
+      "edges": [
+        {"from": "A", "to": "B", "type": "Lineage"},
+        {"from": "A", "to": "C", "type": "Lineage"},
+        {"from": "B", "to": "D", "type": "Lineage"},
+        {"from": "C", "to": "D", "type": "Lineage"}
+      ],
+      "expected": {
+        "has_cycle": false,
+        "is_acyclic": true,
+        "root_node": "A",
+        "sink_node": "D",
+        "blast_radius_from_A": ["A", "B", "C", "D"],
+        "blast_radius_from_B": ["B", "D"]
+      }
+    },
+    {
+      "scenario_id": "GRAPH-CYCLE-01",
+      "type": "cycle",
+      "description": "Directed causal cycle feedback loop A -> B -> C -> A",
+      "nodes": ["A", "B", "C"],
+      "edges": [
+        {"from": "A", "to": "B", "type": "Influence"},
+        {"from": "B", "to": "C", "type": "Influence"},
+        {"from": "C", "to": "A", "type": "Influence"}
+      ],
+      "expected": {
+        "has_cycle": true,
+        "is_acyclic": false,
+        "topological_sort_rejected": true,
+        "isolated_scc_count": 1,
+        "scc_nodes": ["A", "B", "C"]
+      }
+    },
+    {
+      "scenario_id": "GRAPH-REUSE-01",
+      "type": "reuse",
+      "description": "Generational handle arena slot eviction and reuse preventing ABA aliasing",
+      "initial_slot": 0,
+      "initial_generation": 1,
+      "evicted_generation": 1,
+      "reused_generation": 2,
+      "expected": {
+        "stale_handle_lookup_returns_null": true,
+        "reused_handle_lookup_returns_new_node": true,
+        "tombstone_recorded": true
+      }
+    },
+    {
+      "scenario_id": "GRAPH-MISSING-PARENT-01",
+      "type": "missing-parent",
+      "description": "Child node references parent process not present in DAG",
+      "nodes": ["child"],
+      "declared_parent_id": "unobserved-parent-id",
+      "expected": {
+        "get_lineage_parent_returns_nullopt": true,
+        "graph_query_does_not_crash": true,
+        "authority_reduced": true
+      }
+    },
+    {
+      "scenario_id": "GRAPH-OUT-OF-ORDER-01",
+      "type": "out-of-order",
+      "description": "Event arrival order inverted relative to kernel observation timestamp",
+      "first_arriving_event": {"id": "ev-late", "t_e": 2000, "t_r": 2100},
+      "second_arriving_event": {"id": "ev-early", "t_e": 1000, "t_r": 2200},
+      "expected": {
+        "relativistic_causality_preserved": true,
+        "inverted_temporal_edge_rejected": true
+      }
+    },
+    {
+      "scenario_id": "GRAPH-SATURATION-01",
+      "type": "saturation",
+      "description": "Arena allocation saturation refuses over-capacity nodes with bounded rejection",
+      "arena_capacity": 5,
+      "attempted_nodes": 7,
+      "expected": {
+        "admitted_node_count": 5,
+        "rejected_node_count": 2,
+        "memory_bounded": true,
+        "unbounded_heap_allocation_prevented": true
+      }
+    },
+    {
+      "scenario_id": "GRAPH-PPID-SERVICE-SEPARATION-01",
+      "type": "separation",
+      "description": "PPID establishing OS process Lineage does NOT infer logical ServiceDependence",
+      "nodes": ["init-daemon", "web-worker", "backend-db"],
+      "edges": [
+        {"from": "init-daemon", "to": "web-worker", "type": "Lineage"},
+        {"from": "web-worker", "to": "backend-db", "type": "ServiceDependence"}
+      ],
+      "expected": {
+        "web_worker_lineage_parent": "init-daemon",
+        "web_worker_has_service_dep_on_init": false,
+        "web_worker_has_service_dep_on_backend": true,
+        "ppid_service_dependency_separated": true
+      }
+    }
+  ]
+}
