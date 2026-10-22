@@ -9,8 +9,8 @@ pub use proto::*;
 use bytes::BytesMut;
 use kargus_common::try_boottime_now_ns;
 use kargus_common::{
-    KargusEventRecord, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
-};
+    KargusEventRecord, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
+    };
 use prost::Message;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
@@ -868,11 +868,29 @@ impl ReusableNormalizer {
                 payload: Some(ObservationPayload::Exec(exec)),
             })
         } else if record.event_type == KARGUS_EVENT_CONNECT {
-            let connect = SocketConnectEvent {
-                anchor: Some(anchor),
-                family: 2, // AF_INET
-                remote_ip: String::new(),
-                remote_port: 0,
+            let connect = match record.connect_payload() {
+                Ok(raw) => SocketConnectEvent {
+                    anchor: Some(anchor),
+                    family: raw.family as u32,
+                    remote_ip: if raw.family == 2 || raw.family == 10 {
+                        raw.ip_str()
+                    } else {
+                        String::new()
+                    },
+                    remote_port: raw.dport as u32,
+                    protocol: raw.protocol,
+                    connect_flags: raw.connect_flags,
+                    unix_path: raw.unix_path_str().to_string(),
+                },
+                Err(_) => SocketConnectEvent {
+                    anchor: Some(anchor),
+                    family: 0,
+                    remote_ip: String::new(),
+                    remote_port: 0,
+                    protocol: 0,
+                    connect_flags: KARGUS_CONNECT_FLAG_TRUNCATED,
+                    unix_path: String::new(),
+                },
             };
 
             Ok(ObservationEvent {

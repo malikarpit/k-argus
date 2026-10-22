@@ -47,25 +47,52 @@ struct kernfs_node { unsigned long long id; };
 struct cgroup_subsys_state { struct cgroup_subsys_state *parent; struct cgroup *cgroup; };
 struct cgroup { struct cgroup_subsys_state self; struct kernfs_node *kn; };
 struct css_set { struct cgroup *dfl_cgrp; };
+struct super_block { unsigned long long s_dev; };
+struct inode { unsigned long long i_ino; unsigned short i_mode; struct super_block *i_sb; };
 struct path { void *dentry; void *mnt; };
-struct file { struct path f_path; unsigned int f_flags; };
+struct file { struct path f_path; unsigned int f_flags; unsigned int f_mode; struct inode *f_inode; };
 struct socket { void *sk; };
+struct sock { unsigned short sk_protocol; };
 struct sockaddr { unsigned short sa_family; };
+struct in_addr { unsigned int s_addr; };
+struct sockaddr_in { unsigned short sin_family; unsigned short sin_port; struct in_addr sin_addr; unsigned char sin_zero[8]; };
+struct in6_addr { unsigned char s6_addr[16]; };
+struct sockaddr_in6 { unsigned short sin6_family; unsigned short sin6_port; unsigned int sin6_flowinfo; struct in6_addr sin6_addr; unsigned int sin6_scope_id; };
+struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };
 struct linux_binprm { struct file *file; const char *filename; };
 struct task_struct { unsigned long long start_boottime; void *nsproxy; struct task_struct *real_parent; unsigned int tgid; struct css_set *cgroups; };
 
-static inline __u64 bpf_ktime_get_ns(void) { return 0; }
-static inline __u64 bpf_ktime_get_boot_ns(void) { return 0; }
-static inline __u64 bpf_get_current_cgroup_id(void) { return 0; }
-static inline __u64 bpf_get_current_pid_tgid(void) { return 0; }
-static inline __u64 bpf_get_current_uid_gid(void) { return 0; }
-static inline long bpf_get_current_comm(void *buf, __u32 size_of_buf) { (void)buf; (void)size_of_buf; return 0; }
-static inline void *bpf_get_current_task(void) { return 0; }
-static inline void *bpf_map_lookup_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
-static inline void *bpf_ringbuf_reserve(void *map, __u64 size, __u64 flags) { (void)map; (void)size; (void)flags; return 0; }
-static inline void bpf_ringbuf_submit(void *data, __u64 flags) { (void)data; (void)flags; }
-static inline long bpf_d_path(struct path *path, char *buf, __u32 sz) { (void)path; (void)buf; (void)sz; return 0; }
-static inline long bpf_probe_read_kernel_str(void *dst, __u32 sz, const void *src) { (void)dst; (void)sz; (void)src; return 0; }
+static inline __attribute__((unused)) __u64 bpf_ktime_get_ns(void) { return 0; }
+static inline __attribute__((unused)) __u64 bpf_ktime_get_boot_ns(void) { return 0; }
+static inline __attribute__((unused)) __u64 bpf_get_current_cgroup_id(void) { return 0; }
+static inline __attribute__((unused)) __u64 bpf_get_current_pid_tgid(void) { return 0; }
+static inline __attribute__((unused)) __u64 bpf_get_current_uid_gid(void) { return 0; }
+static inline __attribute__((unused)) long bpf_get_current_comm(void *buf, __u32 size_of_buf) { (void)buf; (void)size_of_buf; return 0; }
+static inline __attribute__((unused)) void *bpf_get_current_task(void) { return 0; }
+static inline __attribute__((unused)) void *bpf_map_lookup_elem(void *map, const void *key) { (void)map; (void)key; return 0; }
+static inline __attribute__((unused)) void *bpf_ringbuf_reserve(void *map, __u64 size, __u64 flags) { (void)map; (void)size; (void)flags; return 0; }
+static inline __attribute__((unused)) void bpf_ringbuf_submit(void *data, __u64 flags) { (void)data; (void)flags; }
+static inline __attribute__((unused)) long bpf_d_path(struct path *path, char *buf, __u32 sz) { (void)path; (void)buf; (void)sz; return 0; }
+static inline __attribute__((unused)) long bpf_probe_read_kernel(void *dst, __u32 sz, const void *src) {
+    if (dst && src) {
+        for (__u32 i = 0; i < sz; i++) ((char *)dst)[i] = ((const char *)src)[i];
+    }
+    return 0;
+}
+static inline __attribute__((unused)) long bpf_probe_read_kernel_str(void *dst, __u32 sz, const void *src) {
+    if (dst && src && sz > 0) {
+        __u32 i = 0;
+        const char *s = (const char *)src;
+        char *d = (char *)dst;
+        while (i < sz - 1 && s[i] != '\0') {
+            d[i] = s[i];
+            i++;
+        }
+        d[i] = '\0';
+        return (long)i;
+    }
+    return 0;
+}
 #endif
 
 #include "../include/kargus_bpf_common.h"
@@ -83,6 +110,12 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #endif
 #ifndef O_TRUNC
 #define O_TRUNC  00001000
+#endif
+#ifndef O_APPEND
+#define O_APPEND 00002000
+#endif
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 00200000
 #endif
 
 /*
@@ -253,7 +286,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     if (!file)
         return 0; /* Permit kernel internal workers with no backing file */
 
-    __u64 now_ns = bpf_ktime_get_ns();
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
     __u64 cgroup_id = bpf_get_current_cgroup_id();
 
     /* Step 2: In-Kernel Fast-Path Denial (ADR-0015, Phase ENG-10) */
@@ -271,14 +304,14 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
     record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
     if (!record) {
         /* Ring buffer saturated: account drop and fail-open to preserve system availability */
-        record_telemetry_drop(now_ns);
+        record_telemetry_drop(now_boot_ns);
         return 0;
     }
 
     /* Step 4: Populate Header, Sequence & Snapshot Drop Counter */
     record->magic = KARGUS_EVENT_MAGIC;
     record->event_type = KARGUS_EVENT_EXEC;
-    record->timestamp_ns = now_ns;
+    record->timestamp_ns = now_boot_ns;
     /* Avoid cross-core .bss atomics; FIFO ring buffer guarantees local order */
     record->sequence = 0;
 
@@ -358,16 +391,14 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm)
 /*
  * LSM Hook 2: socket_connect
  * Intercepts outbound socket connection attempts in net/socket.c.
- * Operationalizes Tier E2 (ISOLATE) by dropping egress network packets inline.
+ * Operationalizes Tier E2 (ISOLATE) by dropping egress network packets inline
+ * and captures structured socket-connect evidence (C05-B02, REQ-OBS-001).
  */
 SEC("lsm/socket_connect")
 int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *address, int addrlen)
 {
     if (!sock)
         return 0;
-
-    (void)address;
-    (void)addrlen;
 
     __u32 traversal_uncertainty = 0;
     __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
@@ -382,6 +413,140 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
         return -13; /* -EACCES: Scoped safe-hold under uncertainty */
     }
 
+    /* Telemetry Collection (C05-B02)
+     * Invariant: Denial logic executes strictly BEFORE telemetry reservation.
+     * Invariant: Telemetry exhaustion fails open (record_telemetry_drop) to preserve availability. */
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
+    __u64 cgroup_id = bpf_get_current_cgroup_id();
+
+    struct kargus_event_record *record;
+    record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
+    if (!record) {
+        record_telemetry_drop(now_boot_ns);
+        return 0;
+    }
+
+    /* Header & Monotonic Telemetry Tracking */
+    record->magic = KARGUS_EVENT_MAGIC;
+    record->event_type = KARGUS_EVENT_CONNECT;
+    record->timestamp_ns = now_boot_ns;
+    record->sequence = 0;
+
+    __u32 drop_key = 0;
+    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
+    record->dropped_counter = drop_stat ? (__u32)kargus_global_drops : 0;
+
+    /* Process Credentials & Lineage */
+    __u64 uid_gid = bpf_get_current_uid_gid();
+    record->uid = (__u32)uid_gid;
+    record->gid = (__u32)(uid_gid >> 32);
+    record->flags = traversal_uncertainty;
+
+    bpf_get_current_comm(record->comm, sizeof(record->comm));
+
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    record->anchor.host_pid = (__u32)(pid_tgid >> 32);
+    record->anchor.reserved0 = 0;
+
+    __u64 parent_birth = 0;
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    if (task) {
+        record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
+        record->anchor.pidfd_birth_nsec = BPF_CORE_READ(task, start_boottime);
+        record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
+        struct task_struct *parent_task = BPF_CORE_READ(task, real_parent);
+        if (parent_task) {
+            parent_birth = BPF_CORE_READ(parent_task, start_boottime);
+            record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        } else {
+            record->anchor.reserved0 = 0;
+        }
+    } else {
+        record->ppid = 0;
+        record->anchor.pidfd_birth_nsec = 0;
+        record->anchor.mnt_ns_id = 0;
+        record->anchor.reserved0 = 0;
+    }
+
+    *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
+    *(__u64 *)(&record->anchor.cgroup_uuid[8]) = parent_birth;
+    __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
+
+    /* Zero out union payload (512 bytes) */
+    __builtin_memset(&record->connect_payload, 0, sizeof(record->connect_payload));
+    record->payload_len = sizeof(struct kargus_connect_payload_raw);
+
+    /* Extract destination address, family, port, and flags */
+    unsigned short sa_fam = 0;
+    if (!address || addrlen < (int)sizeof(unsigned short)) {
+        record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_TRUNCATED;
+    } else {
+        bpf_probe_read_kernel(&sa_fam, sizeof(sa_fam), &address->sa_family);
+        record->connect_payload.family = sa_fam;
+        record->connect_payload.addrlen = (unsigned int)addrlen;
+
+        if (sa_fam == 2 /* AF_INET */) {
+            if (addrlen < (int)sizeof(struct sockaddr_in)) {
+                record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_TRUNCATED;
+            } else {
+                struct sockaddr_in sin;
+                __builtin_memset(&sin, 0, sizeof(sin));
+                bpf_probe_read_kernel(&sin, sizeof(sin), address);
+                record->connect_payload.dport = bpf_ntohs(sin.sin_port);
+                *(__u32 *)&record->connect_payload.dst_ip[0] = sin.sin_addr.s_addr;
+
+                if (sin.sin_addr.s_addr == 0 || sin.sin_port == 0) {
+                    record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_ZERO_ENDPOINT;
+                }
+            }
+        } else if (sa_fam == 10 /* AF_INET6 */) {
+            if (addrlen < (int)sizeof(struct sockaddr_in6)) {
+                record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_TRUNCATED;
+            } else {
+                struct sockaddr_in6 sin6;
+                __builtin_memset(&sin6, 0, sizeof(sin6));
+                bpf_probe_read_kernel(&sin6, sizeof(sin6), address);
+                record->connect_payload.dport = bpf_ntohs(sin6.sin6_port);
+                __builtin_memcpy(record->connect_payload.dst_ip, sin6.sin6_addr.s6_addr, 16);
+
+                int is_zero_ip = 1;
+                for (int i = 0; i < 16; i++) {
+                    if (record->connect_payload.dst_ip[i] != 0) {
+                        is_zero_ip = 0;
+                        break;
+                    }
+                }
+                if (is_zero_ip || sin6.sin6_port == 0) {
+                    record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_ZERO_ENDPOINT;
+                }
+            }
+        } else if (sa_fam == 1 /* AF_UNIX */) {
+            record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_NON_IP;
+            struct sockaddr_un sun;
+            __builtin_memset(&sun, 0, sizeof(sun));
+            bpf_probe_read_kernel(&sun, sizeof(sun), address);
+            bpf_probe_read_kernel_str(record->connect_payload.unix_path, sizeof(record->connect_payload.unix_path), sun.sun_path);
+            record->connect_payload.unix_path[sizeof(record->connect_payload.unix_path) - 1] = '\0';
+        } else {
+            record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_NON_IP;
+            if (sa_fam == 0 /* AF_UNSPEC */) {
+                record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_UNSPEC;
+            }
+        }
+    }
+
+    /* Extract protocol if socket is available */
+    if (sock) {
+        struct sock *sk = (struct sock *)BPF_CORE_READ(sock, sk);
+        if (sk) {
+            record->connect_payload.protocol = (__u32)BPF_CORE_READ(sk, sk_protocol);
+        }
+    }
+
+    /* Submit record to ring buffer with flags = 0 */
+    record->observe_time_ns = bpf_ktime_get_boot_ns();
+    bpf_ringbuf_submit(record, 0);
+
     return 0;
 }
 
@@ -390,29 +555,3 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
  * Intercepts filesystem open operations in fs/open.c.
  * Operationalizes containment against ransomware and disk tampering.
  */
-SEC("lsm/file_open")
-int BPF_PROG(kargus_file_open, struct file *file)
-{
-    if (!file)
-        return 0;
-
-    __u32 traversal_uncertainty = 0;
-    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
-    if (denied_flags & KARGUS_DENY_FILE) {
-        /* Deny write/truncate operations on contained workload */
-        if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {
-            return -13; /* -EACCES: Read-only freeze */
-        }
-    }
-
-    /* Scoped safe-hold under uncertainty (ADR-0002, ADR-0015, R-04):
-     * If ancestor traversal failed on a non-root managed container cgroup, prevent
-     * destructive modifications/writes while preserving benign reads. */
-    if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1) {
-        if (BPF_CORE_READ(file, f_flags) & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC)) {
-            return -13; /* -EACCES: Scoped safe-hold under uncertainty */
-        }
-    }
-
-    return 0;
-}

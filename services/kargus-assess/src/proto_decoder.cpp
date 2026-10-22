@@ -182,7 +182,8 @@ std::string extract_comm_from_path(const std::string& path) {
 
 } // namespace
 
-bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+template <typename T>
+bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, T& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
     const uint8_t* end = data + len;
@@ -237,7 +238,12 @@ bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, ParsedProcess
            out.process_time_ns < out.validity_time_ns;
 }
 
-bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+template bool ProtoDecoder::parse_temporal<ParsedProcessExec>(const uint8_t*, size_t, ParsedProcessExec&);
+template bool ProtoDecoder::parse_temporal<ParsedSocketConnect>(const uint8_t*, size_t, ParsedSocketConnect&);
+template bool ProtoDecoder::parse_temporal<ParsedFileOpen>(const uint8_t*, size_t, ParsedFileOpen&);
+
+template <typename T>
+bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, T& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
     const uint8_t* end = data + len;
@@ -281,6 +287,10 @@ bool ProtoDecoder::parse_process_anchor(const uint8_t* data, size_t len, ParsedP
            cgroup_result.ptr == out.cgroup_uuid.data() + out.cgroup_uuid.size() && cgroup_id != 0 &&
            out.birth_time_ns != 0 && out.host_pid != 0 && out.mnt_ns_id != 0;
 }
+
+template bool ProtoDecoder::parse_process_anchor<ParsedProcessExec>(const uint8_t*, size_t, ParsedProcessExec&);
+template bool ProtoDecoder::parse_process_anchor<ParsedSocketConnect>(const uint8_t*, size_t, ParsedSocketConnect&);
+template bool ProtoDecoder::parse_process_anchor<ParsedFileOpen>(const uint8_t*, size_t, ParsedFileOpen&);
 
 bool ProtoDecoder::parse_parent_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out) {
     if (data == nullptr || len == 0) return false;
@@ -395,61 +405,166 @@ bool ProtoDecoder::parse_exec_event(const uint8_t* data, size_t len, ParsedProce
     return true;
 }
 
-bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedProcessExec& out) {
+bool ProtoDecoder::parse_connect_event(const uint8_t* data, size_t len, ParsedSocketConnect& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known = (tag == 1 || tag == 3 || tag == 7) ? (wire == 2) :
+                           ((tag == 2 || tag == 4 || tag == 5 || tag == 6) ? (wire == 0) : false);
+        if (tag >= 1 && tag <= 7 && known) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // anchor (ProcessAnchor)
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_process_anchor(s_ptr, s_len, out)) return false;
+        } else if (tag == 2 && wire == 0) { // family
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > 65535) return false;
+            out.family = static_cast<uint32_t>(val);
+        } else if (tag == 3 && wire == 2) { // remote_ip
+            if (!read_utf8_string(ptr, end, out.remote_ip, 128)) return false;
+        } else if (tag == 4 && wire == 0) { // remote_port
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > 65535) return false;
+            out.remote_port = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // protocol
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > 255) return false;
+            out.protocol = static_cast<uint32_t>(val);
+        } else if (tag == 6 && wire == 0) { // connect_flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.connect_flags = static_cast<uint32_t>(val);
+        } else if (tag == 7 && wire == 2) { // unix_path
+            if (!read_utf8_string(ptr, end, out.unix_path, 256)) return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+
+    if ((seen & 0x01) == 0) return false; // Process anchor is required
+
+    out.is_truncated = (out.connect_flags & 0x01) != 0;
+    out.is_non_ip = (out.connect_flags & 0x02) != 0 || (out.family == 1);
+    out.is_zero_endpoint = (out.connect_flags & 0x08) != 0 ||
+        (!out.is_non_ip && out.unix_path.empty() && out.remote_port == 0 &&
+         (out.remote_ip == "0.0.0.0" || out.remote_ip == "::" || out.remote_ip.empty()));
+
+    return true;
+}
+
+bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
     const uint8_t* end = data + len;
     uint8_t seen = 0;
     bool exec_payload_seen = false;
     bool connect_payload_seen = false;
+    bool file_payload_seen = false;
+    bool lifecycle_payload_seen = false;
+
+    std::string event_id;
+    uint32_t syscall_type = 0;
+    uint64_t kernel_sequence = 0;
+    const uint8_t* temporal_ptr = nullptr;
+    size_t temporal_len = 0;
+
+    ParsedProcessExec exec_parsed;
+    ParsedSocketConnect connect_parsed;
+    ParsedFileOpen file_parsed;
+    ParsedLifecycle lifecycle_parsed;
 
     while (ptr < end) {
         uint32_t tag = 0, wire = 0;
         if (!read_tag(ptr, end, tag, wire)) return false;
 
-        const bool known_field = (tag == 1 || tag == 2 || tag == 5 || tag == 6) ? wire == 2 :
+        const bool known_field = (tag == 1 || tag == 2 || tag == 5 || tag == 6 || tag == 7 || tag == 8) ? wire == 2 :
                                  ((tag == 3 || tag == 4) ? wire == 0 : false);
-        if (tag >= 1 && tag <= 6 && known_field) {
-            const bool repeated_or_oneof = tag == 5 || tag == 6;
+        if (tag >= 1 && tag <= 8 && known_field) {
+            const bool is_payload = (tag == 5 || tag == 6 || tag == 7 || tag == 8);
             const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
-            if (!repeated_or_oneof && (seen & bit) != 0) return false;
-            if (repeated_or_oneof && (exec_payload_seen || connect_payload_seen)) return false;
+            if (!is_payload && (seen & bit) != 0) return false;
             seen |= bit;
         }
 
         if (tag == 1 && wire == 2) { // event_id
-            if (!read_utf8_string(ptr, end, out.event_id, 256) || out.event_id.empty()) return false;
+            if (!read_utf8_string(ptr, end, event_id, 256) || event_id.empty()) return false;
         } else if (tag == 2 && wire == 2) { // temporal
-            const uint8_t* s_ptr = nullptr;
-            size_t s_len = 0;
-            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
-            if (!parse_temporal(s_ptr, s_len, out)) return false;
+            if (!read_length_delimited(ptr, end, temporal_ptr, temporal_len)) return false;
         } else if (tag == 3 && wire == 0) { // syscall_type
             uint64_t value = 0;
-            if (!read_varint(ptr, end, value) || value > 3) return false;
-            out.syscall_type = static_cast<uint32_t>(value);
+            if (!read_varint(ptr, end, value) || value > 4) return false;
+            syscall_type = static_cast<uint32_t>(value);
         } else if (tag == 4 && wire == 0) { // kernel_sequence
-            if (!read_varint(ptr, end, out.kernel_sequence)) return false;
+            if (!read_varint(ptr, end, kernel_sequence)) return false;
         } else if (tag == 5 && wire == 2) { // exec (ProcessExecutionEvent)
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
             exec_payload_seen = true;
             const uint8_t* s_ptr = nullptr;
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
-            if (!parse_exec_event(s_ptr, s_len, out)) return false;
-        } else if (tag == 6 && wire == 2) { // connect events are not yet supported in this slice
+            if (!parse_exec_event(s_ptr, s_len, exec_parsed)) return false;
+        } else if (tag == 6 && wire == 2) { // connect (SocketConnectEvent)
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
             connect_payload_seen = true;
-            return false;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_connect_event(s_ptr, s_len, connect_parsed)) return false;
+
         } else {
             if (!skip_field(wire, ptr, end)) return false;
         }
     }
-    if (out.comm.empty() && !out.binary_path.empty()) {
-        out.comm = extract_comm_from_path(out.binary_path);
+
+    constexpr uint8_t required_headers = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3);
+    if ((seen & required_headers) != required_headers || event_id.empty() || temporal_ptr == nullptr || kernel_sequence == 0) {
+        return false;
     }
-    constexpr uint8_t required = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3);
-    return (seen & required) == required && exec_payload_seen && !connect_payload_seen &&
-           !out.event_id.empty() && out.event_time_ns != 0 && out.validity_time_ns != 0 &&
-           out.syscall_type == 1 && out.kernel_sequence != 0;
+
+    if (!exec_payload_seen && !connect_payload_seen) {
+        return false;
+    }
+    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0);
+    if (payload_count != 1) {
+        return false;
+    }
+
+    if (exec_payload_seen) {
+        if (!parse_temporal(temporal_ptr, temporal_len, exec_parsed)) return false;
+        exec_parsed.event_id = std::move(event_id);
+        exec_parsed.syscall_type = syscall_type;
+        exec_parsed.kernel_sequence = kernel_sequence;
+        if (exec_parsed.comm.empty() && !exec_parsed.binary_path.empty()) {
+            exec_parsed.comm = extract_comm_from_path(exec_parsed.binary_path);
+        }
+        out.exec_payload = std::move(exec_parsed);
+        return true;
+    }
+
+    if (connect_payload_seen) {
+        if (!parse_temporal(temporal_ptr, temporal_len, connect_parsed)) return false;
+        connect_parsed.event_id = std::move(event_id);
+        connect_parsed.syscall_type = syscall_type;
+        connect_parsed.kernel_sequence = kernel_sequence;
+        out.connect_payload = std::move(connect_parsed);
+        return true;
+    }
+
+
+
+    return false;
 }
 
 std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, size_t len) {
@@ -560,14 +675,43 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
     auto envelope = parse_envelope(data, len);
     if (!envelope.has_value() || !verify_dsse(envelope.value(), trusted_keys)) return std::nullopt;
 
-    ParsedProcessExec exec;
     auto& verified_envelope = envelope.value();
     if (!parse_observation_event(verified_envelope.raw_payload.data(),
-                                 verified_envelope.raw_payload.size(), exec)) {
+                                 verified_envelope.raw_payload.size(), verified_envelope)) {
         return std::nullopt;
     }
-    verified_envelope.exec_payload = std::move(exec);
     return VerifiedEvidence(std::move(verified_envelope));
+}
+
+DagNode ProtoDecoder::to_dag_node(const ParsedSocketConnect& conn) {
+    DagNode node;
+    node.id = "proc:v1:" + conn.host_boot_uuid + ":" + conn.cgroup_uuid + ":";
+    append_decimal(node.id, conn.birth_time_ns);
+    node.id.push_back(':');
+    append_decimal(node.id, conn.host_pid);
+    node.id.push_back(':');
+    append_decimal(node.id, conn.mnt_ns_id);
+
+    if (!conn.unix_path.empty()) {
+        node.label = "connect:unix:" + conn.unix_path;
+    } else if (!conn.remote_ip.empty()) {
+        node.label = "connect:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
+    } else {
+        node.label = "connect:family_" + std::to_string(conn.family);
+    }
+
+    node.risk_state = StateRisk::Unassessed;
+    node.birth_boottime_ns = conn.birth_time_ns;
+    node.host_pid = conn.host_pid;
+    node.uid = conn.uid;
+    node.binary_path = "";
+    node.is_critical_service = false;
+    node.traversal_uncertainty = false;
+    node.parent_pid = 0;
+    node.host_boot_uuid = conn.host_boot_uuid;
+    node.cgroup_uuid = conn.cgroup_uuid;
+    node.mnt_ns_id = conn.mnt_ns_id;
+    return node;
 }
 
 DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
@@ -606,5 +750,6 @@ DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
     node.mnt_ns_id = exec.mnt_ns_id;
     return node;
 }
+
 
 } // namespace kargus::assess

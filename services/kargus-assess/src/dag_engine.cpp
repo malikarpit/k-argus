@@ -285,12 +285,94 @@ std::optional<DagNode> CausalDagEngine::get_node(const NodeId& id) const {
     return std::nullopt;
 }
 
+bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
+    NodeId proc_id = "proc:v1:" + conn.host_boot_uuid + ":" + conn.cgroup_uuid + ":" +
+                     std::to_string(conn.birth_time_ns) + ":" + std::to_string(conn.host_pid) + ":" +
+                     std::to_string(conn.mnt_ns_id);
+
+    // If the calling process node does not yet exist in the DAG, insert it as unassessed/clean
+    if (!has_node(proc_id)) {
+        DagNode proc_node;
+        proc_node.id = proc_id;
+        proc_node.label = conn.comm.empty() ? ("pid:" + std::to_string(conn.host_pid)) : conn.comm;
+        proc_node.birth_boottime_ns = conn.birth_time_ns;
+        proc_node.host_pid = conn.host_pid;
+        proc_node.uid = conn.uid;
+        proc_node.host_boot_uuid = conn.host_boot_uuid;
+        proc_node.cgroup_uuid = conn.cgroup_uuid;
+        proc_node.mnt_ns_id = conn.mnt_ns_id;
+        add_node(proc_node);
+    }
+
+    // Do NOT invent zero endpoints as actual destinations (C05-B02 requirement)
+    if (!conn.is_zero_endpoint) {
+        NodeId endpoint_id;
+        std::string endpoint_label;
+        if (!conn.unix_path.empty()) {
+            endpoint_id = "endpoint:unix:" + conn.unix_path;
+            endpoint_label = conn.unix_path;
+        } else if (!conn.remote_ip.empty()) {
+            endpoint_id = "endpoint:net:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
+            endpoint_label = conn.remote_ip + ":" + std::to_string(conn.remote_port);
+        } else {
+            endpoint_id = "endpoint:family:" + std::to_string(conn.family);
+            endpoint_label = "family_" + std::to_string(conn.family);
+        }
+
+        if (!has_node(endpoint_id)) {
+            DagNode endpoint_node;
+            endpoint_node.id = endpoint_id;
+            endpoint_node.label = endpoint_label;
+            endpoint_node.risk_state = StateRisk::Clean;
+            add_node(endpoint_node);
+        }
+
+        // Add explicit ServiceDependence edge (G_svc view, client -> endpoint)
+        add_edge(proc_id, endpoint_id, 1.0, EdgeType::ServiceDependence);
+    }
+
+    // Record the verified observation
+    socket_connects_[proc_id].push_back(conn);
+    return true;
+}
+
+std::vector<ParsedSocketConnect> CausalDagEngine::get_socket_connects(const NodeId& id) const {
+    auto it = socket_connects_.find(id);
+    if (it != socket_connects_.end()) {
+        return it->second;
+    }
+    return {};
+}
+
+std::vector<ParsedSocketConnect> CausalDagEngine::query_socket_connects(
+    const std::optional<std::string>& remote_ip,
+    const std::optional<uint32_t>& remote_port,
+    bool include_zero_endpoints) const {
+    std::vector<ParsedSocketConnect> results;
+    for (const auto& [_, list] : socket_connects_) {
+        for (const auto& conn : list) {
+            if (!include_zero_endpoints && conn.is_zero_endpoint) {
+                continue;
+            }
+            if (remote_ip.has_value() && conn.remote_ip != *remote_ip) {
+                continue;
+            }
+            if (remote_port.has_value() && conn.remote_port != *remote_port) {
+                continue;
+            }
+            results.push_back(conn);
+        }
+    }
+    return results;
+}
+
 void CausalDagEngine::clear() noexcept {
     nodes_.clear();
     edges_.clear();
     adj_.clear();
     rev_adj_.clear();
     in_degree_.clear();
+    socket_connects_.clear();
 }
 
 // ============================================================================

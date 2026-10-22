@@ -12,6 +12,7 @@
 #include <functional>
 #include <chrono>
 #include "kargus/assess/evidence_graph.hpp"
+#include "kargus/assess/socket_connect.hpp"
 
 
 namespace kargus::assess {
@@ -219,6 +220,27 @@ public:
      */
     [[nodiscard]] std::vector<DagEdge> get_edges_by_type(EdgeType type) const;
 
+    /**
+     * Records a verified socket connect observation for a process node (C05-B02).
+     * Inserts a service dependency / network edge (G_svc / ServiceDependence) and stores the connect event.
+     * If conn.is_zero_endpoint is true, stores the observation without inventing a fake external destination node.
+     */
+    bool record_socket_connect(const ParsedSocketConnect& conn);
+
+    /**
+     * Queries socket connect observations for a specific process node ID.
+     */
+    [[nodiscard]] std::vector<ParsedSocketConnect> get_socket_connects(const NodeId& id) const;
+
+    /**
+     * Queries all recorded socket connect observations matching an IP, port, or zero-endpoint flag.
+     */
+    [[nodiscard]] std::vector<ParsedSocketConnect> query_socket_connects(
+        const std::optional<std::string>& remote_ip = std::nullopt,
+        const std::optional<uint32_t>& remote_port = std::nullopt,
+        bool include_zero_endpoints = true) const;
+
+    std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
 };
 
 // ============================================================================

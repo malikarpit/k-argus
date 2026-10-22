@@ -13,6 +13,7 @@
 #include <optional>
 #include <utility>
 #include "kargus/assess/dag_engine.hpp"
+#include "kargus/assess/socket_connect.hpp"
 
 namespace kargus::assess {
 
@@ -62,12 +63,14 @@ struct ParsedSignature {
 
 /**
  * Fully parsed EvidenceObject (O2).
+ * Holds exactly one typed payload (exec_payload, connect_payload, file_payload, or lifecycle_payload).
  */
 struct ParsedEvidence {
     std::string payload_type;
     std::vector<uint8_t> raw_payload;
     std::vector<ParsedSignature> signatures;
     std::optional<ParsedProcessExec> exec_payload;
+    std::optional<ParsedSocketConnect> connect_payload;
 };
 
 /** A parsed evidence object that passed enrolled-key DSSE verification. */
@@ -107,14 +110,23 @@ public:
      */
     static DagNode to_dag_node(const ParsedProcessExec& exec);
 
+    /**
+     * Converts a ParsedSocketConnect into a CausalDagEngine DagNode.
+     */
+    static DagNode to_dag_node(const ParsedSocketConnect& conn);
+
+
 private:
     static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
     static bool verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
-    static bool parse_temporal(const uint8_t* data, size_t len, ParsedProcessExec& out);
-    static bool parse_process_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    template <typename T>
+    static bool parse_temporal(const uint8_t* data, size_t len, T& out);
+    template <typename T>
+    static bool parse_process_anchor(const uint8_t* data, size_t len, T& out);
     static bool parse_parent_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
     static bool parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
-    static bool parse_observation_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_connect_event(const uint8_t* data, size_t len, ParsedSocketConnect& out);
+    static bool parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out);
 };
 
 } // namespace kargus::assess
