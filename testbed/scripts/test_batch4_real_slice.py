@@ -113,9 +113,19 @@ class TestBatch4RealSlice(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
 
+    def get_kargus_assess_bin(self) -> Path:
+        candidates = [
+            self.repo_root / "services/kargus-assess/build-linux/kargus-assess",
+            self.repo_root / "services/kargus-assess/build/kargus-assess",
+        ]
+        for c in candidates:
+            if c.exists():
+                return c
+        return candidates[0]
+
     def test_cli_fails_fast_on_no_arguments(self):
         """Validates that kargus-assess fails closed (exit code 2) when invoked with no arguments."""
-        bin_path = self.repo_root / "services/kargus-assess/build/kargus-assess"
+        bin_path = self.get_kargus_assess_bin()
         if not bin_path.exists():
             self.skipTest("kargus-assess binary not compiled")
 
@@ -125,7 +135,7 @@ class TestBatch4RealSlice(unittest.TestCase):
 
     def test_cli_demo_mode_executes_successfully(self):
         """Validates that kargus-assess --demo executes the verified self-test suite."""
-        bin_path = self.repo_root / "services/kargus-assess/build/kargus-assess"
+        bin_path = self.get_kargus_assess_bin()
         if not bin_path.exists():
             self.skipTest("kargus-assess binary not compiled")
 
@@ -159,7 +169,7 @@ class TestBatch4RealSlice(unittest.TestCase):
 
     def test_live_uds_protobuf_frame_ingestion(self):
         """Validates live 4-byte length-delimited Protobuf frame ingestion into kargus-assess daemon."""
-        bin_path = self.repo_root / "services/kargus-assess/build/kargus-assess"
+        bin_path = self.get_kargus_assess_bin()
         if not bin_path.exists():
             self.skipTest("kargus-assess binary not compiled")
 
@@ -288,7 +298,7 @@ class TestBatch4RealSlice(unittest.TestCase):
 
     def test_oversized_protobuf_frame_rejected(self):
         """Validates that frames exceeding the 64 KB ceiling (INV-E07) are rejected."""
-        bin_path = self.repo_root / "services/kargus-assess/build/kargus-assess"
+        bin_path = self.get_kargus_assess_bin()
         if not bin_path.exists():
             self.skipTest("kargus-assess binary not compiled")
 

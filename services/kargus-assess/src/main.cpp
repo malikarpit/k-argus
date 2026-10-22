@@ -28,6 +28,7 @@
 #include "kargus/assess/ipc_server.hpp"
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/reconciler.hpp"
+#include "kargus/assess/query_window.hpp"
 #include "kargus/assess/crdt.hpp"
 #include "kargus/assess/counterfactual_evaluator.hpp"
 #include <sys/socket.h>
@@ -157,7 +158,8 @@ bool load_evidence_key_file(const std::string& path,
     return true;
 }
 
-bool evidence_is_fresh(const kargus::assess::ParsedProcessExec& exec) {
+template <typename T>
+bool evidence_is_fresh(const T& obs) {
     struct timespec now{};
     if (::clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L) {
         return false;
@@ -165,10 +167,10 @@ bool evidence_is_fresh(const kargus::assess::ParsedProcessExec& exec) {
     const uint64_t seconds = static_cast<uint64_t>(now.tv_sec);
     if (seconds > std::numeric_limits<uint64_t>::max() / 1000000000ULL) return false;
     const uint64_t now_ns = seconds * 1000000000ULL + static_cast<uint64_t>(now.tv_nsec);
-    return exec.event_time_ns <= exec.observed_time_ns &&
-           exec.observed_time_ns <= exec.receive_time_ns &&
-           exec.receive_time_ns <= exec.process_time_ns &&
-           exec.process_time_ns <= now_ns && now_ns < exec.validity_time_ns;
+    return obs.event_time_ns <= obs.observed_time_ns &&
+           obs.observed_time_ns <= obs.receive_time_ns &&
+           obs.receive_time_ns <= obs.process_time_ns &&
+           obs.process_time_ns <= now_ns && now_ns < obs.validity_time_ns;
 }
 void encode_varint(uint64_t val, std::vector<uint8_t>& buf) {
     while (val >= 0x80) {
@@ -920,7 +922,6 @@ int main(int argc, char* argv[]) {
         kargus::assess::CounterfactualEvaluator cf_evaluator;
         kargus::assess::CandidateIndependenceModel ind_model;
         kargus::assess::StateReconciler reconciler;
-        kargus::assess::EpistemicMultiValueRegister crdt_register;
         std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister> crdt_registers;
         std::unordered_map<std::string, std::string> last_node_for_anchor;
         std::unordered_map<std::string, std::string> last_node_for_host_and_pid;
@@ -958,7 +959,7 @@ int main(int argc, char* argv[]) {
             std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A), Model T1 N_eff)\n";
 
             while (g_running.load(std::memory_order_relaxed)) {
-                const int dispatched = listener.poll_and_dispatch(100, [&](const uint8_t* data, size_t len) {
+                const int dispatched = listener.poll_and_dispatch(100, [&](kargus::assess::IngressChannel channel, const uint8_t* data, size_t len) {
                         if (data == nullptr || len == 0) {
                             return;
                         }
@@ -968,6 +969,19 @@ int main(int argc, char* argv[]) {
                             return;
                         }
                         const auto& evidence = verified_opt->get();
+                        if (evidence.connect_payload.has_value()) {
+                            const auto& conn = evidence.connect_payload.value();
+                            if (!evidence_is_fresh(conn)) {
+                                std::cerr << "[SECURITY_WARN] Expired or causally inconsistent connect observation rejected\n";
+                                return;
+                            }
+                            dag.record_socket_connect(conn);
+                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated socket connect event for PID "
+                                      << conn.host_pid << " ("
+                                      << (conn.unix_path.empty() ? (conn.remote_ip + ":" + std::to_string(conn.remote_port)) : conn.unix_path)
+                                      << ")\n";
+                            return;
+                        }
                         if (!evidence.exec_payload.has_value()) {
                             std::cerr << "[SECURITY_WARN] Unknown payload type or unhandled exec payload: "
                                       << evidence.payload_type << "\n";
@@ -1127,17 +1141,15 @@ int main(int argc, char* argv[]) {
                             // Uncontested baseline execution: record benign epistemic observation (Plane 3, ADR-0019)
                             auto& reg = crdt_registers[node.id];
                             reg.update(node.id, "BENIGN", 1.0, now_ns, replica_id, seq);
-                            crdt_register.update(node.id, "BENIGN", 1.0, now_ns, replica_id, seq);
                         } else {
                             for (auto& proposal : proposals) {
                                 // Record threat assertion in Plane 3 CRDT registers
                                 std::string assertion = (proposal.estimated_security_benefit >= 0.90) ? "MALICIOUS" : "SUSPICIOUS";
                                 auto& reg = crdt_registers[proposal.target_entity_id];
                                 reg.update(proposal.target_entity_id, assertion, proposal.estimated_security_benefit, now_ns, replica_id, seq);
-                                crdt_register.update(proposal.target_entity_id, assertion, proposal.estimated_security_benefit, now_ns, replica_id, seq);
 
                                 // Deterministic Shield Veto (ADR-0019, ADR-0020, INV-ACT-10)
-                                if (reg.is_shield_triggered() || crdt_register.is_shield_triggered()) {
+                                if (reg.is_shield_triggered()) {
                                     std::cout << "[CRDT_SHIELD] Target " << proposal.target_entity_id
                                               << " has acute epistemic contradiction (conflict_mass=" << reg.conflict_mass()
                                               << ", status=" << static_cast<int>(reg.status())
@@ -1183,6 +1195,7 @@ int main(int argc, char* argv[]) {
 
                 // Continuous state drift reconciliation tick (ADR-0014, ADR-0024, ADR-0026)
                 uint64_t loop_now_ns = get_monotonic_time_ns();
+                query_window.evict_expired(loop_now_ns);
                 if (loop_now_ns - last_reconcile_tick_ns >= static_cast<uint64_t>(reconciler.scan_interval_ms()) * 1'000'000ULL) {
                     run_continuous_reconciliation_cycle(reconciler, proposal_socket, loop_now_ns);
                     last_reconcile_tick_ns = loop_now_ns;

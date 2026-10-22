@@ -116,7 +116,11 @@ class TestLivePipeline(unittest.TestCase):
         cls.repo_root = Path(__file__).resolve().parent.parent.parent
         cls.pep_bin = cls.repo_root / "target" / "debug" / "kargus-pep"
         cls.auth_bin = cls.repo_root / "target" / "debug" / "kargus-auth"
-        cls.assess_bin = cls.repo_root / "services" / "kargus-assess" / "build" / "kargus-assess"
+        candidates = [
+            cls.repo_root / "services" / "kargus-assess" / "build-linux" / "kargus-assess",
+            cls.repo_root / "services" / "kargus-assess" / "build" / "kargus-assess",
+        ]
+        cls.assess_bin = candidates[0] if candidates[0].exists() else candidates[1]
         cls.obs_bin = cls.repo_root / "target" / "debug" / "kargus-obs"
 
         # Verify binaries exist
@@ -287,14 +291,14 @@ class TestLivePipeline(unittest.TestCase):
         self._wait_for_socket(self.obs_sock)
         return proc
 
-    def _build_dsse_event(self, binary_path: str, pid: int = 5555) -> bytes:
+    def _build_dsse_event(self, binary_path: str, pid: int = 5555, parent_pid: int = 0) -> bytes:
         now_ns = get_monotonic_now_ns()
 
         # Build ProcessAnchor
         anchor_payload = bytearray()
         anchor_payload.extend(encode_length_delimited(1, self.local_boot_uuid.encode()))
         anchor_payload.extend(encode_length_delimited(2, b"24576"))
-        anchor_payload.extend(encode_varint_field(3, 5000000))
+        anchor_payload.extend(encode_varint_field(3, 5000000 if parent_pid == 0 else 6000000))
         anchor_payload.extend(encode_varint_field(4, pid))
         anchor_payload.extend(encode_varint_field(5, 4026531840))
 
@@ -304,6 +308,8 @@ class TestLivePipeline(unittest.TestCase):
         exec_event.extend(encode_length_delimited(2, binary_path.encode()))
         exec_event.extend(encode_varint_field(4, 1000))
         exec_event.extend(encode_varint_field(5, 1000))
+        if parent_pid > 0:
+            exec_event.extend(encode_varint_field(9, parent_pid))
 
         # Build TemporalCoordinate
         temporal = bytearray()
@@ -374,9 +380,15 @@ class TestLivePipeline(unittest.TestCase):
         client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         client.connect(self.obs_sock)
 
-        # Send threat event executing in temporary directory (/tmp/malicious_exploit)
+        # 1. Send legitimate parent process (/bin/bash, pid=5000)
+        parent_frame = self._build_dsse_event("/bin/bash", pid=5000)
+        client.sendall(parent_frame)
+        ack_parent = client.recv(4)
+        self.assertEqual(len(ack_parent), 4)
+
+        # 2. Send threat event spawned from parent (/tmp/malicious_exploit, pid=6002, parent_pid=5000)
         # This triggers Rule B0-02 (RULE-B0-02-TEMP-DIR-EXEC)
-        frame = self._build_dsse_event("/tmp/malicious_exploit", pid=6002)
+        frame = self._build_dsse_event("/tmp/malicious_exploit", pid=6002, parent_pid=5000)
         client.sendall(frame)
 
         # Read ACK
@@ -412,6 +424,41 @@ class TestLivePipeline(unittest.TestCase):
         # Evaluated Phi_admit (10 admission gates), executed containment in dry-run mode
         self.assertIn("[PEP] Executed containment for capability", pep_out)
         self.assertIn("Outcome=DryRunAdmitted", pep_out)
+
+    def test_live_missing_ancestry_reduces_authority_and_fails_closed(self):
+        """Validates that missing parent ancestry forces human_override and rejects autonomous minting (INV-ACT-09, ADR-0020)."""
+        pep_proc = self._start_pep_daemon()
+        auth_proc = self._start_auth_daemon()
+        assess_proc = self._start_assess_daemon()
+
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.connect(self.obs_sock)
+
+        # Send threat event without any parent in the DAG (unanchored / missing lineage)
+        frame = self._build_dsse_event("/tmp/malicious_exploit", pid=7001, parent_pid=0)
+        client.sendall(frame)
+
+        ack_bytes = client.recv(4)
+        client.close()
+        self.assertEqual(len(ack_bytes), 4)
+
+        time.sleep(0.8)
+
+        assess_proc.terminate()
+        auth_proc.terminate()
+        pep_proc.terminate()
+
+        assess_out, _ = assess_proc.communicate(timeout=2.0)
+        auth_out, auth_err = auth_proc.communicate(timeout=2.0)
+        pep_out, _ = pep_proc.communicate(timeout=2.0)
+
+        # Assessor correctly applies authority discount and sets human_override=YES
+        self.assertIn("human_override=YES", assess_out)
+        self.assertIn("[ASSESS] Streamed ActionProposalObject to Zone 3A authority", assess_out)
+
+        # Authority rejects autonomous capability minting without human approval (fail-closed)
+        self.assertIn("proposal requires explicit human override or hits critical service (INV-ACT-10, R-02)", auth_err)
+        self.assertNotIn("Outcome=DryRunAdmitted", auth_out)
 
     def test_peer_credential_unauthorized_rejection(self):
         """Validates that daemons fail closed when an unauthorized peer connects."""
