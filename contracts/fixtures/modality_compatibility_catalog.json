@@ -1,0 +1,295 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "K-ARGUS Modality Compatibility and Workload Fixture Catalog",
+  "description": "Standard test vectors for C05-B01 specifying connect, file-open, lifecycle, and unknown modalities",
+  "version": "1.0.0",
+  "fixtures": [
+    {
+      "id": "MOD-01",
+      "name": "connect_ipv4_valid",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Standard outbound IPv4 TCP connect to loopback service",
+      "input": {
+        "family": 2,
+        "dport": 8080,
+        "protocol": 6,
+        "addrlen": 16,
+        "dst_ip": "127.0.0.1",
+        "unix_path": "",
+        "connect_flags": 0
+      },
+      "expected": {
+        "family": 2,
+        "remote_ip": "127.0.0.1",
+        "remote_port": 8080,
+        "is_zero_endpoint": false,
+        "is_truncated": false
+      }
+    },
+    {
+      "id": "MOD-02",
+      "name": "connect_ipv6_valid",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Outbound IPv6 HTTPS connect to ::1:443",
+      "input": {
+        "family": 10,
+        "dport": 443,
+        "protocol": 6,
+        "addrlen": 28,
+        "dst_ip": "::1",
+        "unix_path": "",
+        "connect_flags": 0
+      },
+      "expected": {
+        "family": 10,
+        "remote_ip": "::1",
+        "remote_port": 443,
+        "is_zero_endpoint": false,
+        "is_truncated": false
+      }
+    },
+    {
+      "id": "MOD-03",
+      "name": "connect_unix_socket",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Local IPC connect to a UNIX domain socket stream",
+      "input": {
+        "family": 1,
+        "dport": 0,
+        "protocol": 0,
+        "addrlen": 110,
+        "dst_ip": "",
+        "unix_path": "/run/kargus/ipc.sock",
+        "connect_flags": 2
+      },
+      "expected": {
+        "family": 1,
+        "unix_path": "/run/kargus/ipc.sock",
+        "remote_port": 0,
+        "is_zero_endpoint": false,
+        "is_non_ip": true
+      }
+    },
+    {
+      "id": "MOD-04",
+      "name": "connect_short_sockaddr",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Malformed connect with truncated sockaddr buffer shorter than family header",
+      "input": {
+        "family": 2,
+        "dport": 0,
+        "protocol": 6,
+        "addrlen": 4,
+        "dst_ip": "",
+        "unix_path": "",
+        "connect_flags": 1
+      },
+      "expected": {
+        "family": 2,
+        "is_truncated": true,
+        "fails_closed": true
+      }
+    },
+    {
+      "id": "MOD-05",
+      "name": "connect_non_ip",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Unsupported address family (AF_NETLINK = 16)",
+      "input": {
+        "family": 16,
+        "dport": 0,
+        "protocol": 0,
+        "addrlen": 12,
+        "dst_ip": "",
+        "unix_path": "",
+        "connect_flags": 2
+      },
+      "expected": {
+        "family": 16,
+        "remote_ip": "<non-ip>",
+        "is_non_ip": true
+      }
+    },
+    {
+      "id": "MOD-06",
+      "name": "connect_zero_endpoint",
+      "modality": "CONNECT",
+      "event_type": 2,
+      "description": "Connect to 0.0.0.0:0 representing an unbound or ephemeral request (blind spot)",
+      "input": {
+        "family": 2,
+        "dport": 0,
+        "protocol": 6,
+        "addrlen": 16,
+        "dst_ip": "0.0.0.0",
+        "unix_path": "",
+        "connect_flags": 8
+      },
+      "expected": {
+        "family": 2,
+        "remote_ip": "0.0.0.0",
+        "remote_port": 0,
+        "is_zero_endpoint": true
+      }
+    },
+    {
+      "id": "MOD-07",
+      "name": "file_open_readonly",
+      "modality": "FILE",
+      "event_type": 3,
+      "description": "Read-only access to system configuration file",
+      "input": {
+        "path": "/etc/passwd",
+        "open_flags": 0,
+        "mode": 420,
+        "inode": 1050,
+        "dev": 2049,
+        "file_flags": 0
+      },
+      "expected": {
+        "path": "/etc/passwd",
+        "is_write_intent": false,
+        "is_deleted": false,
+        "is_truncated": false
+      }
+    },
+    {
+      "id": "MOD-08",
+      "name": "file_open_write_trunc",
+      "modality": "FILE",
+      "event_type": 3,
+      "description": "Write-intent file open with truncate and create flags",
+      "input": {
+        "path": "/var/log/app.log",
+        "open_flags": 577,
+        "mode": 420,
+        "inode": 998877,
+        "dev": 2049,
+        "file_flags": 16
+      },
+      "expected": {
+        "path": "/var/log/app.log",
+        "is_write_intent": true,
+        "is_deleted": false,
+        "is_truncated": false
+      }
+    },
+    {
+      "id": "MOD-09",
+      "name": "file_open_truncated_path",
+      "modality": "FILE",
+      "event_type": 3,
+      "description": "Path exceeding buffer capacity resulting in safe truncation flag",
+      "input": {
+        "path_prefix": "/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/123/rootfs/deeply/nested/directory/structure/that/exceeds/the/maximum/allocated/path/buffer/length/and/must/be/safely/flagged/as/truncated/without/buffer/overflow/or/memory/corruption",
+        "open_flags": 0,
+        "mode": 420,
+        "inode": 445566,
+        "dev": 2049,
+        "file_flags": 1
+      },
+      "expected": {
+        "is_truncated": true,
+        "is_write_intent": false
+      }
+    },
+    {
+      "id": "MOD-10",
+      "name": "file_open_deleted",
+      "modality": "FILE",
+      "event_type": 3,
+      "description": "Open of an unlinked file marked (deleted) in dentry",
+      "input": {
+        "path": "/tmp/scratch.tmp (deleted)",
+        "open_flags": 2,
+        "mode": 384,
+        "inode": 112233,
+        "dev": 2049,
+        "file_flags": 18
+      },
+      "expected": {
+        "path": "/tmp/scratch.tmp (deleted)",
+        "is_deleted": true,
+        "is_write_intent": true
+      }
+    },
+    {
+      "id": "MOD-11",
+      "name": "file_open_unobserved_write",
+      "modality": "FILE",
+      "event_type": 3,
+      "description": "Documented blind spot: write via pre-held file descriptor or memory-mapped file",
+      "input": {
+        "path": "/var/data/database.db",
+        "open_flags": 0,
+        "mode": 420,
+        "inode": 778899,
+        "dev": 2049,
+        "file_flags": 0
+      },
+      "expected": {
+        "path": "/var/data/database.db",
+        "is_write_intent": false,
+        "documented_blind_spot": "subsequent writes on held FD or mmap are unobserved by file_open"
+      }
+    },
+    {
+      "id": "MOD-12",
+      "name": "lifecycle_fork",
+      "modality": "LIFECYCLE",
+      "event_type": 4,
+      "description": "Process fork event binding parent task to new child anchor",
+      "input": {
+        "subtype": 1,
+        "child_pid": 2001,
+        "exit_code": 0,
+        "new_uid": 1000,
+        "new_gid": 1000
+      },
+      "expected": {
+        "subtype": "FORK",
+        "child_pid": 2001
+      }
+    },
+    {
+      "id": "MOD-13",
+      "name": "lifecycle_exit",
+      "modality": "LIFECYCLE",
+      "event_type": 4,
+      "description": "Process exit event recording terminal exit code",
+      "input": {
+        "subtype": 2,
+        "child_pid": 2001,
+        "exit_code": 0,
+        "new_uid": 1000,
+        "new_gid": 1000
+      },
+      "expected": {
+        "subtype": "EXIT",
+        "child_pid": 2001,
+        "exit_code": 0
+      }
+    },
+    {
+      "id": "MOD-14",
+      "name": "unknown_modality_type",
+      "modality": "UNKNOWN",
+      "event_type": 99,
+      "description": "Future unhandled modality type injected into pipeline",
+      "input": {
+        "event_type": 99,
+        "payload_bytes": "deadbeef"
+      },
+      "expected": {
+        "syscall_type": "SYSCALL_TYPE_UNSPECIFIED",
+        "old_reader_outcome": "REJECT_SAFE",
+        "pipeline_crash": false
+      }
+    }
+  ]
+}

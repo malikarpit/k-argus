@@ -18,6 +18,254 @@ pub const KARGUS_EXEC_FLAG_COMMITTED: u32 = 1 << 5;
 pub const KARGUS_EXEC_FLAG_NONTERMINATED: u32 = 1 << 6;
 pub const KARGUS_EXEC_FLAG_FAILED: u32 = 1 << 7;
 
+/* Connect Specific Flags (Phase C05, ADR-0004) */
+pub const KARGUS_CONNECT_FLAG_TRUNCATED: u32 = 1 << 0;
+pub const KARGUS_CONNECT_FLAG_NON_IP: u32 = 1 << 1;
+pub const KARGUS_CONNECT_FLAG_UNSPEC: u32 = 1 << 2;
+pub const KARGUS_CONNECT_FLAG_ZERO_ENDPOINT: u32 = 1 << 3;
+
+/* File Specific Flags (Phase C05, ADR-0004) */
+pub const KARGUS_FILE_FLAG_PATH_TRUNCATED: u32 = 1 << 0;
+pub const KARGUS_FILE_FLAG_DELETED: u32 = 1 << 1;
+pub const KARGUS_FILE_FLAG_ANONYMOUS: u32 = 1 << 2;
+pub const KARGUS_FILE_FLAG_DIRECTORY: u32 = 1 << 3;
+pub const KARGUS_FILE_FLAG_WRITE_INTENT: u32 = 1 << 4;
+
+/* Lifecycle Specific Subtypes (Phase C05, ADR-0004) */
+pub const KARGUS_LIFECYCLE_FORK: u32 = 1;
+pub const KARGUS_LIFECYCLE_EXIT: u32 = 2;
+pub const KARGUS_LIFECYCLE_CRED: u32 = 3;
+
+pub const KARGUS_MAX_PATH_LEN: usize = 512;
+pub const KARGUS_EVENT_RECORD_SIZE: usize = 640;
+pub const KARGUS_PROCESS_ANCHOR_SIZE: usize = 56;
+
+/// Raw in-kernel socket connect payload (512 bytes, natural 8-byte alignment).
+/// Corresponds to `struct kargus_connect_payload_raw` in `kargus_bpf_common.h`.
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KargusConnectPayloadRaw {
+    pub family: u16,
+    pub dport: u16,
+    pub addrlen: u32,
+    pub connect_flags: u32,
+    pub protocol: u32,
+    pub dst_ip: [u8; 16],
+    pub unix_path: [u8; 108],
+    pub _reserved: [u8; 372],
+}
+
+impl Default for KargusConnectPayloadRaw {
+    fn default() -> Self {
+        Self {
+            family: 0,
+            dport: 0,
+            addrlen: 0,
+            connect_flags: 0,
+            protocol: 0,
+            dst_ip: [0u8; 16],
+            unix_path: [0u8; 108],
+            _reserved: [0u8; 372],
+        }
+    }
+}
+
+impl KargusConnectPayloadRaw {
+    /// Formats the remote IP address as a string based on address family.
+    pub fn ip_str(&self) -> String {
+        match self.family {
+            2 => {
+                // AF_INET (IPv4)
+                format!(
+                    "{}.{}.{}.{}",
+                    self.dst_ip[0], self.dst_ip[1], self.dst_ip[2], self.dst_ip[3]
+                )
+            }
+            10 => {
+                // AF_INET6 (IPv6)
+                use std::fmt::Write;
+                let mut s = String::with_capacity(39);
+                for i in 0..8 {
+                    if i > 0 {
+                        s.push(':');
+                    }
+                    let word = u16::from_be_bytes([self.dst_ip[i * 2], self.dst_ip[i * 2 + 1]]);
+                    let _ = write!(s, "{:x}", word);
+                }
+                s
+            }
+            1 => {
+                // AF_UNIX
+                self.unix_path_str().to_string()
+            }
+            _ => "<non-ip>".to_string(),
+        }
+    }
+
+    /// Returns true if destination endpoint is all-zeros (0.0.0.0 or :: or port 0).
+    /// Enforces non-compensatory blind-spot accounting: zero-endpoints must not be
+    /// falsely classified as external destinations.
+    pub fn is_zero_endpoint(&self) -> bool {
+        (self.connect_flags & KARGUS_CONNECT_FLAG_ZERO_ENDPOINT) != 0
+            || (self.dport == 0 && self.dst_ip == [0u8; 16])
+    }
+
+    /// Returns null-terminated UNIX domain socket path if AF_UNIX.
+    pub fn unix_path_str(&self) -> &str {
+        let len = self
+            .unix_path
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.unix_path.len());
+        std::str::from_utf8(&self.unix_path[..len]).unwrap_or("<invalid-utf8>")
+    }
+}
+
+/// Raw in-kernel file open payload (512 bytes, natural 8-byte alignment).
+/// Corresponds to `struct kargus_file_payload_raw` in `kargus_bpf_common.h`.
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KargusFilePayloadRaw {
+    pub open_flags: u32,
+    pub mode: u32,
+    pub file_flags: u32,
+    pub path_len: u32,
+    pub inode: u64,
+    pub dev: u64,
+    pub _reserved: [u8; 16],
+    pub path: [u8; 464],
+}
+
+impl Default for KargusFilePayloadRaw {
+    fn default() -> Self {
+        Self {
+            open_flags: 0,
+            mode: 0,
+            file_flags: 0,
+            path_len: 0,
+            inode: 0,
+            dev: 0,
+            _reserved: [0u8; 16],
+            path: [0u8; 464],
+        }
+    }
+}
+
+impl KargusFilePayloadRaw {
+    /// Returns the file path as a UTF-8 string slice.
+    pub fn path_str(&self) -> Result<&str, RecordParseError> {
+        let max_len = (self.path_len as usize).min(464);
+        let slice = &self.path[..max_len];
+        let term_pos = slice.iter().position(|&b| b == 0);
+        let len = match term_pos {
+            Some(p) => p,
+            None => {
+                if (self.file_flags & KARGUS_FILE_FLAG_PATH_TRUNCATED) != 0 {
+                    max_len
+                } else {
+                    return Err(RecordParseError::NonTerminatedPayload);
+                }
+            }
+        };
+        std::str::from_utf8(&slice[..len]).map_err(|_| RecordParseError::InvalidUtf8)
+    }
+
+    /// Returns true if this open represents write intent (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC).
+    pub fn is_write_intent(&self) -> bool {
+        (self.file_flags & KARGUS_FILE_FLAG_WRITE_INTENT) != 0
+            || (self.open_flags & 0o3 != 0) // O_WRONLY (1) or O_RDWR (2)
+            || (self.open_flags & (0o100 | 0o1000) != 0) // O_CREAT or O_TRUNC
+    }
+
+    /// Returns true if the file was marked deleted in dentry.
+    pub fn is_deleted(&self) -> bool {
+        (self.file_flags & KARGUS_FILE_FLAG_DELETED) != 0
+    }
+
+    /// Returns true if the file path was truncated due to buffer limits.
+    pub fn is_path_truncated(&self) -> bool {
+        (self.file_flags & KARGUS_FILE_FLAG_PATH_TRUNCATED) != 0
+    }
+}
+
+/// Raw in-kernel task lifecycle payload (512 bytes, natural 8-byte alignment).
+/// Corresponds to `struct kargus_lifecycle_payload_raw` in `kargus_bpf_common.h`.
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KargusLifecyclePayloadRaw {
+    pub lifecycle_subtype: u32,
+    pub child_pid: u32,
+    pub exit_code: u32,
+    pub new_uid: u32,
+    pub new_gid: u32,
+    pub _pad: u32,
+    pub child_anchor: CanonicalProcessAnchor,
+    pub _reserved: [u8; 432],
+}
+
+impl Default for KargusLifecyclePayloadRaw {
+    fn default() -> Self {
+        Self {
+            lifecycle_subtype: 0,
+            child_pid: 0,
+            exit_code: 0,
+            new_uid: 0,
+            new_gid: 0,
+            _pad: 0,
+            child_anchor: CanonicalProcessAnchor::empty(),
+            _reserved: [0u8; 432],
+        }
+    }
+}
+
+/// Error types for zero-copy deserialization of in-kernel records
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordParseError {
+    BufferTooShort,
+    BufferOversized(usize),
+    MisalignedPointer,
+    InvalidMagic(u32),
+    UnsupportedEventType(u32),
+    MismatchedEventType { expected: u32, actual: u32 },
+    PayloadLengthExceeded(u32),
+    NonTerminatedPayload,
+    InvalidUtf8,
+}
+
+impl std::fmt::Display for RecordParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BufferTooShort => write!(
+                f,
+                "buffer too short for KargusEventRecord (expected 640 bytes)"
+            ),
+            Self::BufferOversized(len) => write!(
+                f,
+                "buffer oversized for KargusEventRecord: {len} bytes (expected 640 bytes)"
+            ),
+            Self::MisalignedPointer => write!(f, "misaligned pointer (expected 8-byte alignment)"),
+            Self::InvalidMagic(m) => {
+                write!(f, "invalid record magic: 0x{:08X} (expected 0x4B415247)", m)
+            }
+            Self::UnsupportedEventType(t) => write!(f, "unsupported event type: {t}"),
+            Self::MismatchedEventType { expected, actual } => {
+                write!(f, "mismatched event type: expected {expected}, got {actual}")
+            }
+            Self::PayloadLengthExceeded(len) => {
+                write!(f, "payload_len {len} exceeds limit of 512 bytes")
+            }
+            Self::NonTerminatedPayload => write!(f, "payload string missing null termination"),
+            Self::InvalidUtf8 => write!(f, "payload string is not valid UTF-8"),
+        }
+    }
+}
+
+impl std::error::Error for RecordParseError {}
+
+/// Canonical 5-tuple process anchor (ADR-0017).
+/// Total Size: Exactly 56 bytes, 8-byte aligned.
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CanonicalProcessAnchor {
     pub host_boot_uuid: [u8; 16],
     pub cgroup_uuid: [u8; 16],
@@ -214,6 +462,60 @@ impl KargusEventRecord {
     }
 
     /// Returns the typed socket connect payload if this record is a KARGUS_EVENT_CONNECT.
+    pub fn connect_payload(&self) -> Result<&KargusConnectPayloadRaw, RecordParseError> {
+        if self.event_type != KARGUS_EVENT_CONNECT {
+            return Err(RecordParseError::MismatchedEventType {
+                expected: KARGUS_EVENT_CONNECT,
+                actual: self.event_type,
+            });
+        }
+        let ptr = self.payload.as_ptr() as *const KargusConnectPayloadRaw;
+        Ok(unsafe { &*ptr })
+    }
+
+    /// Returns the typed file open payload if this record is a KARGUS_EVENT_FILE.
+    pub fn file_payload(&self) -> Result<&KargusFilePayloadRaw, RecordParseError> {
+        if self.event_type != KARGUS_EVENT_FILE {
+            return Err(RecordParseError::MismatchedEventType {
+                expected: KARGUS_EVENT_FILE,
+                actual: self.event_type,
+            });
+        }
+        let ptr = self.payload.as_ptr() as *const KargusFilePayloadRaw;
+        Ok(unsafe { &*ptr })
+    }
+
+    /// Returns the typed task lifecycle payload if this record is a KARGUS_EVENT_LIFECYCLE.
+    pub fn lifecycle_payload(&self) -> Result<&KargusLifecyclePayloadRaw, RecordParseError> {
+        if self.event_type != KARGUS_EVENT_LIFECYCLE {
+            return Err(RecordParseError::MismatchedEventType {
+                expected: KARGUS_EVENT_LIFECYCLE,
+                actual: self.event_type,
+            });
+        }
+        let ptr = self.payload.as_ptr() as *const KargusLifecyclePayloadRaw;
+        Ok(unsafe { &*ptr })
+    }
+}
+
+// Compile-time static assertions matching C _Static_assert and offset tests
+const _: () = {
+    assert!(std::mem::size_of::<CanonicalProcessAnchor>() == 56);
+    assert!(std::mem::align_of::<CanonicalProcessAnchor>() == 8);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, host_boot_uuid) == 0);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, cgroup_uuid) == 16);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, pidfd_birth_nsec) == 32);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, host_pid) == 40);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, reserved0) == 44);
+    assert!(std::mem::offset_of!(CanonicalProcessAnchor, mnt_ns_id) == 48);
+
+    assert!(std::mem::size_of::<KargusConnectPayloadRaw>() == 512);
+    assert!(std::mem::align_of::<KargusConnectPayloadRaw>() == 8);
+    assert!(std::mem::size_of::<KargusFilePayloadRaw>() == 512);
+    assert!(std::mem::align_of::<KargusFilePayloadRaw>() == 8);
+    assert!(std::mem::size_of::<KargusLifecyclePayloadRaw>() == 512);
+    assert!(std::mem::align_of::<KargusLifecyclePayloadRaw>() == 8);
+
     assert!(std::mem::size_of::<KargusEventRecord>() == 640);
     assert!(std::mem::align_of::<KargusEventRecord>() == 8);
     assert!(std::mem::offset_of!(KargusEventRecord, magic) == 0);
