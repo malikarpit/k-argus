@@ -112,6 +112,26 @@ impl BpfProbeManifest {
         Ok(())
     }
 
+    /// Validates whether a release version string meets minimum LTS version.
+    pub fn check_kernel_version_str(release: &str, min_major: u32, min_minor: u32) -> io::Result<()> {
+        let mut parts = release.split('.');
+        let major = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        let minor = parts
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+        if major < min_major || (major == min_major && minor < min_minor) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("Host kernel {major}.{minor} below required LTS minimum {min_major}.{min_minor}"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Validates that the host running kernel meets minimum LTS version (>= 5.15).
     pub fn verify_kernel_version(min_major: u32, min_minor: u32) -> io::Result<()> {
         #[cfg(target_os = "linux")]
@@ -122,27 +142,13 @@ impl BpfProbeManifest {
             }
             let release =
                 unsafe { std::ffi::CStr::from_ptr(uts.release.as_ptr()) }.to_string_lossy();
-            let mut parts = release.split('.');
-            let major = parts
-                .next()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0);
-            let minor = parts
-                .next()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0);
-            if major < min_major || (major == min_major && minor < min_minor) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    format!("Host kernel {major}.{minor} below required LTS minimum {min_major}.{min_minor}"),
-                ));
-            }
+            Self::check_kernel_version_str(&release, min_major, min_minor)
         }
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (min_major, min_minor);
+            Ok(())
         }
-        Ok(())
     }
 
     /// Validates that /sys/kernel/btf/vmlinux exists and is non-empty.

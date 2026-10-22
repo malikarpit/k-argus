@@ -27,10 +27,7 @@ pub fn send_fd(socket_fd: RawFd, fd_to_send: RawFd) -> io::Result<()> {
 
         let cmsg = libc::CMSG_FIRSTHDR(&msghdr);
         if cmsg.is_null() {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                "CMSG_FIRSTHDR returned null",
-            ));
+            return Err(io::Error::other("CMSG_FIRSTHDR returned null"));
         }
         (*cmsg).cmsg_level = libc::SOL_SOCKET;
         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
