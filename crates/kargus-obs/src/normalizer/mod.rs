@@ -10,7 +10,8 @@ use bytes::BytesMut;
 use kargus_common::try_boottime_now_ns;
 use kargus_common::{
     KargusEventRecord, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
-    };
+    KARGUS_EVENT_FILE, KARGUS_FILE_FLAG_PATH_TRUNCATED,
+};
 use prost::Message;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
@@ -899,6 +900,35 @@ impl ReusableNormalizer {
                 syscall_type: SyscallType::SocketConnect as i32,
                 kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Connect(connect)),
+            })
+        } else if record.event_type == KARGUS_EVENT_FILE {
+            let file = match record.file_payload() {
+                Ok(raw) => FileOpenEvent {
+                    anchor: Some(anchor),
+                    file_path: raw.path_str().unwrap_or("").to_string(),
+                    open_flags: raw.open_flags,
+                    mode: raw.mode,
+                    inode: raw.inode,
+                    device_id: raw.dev,
+                    file_flags: raw.file_flags,
+                },
+                Err(_) => FileOpenEvent {
+                    anchor: Some(anchor),
+                    file_path: String::new(),
+                    open_flags: 0,
+                    mode: 0,
+                    inode: 0,
+                    device_id: 0,
+                    file_flags: KARGUS_FILE_FLAG_PATH_TRUNCATED,
+                },
+            };
+
+            Ok(ObservationEvent {
+                event_id,
+                temporal: Some(temporal),
+                syscall_type: SyscallType::FileOpen as i32,
+                kernel_sequence: sequence,
+                payload: Some(ObservationPayload::File(file)),
             })
         } else {
             Ok(ObservationEvent {

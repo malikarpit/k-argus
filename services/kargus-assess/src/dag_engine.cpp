@@ -366,6 +366,81 @@ std::vector<ParsedSocketConnect> CausalDagEngine::query_socket_connects(
     return results;
 }
 
+bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
+    NodeId proc_id = "proc:v1:" + file.host_boot_uuid + ":" + file.cgroup_uuid + ":" +
+                     std::to_string(file.birth_time_ns) + ":" + std::to_string(file.host_pid) + ":" +
+                     std::to_string(file.mnt_ns_id);
+
+    // If the calling process node does not yet exist in the DAG, insert it as unassessed/clean
+    if (!has_node(proc_id)) {
+        DagNode proc_node;
+        proc_node.id = proc_id;
+        proc_node.label = file.comm.empty() ? ("pid:" + std::to_string(file.host_pid)) : file.comm;
+        proc_node.birth_boottime_ns = file.birth_time_ns;
+        proc_node.host_pid = file.host_pid;
+        proc_node.uid = file.uid;
+        proc_node.host_boot_uuid = file.host_boot_uuid;
+        proc_node.cgroup_uuid = file.cgroup_uuid;
+        proc_node.mnt_ns_id = file.mnt_ns_id;
+        add_node(proc_node);
+    }
+
+    // Canonical file resource node identifier: "file:v1:<dev>:<inode>" or "file:path:<path>"
+    NodeId file_id;
+    std::string file_label;
+    if (file.inode != 0) {
+        file_id = "file:v1:" + std::to_string(file.device_id) + ":" + std::to_string(file.inode);
+        file_label = file.file_path.empty() ? ("inode:" + std::to_string(file.inode)) : file.file_path;
+    } else if (!file.file_path.empty()) {
+        file_id = "file:path:" + file.file_path;
+        file_label = file.file_path;
+    } else {
+        file_id = "file:dev:" + std::to_string(file.device_id);
+        file_label = "dev_" + std::to_string(file.device_id);
+    }
+
+    if (!has_node(file_id)) {
+        DagNode file_node;
+        file_node.id = file_id;
+        file_node.label = file_label;
+        file_node.risk_state = StateRisk::Clean;
+        add_node(file_node);
+    }
+
+    // Add ServiceDependence / Resource edge from process to file resource (G_svc view)
+    add_edge(proc_id, file_id, 1.0, EdgeType::ServiceDependence);
+
+    // Record verified file open observation
+    file_opens_[proc_id].push_back(file);
+    return true;
+}
+
+std::vector<ParsedFileOpen> CausalDagEngine::get_file_opens(const NodeId& id) const {
+    auto it = file_opens_.find(id);
+    if (it != file_opens_.end()) {
+        return it->second;
+    }
+    return {};
+}
+
+std::vector<ParsedFileOpen> CausalDagEngine::query_file_opens(
+    const std::optional<std::string>& file_path,
+    bool write_intent_only) const {
+    std::vector<ParsedFileOpen> results;
+    for (const auto& [_, list] : file_opens_) {
+        for (const auto& f : list) {
+            if (write_intent_only && !f.is_write_intent) {
+                continue;
+            }
+            if (file_path.has_value() && f.file_path != *file_path) {
+                continue;
+            }
+            results.push_back(f);
+        }
+    }
+    return results;
+}
+
 void CausalDagEngine::clear() noexcept {
     nodes_.clear();
     edges_.clear();
@@ -373,6 +448,7 @@ void CausalDagEngine::clear() noexcept {
     rev_adj_.clear();
     in_degree_.clear();
     socket_connects_.clear();
+    file_opens_.clear();
 }
 
 // ============================================================================

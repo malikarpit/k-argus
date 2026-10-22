@@ -13,6 +13,7 @@
 #include <chrono>
 #include "kargus/assess/evidence_graph.hpp"
 #include "kargus/assess/socket_connect.hpp"
+#include "kargus/assess/file_open.hpp"
 
 
 namespace kargus::assess {
@@ -240,7 +241,26 @@ public:
         const std::optional<uint32_t>& remote_port = std::nullopt,
         bool include_zero_endpoints = true) const;
 
+    /**
+     * Records a verified file open observation for a process node (C05-B03).
+     * Inserts a service dependency / resource access edge (G_svc / ServiceDependence) and stores the file event.
+     */
+    bool record_file_open(const ParsedFileOpen& file);
+
+    /**
+     * Queries file open observations for a specific process node ID.
+     */
+    [[nodiscard]] std::vector<ParsedFileOpen> get_file_opens(const NodeId& id) const;
+
+    /**
+     * Queries all recorded file open observations matching a file path or write-intent filter.
+     */
+    [[nodiscard]] std::vector<ParsedFileOpen> query_file_opens(
+        const std::optional<std::string>& file_path = std::nullopt,
+        bool write_intent_only = false) const;
+
     std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
+    std::unordered_map<NodeId, std::vector<ParsedFileOpen>> file_opens_;
 };
 
 // ============================================================================

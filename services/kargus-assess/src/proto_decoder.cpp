@@ -464,6 +464,97 @@ bool ProtoDecoder::parse_connect_event(const uint8_t* data, size_t len, ParsedSo
     return true;
 }
 
+bool ProtoDecoder::parse_file_event(const uint8_t* data, size_t len, ParsedFileOpen& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known = (tag == 1 || tag == 2) ? (wire == 2) :
+                           ((tag >= 3 && tag <= 7) ? (wire == 0) : false);
+        if (tag >= 1 && tag <= 7 && known) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // anchor (ProcessAnchor)
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_process_anchor(s_ptr, s_len, out)) return false;
+        } else if (tag == 2 && wire == 2) { // file_path
+            if (!read_utf8_string(ptr, end, out.file_path, 512)) return false;
+        } else if (tag == 3 && wire == 0) { // open_flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.open_flags = static_cast<uint32_t>(val);
+        } else if (tag == 4 && wire == 0) { // mode
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.mode = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // inode
+            if (!read_varint(ptr, end, out.inode)) return false;
+        } else if (tag == 6 && wire == 0) { // device_id
+            if (!read_varint(ptr, end, out.device_id)) return false;
+        } else if (tag == 7 && wire == 0) { // file_flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.file_flags = static_cast<uint32_t>(val);
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+
+    if ((seen & 0x01) == 0) return false; // Process anchor is required
+
+    out.is_truncated = (out.file_flags & KARGUS_FILE_FLAG_PATH_TRUNCATED) != 0;
+    out.is_deleted = (out.file_flags & KARGUS_FILE_FLAG_DELETED) != 0;
+    out.is_anonymous = (out.file_flags & KARGUS_FILE_FLAG_ANONYMOUS) != 0;
+    out.is_directory = (out.file_flags & KARGUS_FILE_FLAG_DIRECTORY) != 0;
+    out.is_write_intent = (out.file_flags & KARGUS_FILE_FLAG_WRITE_INTENT) != 0 ||
+        ((out.open_flags & 0x03) == 1) || /* O_WRONLY */
+        ((out.open_flags & 0x03) == 2) || /* O_RDWR */
+        ((out.open_flags & 0x40) != 0) || /* O_CREAT */
+        ((out.open_flags & 0x200) != 0) || /* O_TRUNC */
+        ((out.open_flags & 0x400) != 0);   /* O_APPEND */
+
+    return true;
+}
+
+bool ProtoDecoder::parse_child_anchor(const uint8_t* data, size_t len, ParsedLifecycle& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        if (tag == 1 && wire == 2) { // host_boot_uuid
+            if (!read_utf8_string(ptr, end, out.child_host_boot_uuid, 64)) return false;
+        } else if (tag == 2 && wire == 2) { // cgroup_uuid
+            if (!read_utf8_string(ptr, end, out.child_cgroup_uuid, 64)) return false;
+        } else if (tag == 3 && wire == 0) { // pidfd_birth_nsec
+            if (!read_varint(ptr, end, out.child_birth_time_ns)) return false;
+        } else if (tag == 4 && wire == 0) { // host_pid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.child_host_pid = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // mnt_ns_id
+            if (!read_varint(ptr, end, out.child_mnt_ns_id)) return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+    out.has_child_anchor = true;
+    return true;
+}
+
 bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
@@ -522,7 +613,14 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_connect_event(s_ptr, s_len, connect_parsed)) return false;
-
+        } else if (tag == 7 && wire == 2) { // file (FileOpenEvent)
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            file_payload_seen = true;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_file_event(s_ptr, s_len, file_parsed)) return false;
+        }
         } else {
             if (!skip_field(wire, ptr, end)) return false;
         }
@@ -533,10 +631,10 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
         return false;
     }
 
-    if (!exec_payload_seen && !connect_payload_seen) {
+    if (!exec_payload_seen && !connect_payload_seen && !file_payload_seen) {
         return false;
     }
-    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0);
+    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0) + (file_payload_seen ? 1 : 0);
     if (payload_count != 1) {
         return false;
     }
@@ -559,6 +657,15 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
         connect_parsed.syscall_type = syscall_type;
         connect_parsed.kernel_sequence = kernel_sequence;
         out.connect_payload = std::move(connect_parsed);
+        return true;
+    }
+
+    if (file_payload_seen) {
+        if (!parse_temporal(temporal_ptr, temporal_len, file_parsed)) return false;
+        file_parsed.event_id = std::move(event_id);
+        file_parsed.syscall_type = syscall_type;
+        file_parsed.kernel_sequence = kernel_sequence;
+        out.file_payload = std::move(file_parsed);
         return true;
     }
 
@@ -748,6 +855,37 @@ DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {
     node.host_boot_uuid = exec.host_boot_uuid;
     node.cgroup_uuid = exec.cgroup_uuid;
     node.mnt_ns_id = exec.mnt_ns_id;
+    return node;
+}
+
+DagNode ProtoDecoder::to_dag_node(const ParsedFileOpen& file) {
+    DagNode node;
+    node.id = "proc:v1:" + file.host_boot_uuid + ":" + file.cgroup_uuid + ":";
+    append_decimal(node.id, file.birth_time_ns);
+    node.id.push_back(':');
+    append_decimal(node.id, file.host_pid);
+    node.id.push_back(':');
+    append_decimal(node.id, file.mnt_ns_id);
+
+    if (!file.file_path.empty()) {
+        node.label = "file:" + file.file_path;
+    } else if (file.inode != 0) {
+        node.label = "file:inode_" + std::to_string(file.inode);
+    } else {
+        node.label = "file:dev_" + std::to_string(file.device_id);
+    }
+
+    node.risk_state = StateRisk::Unassessed;
+    node.birth_boottime_ns = file.birth_time_ns;
+    node.host_pid = file.host_pid;
+    node.uid = file.uid;
+    node.binary_path = "";
+    node.is_critical_service = false;
+    node.traversal_uncertainty = false;
+    node.parent_pid = 0;
+    node.host_boot_uuid = file.host_boot_uuid;
+    node.cgroup_uuid = file.cgroup_uuid;
+    node.mnt_ns_id = file.mnt_ns_id;
     return node;
 }
 
