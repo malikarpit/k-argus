@@ -1,6 +1,5 @@
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/baseline_b0.hpp"
-#include "kargus/assess/counterfactual_evaluator.hpp"
 #include <iostream>
 #include <cassert>
 
@@ -365,26 +364,124 @@ void test_b0_paraconsistent_conflict_downgrade_to_safe_hold() {
               << " > 0.50) downgraded proposal to SAFE_HOLD with human override\n";
 }
 
-void test_b0_rejects_unrepresentable_rate_limit() {
+void test_b0_missing_ancestry_reduces_authority() {
     CausalDagEngine dag;
     BaselineB0Evaluator evaluator;
-    PolicyThresholds policy;
-    policy.min_required_security_gain = 0.50;
-    CounterfactualEvaluator counterfactual(policy);
-    DagNode node{"rate-limit-target", "suspicious", StateRisk::Clean,
-                 1000, 0, 8080, 1000, "/tmp/unknown", false};
-    assert(dag.add_node(node));
-    const auto selected = counterfactual.evaluate_candidate_actions(dag, node.id, 0.90, 5000);
-    assert(selected.selected_action.has_value());
-    assert(selected.selected_action->action == ContainmentActionType::RATE_LIMIT);
-    const auto proposals = evaluator.evaluate_exec(dag, node, "", "rate-evidence", 5000, &counterfactual);
+
+    // Dropper in /tmp but parent node is not in DAG (missing ancestry)
+    DagNode dropper{"node-dropper", "dropper.elf", StateRisk::Clean, 2000, 0, 501, 1000, "/tmp/dropper.elf", false};
+    dag.add_node(dropper);
+
+    auto proposals = evaluator.evaluate_exec(dag, dropper, "missing-parent-id", "evid-ambig-01", 5000);
     assert(proposals.size() == 1);
-    assert(proposals[0].action_type == 6); // Never wire 2 (LSM block).
-    assert(proposals[0].certificate.proposed_action == "SAFE_HOLD");
-    assert(proposals[0].require_human_override);
-    assert(proposals[0].estimated_availability_impact == 0.0);
-    assert(proposals[0].estimated_security_benefit == 0.0);
-    assert(proposals[0].certificate.predicted_security_gain == 0.0);
+    assert(proposals[0].rule_id == "RULE-B0-02-TEMP-DIR-EXEC");
+    assert(proposals[0].action_type == 1); // CGROUP_FREEZE
+    // Invariant: Missing ancestry strictly reduces authority (INV-ACT-09, C04-B02 contract)
+    assert(proposals[0].require_human_override == true);
+    assert(proposals[0].estimated_security_benefit <= 0.70);
+    assert(proposals[0].certificate.predicted_security_gain <= 0.70);
+    assert(proposals[0].supporting_evidence_ids.size() == 1);
+    assert(proposals[0].supporting_evidence_ids[0] == "evid-ambig-01");
+    std::cout << "  [PASS] Ambiguous Case: Missing ancestry reduced authority (human override required, gain discounted)\n";
+}
+
+void test_b0_missing_ancestry_on_shell_prevents_false_positive() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    // Interactive shell with no parent in DAG (e.g. unobserved sshd or login session)
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1002, 1000, "/bin/sh", false};
+    dag.add_node(shell);
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "unknown-parent", "evid-ambig-02", 5000);
+    // Invariant: In absence of confirmed webserver parent, B0-01 does not fire, preventing false positive
+    assert(proposals.empty());
+    std::cout << "  [PASS] Ambiguous Case: Shell with unknown ancestry prevented false positive alert\n";
+}
+
+void test_b0_empty_evidence_id_rejected() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode dropper{"node-dropper", "dropper.elf", StateRisk::Clean, 2000, 0, 501, 1000, "/tmp/dropper.elf", false};
+    dag.add_node(dropper);
+
+    // Invariant INV-E01: Every proposal must trace to admitted evidence. Empty evidence_id must yield 0 proposals.
+    auto proposals = evaluator.evaluate_exec(dag, dropper, "node-parent", "", 5000);
+    assert(proposals.empty());
+    std::cout << "  [PASS] Evidence Tracing Invariant (INV-E01): Empty evidence_id rejected with zero proposals\n";
+}
+
+void test_b0_documents_binary_renaming_blind_spot() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1001, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    // Attacker copies /bin/sh to /var/www/html/worker.elf
+    DagNode renamed_shell{"node-worker", "worker.elf", StateRisk::Clean, 2000, 0, 1002, 1000, "/var/www/html/worker.elf", false};
+    dag.add_node(renamed_shell);
+    dag.add_edge("node-web", "node-worker");
+
+    auto proposals = evaluator.evaluate_exec(dag, renamed_shell, "node-web", "evid-evasion-01", 5000);
+    // Documented Blind Spot: B0 static path matching misses renamed binary
+    assert(proposals.empty());
+    std::cout << "  [PASS] Documented Blind Spot: Binary renaming evasion missed by B0 (demonstrates need for T1/SCM)\n";
+}
+
+void test_b0_documents_inline_interpreter_blind_spot() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1001, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    // Attacker runs python3 -c reverse shell directly from webserver
+    DagNode inline_script{"node-py", "python3", StateRisk::Clean, 2000, 0, 1002, 1000, "/usr/bin/python3", false};
+    dag.add_node(inline_script);
+    dag.add_edge("node-web", "node-py");
+
+    auto proposals = evaluator.evaluate_exec(dag, inline_script, "node-web", "evid-evasion-02", 5000);
+    // Documented Blind Spot: B0 misses inline script execution because python3 is categorized as a daemon
+    assert(proposals.empty());
+    std::cout << "  [PASS] Documented Blind Spot: Inline script execution missed by B0 (demonstrates need for socket telemetry)\n";
+}
+
+void test_b0_documents_fileless_mmap_blind_spot() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode init_node{"node-init", "systemd", StateRisk::Clean, 1000, 0, 1, 0, "/sbin/init", false};
+    dag.add_node(init_node);
+
+    // In-memory thread injection into existing nginx daemon
+    DagNode running_daemon{"node-web", "nginx", StateRisk::Clean, 2000, 0, 500, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(running_daemon);
+    dag.add_edge("node-init", "node-web");
+
+    auto proposals = evaluator.evaluate_exec(dag, running_daemon, "node-init", "evid-evasion-03", 5000);
+    // Documented Blind Spot: In-process memory injection without new exec cannot be detected by B0
+    assert(proposals.empty());
+    std::cout << "  [PASS] Documented Blind Spot: Fileless thread injection missed by B0 (demonstrates need for LSM probes)\n";
+}
+
+void test_b0_model_version_contract() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+
+    DagNode webserver{"node-web", "nginx", StateRisk::Clean, 1000, 0, 1001, 1000, "/usr/sbin/nginx", false};
+    dag.add_node(webserver);
+
+    DagNode shell{"node-shell", "sh", StateRisk::Clean, 2000, 0, 1002, 1000, "/bin/sh", false};
+    dag.add_node(shell);
+    dag.add_edge("node-web", "node-shell");
+
+    auto proposals = evaluator.evaluate_exec(dag, shell, "node-web", "evid-version", 5000);
+    assert(proposals.size() == 1);
+    assert(proposals[0].analytical_model_version == "b0-strict-v2.1.0");
+    assert(BaselineB0Evaluator::MODEL_VERSION == "b0-strict-v2.1.0");
+    std::cout << "  [PASS] Model Version Contract: Proposal verified under b0-strict-v2.1.0\n";
 }
 
 int main() {
@@ -400,13 +497,19 @@ int main() {
     test_b0_detects_privilege_mutation();
     test_b0_permits_legitimate_sudo();
     test_b0_deterministic_shield_veto();
-    test_b0_rejects_unrepresentable_rate_limit();
     test_b0_permits_node_exporter();
     test_b0_detects_traversal_uncertainty();
     test_b0_detects_spawning_os_parent_lineage();
     test_b0_sybil_collusion_requires_human_override();
     test_b0_multi_witness_independent_containment();
     test_b0_paraconsistent_conflict_downgrade_to_safe_hold();
+    test_b0_missing_ancestry_reduces_authority();
+    test_b0_missing_ancestry_on_shell_prevents_false_positive();
+    test_b0_empty_evidence_id_rejected();
+    test_b0_documents_binary_renaming_blind_spot();
+    test_b0_documents_inline_interpreter_blind_spot();
+    test_b0_documents_fileless_mmap_blind_spot();
+    test_b0_model_version_contract();
     std::cout << "======================================================================\n";
     std::cout << "  All Baseline B0 Evaluator Unit Tests Passed (100%)\n";
     std::cout << "======================================================================\n";

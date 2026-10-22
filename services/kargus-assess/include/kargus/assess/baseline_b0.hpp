@@ -9,6 +9,8 @@
 
 namespace kargus::assess {
 
+inline constexpr std::string_view kAnalyticalModelVersionB0 = "b0-strict-v2.1.0";
+
 /**
  * Consequence Certificate (CC_A) generated via counterfactual graph surgery do(A) (ADR-0023).
  * Captures downstream impact on SLA and security gain prior to proposal emission.
@@ -35,18 +37,19 @@ struct ActionProposalObject {
     double estimated_availability_impact{0.0}; // SLA loss prediction
     double estimated_security_benefit{0.0};    // Threat containment gain
     std::vector<std::string> supporting_evidence_ids;
-    std::string analytical_model_version{"b0-strict-v1.0.0"};
+    std::string analytical_model_version{kAnalyticalModelVersionB0};
     uint64_t proposal_time_ns{0};
 
     // Supplementary Consequence Certificate
     ConsequenceCertificate certificate;
     bool require_human_override{false};
+
 };
 
 class CounterfactualEvaluator;
 
 /**
- * Baseline B0 Heuristic Evaluator (Phase ENG-05-B03).
+ * Baseline B0 Heuristic Evaluator (Phase ENG-05-B03, C04-B02).
  * Implements deterministic rules:
  * - Rule B0-01: Interactive shell spawned from daemon / webserver
  * - Rule B0-02: Temporary directory / fileless execution (/tmp, /dev/shm, /var/tmp, memfd)
@@ -55,12 +58,16 @@ class CounterfactualEvaluator;
  */
 class BaselineB0Evaluator {
 public:
+    static constexpr std::string_view MODEL_VERSION = kAnalyticalModelVersionB0;
+
     BaselineB0Evaluator() = default;
     ~BaselineB0Evaluator() = default;
 
     /**
      * Evaluates an execution event in the context of the active causal graph.
      * Enforces Deterministic Shield Veto (INV-ACT-10) before constructing proposals.
+     * Enforces evidence tracing (INV-E01): empty evidence_id yields zero proposals.
+     * Enforces authority reduction: missing ancestry or traversal uncertainty forces require_human_override = true.
      * Optionally fuses corroborating evidence using CandidateIndependenceModel (Theorem 1, ADR-0018).
      */
     [[nodiscard]] std::vector<ActionProposalObject> evaluate_exec(
@@ -77,6 +84,7 @@ public:
     static bool is_interactive_shell(const std::string& binary_path);
     static bool is_webserver_or_daemon(const std::string& binary_path);
     static bool is_temporary_directory(const std::string& binary_path);
+    static bool is_legitimate_privilege_escalation(const std::string& binary_path);
 };
 
 } // namespace kargus::assess

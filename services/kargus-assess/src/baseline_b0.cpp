@@ -57,6 +57,13 @@ bool BaselineB0Evaluator::is_temporary_directory(const std::string& binary_path)
     return false;
 }
 
+bool BaselineB0Evaluator::is_legitimate_privilege_escalation(const std::string& binary_path) {
+    if (binary_path.empty()) return false;
+    return (binary_path == "/usr/bin/sudo" ||
+            binary_path == "/usr/bin/su" ||
+            binary_path == "/bin/su");
+}
+
 std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     const CausalDagEngine& dag,
     const DagNode& exec_node,
@@ -68,6 +75,11 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     const CandidateIndependenceModel* ind_model
 ) {
     std::vector<ActionProposalObject> proposals;
+
+    // Invariant: Every proposal must trace to admitted evidence (INV-E01, INV-ACT-09, REQ-EVID-001)
+    if (evidence_id.empty()) {
+        return proposals;
+    }
 
     // Resolve effective OS parent: prefer explicit parent_node_id, fallback to exec_node.parent_node_id or dag lineage edge (R-09)
     std::string effective_parent_id = parent_node_id;
@@ -82,6 +94,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
         }
     }
     auto parent_node_opt = dag.get_node(effective_parent_id);
+    const bool missing_ancestry = !parent_node_opt.has_value();
 
     CounterfactualEvaluator local_evaluator;
     CounterfactualEvaluator* cf_eval = evaluator ? evaluator : &local_evaluator;
@@ -111,7 +124,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
         p.estimated_security_benefit = resolved.rejected ? 0.0 : threat_conf;
 
         p.supporting_evidence_ids = {evidence_id};
-        p.analytical_model_version = "b0-scm-v2.0.0";
+        p.analytical_model_version = std::string(kAnalyticalModelVersionB0);
         p.proposal_time_ns = now_ns;
 
         p.certificate.target_node_id = exec_node.id;
@@ -121,12 +134,26 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
         p.certificate.predicted_sla_impact = p.estimated_availability_impact;
         p.certificate.dwell_time_ms = 500;
 
-        // Human override enforced if critical service involved, SLA impact excessive, or SCM vetoed (INV-ACT-10)
+        // Human override enforced if critical service involved, SLA impact excessive, or SCM vetoed (INV-ACT-10).
+        // Unsupported/missing ancestry or traversal uncertainty strictly reduces authority (C04-B02 contract).
         p.require_human_override = (resolved.rejected ||
             p.action_type == kWireProcessTerminate.wire_value ||
-            p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override);
+            p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override ||
+            missing_ancestry || exec_node.traversal_uncertainty);
 
-        // Model T1 Independence & Paraconsistent Conflict Gating (INV-IND-01, ADR-0018, ADR-0019, ADR-0021)
+        if (missing_ancestry && rule_id != "RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN") {
+            // Unsupported/missing ancestry reduces authority:
+            // High-impact destructive/network actions are capped to reversible CGROUP_FREEZE
+            if (p.action_type == kWireProcessTerminate.wire_value || p.action_type == kWireNetworkIsolate.wire_value) {
+                p.action_type = kWireCgroupFreeze.wire_value;
+                p.certificate.proposed_action = "CGROUP_FREEZE";
+            }
+            // Discount estimated security benefit to reflect causal uncertainty
+            p.estimated_security_benefit = std::min(p.estimated_security_benefit, 0.70);
+            p.certificate.predicted_security_gain = p.estimated_security_benefit;
+        }
+
+        // Model T1 Independence & Paraconsistent Conflict Gating (INV-IND-01, ADR-0018, ADR-0019, ADR-0021, C07-B04)
         if (ind_model != nullptr && corroborating_evidence != nullptr && !corroborating_evidence->empty()) {
             auto eval_res = ind_model->evaluate(*corroborating_evidence);
             for (const auto& ev : *corroborating_evidence) {
@@ -134,6 +161,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
                     p.supporting_evidence_ids.push_back(ev.evidence_id);
                 }
             }
+
             // Paraconsistent conflict mass check (ADR-0019)
             // If mu_C > 0.50, state is in Contradiction -> downgrade to SAFE_HOLD and require human override
             if (eval_res.conflict_mass > 0.50) {
