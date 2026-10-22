@@ -28,6 +28,19 @@
 #define KARGUS_CONNECT_FLAG_UNSPEC        (1U << 2) /* Unspecified address family (AF_UNSPEC) */
 #define KARGUS_CONNECT_FLAG_ZERO_ENDPOINT (1U << 3) /* Destination IP or port is zero (blind spot) */
 
+#ifndef bpf_ntohs
+#if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define bpf_ntohs(x) __builtin_bswap16((unsigned short)(x))
+#define bpf_htons(x) __builtin_bswap16((unsigned short)(x))
+#elif defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define bpf_ntohs(x) ((unsigned short)(x))
+#define bpf_htons(x) ((unsigned short)(x))
+#else
+#define bpf_ntohs(x) ((unsigned short)((((unsigned short)(x) & 0xFF) << 8) | (((unsigned short)(x) >> 8) & 0xFF)))
+#define bpf_htons(x) bpf_ntohs(x)
+#endif
+#endif
+
 /* File Specific Flags */
 #define KARGUS_FILE_FLAG_PATH_TRUNCATED   (1U << 0) /* Path exceeded max buffer capacity */
 #define KARGUS_FILE_FLAG_DELETED          (1U << 1) /* File marked (deleted) in dentry */

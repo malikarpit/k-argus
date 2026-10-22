@@ -555,6 +555,61 @@ bool ProtoDecoder::parse_child_anchor(const uint8_t* data, size_t len, ParsedLif
     return true;
 }
 
+bool ProtoDecoder::parse_lifecycle_event(const uint8_t* data, size_t len, ParsedLifecycle& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        if (tag >= 1 && tag <= 7) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // anchor
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_process_anchor(s_ptr, s_len, out)) return false;
+        } else if (tag == 2 && wire == 0) { // lifecycle_subtype
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.lifecycle_subtype = static_cast<uint32_t>(val);
+        } else if (tag == 3 && wire == 0) { // child_pid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.child_pid = static_cast<uint32_t>(val);
+        } else if (tag == 4 && wire == 0) { // exit_code
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.exit_code = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // new_uid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.new_uid = static_cast<uint32_t>(val);
+        } else if (tag == 6 && wire == 0) { // new_gid
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.new_gid = static_cast<uint32_t>(val);
+        } else if (tag == 7 && wire == 2) { // child_anchor
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_child_anchor(s_ptr, s_len, out)) return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+
+    if ((seen & 0x01) == 0) return false; // Process anchor is required
+    return true;
+}
+
 bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
@@ -620,7 +675,13 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_file_event(s_ptr, s_len, file_parsed)) return false;
-        }
+        } else if (tag == 8 && wire == 2) { // lifecycle (ProcessLifecycleEvent)
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            lifecycle_payload_seen = true;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_lifecycle_event(s_ptr, s_len, lifecycle_parsed)) return false;
         } else {
             if (!skip_field(wire, ptr, end)) return false;
         }
@@ -631,10 +692,10 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
         return false;
     }
 
-    if (!exec_payload_seen && !connect_payload_seen && !file_payload_seen) {
+    if (!exec_payload_seen && !connect_payload_seen && !file_payload_seen && !lifecycle_payload_seen) {
         return false;
     }
-    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0) + (file_payload_seen ? 1 : 0);
+    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0) + (file_payload_seen ? 1 : 0) + (lifecycle_payload_seen ? 1 : 0);
     if (payload_count != 1) {
         return false;
     }
@@ -669,7 +730,14 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
         return true;
     }
 
-
+    if (lifecycle_payload_seen) {
+        if (!parse_temporal(temporal_ptr, temporal_len, lifecycle_parsed)) return false;
+        lifecycle_parsed.event_id = std::move(event_id);
+        lifecycle_parsed.syscall_type = syscall_type;
+        lifecycle_parsed.kernel_sequence = kernel_sequence;
+        out.lifecycle_payload = std::move(lifecycle_parsed);
+        return true;
+    }
 
     return false;
 }
@@ -889,5 +957,28 @@ DagNode ProtoDecoder::to_dag_node(const ParsedFileOpen& file) {
     return node;
 }
 
+DagNode ProtoDecoder::to_dag_node(const ParsedLifecycle& lifecycle) {
+    DagNode node;
+    node.id = "proc:v1:" + lifecycle.host_boot_uuid + ":" + lifecycle.cgroup_uuid + ":";
+    append_decimal(node.id, lifecycle.birth_time_ns);
+    node.id.push_back(':');
+    append_decimal(node.id, lifecycle.host_pid);
+    node.id.push_back(':');
+    append_decimal(node.id, lifecycle.mnt_ns_id);
+
+    node.label = lifecycle.comm.empty() ? ("pid-" + std::to_string(lifecycle.host_pid)) : lifecycle.comm;
+    node.risk_state = StateRisk::Unassessed;
+    node.birth_boottime_ns = lifecycle.birth_time_ns;
+    node.host_pid = lifecycle.host_pid;
+    node.uid = lifecycle.uid;
+    node.binary_path = "";
+    node.is_critical_service = (lifecycle.host_pid <= 1);
+    node.traversal_uncertainty = false;
+    node.parent_pid = 0;
+    node.host_boot_uuid = lifecycle.host_boot_uuid;
+    node.cgroup_uuid = lifecycle.cgroup_uuid;
+    node.mnt_ns_id = lifecycle.mnt_ns_id;
+    return node;
+}
 
 } // namespace kargus::assess

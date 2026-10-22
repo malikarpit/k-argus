@@ -703,3 +703,179 @@ int BPF_PROG(kargus_file_open, struct file *file)
  * In-Kernel eBPF LSM Probe: task_alloc (Process Fork / Clone)
  * Emits KARGUS_EVENT_LIFECYCLE with KARGUS_LIFECYCLE_FORK (C05-B04, REQ-BPF-001)
  */
+SEC("lsm/task_alloc")
+int BPF_PROG(kargus_task_alloc, struct task_struct *task, unsigned long clone_flags)
+{
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
+    __u64 cgroup_id = bpf_get_current_cgroup_id();
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    __u32 host_pid = (__u32)(pid_tgid >> 32);
+
+    /* Enforce safe-hold / active denial FIRST before telemetry reservation */
+    __u32 traversal_uncertainty = 0;
+    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
+    if (denied_flags & KARGUS_DENY_LIFECYCLE) {
+        return -1; /* -EPERM: drop unauthorized process spawning */
+    }
+
+    /* Reserve ring buffer space */
+    struct kargus_event_record *record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
+    if (!record) {
+        record_telemetry_drop(now_boot_ns);
+        return 0; /* Fail open for telemetry to preserve availability */
+    }
+
+    record->magic = KARGUS_EVENT_MAGIC;
+    record->event_type = KARGUS_EVENT_LIFECYCLE;
+    record->timestamp_ns = now_boot_ns;
+    record->sequence = 0;
+
+    __u32 drop_key = 0;
+    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
+    record->dropped_counter = drop_stat ? (__u32)kargus_global_drops : 0;
+
+    __u64 uid_gid = bpf_get_current_uid_gid();
+    record->uid = (__u32)uid_gid;
+    record->gid = (__u32)(uid_gid >> 32);
+    record->flags = traversal_uncertainty;
+    bpf_get_current_comm(record->comm, sizeof(record->comm));
+
+    /* Parent anchor & lineage */
+    record->anchor.host_pid = host_pid;
+    record->anchor.reserved0 = 0;
+    __u64 parent_birth = 0;
+    struct task_struct *curr_task = (struct task_struct *)bpf_get_current_task();
+    if (curr_task) {
+        record->ppid = (__u32)BPF_CORE_READ(curr_task, real_parent, tgid);
+        record->anchor.pidfd_birth_nsec = BPF_CORE_READ(curr_task, start_boottime);
+        record->anchor.mnt_ns_id = BPF_CORE_READ(curr_task, nsproxy, mnt_ns, ns.inum);
+        struct task_struct *parent_task = BPF_CORE_READ(curr_task, real_parent);
+        if (parent_task) {
+            parent_birth = BPF_CORE_READ(parent_task, start_boottime);
+            record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        }
+    } else {
+        record->ppid = 0;
+        record->anchor.pidfd_birth_nsec = now_boot_ns;
+        record->anchor.mnt_ns_id = 0;
+    }
+
+    *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
+    *(__u64 *)(&record->anchor.cgroup_uuid[8]) = parent_birth;
+    __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
+
+    /* Zero out union payload (512 bytes) */
+    __builtin_memset(&record->lifecycle_payload, 0, sizeof(record->lifecycle_payload));
+    record->payload_len = sizeof(struct kargus_lifecycle_payload_raw);
+
+    /* Populate lifecycle payload */
+    record->lifecycle_payload.lifecycle_subtype = KARGUS_LIFECYCLE_FORK;
+    __u32 child_tgid = 0;
+    if (task) {
+        child_tgid = (__u32)BPF_CORE_READ(task, tgid);
+    }
+    record->lifecycle_payload.child_pid = child_tgid;
+    record->lifecycle_payload.exit_code = 0;
+    record->lifecycle_payload.new_uid = record->uid;
+    record->lifecycle_payload.new_gid = record->gid;
+    record->lifecycle_payload._pad = 0;
+
+    /* Populate child process anchor */
+    record->lifecycle_payload.child_anchor.host_pid = child_tgid;
+    record->lifecycle_payload.child_anchor.pidfd_birth_nsec = now_boot_ns;
+    record->lifecycle_payload.child_anchor.mnt_ns_id = record->anchor.mnt_ns_id;
+    record->lifecycle_payload.child_anchor.reserved0 = (__u32)(record->anchor.pidfd_birth_nsec & 0xFFFFFFFF);
+    *(__u64 *)(&record->lifecycle_payload.child_anchor.cgroup_uuid[0]) = cgroup_id;
+    *(__u64 *)(&record->lifecycle_payload.child_anchor.cgroup_uuid[8]) = record->anchor.pidfd_birth_nsec;
+    __builtin_memset(record->lifecycle_payload.child_anchor.host_boot_uuid, 0, 16);
+
+    /* Submit record to ring buffer with flags = 0 */
+    record->observe_time_ns = bpf_ktime_get_boot_ns();
+    bpf_ringbuf_submit(record, 0);
+
+    return 0;
+}
+
+/*
+ * In-Kernel eBPF LSM Probe: task_free (Process Exit / Termination)
+ * Emits KARGUS_EVENT_LIFECYCLE with KARGUS_LIFECYCLE_EXIT (C05-B04, REQ-BPF-001)
+ */
+SEC("lsm/task_free")
+int BPF_PROG(kargus_task_free, struct task_struct *task)
+{
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
+    __u64 cgroup_id = bpf_get_current_cgroup_id();
+    __u32 host_pid = 0;
+    if (task) {
+        host_pid = (__u32)BPF_CORE_READ(task, tgid);
+    }
+    if (host_pid == 0) {
+        __u64 pid_tgid = bpf_get_current_pid_tgid();
+        host_pid = (__u32)(pid_tgid >> 32);
+    }
+
+    /* Reserve ring buffer space */
+    struct kargus_event_record *record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
+    if (!record) {
+        record_telemetry_drop(now_boot_ns);
+        return 0;
+    }
+
+    record->magic = KARGUS_EVENT_MAGIC;
+    record->event_type = KARGUS_EVENT_LIFECYCLE;
+    record->timestamp_ns = now_boot_ns;
+    record->sequence = 0;
+
+    __u32 drop_key = 0;
+    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
+    record->dropped_counter = drop_stat ? (__u32)kargus_global_drops : 0;
+
+    __u64 uid_gid = bpf_get_current_uid_gid();
+    record->uid = (__u32)uid_gid;
+    record->gid = (__u32)(uid_gid >> 32);
+    record->flags = 0;
+    bpf_get_current_comm(record->comm, sizeof(record->comm));
+
+    record->anchor.host_pid = host_pid;
+    record->anchor.reserved0 = 0;
+    __u64 parent_birth = 0;
+    if (task) {
+        record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
+        record->anchor.pidfd_birth_nsec = BPF_CORE_READ(task, start_boottime);
+        record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
+        struct task_struct *parent_task = BPF_CORE_READ(task, real_parent);
+        if (parent_task) {
+            parent_birth = BPF_CORE_READ(parent_task, start_boottime);
+            record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        }
+    } else {
+        record->ppid = 0;
+        record->anchor.pidfd_birth_nsec = now_boot_ns;
+        record->anchor.mnt_ns_id = 0;
+    }
+
+    *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cgroup_id;
+    *(__u64 *)(&record->anchor.cgroup_uuid[8]) = parent_birth;
+    __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
+
+    /* Zero out union payload (512 bytes) */
+    __builtin_memset(&record->lifecycle_payload, 0, sizeof(record->lifecycle_payload));
+    record->payload_len = sizeof(struct kargus_lifecycle_payload_raw);
+
+    record->lifecycle_payload.lifecycle_subtype = KARGUS_LIFECYCLE_EXIT;
+    record->lifecycle_payload.child_pid = host_pid;
+    if (task) {
+        record->lifecycle_payload.exit_code = (unsigned int)BPF_CORE_READ(task, exit_code);
+    } else {
+        record->lifecycle_payload.exit_code = 0;
+    }
+    record->lifecycle_payload.new_uid = record->uid;
+    record->lifecycle_payload.new_gid = record->gid;
+    record->lifecycle_payload._pad = 0;
+
+    record->observe_time_ns = bpf_ktime_get_boot_ns();
+    bpf_ringbuf_submit(record, 0);
+
+    return 0;
+}
+

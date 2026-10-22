@@ -15,6 +15,7 @@
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/socket_connect.hpp"
 #include "kargus/assess/file_open.hpp"
+#include "kargus/assess/lifecycle.hpp"
 
 namespace kargus::assess {
 
@@ -73,6 +74,7 @@ struct ParsedEvidence {
     std::optional<ParsedProcessExec> exec_payload;
     std::optional<ParsedSocketConnect> connect_payload;
     std::optional<ParsedFileOpen> file_payload;
+    std::optional<ParsedLifecycle> lifecycle_payload;
 };
 
 /** A parsed evidence object that passed enrolled-key DSSE verification. */
@@ -122,6 +124,10 @@ public:
      */
     static DagNode to_dag_node(const ParsedFileOpen& file);
 
+    /**
+     * Converts a ParsedLifecycle into a CausalDagEngine DagNode.
+     */
+    static DagNode to_dag_node(const ParsedLifecycle& lifecycle);
 
 private:
     static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
@@ -131,9 +137,11 @@ private:
     template <typename T>
     static bool parse_process_anchor(const uint8_t* data, size_t len, T& out);
     static bool parse_parent_anchor(const uint8_t* data, size_t len, ParsedProcessExec& out);
+    static bool parse_child_anchor(const uint8_t* data, size_t len, ParsedLifecycle& out);
     static bool parse_exec_event(const uint8_t* data, size_t len, ParsedProcessExec& out);
     static bool parse_connect_event(const uint8_t* data, size_t len, ParsedSocketConnect& out);
     static bool parse_file_event(const uint8_t* data, size_t len, ParsedFileOpen& out);
+    static bool parse_lifecycle_event(const uint8_t* data, size_t len, ParsedLifecycle& out);
     static bool parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out);
 };
 

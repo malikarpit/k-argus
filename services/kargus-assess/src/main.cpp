@@ -982,6 +982,34 @@ int main(int argc, char* argv[]) {
                                       << ")\n";
                             return;
                         }
+                        if (evidence.file_payload.has_value()) {
+                            const auto& file = evidence.file_payload.value();
+                            if (!evidence_is_fresh(file)) {
+                                std::cerr << "[SECURITY_WARN] Expired or causally inconsistent file observation rejected\n";
+                                return;
+                            }
+                            dag.record_file_open(file);
+                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated file open event for PID "
+                                      << file.host_pid << " ("
+                                      << (file.file_path.empty() ? ("inode:" + std::to_string(file.inode)) : file.file_path)
+                                      << (file.is_write_intent ? " [WRITE]" : " [READ]")
+                                      << ")\n";
+                            return;
+                        }
+                        if (evidence.lifecycle_payload.has_value()) {
+                            const auto& lc = evidence.lifecycle_payload.value();
+                            if (!evidence_is_fresh(lc)) {
+                                std::cerr << "[SECURITY_WARN] Expired or causally inconsistent lifecycle observation rejected\n";
+                                return;
+                            }
+                            dag.record_lifecycle(lc);
+                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated lifecycle event ("
+                                      << (lc.is_fork() ? "FORK" : (lc.is_exit() ? "EXIT" : "CRED"))
+                                      << ") for PID " << lc.host_pid
+                                      << (lc.is_fork() ? (" -> Child " + std::to_string(lc.child_pid)) : "")
+                                      << "\n";
+                            return;
+                        }
                         if (!evidence.exec_payload.has_value()) {
                             std::cerr << "[SECURITY_WARN] Unknown payload type or unhandled exec payload: "
                                       << evidence.payload_type << "\n";

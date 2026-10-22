@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Arpit. All rights reserved.
 
 #include "kargus/assess/proto_decoder.hpp"
+#include "kargus/assess/dag_engine.hpp"
 #include "blake3.h"
 #include <openssl/evp.h>
 #include <cassert>
@@ -426,6 +427,825 @@ void test_reject_temporal_and_anchor_ceiling_overflow() {
     std::cout << "  ✔ PASS: test_reject_temporal_and_anchor_ceiling_overflow passed.\n";
 }
 
+void test_old_reader_unsupported_modality_behavior() {
+    // Phase C05 / C05-B01: Verify that old reader (exec-only) rejects new modalities
+    // (connect tag 6, file tag 7, lifecycle tag 8, unknown tag 99) safely without crash or panic.
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+
+    std::vector<uint8_t> temporal_valid;
+    encode_varint_field(1, 1000000ULL, temporal_valid);
+    encode_varint_field(2, 1000000ULL, temporal_valid);
+    encode_varint_field(3, 1100000ULL, temporal_valid);
+    encode_varint_field(4, 1200000ULL, temporal_valid);
+    encode_varint_field(5, 12000000ULL, temporal_valid);
+
+    // 1. Connect observation (tag 6)
+    std::vector<uint8_t> obs_connect;
+    encode_string_field(1, "evt-connect-01", obs_connect);
+    encode_tag(2, 2, obs_connect);
+    encode_varint(temporal_valid.size(), obs_connect);
+    obs_connect.insert(obs_connect.end(), temporal_valid.begin(), temporal_valid.end());
+    encode_varint_field(3, 2, obs_connect); // SYSCALL_TYPE_SOCKET_CONNECT
+    encode_varint_field(4, 10, obs_connect); // seq
+    std::vector<uint8_t> connect_payload;
+    encode_varint_field(2, 2, connect_payload); // family AF_INET
+    encode_string_field(3, "127.0.0.1", connect_payload);
+    encode_varint_field(4, 8080, connect_payload);
+    encode_tag(6, 2, obs_connect); // tag 6 = connect
+    encode_varint(connect_payload.size(), obs_connect);
+    obs_connect.insert(obs_connect.end(), connect_payload.begin(), connect_payload.end());
+
+    const auto signed_connect = sign_observation_envelope(obs_connect, trusted_keys);
+    auto res_connect = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        signed_connect.data(), signed_connect.size(), trusted_keys);
+    assert(!res_connect.has_value()); // Old reader safely rejects connect without panic
+    (void)res_connect;
+
+    // 2. File observation (tag 7)
+    std::vector<uint8_t> obs_file;
+    encode_string_field(1, "evt-file-01", obs_file);
+    encode_tag(2, 2, obs_file);
+    encode_varint(temporal_valid.size(), obs_file);
+    obs_file.insert(obs_file.end(), temporal_valid.begin(), temporal_valid.end());
+    encode_varint_field(3, 3, obs_file); // SYSCALL_TYPE_FILE_OPEN
+    encode_varint_field(4, 11, obs_file);
+    std::vector<uint8_t> file_payload;
+    encode_string_field(2, "/etc/passwd", file_payload);
+    encode_varint_field(3, 0, file_payload); // O_RDONLY
+    encode_tag(7, 2, obs_file); // tag 7 = file
+    encode_varint(file_payload.size(), obs_file);
+    obs_file.insert(obs_file.end(), file_payload.begin(), file_payload.end());
+
+    const auto signed_file = sign_observation_envelope(obs_file, trusted_keys);
+    auto res_file = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        signed_file.data(), signed_file.size(), trusted_keys);
+    assert(!res_file.has_value()); // Old reader safely rejects file observation without panic
+    (void)res_file;
+
+    // 3. Unknown modality (tag 99)
+    std::vector<uint8_t> obs_unknown;
+    encode_string_field(1, "evt-unknown-99", obs_unknown);
+    encode_tag(2, 2, obs_unknown);
+    encode_varint(temporal_valid.size(), obs_unknown);
+    obs_unknown.insert(obs_unknown.end(), temporal_valid.begin(), temporal_valid.end());
+    encode_varint_field(3, 99, obs_unknown); // SYSCALL_TYPE_UNKNOWN
+    encode_varint_field(4, 12, obs_unknown);
+    std::vector<uint8_t> unknown_payload = {0xDE, 0xAD, 0xBE, 0xEF};
+    encode_tag(99, 2, obs_unknown); // tag 99 = unknown
+    encode_varint(unknown_payload.size(), obs_unknown);
+    obs_unknown.insert(obs_unknown.end(), unknown_payload.begin(), unknown_payload.end());
+
+    const auto signed_unknown = sign_observation_envelope(obs_unknown, trusted_keys);
+    auto res_unknown = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        signed_unknown.data(), signed_unknown.size(), trusted_keys);
+    assert(!res_unknown.has_value()); // Old reader safely rejects unknown modality without panic
+    (void)res_unknown;
+
+    std::cout << "  ✔ PASS: test_old_reader_unsupported_modality_behavior passed.\n";
+}
+
+void test_parse_socket_connect_payload() {
+    std::cout << "[TEST] Running test_parse_socket_connect_payload...\n";
+
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+
+    // Build common valid process anchor
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, "123e4567-e89b-12d3-a456-426614174000", anchor_bytes);
+    encode_string_field(2, "12345", anchor_bytes);
+    encode_varint_field(3, 5000000ULL, anchor_bytes); // pidfd_birth_nsec
+    encode_varint_field(4, 100, anchor_bytes);         // host_pid
+    encode_varint_field(5, 4026531840ULL, anchor_bytes);
+
+    // Build common valid 5-point temporal coordinate
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000ULL, temporal_bytes);
+    encode_varint_field(2, 1000000ULL, temporal_bytes);
+    encode_varint_field(3, 1100000ULL, temporal_bytes);
+    encode_varint_field(4, 1200000ULL, temporal_bytes);
+    encode_varint_field(5, 12000000ULL, temporal_bytes);
+
+    // 1. IPv4 Connect Event (family 2, 192.168.1.100:443, TCP)
+    {
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 2ULL, conn_bytes); // AF_INET
+        encode_string_field(3, "192.168.1.100", conn_bytes);
+        encode_varint_field(4, 443ULL, conn_bytes);
+        encode_varint_field(5, 6ULL, conn_bytes);   // IPPROTO_TCP
+        encode_varint_field(6, 0ULL, conn_bytes);   // flags
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-ipv4-001", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes); // SYSCALL_TYPE_SOCKET_CONNECT
+        encode_varint_field(4, 100ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes); // connect
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        assert(!res->get().exec_payload.has_value());
+        assert(res->get().connect_payload.has_value());
+        const auto& conn = res->get().connect_payload.value();
+        assert(conn.event_id == "evt-conn-ipv4-001");
+        assert(conn.host_pid == 100);
+        assert(conn.family == 2);
+        assert(conn.remote_ip == "192.168.1.100");
+        assert(conn.remote_port == 443);
+        assert(conn.protocol == 6);
+        assert(conn.connect_flags == 0);
+        assert(!conn.is_truncated);
+        assert(!conn.is_non_ip);
+        assert(!conn.is_zero_endpoint);
+
+        // DAG Node creation & DAG recording
+        auto node = kargus::assess::ProtoDecoder::to_dag_node(conn);
+        assert(node.id == "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:100:4026531840");
+        assert(node.label == "connect:192.168.1.100:443");
+
+        kargus::assess::CausalDagEngine dag;
+        bool recorded = dag.record_socket_connect(conn);
+        assert(recorded);
+        assert(dag.has_node("endpoint:net:192.168.1.100:443"));
+        auto q_res = dag.query_socket_connects("192.168.1.100", 443);
+        assert(q_res.size() == 1);
+        assert(q_res[0].remote_port == 443);
+        auto q_none = dag.query_socket_connects("10.0.0.1", 80);
+        assert(q_none.empty());
+
+        auto caller_id = "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:100:4026531840";
+        auto caller_conns = dag.get_socket_connects(caller_id);
+        assert(caller_conns.size() == 1);
+        assert(caller_conns[0].remote_ip == "192.168.1.100");
+    }
+
+    // 2. IPv6 Connect Event (family 10, [2001:db8::1]:80)
+    {
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 10ULL, conn_bytes); // AF_INET6
+        encode_string_field(3, "2001:db8::1", conn_bytes);
+        encode_varint_field(4, 80ULL, conn_bytes);
+        encode_varint_field(5, 6ULL, conn_bytes);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-ipv6-002", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes);
+        encode_varint_field(4, 101ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes);
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& conn = res->get().connect_payload.value();
+        assert(conn.family == 10);
+        assert(conn.remote_ip == "2001:db8::1");
+        assert(conn.remote_port == 80);
+        assert(!conn.is_non_ip);
+        assert(!conn.is_zero_endpoint);
+
+        auto node = kargus::assess::ProtoDecoder::to_dag_node(conn);
+        assert(node.id == "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:100:4026531840");
+        assert(node.label == "connect:2001:db8::1:80");
+
+        kargus::assess::CausalDagEngine dag;
+        assert(dag.record_socket_connect(conn));
+        assert(dag.has_node("endpoint:net:2001:db8::1:80"));
+        assert(dag.query_socket_connects("2001:db8::1", 80).size() == 1);
+    }
+
+    // 3. UNIX Domain Connect Event (family 1, /var/run/kargus.sock, flag 2 = NON_IP)
+    {
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 1ULL, conn_bytes); // AF_UNIX
+        encode_varint_field(6, 2ULL, conn_bytes); // KARGUS_CONNECT_FLAG_NON_IP
+        encode_string_field(7, "/var/run/kargus.sock", conn_bytes);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-unix-003", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes);
+        encode_varint_field(4, 102ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes);
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& conn = res->get().connect_payload.value();
+        assert(conn.family == 1);
+        assert(conn.unix_path == "/var/run/kargus.sock");
+        assert(conn.is_non_ip);
+
+        auto node = kargus::assess::ProtoDecoder::to_dag_node(conn);
+        assert(node.id == "proc:v1:123e4567-e89b-12d3-a456-426614174000:12345:5000000:100:4026531840");
+        assert(node.label == "connect:unix:/var/run/kargus.sock");
+
+        kargus::assess::CausalDagEngine dag;
+        assert(dag.record_socket_connect(conn));
+        assert(dag.has_node("endpoint:unix:/var/run/kargus.sock"));
+    }
+
+    // 4. Truncated sockaddr (connect_flags = 1)
+    {
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 2ULL, conn_bytes);
+        encode_varint_field(6, 1ULL, conn_bytes); // KARGUS_CONNECT_FLAG_TRUNCATED
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-trunc-004", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes);
+        encode_varint_field(4, 103ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes);
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& conn = res->get().connect_payload.value();
+        assert(conn.is_truncated);
+    }
+
+    // 5. Zero Endpoint Non-Compensatory Behavior (IP 0.0.0.0, port 0, flag 8 = ZERO_ENDPOINT)
+    {
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 2ULL, conn_bytes);
+        encode_string_field(3, "0.0.0.0", conn_bytes);
+        encode_varint_field(4, 0ULL, conn_bytes);
+        encode_varint_field(6, 8ULL, conn_bytes); // KARGUS_CONNECT_FLAG_ZERO_ENDPOINT
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-zero-005", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes);
+        encode_varint_field(4, 104ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes);
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& conn = res->get().connect_payload.value();
+        assert(conn.is_zero_endpoint);
+
+        kargus::assess::CausalDagEngine dag;
+        bool recorded = dag.record_socket_connect(conn);
+        assert(recorded);
+        // Endpoint node must NOT be created in DAG
+        assert(!dag.has_node("endpoint:0.0.0.0:0"));
+        // Standard query excludes zero endpoints
+        auto q_default = dag.query_socket_connects(std::nullopt, std::nullopt, false);
+        assert(q_default.empty());
+        // Explicit query includes zero endpoints
+        auto q_incl = dag.query_socket_connects(std::nullopt, std::nullopt, true);
+        assert(q_incl.size() == 1);
+        assert(q_incl[0].is_zero_endpoint);
+    }
+
+    // 6. Strict Oneof Exclusivity: Reject Mixed Payloads (Both exec tag 5 and connect tag 6)
+    {
+        // Build an exec payload
+        std::vector<uint8_t> exec_event_bytes;
+        encode_tag(1, 2, exec_event_bytes);
+        encode_varint(anchor_bytes.size(), exec_event_bytes);
+        exec_event_bytes.insert(exec_event_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/usr/bin/curl", exec_event_bytes);
+
+        // Build a connect payload
+        std::vector<uint8_t> conn_bytes;
+        encode_tag(1, 2, conn_bytes);
+        encode_varint(anchor_bytes.size(), conn_bytes);
+        conn_bytes.insert(conn_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_varint_field(2, 2ULL, conn_bytes);
+        encode_string_field(3, "1.2.3.4", conn_bytes);
+        encode_varint_field(4, 80ULL, conn_bytes);
+
+        // Observation with BOTH tag 5 and tag 6
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-mixed-006", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 1ULL, obs_bytes);
+        encode_varint_field(4, 105ULL, obs_bytes);
+        encode_tag(5, 2, obs_bytes); // tag 5: exec
+        encode_varint(exec_event_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), exec_event_bytes.begin(), exec_event_bytes.end());
+        encode_tag(6, 2, obs_bytes); // tag 6: connect (CONFLICT!)
+        encode_varint(conn_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_bytes.begin(), conn_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value()); // Fail-closed rejection of mixed payload
+    }
+
+    // 7. Connect without process anchor must fail
+    {
+        std::vector<uint8_t> conn_no_anchor;
+        encode_varint_field(2, 2ULL, conn_no_anchor);
+        encode_string_field(3, "10.0.0.1", conn_no_anchor);
+        encode_varint_field(4, 8080ULL, conn_no_anchor);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-conn-noanchor-007", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 2ULL, obs_bytes);
+        encode_varint_field(4, 106ULL, obs_bytes);
+        encode_tag(6, 2, obs_bytes);
+        encode_varint(conn_no_anchor.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), conn_no_anchor.begin(), conn_no_anchor.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value());
+    }
+
+    std::cout << "  ✔ PASS: test_parse_socket_connect_payload passed.\n";
+}
+
+void test_parse_file_open_payload() {
+    std::cout << "[TEST] Running test_parse_file_open_payload...\n";
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+
+    // Common temporal coordinates
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000000ULL, temporal_bytes); // t_e
+    encode_varint_field(2, 1000000010ULL, temporal_bytes); // t_o
+    encode_varint_field(3, 1000000020ULL, temporal_bytes); // t_r
+    encode_varint_field(4, 1000000030ULL, temporal_bytes); // t_p
+    encode_varint_field(5, 1000000050ULL, temporal_bytes); // t_v
+    encode_varint_field(6, 100ULL, temporal_bytes);        // clock_dispersion
+
+    // Common process anchor
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, "11111111-2222-3333-4444-555555555555", anchor_bytes);
+    encode_string_field(2, "1001", anchor_bytes);
+    encode_varint_field(3, 1000000000ULL, anchor_bytes); // birth_time_ns
+    encode_varint_field(4, 4200ULL, anchor_bytes);        // host_pid
+    encode_varint_field(5, 4026531840ULL, anchor_bytes);  // mnt_ns_id
+
+    // 1. Valid Read-Only FileOpenEvent (/etc/passwd)
+    {
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/etc/passwd", file_bytes);
+        encode_varint_field(3, 0ULL, file_bytes);      // open_flags = O_RDONLY (0)
+        encode_varint_field(4, 0644ULL, file_bytes);   // mode
+        encode_varint_field(5, 12345ULL, file_bytes);  // inode
+        encode_varint_field(6, 2049ULL, file_bytes);   // dev
+        encode_varint_field(7, 0ULL, file_bytes);      // file_flags = 0
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-ro-001", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);       // SyscallType::FileOpen (3)
+        encode_varint_field(4, 201ULL, obs_bytes);     // kernel_sequence
+        encode_tag(7, 2, obs_bytes);                   // tag 7: file
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& ev = res->get();
+        assert(!ev.exec_payload.has_value());
+        assert(!ev.connect_payload.has_value());
+        assert(ev.file_payload.has_value());
+
+        const auto& f = ev.file_payload.value();
+        assert(f.event_id == "evt-file-ro-001");
+        assert(f.host_pid == 4200);
+        assert(f.file_path == "/etc/passwd");
+        assert(f.inode == 12345);
+        assert(f.device_id == 2049);
+        assert(!f.is_write_intent);
+        assert(!f.is_deleted);
+        assert(!f.is_truncated);
+
+        // Record in DAG
+        kargus::assess::CausalDagEngine dag;
+        assert(dag.record_file_open(f));
+        std::string proc_id = "proc:v1:11111111-2222-3333-4444-555555555555:1001:1000000000:4200:4026531840";
+        auto proc_opens = dag.get_file_opens(proc_id);
+        assert(proc_opens.size() == 1);
+        assert(proc_opens[0].file_path == "/etc/passwd");
+
+        auto q_all = dag.query_file_opens("/etc/passwd");
+        assert(q_all.size() == 1);
+        auto q_write = dag.query_file_opens(std::nullopt, true);
+        assert(q_write.empty()); // No write-intent events yet
+    }
+
+    // 2. Valid Write-Intent FileOpenEvent (O_WRONLY | O_CREAT, file_flags = WRITE_INTENT)
+    {
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/var/log/app.log", file_bytes);
+        encode_varint_field(3, 0x41ULL, file_bytes);   // O_WRONLY | O_CREAT
+        encode_varint_field(4, 0600ULL, file_bytes);
+        encode_varint_field(5, 67890ULL, file_bytes);
+        encode_varint_field(6, 2049ULL, file_bytes);
+        encode_varint_field(7, (1U << 4), file_bytes); // KARGUS_FILE_FLAG_WRITE_INTENT
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-wr-002", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);
+        encode_varint_field(4, 202ULL, obs_bytes);
+        encode_tag(7, 2, obs_bytes);
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& f = res->get().file_payload.value();
+        assert(f.is_write_intent);
+        assert(!f.is_deleted);
+
+        // Record in DAG and query write-intent
+        kargus::assess::CausalDagEngine dag;
+        assert(dag.record_file_open(f));
+        auto q_write = dag.query_file_opens(std::nullopt, true);
+        assert(q_write.size() == 1);
+        assert(q_write[0].file_path == "/var/log/app.log");
+    }
+
+    // 3. File with DELETED flag
+    {
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/tmp/dropped_payload (deleted)", file_bytes);
+        encode_varint_field(3, 0ULL, file_bytes);
+        encode_varint_field(4, 0755ULL, file_bytes);
+        encode_varint_field(5, 99999ULL, file_bytes);
+        encode_varint_field(6, 2049ULL, file_bytes);
+        encode_varint_field(7, (1U << 1), file_bytes); // KARGUS_FILE_FLAG_DELETED
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-del-003", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);
+        encode_varint_field(4, 203ULL, obs_bytes);
+        encode_tag(7, 2, obs_bytes);
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& f = res->get().file_payload.value();
+        assert(f.is_deleted);
+    }
+
+    // 4. File with TRUNCATED path flag
+    {
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/very/long/truncated/path...", file_bytes);
+        encode_varint_field(3, 0ULL, file_bytes);
+        encode_varint_field(4, 0644ULL, file_bytes);
+        encode_varint_field(5, 54321ULL, file_bytes);
+        encode_varint_field(6, 2049ULL, file_bytes);
+        encode_varint_field(7, (1U << 0), file_bytes); // KARGUS_FILE_FLAG_PATH_TRUNCATED
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-trunc-004", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);
+        encode_varint_field(4, 204ULL, obs_bytes);
+        encode_tag(7, 2, obs_bytes);
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& f = res->get().file_payload.value();
+        assert(f.is_truncated);
+    }
+
+    // 5. Rejection of mixed payload: exec (tag 5) AND file (tag 7)
+    {
+        std::vector<uint8_t> exec_bytes;
+        encode_tag(1, 2, exec_bytes);
+        encode_varint(anchor_bytes.size(), exec_bytes);
+        exec_bytes.insert(exec_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/usr/bin/cat", exec_bytes);
+
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+        encode_string_field(2, "/etc/shadow", file_bytes);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-mixed-005", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);
+        encode_varint_field(4, 205ULL, obs_bytes);
+        encode_tag(5, 2, obs_bytes); // tag 5: exec
+        encode_varint(exec_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), exec_bytes.begin(), exec_bytes.end());
+        encode_tag(7, 2, obs_bytes); // tag 7: file (CONFLICT!)
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value()); // Must fail closed!
+    }
+
+    // 6. Rejection of file open without process anchor
+    {
+        std::vector<uint8_t> file_no_anchor;
+        encode_string_field(2, "/etc/shadow", file_no_anchor);
+        encode_varint_field(3, 0ULL, file_no_anchor);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-file-noanchor-006", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 3ULL, obs_bytes);
+        encode_varint_field(4, 206ULL, obs_bytes);
+        encode_tag(7, 2, obs_bytes);
+        encode_varint(file_no_anchor.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_no_anchor.begin(), file_no_anchor.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value());
+    }
+
+    std::cout << "  ✔ PASS: test_parse_file_open_payload passed.\n";
+}
+
+void test_parse_lifecycle_payload() {
+    std::cout << "[TEST] Running test_parse_lifecycle_payload...\n";
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+
+    // Common temporal coordinates
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000000ULL, temporal_bytes); // t_e
+    encode_varint_field(2, 1000000010ULL, temporal_bytes); // t_o
+    encode_varint_field(3, 1000000020ULL, temporal_bytes); // t_r
+    encode_varint_field(4, 1000000030ULL, temporal_bytes); // t_p
+    encode_varint_field(5, 1000000050ULL, temporal_bytes); // t_v
+    encode_varint_field(6, 100ULL, temporal_bytes);
+
+    // Parent process anchor
+    std::vector<uint8_t> parent_anchor_bytes;
+    encode_string_field(1, "11111111-2222-3333-4444-555555555555", parent_anchor_bytes);
+    encode_string_field(2, "5001", parent_anchor_bytes);
+    encode_varint_field(3, 1000000000ULL, parent_anchor_bytes); // birth_time_ns
+    encode_varint_field(4, 3000ULL, parent_anchor_bytes);        // host_pid
+    encode_varint_field(5, 4026531840ULL, parent_anchor_bytes);  // mnt_ns_id
+
+    // Child process anchor
+    std::vector<uint8_t> child_anchor_bytes;
+    encode_string_field(1, "11111111-2222-3333-4444-555555555555", child_anchor_bytes);
+    encode_string_field(2, "5001", child_anchor_bytes);
+    encode_varint_field(3, 1000000050ULL, child_anchor_bytes); // child birth
+    encode_varint_field(4, 3001ULL, child_anchor_bytes);        // child host_pid
+    encode_varint_field(5, 4026531840ULL, child_anchor_bytes);
+
+    // 1. Valid FORK Lifecycle event with child anchor
+    {
+        std::vector<uint8_t> lc_bytes;
+        encode_tag(1, 2, lc_bytes); // tag 1: anchor
+        encode_varint(parent_anchor_bytes.size(), lc_bytes);
+        lc_bytes.insert(lc_bytes.end(), parent_anchor_bytes.begin(), parent_anchor_bytes.end());
+        encode_varint_field(2, 1ULL, lc_bytes);    // subtype = FORK (1)
+        encode_varint_field(3, 3001ULL, lc_bytes); // child_pid
+        encode_varint_field(4, 0ULL, lc_bytes);    // exit_code
+        encode_varint_field(5, 1000ULL, lc_bytes); // new_uid
+        encode_varint_field(6, 1000ULL, lc_bytes); // new_gid
+        encode_tag(7, 2, lc_bytes); // tag 7: child_anchor
+        encode_varint(child_anchor_bytes.size(), lc_bytes);
+        lc_bytes.insert(lc_bytes.end(), child_anchor_bytes.begin(), child_anchor_bytes.end());
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-lc-fork-001", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 4ULL, obs_bytes);   // SyscallType::ProcessLifecycle (4)
+        encode_varint_field(4, 301ULL, obs_bytes); // kernel_sequence
+        encode_tag(8, 2, obs_bytes);               // tag 8: lifecycle
+        encode_varint(lc_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), lc_bytes.begin(), lc_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& ev = res->get();
+        assert(!ev.exec_payload.has_value());
+        assert(!ev.connect_payload.has_value());
+        assert(!ev.file_payload.has_value());
+        assert(ev.lifecycle_payload.has_value());
+
+        const auto& lc = ev.lifecycle_payload.value();
+        assert(lc.is_fork());
+        assert(!lc.is_exit());
+        assert(lc.host_pid == 3000);
+        assert(lc.child_pid == 3001);
+        assert(lc.has_child_anchor);
+        assert(lc.child_host_pid == 3001);
+        assert(lc.child_birth_time_ns == 1000000050ULL);
+
+        // DAG insertion and lineage edge verification
+        kargus::assess::CausalDagEngine dag;
+        assert(dag.record_lifecycle(lc));
+        std::string parent_id = "proc:v1:11111111-2222-3333-4444-555555555555:5001:1000000000:3000:4026531840";
+        std::string child_id = "proc:v1:11111111-2222-3333-4444-555555555555:5001:1000000050:3001:4026531840";
+
+        assert(dag.has_node(parent_id));
+        assert(dag.has_node(child_id));
+        auto lineage_edges = dag.get_edges_by_type(kargus::assess::EdgeType::Lineage);
+        assert(lineage_edges.size() == 1);
+        assert(lineage_edges[0].source == parent_id);
+        assert(lineage_edges[0].target == child_id);
+
+        auto fork_events = dag.query_lifecycles(kargus::assess::KARGUS_LIFECYCLE_FORK);
+        assert(fork_events.size() == 1);
+        assert(fork_events[0].child_pid == 3001);
+    }
+
+    // 2. Valid EXIT Lifecycle event
+    {
+        std::vector<uint8_t> lc_bytes;
+        encode_tag(1, 2, lc_bytes);
+        encode_varint(child_anchor_bytes.size(), lc_bytes);
+        lc_bytes.insert(lc_bytes.end(), child_anchor_bytes.begin(), child_anchor_bytes.end());
+        encode_varint_field(2, 2ULL, lc_bytes);    // subtype = EXIT (2)
+        encode_varint_field(3, 3001ULL, lc_bytes); // child_pid = 3001
+        encode_varint_field(4, 0ULL, lc_bytes);    // exit_code = 0
+        encode_varint_field(5, 1000ULL, lc_bytes);
+        encode_varint_field(6, 1000ULL, lc_bytes);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-lc-exit-002", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 4ULL, obs_bytes);
+        encode_varint_field(4, 302ULL, obs_bytes);
+        encode_tag(8, 2, obs_bytes);
+        encode_varint(lc_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), lc_bytes.begin(), lc_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(res.has_value());
+        const auto& lc = res->get().lifecycle_payload.value();
+        assert(lc.is_exit());
+        assert(!lc.is_fork());
+        assert(lc.host_pid == 3001);
+
+        // Record in DAG: verify exit_time_ns updated
+        kargus::assess::CausalDagEngine dag;
+        std::string child_id = "proc:v1:11111111-2222-3333-4444-555555555555:5001:1000000050:3001:4026531840";
+        kargus::assess::DagNode child_node;
+        child_node.id = child_id;
+        child_node.host_pid = 3001;
+        dag.add_node(child_node);
+
+        assert(dag.record_lifecycle(lc));
+        auto node_opt = dag.get_node(child_id);
+        assert(node_opt.has_value());
+        assert(node_opt->exit_time_ns == lc.event_time_ns);
+    }
+
+    // 3. Conflict Rejection: ObservationEvent with BOTH file (tag 7) AND lifecycle (tag 8)
+    {
+        std::vector<uint8_t> file_bytes;
+        encode_tag(1, 2, file_bytes);
+        encode_varint(parent_anchor_bytes.size(), file_bytes);
+        file_bytes.insert(file_bytes.end(), parent_anchor_bytes.begin(), parent_anchor_bytes.end());
+        encode_string_field(2, "/tmp/test", file_bytes);
+
+        std::vector<uint8_t> lc_bytes;
+        encode_tag(1, 2, lc_bytes);
+        encode_varint(parent_anchor_bytes.size(), lc_bytes);
+        lc_bytes.insert(lc_bytes.end(), parent_anchor_bytes.begin(), parent_anchor_bytes.end());
+        encode_varint_field(2, 1ULL, lc_bytes);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-lc-conflict-003", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 4ULL, obs_bytes);
+        encode_varint_field(4, 303ULL, obs_bytes);
+        encode_tag(7, 2, obs_bytes); // file
+        encode_varint(file_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), file_bytes.begin(), file_bytes.end());
+        encode_tag(8, 2, obs_bytes); // lifecycle (CONFLICT!)
+        encode_varint(lc_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), lc_bytes.begin(), lc_bytes.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value()); // Must fail closed!
+    }
+
+    // 4. Rejection of lifecycle event without process anchor
+    {
+        std::vector<uint8_t> lc_no_anchor;
+        encode_varint_field(2, 1ULL, lc_no_anchor); // subtype = 1
+        encode_varint_field(3, 9999ULL, lc_no_anchor);
+
+        std::vector<uint8_t> obs_bytes;
+        encode_string_field(1, "evt-lc-noanchor-004", obs_bytes);
+        encode_tag(2, 2, obs_bytes);
+        encode_varint(temporal_bytes.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+        encode_varint_field(3, 4ULL, obs_bytes);
+        encode_varint_field(4, 304ULL, obs_bytes);
+        encode_tag(8, 2, obs_bytes);
+        encode_varint(lc_no_anchor.size(), obs_bytes);
+        obs_bytes.insert(obs_bytes.end(), lc_no_anchor.begin(), lc_no_anchor.end());
+
+        const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+        auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            env.data(), env.size(), trusted_keys);
+        assert(!res.has_value()); // Must fail closed!
+    }
+
+    std::cout << "  ✔ PASS: test_parse_lifecycle_payload passed.\n";
+}
+
 } // namespace
 
 int main() {
@@ -436,6 +1256,10 @@ int main() {
     test_parse_observation_event_traversal_uncertainty();
     test_parse_observation_event_parent_lineage();
     test_reject_temporal_and_anchor_ceiling_overflow();
+    test_old_reader_unsupported_modality_behavior();
+    test_parse_socket_connect_payload();
+    test_parse_file_open_payload();
+    test_parse_lifecycle_payload();
     std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
     return 0;
 }

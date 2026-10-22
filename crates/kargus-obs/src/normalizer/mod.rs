@@ -10,7 +10,7 @@ use bytes::BytesMut;
 use kargus_common::try_boottime_now_ns;
 use kargus_common::{
     KargusEventRecord, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
-    KARGUS_EVENT_FILE, KARGUS_FILE_FLAG_PATH_TRUNCATED,
+    KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_FILE_FLAG_PATH_TRUNCATED,
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -929,6 +929,48 @@ impl ReusableNormalizer {
                 syscall_type: SyscallType::FileOpen as i32,
                 kernel_sequence: sequence,
                 payload: Some(ObservationPayload::File(file)),
+            })
+        } else if record.event_type == KARGUS_EVENT_LIFECYCLE {
+            let lifecycle = match record.lifecycle_payload() {
+                Ok(raw) => {
+                    let child_anchor = ProcessAnchor {
+                        host_boot_uuid: if raw.child_anchor.host_boot_uuid != [0u8; 16] {
+                            format_uuid_bytes(&raw.child_anchor.host_boot_uuid)
+                        } else {
+                            String::new()
+                        },
+                        cgroup_uuid: raw.child_anchor.cgroup_id().to_string(),
+                        pidfd_birth_nsec: raw.child_anchor.pidfd_birth_nsec,
+                        host_pid: raw.child_anchor.host_pid,
+                        mnt_ns_id: raw.child_anchor.mnt_ns_id,
+                    };
+                    ProcessLifecycleEvent {
+                        anchor: Some(anchor),
+                        lifecycle_subtype: raw.lifecycle_subtype,
+                        child_pid: raw.child_pid,
+                        exit_code: raw.exit_code,
+                        new_uid: raw.new_uid,
+                        new_gid: raw.new_gid,
+                        child_anchor: Some(child_anchor),
+                    }
+                }
+                Err(_) => ProcessLifecycleEvent {
+                    anchor: Some(anchor),
+                    lifecycle_subtype: 0,
+                    child_pid: 0,
+                    exit_code: 0,
+                    new_uid: 0,
+                    new_gid: 0,
+                    child_anchor: None,
+                },
+            };
+
+            Ok(ObservationEvent {
+                event_id,
+                temporal: Some(temporal),
+                syscall_type: SyscallType::ProcessLifecycle as i32,
+                kernel_sequence: sequence,
+                payload: Some(ObservationPayload::Lifecycle(lifecycle)),
             })
         } else {
             Ok(ObservationEvent {
