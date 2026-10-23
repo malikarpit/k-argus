@@ -1,6 +1,7 @@
+use crate::codec::MAX_FRAME_SIZE;
 use crate::types::proto::{EquivocationProofRecord, MeshEvidenceMessage};
 use prost::Message;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -56,7 +57,20 @@ impl Default for PeerEquivocationState {
     }
 }
 
+struct CheckedDot<'a> {
+    peer_id: &'a str,
+    slot: u64,
+    content_digest: [u8; 32],
+    replay_digest: Option<[u8; 32]>,
+    message: &'a MeshEvidenceMessage,
+    detected_timestamp_ns: u64,
+}
+
 #[derive(Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Preserve the public inline proof variant and avoid a new rejection-path allocation"
+)]
 pub enum EquivocationError {
     InvalidSequence,
     ReplayDetected([u8; 32]),
@@ -147,6 +161,10 @@ impl AntiEquivocationTracker {
     /// - Ok(()): slot successfully recorded.
     /// - Err(EquivocationError::EquivocationDetected(record)): two divergent digests for the same slot.
     /// - Err(EquivocationError::ForwardJumpExceeded { ... }): sequence jump exceeds forward boundary (anti-state-wipe).
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the public inline proof error API; no unmeasured boxing change"
+    )]
     pub fn observe(
         &self,
         peer_id: &str,
@@ -168,6 +186,10 @@ impl AntiEquivocationTracker {
     /// Atomically checks and commits the authenticated replay identity and
     /// equivocation dot. A rejected frame must not poison either bounded state
     /// structure, and expired dots must not become admissible after pruning.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the public inline proof error API; no unmeasured boxing change"
+    )]
     pub fn observe_authenticated(
         &self,
         peer_id: &str,
@@ -187,6 +209,10 @@ impl AntiEquivocationTracker {
         )
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Keep the same inline error used by the public observation API"
+    )]
     fn observe_inner(
         &self,
         peer_id: &str,
@@ -231,12 +257,15 @@ impl AntiEquivocationTracker {
             let state = map.entry(peer_id.to_string()).or_default();
             self.check_without_commit(
                 state,
-                peer_id,
-                slot,
-                content_digest,
-                replay_digest,
-                message,
-                detected_timestamp_ns,
+                CheckedDot {
+                    peer_id,
+                    slot,
+                    content_digest,
+                    replay_digest,
+                    message,
+                    detected_timestamp_ns,
+                },
+                durable_store.as_deref(),
             )?
         };
         if is_new_dot {
@@ -262,16 +291,24 @@ impl AntiEquivocationTracker {
         Ok(())
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "Keep the same inline error used by the public observation API"
+    )]
     fn check_without_commit(
         &self,
         state: &PeerEquivocationState,
-        peer_id: &str,
-        slot: u64,
-        content_digest: [u8; 32],
-        replay_digest: Option<[u8; 32]>,
-        message: &MeshEvidenceMessage,
-        detected_timestamp_ns: u64,
+        dot: CheckedDot<'_>,
+        durable_store: Option<&PersistentEquivocationStore>,
     ) -> Result<bool, EquivocationError> {
+        let CheckedDot {
+            peer_id,
+            slot,
+            content_digest,
+            replay_digest,
+            message,
+            detected_timestamp_ns,
+        } = dot;
         if let Some(hash) = replay_digest {
             if state.replay_digests.contains_key(&hash) {
                 return Err(EquivocationError::ReplayDetected(hash));
@@ -305,13 +342,15 @@ impl AntiEquivocationTracker {
                     .find(|(s, _)| *s == slot)
                     .map(|(_, m)| m.clone())
                     .or_else(|| {
-                        self.store
-                            .as_ref()
-                            .and_then(|s| s.lock().ok())
-                            .and_then(|s| {
-                                s.vault.as_ref().and_then(|v| {
-                                    v.load_frame(peer_id, slot, &existing_digest).ok().flatten()
-                                })
+                        // observe_inner already owns this store's mutex. Reuse
+                        // its guard while keeping validation/WAL/memory atomic.
+                        durable_store
+                            .and_then(|store| store.vault.as_ref())
+                            .and_then(|vault| {
+                                vault
+                                    .load_frame(peer_id, slot, &existing_digest)
+                                    .ok()
+                                    .flatten()
                             })
                     });
                 let Some(existing_msg) = existing_msg else {
@@ -354,8 +393,8 @@ impl AntiEquivocationTracker {
         message: &MeshEvidenceMessage,
         window_size: u64,
     ) {
-        if !state.digests.contains_key(&slot) {
-            state.digests.insert(slot, content_digest);
+        if let Entry::Vacant(entry) = state.digests.entry(slot) {
+            entry.insert(content_digest);
             if state.recent_messages.len() >= MAX_RECENT_MESSAGES {
                 state.recent_messages.pop_front();
             }
@@ -406,6 +445,9 @@ pub fn mesh_replay_digest(content_digest: &[u8; 32]) -> [u8; 32] {
 
 /// Durable proof vault retaining full physical signed message frames across restarts.
 /// Bounded to at most K = 4 frames per peer (16 MiB resident ceiling).
+/// Correction (SEC-MESH-002): K = 4 bounds the in-memory recent-message cache,
+/// not this vault's disk retention. Each stored frame is bounded by the wire
+/// ceiling; whole-vault retention and storage quotas require separate qualification.
 #[derive(Debug)]
 pub struct DurableEquivocationProofStore {
     vault_dir: PathBuf,
@@ -430,6 +472,7 @@ impl DurableEquivocationProofStore {
         content_digest: &[u8; 32],
         message: &MeshEvidenceMessage,
     ) -> io::Result<()> {
+        validate_proof_frame(peer_id, slot, content_digest, message)?;
         let peer_hash = blake3::hash(peer_id.as_bytes());
         let digest_hex = to_hex_32(content_digest);
         let filename = format!("{}_{}_{}.bin", peer_hash, slot, digest_hex);
@@ -437,7 +480,7 @@ impl DurableEquivocationProofStore {
         let target_path = self.vault_dir.join(&filename);
         let tmp_path = self.vault_dir.join(&tmp_filename);
 
-        let mut payload = Vec::new();
+        let mut payload = Vec::with_capacity(message.encoded_len());
         message
             .encode(&mut payload)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
@@ -456,21 +499,50 @@ impl DurableEquivocationProofStore {
         slot: u64,
         content_digest: &[u8; 32],
     ) -> io::Result<Option<MeshEvidenceMessage>> {
+        validate_proof_key(peer_id, slot)?;
         let peer_hash = blake3::hash(peer_id.as_bytes());
         let digest_hex = to_hex_32(content_digest);
         let filename = format!("{}_{}_{}.bin", peer_hash, slot, digest_hex);
         let target_path = self.vault_dir.join(&filename);
-        if !target_path.exists() {
-            return Ok(None);
-        }
-        let mut file = match open_private_file(&target_path, false, false) {
-            Ok(f) => f,
-            Err(_) => return Ok(None),
+        let path_metadata = match fs::symlink_metadata(&target_path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        // Reject special files before opening; revalidate the opened descriptor
+        // because the pathname may change between metadata and open. NOFOLLOW
+        // protects only the final component, not ancestors of the service root.
+        if !path_metadata.is_file() {
+            return Err(invalid_store("mesh proof frame must be a regular file"));
+        }
+        let mut file = match OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&target_path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        validate_private_file(&file)?;
+        let metadata = file.metadata()?;
+        if metadata.dev() != path_metadata.dev() || metadata.ino() != path_metadata.ino() {
+            return Err(invalid_store("mesh proof pathname changed during open"));
+        }
+        let length = metadata.len();
+        if length == 0 || length > MAX_FRAME_SIZE as u64 {
+            return Err(invalid_store("mesh proof frame exceeds its size bounds"));
+        }
+        let mut bytes = vec![0; length as usize];
+        file.read_exact(&mut bytes)?;
+        // Never grow the allocation if a file grows after fstat. A shrink fails
+        // read_exact; extra bytes or a changed final size fail closed as well.
+        if file.read(&mut [0u8; 1])? != 0 || file.metadata()?.len() != length {
+            return Err(invalid_store("mesh proof frame changed size during read"));
+        }
         let msg = MeshEvidenceMessage::decode(bytes.as_slice())
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        validate_proof_frame(peer_id, slot, content_digest, &msg)?;
         Ok(Some(msg))
     }
 
@@ -493,6 +565,55 @@ impl DurableEquivocationProofStore {
         }
         Ok(())
     }
+}
+
+fn validate_proof_key(peer_id: &str, slot: u64) -> io::Result<()> {
+    if peer_id.is_empty() || peer_id.len() > MAX_PEER_ID_BYTES || slot == 0 {
+        return Err(invalid_store("invalid mesh proof peer or sequence"));
+    }
+    Ok(())
+}
+
+// Structural storage bindings only. This vault has no enrolled verification
+// keys: the receiver owns signature authentication and historical-key policy.
+fn validate_proof_frame(
+    peer_id: &str,
+    slot: u64,
+    content_digest: &[u8; 32],
+    message: &MeshEvidenceMessage,
+) -> io::Result<()> {
+    validate_proof_key(peer_id, slot)?;
+    if message.encoded_len() > MAX_FRAME_SIZE {
+        return Err(invalid_store("mesh proof frame exceeds the wire ceiling"));
+    }
+    let header = message
+        .header
+        .as_ref()
+        .ok_or_else(|| invalid_store("mesh proof frame has no header"))?;
+    if header.sender_spiffe_id != peer_id || header.sequence_dot != slot {
+        return Err(invalid_store(
+            "mesh proof frame does not match requested peer/dot",
+        ));
+    }
+    let evidence = message
+        .evidence
+        .as_ref()
+        .ok_or_else(|| invalid_store("mesh proof frame has no evidence"))?;
+    if message.payload_digest.as_slice() != blake3::hash(&evidence.payload).as_bytes()
+        || &mesh_content_digest(&evidence.payload_type, &evidence.payload) != content_digest
+    {
+        return Err(invalid_store("mesh proof frame content binding mismatch"));
+    }
+    // key_id may be the peer identity or an enrolled-key alias; resolving it is
+    // the authenticating receiver's responsibility, not a filename property.
+    if !matches!(evidence.signatures.as_slice(), [signature]
+        if !signature.key_id.is_empty() && signature.sig.len() == 64)
+    {
+        return Err(invalid_store(
+            "mesh proof frame has invalid signature structure",
+        ));
+    }
+    Ok(())
 }
 
 /// Private single-writer journal for authenticated peer sequence/digest state.
@@ -945,7 +1066,7 @@ fn load_snapshot(
         let state = peers
             .entry(peer_id.clone())
             .or_insert_with(PeerEquivocationState::default);
-        if state.digests.len() == 0 {
+        if state.digests.is_empty() {
             state.high_watermark = high_watermark;
         } else if state.high_watermark != high_watermark {
             return Err(invalid_store(

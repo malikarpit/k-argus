@@ -783,3 +783,64 @@ pub fn verify_procfs_birth_consistency(
     }
     Ok(())
 }
+
+/// Authenticates the peer connecting over a Unix domain stream socket by inspecting OS peer credentials.
+/// Uses `SO_PEERCRED` on Linux, and `getpeereid` on macOS / BSD.
+#[cfg(target_os = "linux")]
+pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected_uid: u32) -> std::io::Result<()> {
+    let mut credentials = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let result = unsafe {
+        libc::getsockopt(
+            raw_fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            &mut credentials as *mut libc::ucred as *mut libc::c_void,
+            &mut length,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if length as usize != std::mem::size_of::<libc::ucred>() || credentials.uid != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("socket peer UID mismatch: expected {expected_uid}, got {}", credentials.uid),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
+pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected_uid: u32) -> std::io::Result<()> {
+    let mut euid: libc::uid_t = 0;
+    let mut egid: libc::gid_t = 0;
+    let result = unsafe { libc::getpeereid(raw_fd, &mut euid, &mut egid) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if euid != expected_uid {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("socket peer UID mismatch: expected {expected_uid}, got {euid}"),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd"
+)))]
+pub fn verify_socket_peer_credentials(_raw_fd: std::os::unix::io::RawFd, _expected_uid: u32) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "secure socket peer UID verification is unsupported on this platform",
+    ))
+}

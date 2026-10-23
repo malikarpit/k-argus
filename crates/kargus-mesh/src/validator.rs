@@ -650,17 +650,23 @@ impl ReceiverValidator {
 
         let enrolled_key_id = self.enrolled_key_hash_ids.get(peer_session_svid);
         let key_id_matches_peer = sig_entry.key_id.as_str() == peer_session_svid;
-        let key_id_matches_hash = enrolled_key_id.map_or(false, |expected| {
-            sig_entry.key_id.as_str() == expected.as_str()
-        });
-        if !key_id_matches_peer && !key_id_matches_hash {
+        let key_id_matches_hash =
+            enrolled_key_id.is_some_and(|expected| sig_entry.key_id.as_str() == expected.as_str());
+
+        // Resolve authoritative verifying key: either direct peer observation or
+        // forwarded observation from an enrolled observer in the trust bundle.
+        let (observer_id, observer_pubkey) = if key_id_matches_peer || key_id_matches_hash {
+            (peer_session_svid.to_string(), pubkey)
+        } else if let Some(forwarded_pubkey) = self.enrolled_keys.get(&sig_entry.key_id) {
+            (sig_entry.key_id.clone(), forwarded_pubkey)
+        } else {
             return ValidationOutcome::Rejected {
                 error: ValidationError::InvalidSignature(
                     "DSSE key_id does not identify the authenticated peer or its enrolled public key".into(),
                 ),
                 authenticated_header: Some(auth_header),
             };
-        }
+        };
 
         let sig = match Signature::from_slice(&sig_entry.sig) {
             Ok(s) => s,
@@ -675,7 +681,7 @@ impl ReceiverValidator {
             }
         };
 
-        if let Err(e) = pubkey.verify(&pae_bytes, &sig) {
+        if let Err(e) = observer_pubkey.verify(&pae_bytes, &sig) {
             return ValidationOutcome::Rejected {
                 error: ValidationError::InvalidSignature(format!(
                     "Ed25519 signature verification failed: {}",
@@ -797,6 +803,7 @@ impl ReceiverValidator {
         // Admitted evidence is tagged as REMOTE_OBSERVATION with ZERO local action authority
         let mut dsse_bytes = Vec::new();
         let _ = evidence.encode(&mut dsse_bytes);
+        let payload_digest = *blake3::hash(&evidence.payload).as_bytes();
 
         ValidationOutcome::Admitted(AdmittedEvidence {
             message_id: header.message_id.clone(),
@@ -806,6 +813,11 @@ impl ReceiverValidator {
             dsse_envelope: dsse_bytes,
             trust_status: TrustStatus::RemoteObservationOnly,
             grants_local_action_authority: false,
+            transport_sender_spiffe_id: peer_session_svid.to_string(),
+            original_observer_id: observer_id,
+            sender_incarnation: header.sender_incarnation,
+            receiver_arrival_timestamp_ns: current_time_ns,
+            payload_digest,
         })
     }
 }

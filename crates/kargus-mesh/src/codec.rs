@@ -20,7 +20,14 @@ impl From<std::io::Error> for CodecError {
     }
 }
 
+#[derive(Default)]
 pub struct MeshLengthPrefixedCodec;
+
+impl MeshLengthPrefixedCodec {
+    pub fn new() -> Self {
+        Self
+    }
+}
 
 impl Decoder for MeshLengthPrefixedCodec {
     type Item = Vec<u8>;

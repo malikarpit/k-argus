@@ -190,6 +190,8 @@ pub struct LossAccountingLedger {
     pub dedup_duplicates: AtomicU64,
     pub egress_sent: AtomicU64,
     pub egress_drops: AtomicU64,
+    pub mesh_egress_sent: AtomicU64,
+    pub mesh_egress_drops: AtomicU64,
 }
 
 impl LossAccountingLedger {
@@ -363,3 +365,4 @@ mod tests {
         assert_eq!(ledger.total_loss(), 30); // 20 + 5 + 5
     }
 }
+
