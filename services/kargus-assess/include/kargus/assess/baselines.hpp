@@ -1,6 +1,7 @@
 #pragma once
 
 #include "kargus/assess/evidence_graph.hpp"
+#include "kargus/assess/independence.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -47,9 +48,9 @@ public:
 };
 
 /// Baseline B0: Local-Only Heuristic (Completely blind to peer observations)
-class BaselineB0Evaluator : public IBaselineEvaluator {
+class BaselineB0GraphEvaluator : public IBaselineEvaluator {
 public:
-    explicit BaselineB0Evaluator(std::string local_node_id = "local-node");
+    explicit BaselineB0GraphEvaluator(std::string local_node_id = "local-node");
     [[nodiscard]] std::string id() const override { return "B0"; }
     [[nodiscard]] EvaluationResult evaluate(
         const IncrementalEvidenceGraph& graph,
@@ -102,6 +103,23 @@ private:
     std::unordered_map<std::string, double> peer_trust_ratings_;
 };
 
+/// Candidate Independence Model T1 (Tripartite projection, conservative support, failure diversity & paraconsistent fusion)
+class BaselineT1Evaluator : public IBaselineEvaluator {
+public:
+    explicit BaselineT1Evaluator(CouplingWeights weights = CouplingWeights{});
+    [[nodiscard]] std::string id() const override { return "T1"; }
+    [[nodiscard]] EvaluationResult evaluate(
+        const IncrementalEvidenceGraph& graph,
+        const std::string& target_entity,
+        const std::string& claim_hypothesis) override;
+
+    [[nodiscard]] const CandidateIndependenceModel& model() const noexcept { return model_; }
+    CandidateIndependenceModel& model() noexcept { return model_; }
+
+private:
+    CandidateIndependenceModel model_;
+};
+
 /// Multi-Baseline Comparative Runner
 class MultiBaselineRunner {
 public:
@@ -111,6 +129,9 @@ public:
         const IncrementalEvidenceGraph& graph,
         const std::string& target_entity,
         const std::string& claim_hypothesis) const;
+
+    /// Factory that returns a MultiBaselineRunner with B0, B1, B2, B3 AND T1 registered
+    [[nodiscard]] static MultiBaselineRunner with_t1(CouplingWeights weights = CouplingWeights{});
 
 private:
     std::vector<std::unique_ptr<IBaselineEvaluator>> evaluators_;

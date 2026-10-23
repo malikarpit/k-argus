@@ -44,6 +44,15 @@ struct ActionProposalObject {
     ConsequenceCertificate certificate;
     bool require_human_override{false};
 
+    // Support Certificate (C07-B04 / ADR-0018 / INV-IND-01)
+    std::optional<SupportCertificate> support_certificate;
+    std::string consequence_certificate_hash;  // Canonical hash matching proto/kargus/v1/proposal.proto field 7
+
+    [[nodiscard]] bool has_valid_support_certificate() const noexcept {
+        return support_certificate.has_value() &&
+               support_certificate->verdict == "ADMIT" &&
+               support_certificate->conflict_mass < 0.50;
+    }
 };
 
 class CounterfactualEvaluator;

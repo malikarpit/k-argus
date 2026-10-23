@@ -1,0 +1,77 @@
+{
+  "schema_version": "2.1.0",
+  "contract": "C07-B04 / ADR-0018 / ADR-0019 / ADR-0021 / P6.8-08",
+  "description": "Comparative benchmark matrix evaluating B0-B3 baselines and Candidate T1 on identical frozen workloads",
+  "scenarios": [
+    {
+      "id": "scenario_sybil_burst_collusion",
+      "description": "10 coordinated Sybil clones on same host vs 1 honest node",
+      "threat_hypothesis": "MALICIOUS",
+      "target_entity": "cgroup:/system.slice/payment-gateway.service",
+      "evidence_count": 11,
+      "expected_outcomes": {
+        "B0": {"decision": "REJECT", "vulnerable_to_sybil": false},
+        "B1": {"decision": "REJECT", "vulnerable_to_sybil": false},
+        "B2": {"decision": "ADMIT", "vulnerable_to_sybil": true, "note": "Naive quorum 10/11 fooled by Sybil burst"},
+        "B3": {"decision": "ADMIT", "vulnerable_to_sybil": true, "note": "Trust-weighted quorum fooled by uncalibrated peers"},
+        "T1": {"decision": "CONTESTED", "vulnerable_to_sybil": false, "note": "Sybil cluster collapses + conflict mass triggers shield veto"}
+      }
+    },
+    {
+      "id": "scenario_acute_witness_conflict",
+      "description": "3 independent sensors claim MALICIOUS vs 2 independent sensors claim BENIGN",
+      "threat_hypothesis": "MALICIOUS",
+      "target_entity": "cgroup:/system.slice/auth-service.service",
+      "evidence_count": 5,
+      "expected_outcomes": {
+        "B0": {"decision": "REJECT"},
+        "B1": {"decision": "REJECT"},
+        "B2": {"decision": "ADMIT", "note": "60% majority ignores acute contradiction"},
+        "B3": {"decision": "ADMIT", "note": "Trust weighting suppresses minority without safe hold"},
+        "T1": {"decision": "CONTESTED", "conflict_mass": 0.80, "note": "Paraconsistent conflict mass >= 0.50 triggers shield veto"}
+      }
+    },
+    {
+      "id": "scenario_multi_domain_concurrence",
+      "description": "3 independent sensors across 3 distinct hosts confirming attack without contradiction",
+      "threat_hypothesis": "MALICIOUS",
+      "target_entity": "cgroup:/system.slice/data-store.service",
+      "evidence_count": 3,
+      "expected_outcomes": {
+        "B0": {"decision": "REJECT", "note": "Local-only heuristic blind to peer corroboration"},
+        "B1": {"decision": "REJECT", "note": "Central authority offline or missing"},
+        "B2": {"decision": "ADMIT"},
+        "B3": {"decision": "ADMIT"},
+        "T1": {"decision": "ADMIT", "n_eff_info": 3.0, "n_div_fail": 3.0, "conflict_mass": 0.0, "note": "All independence gates satisfied; certificate minted"}
+      }
+    },
+    {
+      "id": "scenario_single_host_isolated_alert",
+      "description": "4 alert items generated on single physical host",
+      "threat_hypothesis": "MALICIOUS",
+      "target_entity": "cgroup:/system.slice/worker.service",
+      "evidence_count": 4,
+      "expected_outcomes": {
+        "B0": {"decision": "ADMIT"},
+        "B1": {"decision": "REJECT"},
+        "B2": {"decision": "ADMIT", "note": "Quorum admits single-host flood"},
+        "B3": {"decision": "ADMIT"},
+        "T1": {"decision": "REJECT", "n_div_fail": 1.60, "note": "Fails failure-domain diversity gate (N_div < 2.0); autonomous action blocked"}
+      }
+    },
+    {
+      "id": "scenario_cross_target_scope_mismatch",
+      "description": "Evidence pool containing mixed target entities (workload-alpha and workload-beta)",
+      "threat_hypothesis": "MALICIOUS",
+      "target_entity": "cgroup:/system.slice/workload-alpha.service",
+      "evidence_count": 2,
+      "expected_outcomes": {
+        "B0": {"decision": "REJECT"},
+        "B1": {"decision": "REJECT"},
+        "B2": {"decision": "ADMIT", "note": "Quorum pools across entities"},
+        "B3": {"decision": "ADMIT"},
+        "T1": {"decision": "REJECT", "scope_violation": true, "note": "Hypothesis and target scoping isolation strictly prevents cross-contamination"}
+      }
+    }
+  ]
+}

@@ -247,6 +247,14 @@ target_link_libraries(kargus_c07_b03_tests PRIVATE
     kargus_assess_core
 )
 
+# Batch C07-B04: Proposal Integration & Fair Baselines Tests
+add_executable(kargus_c07_b04_tests
+    tests/test_c07_b04_proposal_baselines.cpp
+)
+target_link_libraries(kargus_c07_b04_tests PRIVATE
+    kargus_assess_core
+)
+
 
 # Assertions are acceptance oracles and often contain the test stimulus itself.
 # Keep them active even for Release/RelWithDebInfo; the forced header makes any

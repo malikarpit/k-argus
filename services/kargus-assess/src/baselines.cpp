@@ -6,10 +6,10 @@ namespace kargus::assess {
 // Baseline B0: Local-Only Heuristic
 // ============================================================================
 
-BaselineB0Evaluator::BaselineB0Evaluator(std::string local_node_id)
+BaselineB0GraphEvaluator::BaselineB0GraphEvaluator(std::string local_node_id)
     : local_node_id_(std::move(local_node_id)) {}
 
-EvaluationResult BaselineB0Evaluator::evaluate(
+EvaluationResult BaselineB0GraphEvaluator::evaluate(
     const IncrementalEvidenceGraph& graph,
     const std::string& target_entity,
     const std::string& claim_hypothesis) {
@@ -210,14 +210,76 @@ EvaluationResult BaselineB3Evaluator::evaluate(
 }
 
 // ============================================================================
+// Baseline T1: Candidate Independence & Tripartite Projection Model
+// ============================================================================
+
+BaselineT1Evaluator::BaselineT1Evaluator(CouplingWeights weights)
+    : model_(weights) {}
+
+EvaluationResult BaselineT1Evaluator::evaluate(
+    const IncrementalEvidenceGraph& graph,
+    const std::string& target_entity,
+    const std::string& claim_hypothesis) {
+    const auto start = std::chrono::steady_clock::now();
+
+    EvaluationResult res;
+    res.baseline_id = id();
+
+    std::vector<EvidenceItemView> evidence_views;
+    graph.for_each_active_node([&](const EvidenceNodeSlot& slot) {
+        if (slot.claim_type != target_entity &&
+            slot.claim_value != target_entity &&
+            slot.message_id != target_entity) {
+            return;
+        }
+
+        EvidenceItemView view = EvidenceItemView::from_graph_node(slot, target_entity, &graph);
+        view.is_malicious_claim = (slot.claim_value == claim_hypothesis);
+        evidence_views.push_back(view);
+    });
+
+    res.evidence_considered = evidence_views.size();
+    if (evidence_views.empty()) {
+        res.score = 0.0;
+        res.conflict_mass = 0.0;
+        res.decision = "REJECT";
+        res.justification = "T1 zero target evidence";
+        res.evaluation_duration_ns = 0;
+        return res;
+    }
+
+    auto eval_res = model_.evaluate(evidence_views);
+    res.score = eval_res.projected_probability;
+    res.conflict_mass = eval_res.conflict_mass;
+    res.decision = eval_res.verdict; // "ADMIT", "REJECT", or "CONTESTED"
+    res.justification = "T1 Candidate Independence Model (N_eff_info=" +
+                        std::to_string(eval_res.n_eff_info) +
+                        ", N_eff_low=" + std::to_string(eval_res.n_eff_low) +
+                        ", N_div=" + std::to_string(eval_res.n_div_fail) +
+                        ", conflict_mass=" + std::to_string(eval_res.conflict_mass) + ")";
+
+    const auto end = std::chrono::steady_clock::now();
+    const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+    res.evaluation_duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
+
+    return res;
+}
+
+// ============================================================================
 // MultiBaselineRunner
 // ============================================================================
 
 MultiBaselineRunner::MultiBaselineRunner() {
-    register_evaluator(std::make_unique<BaselineB0Evaluator>());
+    register_evaluator(std::make_unique<BaselineB0GraphEvaluator>());
     register_evaluator(std::make_unique<BaselineB1Evaluator>());
     register_evaluator(std::make_unique<BaselineB2Evaluator>());
     register_evaluator(std::make_unique<BaselineB3Evaluator>());
+}
+
+MultiBaselineRunner MultiBaselineRunner::with_t1(CouplingWeights weights) {
+    MultiBaselineRunner runner;
+    runner.register_evaluator(std::make_unique<BaselineT1Evaluator>(weights));
+    return runner;
 }
 
 void MultiBaselineRunner::register_evaluator(std::unique_ptr<IBaselineEvaluator> evaluator) {

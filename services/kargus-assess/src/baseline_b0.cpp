@@ -162,16 +162,34 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
                 }
             }
 
-            // Paraconsistent conflict mass check (ADR-0019)
-            // If mu_C > 0.50, state is in Contradiction -> downgrade to SAFE_HOLD and require human override
-            if (eval_res.conflict_mass > 0.50) {
+            // Bind cryptographic SupportCertificate (C07-B04)
+            p.support_certificate = eval_res.certificate;
+            p.consequence_certificate_hash = eval_res.certificate.canonical_digest;
+            p.analytical_model_version = eval_res.certificate.analytical_model_version; // "T1-v2.1.0"
+            p.estimated_security_benefit = eval_res.projected_probability;
+            p.certificate.predicted_security_gain = eval_res.projected_probability;
+
+            // Invariant 1: Paraconsistent conflict mass check (ADR-0019, EV-F04)
+            // If conflict_mass >= 0.50 or verdict is CONTESTED, state is in Contradiction:
+            // Downgrade to non-disruptive SAFE_HOLD and require human override.
+            if (eval_res.conflict_mass >= 0.50 || eval_res.verdict == "CONTESTED") {
                 p.action_type = 6; // ACTION_TYPE_SAFE_HOLD (proto/kargus/v1/proposal.proto)
                 p.certificate.proposed_action = "SAFE_HOLD";
                 p.require_human_override = true;
-            } else if (p.action_type == 1 || p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
-                // Tier E3+ containment (e.g. NETWORK_ISOLATE, PROCESS_TERMINATE, NODE_DRAIN) strictly requires N_eff >= 3.0
-                // If N_eff < 3.0, Sybil collusion alert flood is suspected -> require human override
-                if (eval_res.n_eff_info < 3.0 && (p.action_type == 3 || p.action_type == 4 || p.action_type == 5)) {
+            }
+            // Invariant 2: Conservative support lower bound & failure diversity (INV-PROJ-13, C07-B04)
+            // Low conservative support (n_eff_low < min_support_low) or failed failure-diversity cannot escalate.
+            else if (eval_res.verdict != "ADMIT" ||
+                     eval_res.n_eff_low < ind_model->weights().min_support_low ||
+                     eval_res.n_div_fail < ind_model->weights().min_failure_diversity) {
+                if (p.action_type == 1 || p.action_type == 2 || p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
+                    p.action_type = 6; // Downgrade to SAFE_HOLD
+                    p.certificate.proposed_action = "SAFE_HOLD";
+                }
+                p.require_human_override = true;
+            } else if (p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
+                // Tier E3+ hard containment strictly requires N_eff_low >= 2.5
+                if (eval_res.n_eff_low < 2.5) {
                     p.require_human_override = true;
                 }
             }
@@ -197,12 +215,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     if (exec_node.uid == 0 && parent_node_opt.has_value()) {
         const auto& parent = parent_node_opt.value();
         if (parent.uid > 0) {
-            bool is_legit_priv_escalation = (
-                exec_node.binary_path == "/usr/bin/sudo" ||
-                exec_node.binary_path == "/usr/bin/su" ||
-                exec_node.binary_path == "/bin/su"
-            );
-            if (!is_legit_priv_escalation) {
+            if (!is_legitimate_privilege_escalation(exec_node.binary_path)) {
                 proposals.push_back(construct_proposal("RULE-B0-03-PRIVILEGE-MUTATION", 0.98));
             }
         }
