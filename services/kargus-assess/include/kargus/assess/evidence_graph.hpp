@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <optional>
 #include <algorithm>
 #include <span>
@@ -63,6 +64,14 @@ struct EvidenceNodeSlot {
     double confidence{1.0};
     bool is_tombstone{false};
 
+    // Attribution & Origin Tracking (C07-B01, ADR-0018, ADR-0019)
+    std::string target_entity_id;
+    std::string causal_root_id;
+    std::string source_origin_id;     // Original signing sensor/key (prevents counting forwarded copies)
+    std::string forwarded_by_node_id; // Intermediary peer forwarder (if forwarded)
+    std::vector<uint8_t> payload_digest; // 32-byte BLAKE3 payload hash
+    bool is_peer{false};
+
     // Forward-Star index pointers into contiguous EdgeEntry arena
     uint32_t head_outgoing_edge{UINT32_MAX};
     uint32_t head_incoming_edge{UINT32_MAX};
@@ -95,7 +104,13 @@ public:
         const std::string& issuer_node_id,
         const std::string& claim_type,
         const std::string& claim_value,
-        double confidence = 1.0);
+        double confidence = 1.0,
+        const std::string& target_entity_id = "",
+        const std::string& causal_root_id = "",
+        const std::string& source_origin_id = "",
+        const std::string& forwarded_by_node_id = "",
+        const std::vector<uint8_t>& payload_digest = {},
+        bool is_peer = false);
 
     /// Connects two nodes with an explicit typed relationship in O(1).
     /// Updates both forward and reverse index links in the contiguous edge arena.
@@ -149,6 +164,23 @@ public:
     /// Looks up handle by RFC 4122 UUIDv4 message identifier.
     [[nodiscard]] std::optional<NodeHandle> lookup_by_message_id(const std::string& message_id) const;
 
+    /// Looks up active handle by BLAKE3 payload digest (O(1)).
+    [[nodiscard]] std::optional<NodeHandle> lookup_by_payload_digest(const std::vector<uint8_t>& digest) const;
+
+    /// Follows incoming DERIVES_FROM edges upward to locate root derivation node.
+    [[nodiscard]] NodeHandle get_derivation_root(NodeHandle handle) const;
+
+    /// Returns deduplicated valid active support set for entity and hypothesis.
+    /// Multiple copies or forwarded frames from identical source_origin_id count only ONCE.
+    [[nodiscard]] std::vector<NodeHandle> get_valid_support_set(
+        const std::string& target_entity_id,
+        const std::string& hypothesis_claim,
+        uint64_t current_time_ns) const;
+
+    /// Returns retained conflict pairs (node_a, node_b) where contradictory claims exist.
+    [[nodiscard]] std::vector<std::pair<NodeHandle, NodeHandle>> get_retained_conflicts(
+        const std::string& target_entity_id = "") const;
+
     /// Total active (non-tombstoned) nodes in the graph.
     [[nodiscard]] size_t active_node_count() const noexcept { return active_nodes_; }
 
@@ -194,6 +226,9 @@ private:
     std::vector<EdgeEntry> edges_;
     std::vector<uint32_t> free_slots_; // Free-list for generational slot recycling (P6.9, FM-07-02)
     std::unordered_map<std::string, NodeHandle> message_id_to_handle_;
+    std::unordered_map<std::string, NodeHandle> digest_to_handle_;
+    std::unordered_set<std::string> tombstoned_message_ids_;
+    std::unordered_set<std::string> tombstoned_digests_;
 };
 
 } // namespace kargus::assess

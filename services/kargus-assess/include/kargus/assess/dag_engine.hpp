@@ -14,6 +14,7 @@
 #include "kargus/assess/evidence_graph.hpp"
 #include "kargus/assess/socket_connect.hpp"
 #include "kargus/assess/file_open.hpp"
+#include "kargus/assess/lifecycle.hpp"
 
 
 namespace kargus::assess {
@@ -259,8 +260,39 @@ public:
         const std::optional<std::string>& file_path = std::nullopt,
         bool write_intent_only = false) const;
 
+    /**
+     * Records a verified process lifecycle observation (FORK, EXIT, CRED).
+     * On FORK: creates child process node and Lineage edge (G_lin, parent -> child).
+     * On EXIT: updates process node exit_time_ns = lifecycle.event_time_ns.
+     */
+    bool record_lifecycle(const ParsedLifecycle& lifecycle);
+
+    /**
+     * Queries lifecycle observations for a specific process node ID.
+     */
+    [[nodiscard]] std::vector<ParsedLifecycle> get_lifecycles(const NodeId& id) const;
+
+    /**
+     * Queries all recorded lifecycle observations matching a subtype filter.
+     */
+    [[nodiscard]] std::vector<ParsedLifecycle> query_lifecycles(
+        std::optional<uint32_t> subtype = std::nullopt) const;
+
+    [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
+    [[nodiscard]] size_t edge_count() const noexcept { return edges_.size(); }
+    [[nodiscard]] const std::vector<DagEdge>& get_edges() const noexcept { return edges_; }
+
+    void clear() noexcept;
+
+private:
+    std::unordered_map<NodeId, DagNode> nodes_;
+    std::vector<DagEdge> edges_;
+    std::unordered_map<NodeId, std::vector<NodeId>> adj_;     // from -> [to]
+    std::unordered_map<NodeId, std::vector<NodeId>> rev_adj_; // to -> [from]
+    std::unordered_map<NodeId, size_t> in_degree_;
     std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
     std::unordered_map<NodeId, std::vector<ParsedFileOpen>> file_opens_;
+    std::unordered_map<NodeId, std::vector<ParsedLifecycle>> lifecycles_;
 };
 
 // ============================================================================
@@ -355,3 +387,4 @@ private:
 };
 
 } // namespace kargus::assess
+

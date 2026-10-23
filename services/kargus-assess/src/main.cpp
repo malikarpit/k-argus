@@ -28,6 +28,7 @@
 #include "kargus/assess/ipc_server.hpp"
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/reconciler.hpp"
+#include "kargus/assess/evidence_graph.hpp"
 #include "kargus/assess/query_window.hpp"
 #include "kargus/assess/crdt.hpp"
 #include "kargus/assess/counterfactual_evaluator.hpp"
@@ -926,6 +927,8 @@ int main(int argc, char* argv[]) {
         std::unordered_map<std::string, std::string> last_node_for_anchor;
         std::unordered_map<std::string, std::string> last_node_for_host_and_pid;
         std::unordered_map<std::string, std::vector<kargus::assess::EvidenceItemView>> evidence_windows;
+        kargus::assess::IncrementalEvidenceGraph evidence_graph(10000, 50000);
+        kargus::assess::BoundedQueryWindow query_window(evidence_graph, 10000, 60'000'000'000ULL);
 
         g_active_dag_ptr = &dag;
         g_active_last_node_for_pid_ptr = &last_node_for_host_and_pid;
@@ -1128,6 +1131,62 @@ int main(int argc, char* argv[]) {
 
                         // 1. Maintain hypothesis-scoped sliding window & evaluate Baseline B0 (Model T1, INV-IND-01, ADR-0018)
                         uint64_t now_ns = exec.observed_time_ns > 0 ? exec.observed_time_ns : 1000000ULL;
+
+                        // Feed admitted execution observation into IncrementalEvidenceGraph (C07-B01)
+                        std::vector<uint8_t> p_digest(BLAKE3_OUT_LEN);
+                        blake3_hasher b3_hasher;
+                        blake3_hasher_init(&b3_hasher);
+                        blake3_hasher_update(&b3_hasher, evidence.raw_payload.data(), evidence.raw_payload.size());
+                        blake3_hasher_finalize(&b3_hasher, p_digest.data(), BLAKE3_OUT_LEN);
+
+                        kargus::assess::TemporalCoordinate temporal{};
+                        temporal.t_e = exec.event_time_ns;
+                        temporal.t_o = exec.observed_time_ns;
+                        temporal.t_r = exec.receive_time_ns > 0 ? exec.receive_time_ns : now_ns;
+                        temporal.t_p = exec.process_time_ns > 0 ? exec.process_time_ns : now_ns;
+                        temporal.t_v = exec.validity_time_ns > 0 ? exec.validity_time_ns : (exec.observed_time_ns + 60'000'000'000ULL);
+                        temporal.clock_dispersion_ns = exec.clock_dispersion_ns;
+
+                        kargus::assess::ProcessAnchor anchor{};
+                        anchor.host_pid = exec.host_pid;
+                        anchor.pidfd_birth_nsec = exec.birth_time_ns;
+                        anchor.mnt_ns_id = exec.mnt_ns_id;
+
+                        std::string target_entity = !exec.cgroup_uuid.empty() ? ("cgroup:" + exec.cgroup_uuid) : ("pid:" + std::to_string(exec.host_pid));
+                        std::string issuer = exec.host_boot_uuid.empty() ? "local-node" : exec.host_boot_uuid;
+                        std::string origin_key = (!evidence.signatures.empty() && !evidence.signatures[0].key_id.empty()) ? evidence.signatures[0].key_id : "local-key";
+                        bool is_peer = (channel == kargus::assess::IngressChannel::PEER_MESH);
+                        std::string forwarded_by = is_peer ? "peer-mesh" : "";
+
+                        auto dup_h = evidence_graph.lookup_by_payload_digest(p_digest);
+                        auto node_h_opt = evidence_graph.add_node(
+                            exec.event_id,
+                            anchor,
+                            temporal,
+                            issuer,
+                            "PROCESS_EXEC",
+                            exec.binary_path,
+                            1.0,
+                            target_entity,
+                            os_parent_node_id.empty() ? exec.event_id : os_parent_node_id,
+                            origin_key,
+                            forwarded_by,
+                            p_digest,
+                            is_peer);
+
+                        if (node_h_opt.has_value()) {
+                            kargus::assess::NodeHandle nh = *node_h_opt;
+                            if (dup_h.has_value() && *dup_h != nh) {
+                                evidence_graph.add_edge(*dup_h, nh, kargus::assess::EdgeRelation::DUPLICATES, 1.0);
+                            }
+                            if (!os_parent_node_id.empty()) {
+                                auto parent_h = evidence_graph.lookup_by_message_id(os_parent_node_id);
+                                if (parent_h.has_value() && *parent_h != nh) {
+                                    evidence_graph.add_edge(*parent_h, nh, kargus::assess::EdgeRelation::DERIVES_FROM, 1.0);
+                                    evidence_graph.add_edge(*parent_h, nh, kargus::assess::EdgeRelation::CAUSAL_TEMPORAL, 1.0);
+                                }
+                            }
+                        }
 
                         kargus::assess::EvidenceItemView ev_view;
                         ev_view.evidence_id = exec.event_id;
