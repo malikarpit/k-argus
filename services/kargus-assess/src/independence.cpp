@@ -1,7 +1,9 @@
 #include "kargus/assess/independence.hpp"
 #include "kargus/assess/evidence_graph.hpp"
+#include "blake3.h"
 
 #include <chrono>
+#include <cstdio>
 #include <numeric>
 
 namespace kargus::assess {
@@ -246,35 +248,118 @@ void CandidateIndependenceModel::compute_redundancy_matrices(
 }
 
 double CandidateIndependenceModel::compute_continuous_n_eff(
-    const std::vector<EvidenceItemView>& evidence_set,
+    const std::vector<double>& weights,
     const std::vector<double>& matrix) const noexcept {
-    const size_t n = evidence_set.size();
+    const size_t n = weights.size();
     if (n == 0) return 0.0;
-    if (n == 1) return 1.0;
+    if (n == 1) {
+        double w = weights[0];
+        if (std::isnan(w) || std::isinf(w) || w <= 1e-9) return 0.0;
+        return 1.0;
+    }
     if (matrix.size() < n * n) return 0.0;
 
     double s = 0.0;
-    for (const auto& item : evidence_set) {
-        s += std::max(0.0, item.confidence * item.trust_rating);
+    double denominator = 0.0;
+    for (double w : weights) {
+        if (!std::isnan(w) && !std::isinf(w) && w > 0.0) {
+            s += w;
+            denominator += w * w;
+        }
     }
     if (s <= 1e-9) return 0.0;
 
-    double denominator = 0.0;
     for (size_t i = 0; i < n; ++i) {
-        const double a_i = std::max(0.0, evidence_set[i].confidence * evidence_set[i].trust_rating);
-        // Diagonal: a_i^2 * M_ii (M_ii = 1.0)
-        denominator += a_i * a_i;
+        double w_i = weights[i];
+        const double a_i = (!std::isnan(w_i) && !std::isinf(w_i)) ? std::max(0.0, w_i) : 0.0;
+        if (a_i <= 1e-9) continue;
 
         for (size_t j = i + 1; j < n; ++j) {
-            const double a_j = std::max(0.0, evidence_set[j].confidence * evidence_set[j].trust_rating);
-            const double m_ij = matrix[i * n + j];
+            double w_j = weights[j];
+            const double a_j = (!std::isnan(w_j) && !std::isinf(w_j)) ? std::max(0.0, w_j) : 0.0;
+            if (a_j <= 1e-9) continue;
+            double m_ij = matrix[i * n + j];
+            // Missingness & nonfinite entry handling (EV-F05): default to conservative R^+ = 1.0
+            if (std::isnan(m_ij) || std::isinf(m_ij)) {
+                m_ij = 1.0;
+            }
+            // Semantic redundancy bounded in [0, 1] (EV-F02)
+            m_ij = std::clamp(m_ij, 0.0, 1.0);
             denominator += 2.0 * a_i * a_j * m_ij;
         }
     }
 
-    if (denominator <= 1e-12) return 0.0;
+    // Conservative Non-PSD disposition (ADR-0018 / EV-F02):
+    // If quadratic form produces denominator <= 1e-12 or is corrupted, default to conservative 1.0.
+    if (std::isnan(denominator) || std::isinf(denominator) || denominator <= 1e-12) {
+        return 1.0;
+    }
+
     const double n_eff = (s * s) / denominator;
     return std::clamp(n_eff, 1.0, static_cast<double>(n));
+}
+
+double CandidateIndependenceModel::compute_continuous_n_eff(
+    const std::vector<EvidenceItemView>& evidence_set,
+    const std::vector<double>& matrix) const noexcept {
+    const size_t n = evidence_set.size();
+    if (n == 0) return 0.0;
+    std::vector<double> weights(n);
+    for (size_t i = 0; i < n; ++i) {
+        weights[i] = evidence_set[i].confidence * evidence_set[i].trust_rating;
+    }
+    return compute_continuous_n_eff(weights, matrix);
+}
+
+double CandidateIndependenceModel::compute_sparse_n_eff_low(
+    const std::vector<double>& weights,
+    const std::vector<std::pair<std::pair<size_t, size_t>, double>>& evaluated_r_high,
+    size_t pair_budget) const noexcept {
+    const size_t n = weights.size();
+    if (n == 0) return 0.0;
+    if (n == 1) {
+        double w = weights[0];
+        if (std::isnan(w) || std::isinf(w) || w <= 1e-9) return 0.0;
+        return 1.0;
+    }
+
+    double s = 0.0;
+    double sum_sq = 0.0;
+    for (double w : weights) {
+        if (!std::isnan(w) && !std::isinf(w) && w > 0.0) {
+            s += w;
+            sum_sq += w * w;
+        }
+    }
+    if (s <= 1e-9) return 0.0;
+
+    double subtraction_sum = 0.0;
+    size_t count = 0;
+    for (const auto& pair_entry : evaluated_r_high) {
+        if (count >= pair_budget) break;
+        size_t i = pair_entry.first.first;
+        size_t j = pair_entry.first.second;
+        if (i < n && j < n && i != j) {
+            double w_i = weights[i];
+            double w_j = weights[j];
+            const double a_i = (!std::isnan(w_i) && !std::isinf(w_i)) ? std::max(0.0, w_i) : 0.0;
+            const double a_j = (!std::isnan(w_j) && !std::isinf(w_j)) ? std::max(0.0, w_j) : 0.0;
+            double r_high = pair_entry.second;
+            if (std::isnan(r_high) || std::isinf(r_high)) r_high = 1.0;
+            r_high = std::clamp(r_high, 0.0, 1.0);
+            subtraction_sum += 2.0 * a_i * a_j * (1.0 - r_high);
+            count++;
+        }
+    }
+
+    double denominator = (s * s) - subtraction_sum;
+    if (denominator < sum_sq) {
+        denominator = sum_sq;
+    }
+    if (denominator <= 1e-12) return 0.0;
+
+    const double n_eff_low = (s * s) / denominator;
+    return std::clamp(n_eff_low, 1.0, static_cast<double>(n));
 }
 
 double CandidateIndependenceModel::compute_sparse_n_eff_low(
@@ -437,6 +522,22 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
     if (cluster_opinions.empty()) return SubjectiveOpinion{0.0, 0.0, 1.0, 0.5};
     if (cluster_opinions.size() == 1) return cluster_opinions[0];
 
+    // Vacuous opinion neutrality (identity element under CBF, C07-B03):
+    // An opinion is vacuous if u >= 1.0 - 1e-6, b <= 1e-6, d <= 1e-6.
+    std::vector<SubjectiveOpinion> informative;
+    informative.reserve(cluster_opinions.size());
+    for (const auto& op : cluster_opinions) {
+        if (op.uncertainty < 1.0 - 1e-6 || op.belief > 1e-6 || op.disbelief > 1e-6) {
+            informative.push_back(op);
+        }
+    }
+    if (informative.empty()) {
+        return cluster_opinions[0]; // All opinions are vacuous
+    }
+    if (informative.size() < cluster_opinions.size()) {
+        return fuse_cbf(informative);
+    }
+
     const size_t k = cluster_opinions.size();
     std::vector<double> u(k);
     std::vector<double> raw_u(k);
@@ -538,6 +639,7 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     }
 
     const size_t n = evidence_set.size();
+
     // Compute dense matrices if n <= max_matrix_dim, otherwise sparse accumulator
     if (n <= weights_.max_matrix_dim) {
         compute_redundancy_matrices(evidence_set, res.redundancy_matrix_flat, res.failure_coupling_flat, temporal_window_ns);
@@ -588,12 +690,14 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
         res.conflict_mass = 0.0;
     }
 
-    // Verdict determination
+    // Verdict determination (EV-F02, EV-F03, EV-F04, EV-F05, C07-B03)
     if (res.conflict_mass >= 0.50) {
-        res.verdict = "CONTESTED"; // Acute multi-witness contradiction
-    } else if (res.n_eff_low < 1.5 && n > 1 && res.projected_probability < 0.70) {
+        res.verdict = "CONTESTED"; // Acute multi-witness contradiction (EV-F04, ADR-0019)
+    } else if (res.n_eff_low < weights_.min_support_low && n > 1 && res.projected_probability < 0.70) {
         res.verdict = "CONTESTED"; // Collapsed support, contested verdict
-    } else if (res.projected_probability >= admission_threshold && res.n_eff_info >= 1.5) {
+    } else if (res.projected_probability >= admission_threshold &&
+               res.n_eff_low >= weights_.min_support_low &&
+               res.n_div_fail >= weights_.min_failure_diversity) {
         res.verdict = "ADMIT";
     } else {
         res.verdict = "REJECT";
@@ -602,6 +706,7 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     const auto end = std::chrono::steady_clock::now();
     const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
     res.duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
+
     return res;
 }
 

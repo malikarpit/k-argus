@@ -1,0 +1,128 @@
+{
+  "schema_version": "2.1.0",
+  "contract": "C07-B02 / ADR-0018 / EV-F02-EV-F05",
+  "description": "Golden reference vectors for independent support calculus, conservative lower bound, and failure-domain diversity",
+  "vectors": [
+    {
+      "id": "identity_equal_weights",
+      "description": "Identity redundancy matrix R = I with equal weights yields N_eff = n",
+      "n": 4,
+      "weights": [1.0, 1.0, 1.0, 1.0],
+      "matrix": [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0
+      ],
+      "expected_n_eff": 4.0
+    },
+    {
+      "id": "all_ones_equal_weights",
+      "description": "All-ones redundancy matrix R = J with equal weights yields N_eff = 1.0",
+      "n": 4,
+      "weights": [1.0, 1.0, 1.0, 1.0],
+      "matrix": [
+        1.0, 1.0, 1.0, 1.0,
+        1.0, 1.0, 1.0, 1.0,
+        1.0, 1.0, 1.0, 1.0,
+        1.0, 1.0, 1.0, 1.0
+      ],
+      "expected_n_eff": 1.0
+    },
+    {
+      "id": "unequal_weights_identity",
+      "description": "Identity matrix R = I with unequal weights [1, 2, 3] yields 36 / 14 ≈ 2.5714",
+      "n": 3,
+      "weights": [1.0, 2.0, 3.0],
+      "matrix": [
+        1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+        0.0, 0.0, 1.0
+      ],
+      "expected_n_eff": 2.5714285714285716
+    },
+    {
+      "id": "unequal_weights_correlated",
+      "description": "Correlated redundancy matrix with unequal weights [1, 2, 3] yields 36 / 26.8 ≈ 1.3433",
+      "n": 3,
+      "weights": [1.0, 2.0, 3.0],
+      "matrix": [
+        1.0, 0.5, 0.2,
+        0.5, 1.0, 0.8,
+        0.2, 0.8, 1.0
+      ],
+      "expected_n_eff": 1.3432835820895523
+    },
+    {
+      "id": "non_psd_matrix_higham_rejected",
+      "description": "Matrix with negative eigenvalue (-0.216) evaluated without Higham spectral projection",
+      "n": 3,
+      "weights": [1.0, 1.0, 1.0],
+      "matrix": [
+        1.0, 0.9, 0.1,
+        0.9, 1.0, 0.9,
+        0.1, 0.9, 1.0
+      ],
+      "expected_n_eff": 1.3235294117647058
+    },
+    {
+      "id": "missingness_conservative_upper_bound",
+      "description": "Missing pairs default to R^+ = 1.0, collapsing conservative support N_eff^low",
+      "n": 3,
+      "weights": [1.0, 1.0, 1.0],
+      "matrix": [
+        1.0, 0.2, 1.0,
+        0.2, 1.0, 1.0,
+        1.0, 1.0, 1.0
+      ],
+      "expected_n_eff": 1.2162162162162162
+    },
+    {
+      "id": "zero_weights",
+      "description": "Total weight S <= 1e-9 safely returns N_eff = 0.0",
+      "n": 3,
+      "weights": [0.0, 0.0, 0.0],
+      "matrix": [
+        1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+        0.0, 0.0, 1.0
+      ],
+      "expected_n_eff": 0.0
+    },
+    {
+      "id": "nonfinite_weights_sanitized",
+      "description": "Non-finite weight treated as zero without crash or NaN propagation",
+      "n": 3,
+      "weights": [1.0, 0.0, 1.0],
+      "matrix": [
+        1.0, 0.0, 0.0,
+        0.0, 1.0, 0.0,
+        0.0, 0.0, 1.0
+      ],
+      "expected_n_eff": 2.0
+    },
+    {
+      "id": "sparse_pair_budget_exhaustion",
+      "description": "Budget B = 2 out of 6 pairs evaluated, uncomputed pairs default to R^+ = 1.0",
+      "n": 4,
+      "weights": [1.0, 1.0, 1.0, 1.0],
+      "pair_budget": 2,
+      "expected_n_eff_low": 1.3333333333333333
+    },
+    {
+      "id": "failure_domain_diversity_gate",
+      "description": "4 items on same host: N_eff^info = 4.0, but N_div^fail = 1.60. Diversity gate >= 2.0 blocks admission",
+      "n": 4,
+      "weights": [1.0, 1.0, 1.0, 1.0],
+      "failure_matrix": [
+        1.0, 0.5, 0.5, 0.5,
+        0.5, 1.0, 0.5, 0.5,
+        0.5, 0.5, 1.0, 0.5,
+        0.5, 0.5, 0.5, 1.0
+      ],
+      "expected_n_div_fail": 1.60,
+      "diversity_threshold": 2.0,
+      "expected_verdict": "REJECT"
+    }
+  ]
+}

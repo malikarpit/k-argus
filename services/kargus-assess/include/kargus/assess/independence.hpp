@@ -64,6 +64,8 @@ struct CouplingWeights {
     double tau{0.50};            ///< Single-linkage clustering threshold
     size_t max_matrix_dim{128};  ///< Max dense matrix dimension (prevents memory explosion)
     size_t pair_budget{5000};    ///< Max pair evaluation budget B (INV-PROJ-15)
+    double min_support_low{1.50};        ///< Minimum conservative lower-bound support N_eff^low (EV-F03)
+    double min_failure_diversity{1.20};  ///< Minimum failure-domain diversity gate N_div^fail (EV-F02, EV-F05)
     bool is_calibrated{false};   ///< Explicitly UNCALIBRATED pending P13 evaluation
 };
 
@@ -178,6 +180,11 @@ public:
         const std::vector<EvidenceItemView>& evidence_set,
         const std::vector<double>& matrix) const noexcept;
 
+    /// Direct weight vector overload of Continuous Effective Support N_eff
+    [[nodiscard]] double compute_continuous_n_eff(
+        const std::vector<double>& weights,
+        const std::vector<double>& matrix) const noexcept;
+
     /// Theorem 3 Exact Closed-Form Sparse Accumulator (INV-PROJ-15)
     /// N_eff^low = S^2 / (S^2 - 2 * sum_{(i,j) in K} a_i * a_j * (1 - R^+_{ij}))
     /// Unresolved pairs beyond budget B default safely to R^+ = 1.0 in O(1).
@@ -185,6 +192,12 @@ public:
         const std::vector<EvidenceItemView>& evidence_set,
         size_t pair_budget = 5000,
         uint64_t temporal_window_ns = 5'000'000'000ULL) const noexcept;
+
+    /// Direct weight vector overload of Theorem 3 Sparse Accumulator
+    [[nodiscard]] double compute_sparse_n_eff_low(
+        const std::vector<double>& weights,
+        const std::vector<std::pair<std::pair<size_t, size_t>, double>>& evaluated_r_high,
+        size_t pair_budget = 5000) const noexcept;
 
     /// Performs single-linkage agglomerative clustering using threshold tau
     [[nodiscard]] std::vector<std::vector<size_t>> cluster_evidence(
