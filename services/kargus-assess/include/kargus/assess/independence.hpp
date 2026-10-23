@@ -119,9 +119,34 @@ struct EvidenceItemView {
     }
 };
 
+/// Cryptographic support certificate binding evaluated evidence to an exact hypothesis and window
+struct SupportCertificate {
+    std::string certificate_id;                  ///< Unique certificate UUID / ID
+    std::string target_entity_id;                ///< Scoped workload/cgroup ID (enforces INV-IND-05 & INV-IND-11)
+    std::string hypothesis;                      ///< e.g. "MALICIOUS", "BENIGN", "SUSPICIOUS"
+    uint64_t window_start_ns{0};
+    uint64_t window_end_ns{0};
+    std::vector<std::string> evidence_ids;       ///< Exact admitted evidence IDs
+    std::string analytical_model_version{"T1-v2.1.0"}; ///< Analytical model version
+    double n_eff_info{0.0};                      ///< Continuous support N_eff^info
+    double n_eff_low{0.0};                       ///< Conservative lower bound support N_eff^low
+    double n_div_fail{0.0};                      ///< Failure-domain diversity N_div^fail
+    double conflict_mass{0.0};                   ///< Conflict mass m_c in [0, 1]
+    SubjectiveOpinion fused_opinion;             ///< Result of two-level fusion (ABF -> CBF)
+    std::string verdict;                         ///< ADMIT, REJECT, or CONTESTED
+    std::string canonical_digest;                ///< Canonical BLAKE3 hex digest
+
+    [[nodiscard]] std::string compute_digest() const;
+    [[nodiscard]] bool authorizes_target(const std::string& target, const std::string& required_hypothesis) const noexcept {
+        return verdict == "ADMIT" && target_entity_id == target && hypothesis == required_hypothesis && conflict_mass < 0.50;
+    }
+};
+
 /// Result of evaluating Candidate Independence Model T1 over an evidence set
 struct IndependenceEvaluationResult {
     size_t raw_evidence_count{0};
+    std::string target_entity_id;                ///< Validated target entity scope
+    bool scope_violation{false};                 ///< True if evidence spans mismatched target scopes
     double n_eff_info{0.0};                      ///< Continuous effective support N_eff^info
     double n_div_fail{0.0};                      ///< Failure-domain diversity N_div^fail (INV-PROJ-14)
     double n_eff_low{0.0};                       ///< Conservative lower bound support (INV-PROJ-13)
@@ -135,6 +160,7 @@ struct IndependenceEvaluationResult {
     std::string verdict;                         ///< ADMIT, REJECT, or CONTESTED
     bool budget_exhausted{false};                ///< True if pair budget B was reached (INV-PROJ-15)
     uint64_t duration_ns{0};
+    SupportCertificate certificate;              ///< Tamper-evident cryptographic support certificate
 };
 
 /// Candidate Independence Model T1 Evaluator

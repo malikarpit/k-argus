@@ -1,0 +1,78 @@
+{
+  "schema_version": "2.1.0",
+  "contract": "C07-B03 / ADR-0019 / EV-F04",
+  "description": "Golden reference vectors for fusion algebra, paraconsistent contradiction preservation, and hypothesis scoping",
+  "vectors": [
+    {
+      "id": "cbf_commutativity_and_associativity",
+      "description": "Cumulative Belief Fusion (CBF) satisfies commutativity and associativity across independent opinions",
+      "opinion_1": {"b": 0.70, "d": 0.10, "u": 0.20, "a": 0.50},
+      "opinion_2": {"b": 0.20, "d": 0.60, "u": 0.20, "a": 0.50},
+      "opinion_3": {"b": 0.40, "d": 0.20, "u": 0.40, "a": 0.50},
+      "expected_fused_1_2": {
+        "b": 0.50,
+        "d": 0.3888888888888889,
+        "u": 0.1111111111111111
+      }
+    },
+    {
+      "id": "abf_cluster_idempotence",
+      "description": "Averaging Belief Fusion (ABF) is strictly idempotent over duplicate dependent opinions",
+      "opinion": {"b": 0.80, "d": 0.05, "u": 0.15, "a": 0.50},
+      "repetition_count": 5,
+      "expected_fused": {"b": 0.80, "d": 0.05, "u": 0.15, "a": 0.50}
+    },
+    {
+      "id": "vacuous_opinion_identity",
+      "description": "Vacuous opinion (b=0, d=0, u=1) acts as exact neutral identity element under CBF",
+      "opinion": {"b": 0.60, "d": 0.10, "u": 0.30, "a": 0.50},
+      "vacuous_opinion": {"b": 0.0, "d": 0.0, "u": 1.0, "a": 0.50},
+      "expected_fused": {"b": 0.60, "d": 0.10, "u": 0.30, "a": 0.50}
+    },
+    {
+      "id": "dogmatic_consensus_and_contradiction",
+      "description": "Dogmatic Consensus Singularity Guard correctly handles agreement vs paraconsistent contradiction",
+      "dogmatic_malicious": {"b": 0.999999, "d": 0.0, "u": 0.000001, "a": 0.50},
+      "dogmatic_benign": {"b": 0.0, "d": 0.999999, "u": 0.000001, "a": 0.50},
+      "expected_contradiction": {
+        "b": 0.50,
+        "d": 0.50,
+        "conflict_mass": 1.0,
+        "verdict": "CONTESTED"
+      }
+    },
+    {
+      "id": "anti_lww_crdt_join_preservation",
+      "description": "CRDT delta-EMVR join bans LWW, retains conflicting siblings, and triggers shield veto",
+      "replica_a_claim": {"assertion": "MALICIOUS", "confidence": 0.95, "seq": 1, "time_ns": 1000},
+      "replica_b_claim": {"assertion": "BENIGN", "confidence": 0.90, "seq": 1, "time_ns": 50000},
+      "expected_retained_siblings": 2,
+      "expected_shield_triggered": true,
+      "expected_status": "CONTESTED"
+    },
+    {
+      "id": "hypothesis_scope_isolation",
+      "description": "Evidence targeting workload_alpha cannot be pooled with or authorize actions for workload_beta",
+      "target_alpha": "cgroup:/system.slice/workload-alpha.service",
+      "target_beta": "cgroup:/system.slice/workload-beta.service",
+      "expected_verdict": "REJECT",
+      "expected_scope_violation": true
+    },
+    {
+      "id": "sybil_cluster_collapse",
+      "description": "Correlated Sybil clones on same host collapse into 1 cluster and fail diversity gate",
+      "clone_count": 6,
+      "expected_cluster_count": 1,
+      "expected_n_div_fail": 1.0,
+      "expected_verdict": "REJECT"
+    },
+    {
+      "id": "support_certificate_integrity",
+      "description": "Support certificate binds exact evidence IDs, target entity, window, and canonical BLAKE3 digest",
+      "target_entity": "cgroup:/system.slice/target-service.service",
+      "hypothesis": "MALICIOUS",
+      "evidence_count": 3,
+      "expected_digest_algorithm": "BLAKE3"
+    }
+  ]
+}

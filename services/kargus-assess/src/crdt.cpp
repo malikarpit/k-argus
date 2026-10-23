@@ -126,6 +126,13 @@ EpistemicMultiValueRegister EpistemicMultiValueRegister::join(
         }
     }
 
+    // Canonical sorting of siblings to guarantee exact bitwise commutativity A \sqcup B == B \sqcup A
+    std::sort(result.siblings_.begin(), result.siblings_.end(), [](const StateClaim& a, const StateClaim& b) {
+        if (a.dot.replica_id != b.dot.replica_id) return a.dot.replica_id < b.dot.replica_id;
+        if (a.dot.sequence != b.dot.sequence) return a.dot.sequence < b.dot.sequence;
+        return a.assertion < b.assertion;
+    });
+
     result.recompute_conflict_mass();
     return result;
 }

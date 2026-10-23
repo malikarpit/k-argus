@@ -624,6 +624,39 @@ SubjectiveOpinion CandidateIndependenceModel::fuse_cbf(
     return fused;
 }
 
+std::string SupportCertificate::compute_digest() const {
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+
+    blake3_hasher_update(&hasher, certificate_id.data(), certificate_id.size());
+    blake3_hasher_update(&hasher, target_entity_id.data(), target_entity_id.size());
+    blake3_hasher_update(&hasher, hypothesis.data(), hypothesis.size());
+    blake3_hasher_update(&hasher, &window_start_ns, sizeof(window_start_ns));
+    blake3_hasher_update(&hasher, &window_end_ns, sizeof(window_end_ns));
+    for (const auto& ev_id : evidence_ids) {
+        blake3_hasher_update(&hasher, ev_id.data(), ev_id.size());
+    }
+    blake3_hasher_update(&hasher, analytical_model_version.data(), analytical_model_version.size());
+    blake3_hasher_update(&hasher, &n_eff_info, sizeof(n_eff_info));
+    blake3_hasher_update(&hasher, &n_eff_low, sizeof(n_eff_low));
+    blake3_hasher_update(&hasher, &n_div_fail, sizeof(n_div_fail));
+    blake3_hasher_update(&hasher, &conflict_mass, sizeof(conflict_mass));
+    blake3_hasher_update(&hasher, &fused_opinion.belief, sizeof(fused_opinion.belief));
+    blake3_hasher_update(&hasher, &fused_opinion.disbelief, sizeof(fused_opinion.disbelief));
+    blake3_hasher_update(&hasher, &fused_opinion.uncertainty, sizeof(fused_opinion.uncertainty));
+    blake3_hasher_update(&hasher, verdict.data(), verdict.size());
+
+    uint8_t out[32];
+    blake3_hasher_finalize(&hasher, out, 32);
+
+    char hex[65];
+    for (size_t i = 0; i < 32; ++i) {
+        snprintf(hex + i * 2, 3, "%02x", out[i]);
+    }
+    hex[64] = '\0';
+    return std::string(hex);
+}
+
 IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     const std::vector<EvidenceItemView>& evidence_set,
     double admission_threshold,
@@ -639,6 +672,20 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     }
 
     const size_t n = evidence_set.size();
+
+    // Hypothesis / Target Scoping Invariant (INV-IND-05 & INV-IND-11, C07-B03)
+    // Support for one hypothesis/target cannot authorize another.
+    std::string primary_target = evidence_set[0].target_entity_id;
+    bool scope_violation = primary_target.empty();
+    for (size_t i = 1; i < n; ++i) {
+        if (evidence_set[i].target_entity_id.empty() ||
+            evidence_set[i].target_entity_id != primary_target) {
+            scope_violation = true;
+            break;
+        }
+    }
+    res.scope_violation = scope_violation;
+    res.target_entity_id = primary_target;
 
     // Compute dense matrices if n <= max_matrix_dim, otherwise sparse accumulator
     if (n <= weights_.max_matrix_dim) {
@@ -693,6 +740,9 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     // Verdict determination (EV-F02, EV-F03, EV-F04, EV-F05, C07-B03)
     if (res.conflict_mass >= 0.50) {
         res.verdict = "CONTESTED"; // Acute multi-witness contradiction (EV-F04, ADR-0019)
+    } else if (res.scope_violation) {
+        res.verdict = "REJECT"; // Mismatched target/hypothesis cannot authorize action (C07-B03)
+        res.conflict_mass = std::max(res.conflict_mass, 1.0);
     } else if (res.n_eff_low < weights_.min_support_low && n > 1 && res.projected_probability < 0.70) {
         res.verdict = "CONTESTED"; // Collapsed support, contested verdict
     } else if (res.projected_probability >= admission_threshold &&
@@ -706,6 +756,24 @@ IndependenceEvaluationResult CandidateIndependenceModel::evaluate(
     const auto end = std::chrono::steady_clock::now();
     const auto count = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
     res.duration_ns = static_cast<uint64_t>(std::max<int64_t>(0, count));
+
+    // Construct tamper-evident cryptographic support certificate (C07-B03)
+    res.certificate.certificate_id = "cert-" + primary_target + "-" + std::to_string(res.duration_ns);
+    res.certificate.target_entity_id = primary_target;
+    res.certificate.hypothesis = (res.fused_opinion.belief >= res.fused_opinion.disbelief) ? "MALICIOUS" : "BENIGN";
+    res.certificate.window_start_ns = evidence_set.front().occurred_at_ns;
+    res.certificate.window_end_ns = evidence_set.back().occurred_at_ns;
+    for (const auto& ev : evidence_set) {
+        res.certificate.evidence_ids.push_back(ev.evidence_id);
+    }
+    res.certificate.analytical_model_version = "T1-v2.1.0";
+    res.certificate.n_eff_info = res.n_eff_info;
+    res.certificate.n_eff_low = res.n_eff_low;
+    res.certificate.n_div_fail = res.n_div_fail;
+    res.certificate.conflict_mass = res.conflict_mass;
+    res.certificate.fused_opinion = res.fused_opinion;
+    res.certificate.verdict = res.verdict;
+    res.certificate.canonical_digest = res.certificate.compute_digest();
 
     return res;
 }

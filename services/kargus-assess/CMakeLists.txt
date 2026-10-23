@@ -239,6 +239,14 @@ target_link_libraries(kargus_c07_b02_tests PRIVATE
     kargus_assess_core
 )
 
+# Batch C07-B03: Fusion Commutativity, Idempotence & Contradiction Tests
+add_executable(kargus_c07_b03_tests
+    tests/test_c07_b03_fusion_conflict.cpp
+)
+target_link_libraries(kargus_c07_b03_tests PRIVATE
+    kargus_assess_core
+)
+
 
 # Assertions are acceptance oracles and often contain the test stimulus itself.
 # Keep them active even for Release/RelWithDebInfo; the forced header makes any
