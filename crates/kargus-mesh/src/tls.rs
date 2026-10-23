@@ -72,9 +72,8 @@ impl SpiffeVerifier {
                         rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
                     })?;
                 for gn in &san.general_names {
-                    match gn {
-                        GeneralName::URI(uri) => uris.push(uri.to_string()),
-                        _ => {}
+                    if let GeneralName::URI(uri) = gn {
+                        uris.push(uri.to_string());
                     }
                 }
             }
@@ -206,7 +205,7 @@ impl SpiffeVerifier {
             || !leaf_eku.value.client_auth
             || !leaf_eku.value.server_auth
             || leaf_eku.value.any
-            || leaf_eku.value.other.len() != 0
+            || !leaf_eku.value.other.is_empty()
             || leaf_eku.value.code_signing
             || leaf_eku.value.email_protection
             || leaf_eku.value.time_stamping

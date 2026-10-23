@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package kargus.v1;
 
-import "proto/kargus/v1/evidence.proto";
+import "contracts/protobuf/kargus/v1/evidence.proto";
 
 enum MeshStatus {
   MESH_STATUS_UNSPECIFIED = 0;

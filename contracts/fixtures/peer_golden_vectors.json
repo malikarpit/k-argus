@@ -1,0 +1,140 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "contract_id": "C06-B01",
+  "title": "Peer Identity, Enrollment & Delivery Contract Golden Vectors",
+  "version": "1.0.0",
+  "trust_domain": "kargus.mesh",
+  "wire_ceiling_bytes": 65536,
+  "max_drift_ns": 5000000000,
+  "vectors": [
+    {
+      "id": "PEER-VEC-01-DIRECT-VALID",
+      "description": "Authentic direct evidence frame emitted by enrolled peer Node B to recipient Node A",
+      "category": "DIRECT_VALID",
+      "expected_outcome": "ADMITTED",
+      "header": {
+        "message_id": "550e8400-e29b-41d4-a716-446655440001",
+        "sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "recipient_spiffe_id": "spiffe://kargus.mesh/node/node-a",
+        "sequence_dot": 1,
+        "sender_incarnation": 1,
+        "send_timestamp_ns": 50000000000
+      },
+      "authenticated_session_svid": "spiffe://kargus.mesh/node/node-b",
+      "payload_type": "application/vnd.kargus.observation.v1+json",
+      "expected_provenance": {
+        "transport_sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "original_observer_id": "spiffe://kargus.mesh/node/node-b",
+        "sender_incarnation": 1,
+        "trust_status": "RemoteObservationOnly",
+        "grants_local_action_authority": false
+      }
+    },
+    {
+      "id": "PEER-VEC-02-FORWARDED-VALID",
+      "description": "Authentic forwarded evidence frame where Node B relays Node A's signed evidence to Node C",
+      "category": "FORWARDED_VALID",
+      "expected_outcome": "ADMITTED",
+      "header": {
+        "message_id": "550e8400-e29b-41d4-a716-446655440002",
+        "sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "recipient_spiffe_id": "spiffe://kargus.mesh/node/node-c",
+        "sequence_dot": 1,
+        "sender_incarnation": 2,
+        "send_timestamp_ns": 60000000000
+      },
+      "authenticated_session_svid": "spiffe://kargus.mesh/node/node-b",
+      "payload_type": "application/vnd.kargus.observation.v1+json",
+      "signer_key_id": "spiffe://kargus.mesh/node/node-a",
+      "expected_provenance": {
+        "transport_sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "original_observer_id": "spiffe://kargus.mesh/node/node-a",
+        "sender_incarnation": 2,
+        "trust_status": "RemoteObservationOnly",
+        "grants_local_action_authority": false
+      }
+    },
+    {
+      "id": "PEER-VEC-03-WRONG-IDENTITY",
+      "description": "Sender header claims node-b, but TLS session was established with node-attacker",
+      "category": "WRONG_IDENTITY",
+      "expected_outcome": "REJECTED",
+      "expected_error": "UnauthenticatedPeer",
+      "header": {
+        "message_id": "550e8400-e29b-41d4-a716-446655440003",
+        "sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "recipient_spiffe_id": "spiffe://kargus.mesh/node/node-a",
+        "sequence_dot": 1,
+        "sender_incarnation": 1,
+        "send_timestamp_ns": 1000000000
+      },
+      "authenticated_session_svid": "spiffe://kargus.mesh/node/node-attacker"
+    },
+    {
+      "id": "PEER-VEC-04-UNENROLLED-PEER",
+      "description": "Peer is not present in enrolled key directory and trust bundle",
+      "category": "UNENROLLED_PEER",
+      "expected_outcome": "REJECTED",
+      "expected_error": "UnauthenticatedPeer",
+      "header": {
+        "message_id": "550e8400-e29b-41d4-a716-446655440004",
+        "sender_spiffe_id": "spiffe://kargus.mesh/node/node-unknown",
+        "recipient_spiffe_id": "spiffe://kargus.mesh/node/node-a",
+        "sequence_dot": 1,
+        "sender_incarnation": 1,
+        "send_timestamp_ns": 1000000000
+      },
+      "authenticated_session_svid": "spiffe://kargus.mesh/node/node-unknown"
+    },
+    {
+      "id": "PEER-VEC-05-RE-SIGNED-TAMPERED",
+      "description": "Forwarder attempts to claim observation was signed by Node A, but signature bytes belong to Node B",
+      "category": "RE_SIGNED_TAMPERED",
+      "expected_outcome": "REJECTED",
+      "expected_error": "InvalidSignature",
+      "header": {
+        "message_id": "550e8400-e29b-41d4-a716-446655440005",
+        "sender_spiffe_id": "spiffe://kargus.mesh/node/node-b",
+        "recipient_spiffe_id": "spiffe://kargus.mesh/node/node-c",
+        "sequence_dot": 1,
+        "sender_incarnation": 1,
+        "send_timestamp_ns": 50000000000
+      },
+      "authenticated_session_svid": "spiffe://kargus.mesh/node/node-b",
+      "signer_key_id": "spiffe://kargus.mesh/node/node-a"
+    },
+    {
+      "id": "PEER-VEC-06-TEMPORAL-INVERSION",
+      "description": "Internal temporal inconsistency in sender domain where physical event postdates observation",
+      "category": "TEMPORAL_INVERSION",
+      "expected_outcome": "REJECTED",
+      "expected_error": "TemporalDriftExceeded",
+      "temporal": {
+        "event_time_ns": 20000000000,
+        "observe_time_ns": 10000000000,
+        "validity_time_ns": 30000000000
+      }
+    },
+    {
+      "id": "PEER-VEC-07-WIRE-CEILING-EXCEEDED",
+      "description": "Wire frame length exceeds MAX_FRAME_SIZE ceiling of 65536 bytes",
+      "category": "WIRE_CEILING_EXCEEDED",
+      "expected_outcome": "REJECTED",
+      "expected_error": "FrameExceedsCeiling",
+      "frame_size_bytes": 65537
+    },
+    {
+      "id": "PEER-VEC-08-ACK-CONTRACT",
+      "description": "Canonical acknowledgment message returning receiver-local arrival timestamp",
+      "category": "ACK_CONTRACT",
+      "expected_outcome": "ACCEPTED",
+      "ack": {
+        "ack_message_id": "550e8400-e29b-41d4-a716-446655440001",
+        "sequence_dot": 1,
+        "status": 1,
+        "error_detail": "",
+        "receive_timestamp_ns": 999000000000
+      }
+    }
+  ]
+}

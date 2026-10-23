@@ -69,6 +69,7 @@ def gen_cert_bundle(output_dir: str):
         f.write(ca_cert.public_bytes(serialization.Encoding.DER))
     with open(f"{output_dir}/mesh-ca.key", "wb") as f:
         f.write(ca_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    os.chmod(f"{output_dir}/mesh-ca.key", 0o600)
 
     # Helper for signing node SVIDs
     def sign_node_svid(node_name: str, uri_sans: list[str], serial: int):
@@ -109,6 +110,13 @@ def gen_cert_bundle(output_dir: str):
             f.write(cert.public_bytes(serialization.Encoding.DER))
         with open(f"{output_dir}/{node_name}.key", "wb") as f:
             f.write(node_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        os.chmod(f"{output_dir}/{node_name}.key", 0o600)
+        with open(f"{output_dir}/{node_name}.pub", "wb") as f:
+            f.write(node_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+        raw_key_path = f"{output_dir}/{node_name}.raw.key"
+        with open(raw_key_path, "wb") as f:
+            f.write(node_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()))
+        os.chmod(raw_key_path, 0o600)
 
     # 2. Node A & Node B SVIDs
     sign_node_svid("node-a", ["spiffe://kargus.mesh/node/node-a"], 101)
@@ -137,6 +145,13 @@ def gen_cert_bundle(output_dir: str):
         f.write(rogue_cert.public_bytes(serialization.Encoding.DER))
     with open(f"{output_dir}/rogue-attacker.key", "wb") as f:
         f.write(rogue_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    with open(f"{output_dir}/rogue-attacker.pub", "wb") as f:
+        f.write(rogue_key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    raw_rogue_key_path = f"{output_dir}/rogue-attacker.raw.key"
+    with open(raw_rogue_key_path, "wb") as f:
+        f.write(rogue_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()))
+    os.chmod(raw_rogue_key_path, 0o600)
+    os.chmod(f"{output_dir}/rogue-attacker.key", 0o600)
 
     print(f"Generated test certificates in {output_dir}")
 
