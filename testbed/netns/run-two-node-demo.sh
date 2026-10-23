@@ -26,13 +26,18 @@ if [[ ! -f "$BIN_DIR/kargus-mesh" ]]; then
     BIN_DIR="$REPO_ROOT/target/debug"
 fi
 
+mkdir -p /tmp/kargus-node-b-state
+chmod 0700 /tmp/kargus-node-b-state
+
 sudo ip netns exec kargus-node-b "$BIN_DIR/kargus-mesh" \
     --listen 10.200.1.2:51820 \
     --spiffe-id "spiffe://kargus.mesh/node/node-b" \
     --cert "$CERT_DIR/node-b.crt" \
     --key "$CERT_DIR/node-b.key" \
     --ca "$CERT_DIR/mesh-ca.crt" \
-    --allowed-peer "spiffe://kargus.mesh/node/node-a" > /tmp/node-b.log 2>&1 &
+    --state-dir /tmp/kargus-node-b-state \
+    --allowed-peer "spiffe://kargus.mesh/node/node-a" \
+    --peer-key "spiffe://kargus.mesh/node/node-a=$CERT_DIR/node-a.pub" > /tmp/node-b.log 2>&1 &
 SERVER_PID=$!
 
 cleanup() {
@@ -55,6 +60,7 @@ sudo ip netns exec kargus-node-a "$BIN_DIR/kargus-mesh-send" \
     --key "$CERT_DIR/node-a.key" \
     --ca "$CERT_DIR/mesh-ca.crt" \
     --evidence-fixture "$REPO_ROOT/contracts/fixtures/valid_dsse_envelope.json" \
+    --evidence-key "$CERT_DIR/node-a.raw.key" \
     --count 10
 
 # 5. Verify Node B logs

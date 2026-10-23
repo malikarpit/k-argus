@@ -21,6 +21,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut peer_key_paths: Vec<(String, String)> = Vec::new();
     let mut peer_pubkeys = HashMap::new();
     let mut egress_socket: Option<String> = std::env::var("KARGUS_ASSESS_SOCKET").ok();
+    let mut ingress_socket: Option<String> = std::env::var("KARGUS_MESH_INGRESS_SOCKET").ok();
+    let mut allowed_observer_uid: Option<u32> = std::env::var("KARGUS_OBSERVER_UID")
+        .ok()
+        .and_then(|s| s.parse().ok());
 
     let mut i = 1;
     while i < args.len() {
@@ -51,6 +55,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--egress-socket" if i + 1 < args.len() => {
                 egress_socket = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--ingress-socket" if i + 1 < args.len() => {
+                ingress_socket = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--allowed-observer-uid" if i + 1 < args.len() => {
+                allowed_observer_uid = Some(
+                    args[i + 1]
+                        .parse()
+                        .map_err(|e| format!("Invalid --allowed-observer-uid: {e}"))?,
+                );
                 i += 2;
             }
             "--allowed-peer" if i + 1 < args.len() => {
@@ -229,19 +245,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )
     .await?;
 
-    let outbox_path = std::path::PathBuf::from(&state_dir).join("outbox.spool");
-    let outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
-        kargus_mesh::DurableEgressOutbox::open(
-            &outbox_path,
+    let inbound_outbox_path = std::path::PathBuf::from(&state_dir).join("inbound_assessor.spool");
+    let inbound_outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
+        kargus_mesh::InboundAssessorOutbox::open(
+            &inbound_outbox_path,
             kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
         )?,
     ));
-    eprintln!("  Durable Outbox:  ready ({})", outbox_path.display());
+    eprintln!("  Inbound Assessor Outbox:  ready ({})", inbound_outbox_path.display());
+
+    let outbound_outbox_path = std::path::PathBuf::from(&state_dir).join("outbound_peer.spool");
+    let outbound_outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
+        kargus_mesh::OutboundPeerOutbox::open(
+            &outbound_outbox_path,
+            kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
+        )?,
+    ));
+    eprintln!("  Outbound Peer Outbox:     ready ({})", outbound_outbox_path.display());
+
+    let _local_ingress = if let Some(ref sock_path) = ingress_socket {
+        let (ingress, mut ingress_rx) = kargus_mesh::LocalObserverIngress::bind(
+            sock_path,
+            allowed_observer_uid,
+            kargus_mesh::DEFAULT_MAX_INGRESS_QUEUE_CAPACITY,
+        )
+        .await?;
+        eprintln!("  Local Ingress:            ready ({})", sock_path);
+        let ingress_outbox = outbound_outbox.clone();
+        tokio::spawn(async move {
+            while let Some(evidence_frame) = ingress_rx.recv().await {
+                let mut ob = ingress_outbox.lock().await;
+                if let Err(e) = ob.enqueue(&evidence_frame) {
+                    eprintln!("[MESH-INGRESS] Failed to spool local evidence frame to outbox: {e}");
+                }
+            }
+        });
+        Some(ingress)
+    } else {
+        None
+    };
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
     // Background task consuming admitted evidence from bounded queue
-    let outbox_consumer = outbox.clone();
+    let outbox_consumer = inbound_outbox.clone();
     let egress_socket_for_drain = egress_socket.clone();
     tokio::spawn(async move {
         let mut persistent_stream: Option<tokio::net::UnixStream> = None;
@@ -332,7 +379,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // Background drain loop: periodically retries flushing spooled outbox records to Zone 2 UDS
     if let Some(sock_path) = egress_socket_for_drain {
-        let drain_outbox = outbox.clone();
+        let drain_outbox = inbound_outbox.clone();
         tokio::spawn(async move {
             let mut backoff_ms = 500u64;
             loop {

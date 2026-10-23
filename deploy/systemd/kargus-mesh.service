@@ -1,0 +1,42 @@
+[Unit]
+Description=K-ARGUS Zone 1/Peer Cryptographic Mesh Gateway Daemon
+Documentation=https://github.com/malikarpit/kargus
+After=network.target local-fs.target
+StartLimitBurst=5
+StartLimitIntervalSec=30s
+
+[Service]
+Type=simple
+User=_kargus-mesh
+Group=kargus
+EnvironmentFile=/etc/kargus/kargus-mesh.env
+ExecStart=/usr/bin/kargus-mesh --listen ${KARGUS_MESH_LISTEN} --spiffe-id ${KARGUS_MESH_SPIFFE_ID} --cert ${KARGUS_MESH_CERT} --key ${KARGUS_MESH_KEY} --ca ${KARGUS_MESH_CA} --state-dir /var/lib/kargus/kargus-mesh --allowed-peer ${KARGUS_MESH_ALLOWED_PEER} --peer-key ${KARGUS_MESH_PEER_KEY} --ingress-socket /run/kargus/mesh-ingress.sock --allowed-observer-uid 65534 --egress-socket /run/kargus-assess/mesh.sock
+Restart=on-failure
+RestartSec=2s
+
+# Least Privilege & Sandboxing: Zero Kernel Map-Write Rights (ADR-0007, ADR-0015, ADR-0020)
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# Resource Ceilings (ADR-0010)
+MemoryMax=32M
+CPUQuota=20%
+LimitNOFILE=65536
+StateDirectory=kargus-mesh
+StateDirectoryMode=0700
+RuntimeDirectory=kargus
+RuntimeDirectoryMode=0750
+
+[Install]
+WantedBy=multi-user.target
