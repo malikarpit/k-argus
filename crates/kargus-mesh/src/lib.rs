@@ -17,7 +17,10 @@ pub use equivocation::{AntiEquivocationTracker, DEFAULT_EQUIVOCATION_WINDOW};
 pub use ingress::{
     LocalObserverIngress, LocalObserverIngressMetrics, DEFAULT_MAX_INGRESS_QUEUE_CAPACITY,
 };
-pub use outbox::{DurableEgressOutbox, DEFAULT_MAX_OUTBOX_BYTES};
+pub use outbox::{
+    DurableEgressOutbox, DurableSpool, DurableSpoolMetrics, InboundAssessorOutbox,
+    OutboundPeerOutbox, DEFAULT_MAX_OUTBOX_BYTES, HEADER_LEN as SPOOL_HEADER_LEN,
+};
 pub use tls::{
     create_client_config, create_server_config, parse_certificate, parse_private_key, PeerSession,
     SpiffeVerifier,

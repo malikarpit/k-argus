@@ -586,15 +586,15 @@ fn test_authenticated_header_presence_on_rejection() {
 async fn test_cat06_queue_saturation_backpressure_inv_p11() {
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
 
-    let item1 = kargus_mesh::types::AdmittedEvidence {
-        message_id: "id-1".into(),
-        sender_spiffe_id: "spiffe://kargus.mesh/node/node-b".into(),
-        sequence_dot: 1,
-        payload: vec![1, 2, 3],
-        dsse_envelope: vec![1, 2, 3],
-        trust_status: kargus_mesh::types::TrustStatus::RemoteObservationOnly,
-        grants_local_action_authority: false,
-    };
+    let item1 = kargus_mesh::types::AdmittedEvidence::new(
+        "id-1".into(),
+        "spiffe://kargus.mesh/node/node-b".into(),
+        1,
+        vec![1, 2, 3],
+        vec![1, 2, 3],
+        kargus_mesh::types::TrustStatus::RemoteObservationOnly,
+        false,
+    );
     let item2 = item1.clone();
 
     // Capacity is 1: First send succeeds

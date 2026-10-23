@@ -2,46 +2,162 @@
 // Copyright (c) 2026 Arpit. All rights reserved.
 
 //! # outbox.rs
-//! Durable Bounded Egress Spool for Zone 2 Mesh Delivery.
-//! Guarantees that admitted evidence objects are not dropped if Zone 2 UDS egress
-//! is temporarily unavailable, closing the ACK vs delivery guarantee gap (R-05).
+//! Durable Bounded Egress Spool for Zone 2 Mesh Delivery and Peer Fanout.
+//!
+//! Conforms to Phase C06 Batch C06-B03, ADR-0006, ADR-0008, ADR-0016, and INV-E07.
+//!
+//! Guarantees:
+//! 1. Persist-before-ACK: Enqueued evidence is flushed and fsynced (`sync_data`)
+//!    to non-volatile disk before delivery acknowledgment is emitted.
+//! 2. Separation of Outbox vs Retry State: Outbound-to-peers outbox state and
+//!    inbound-to-assessor retry state reside in independent spool domains.
+//! 3. Crash-Safe Recovery: Partial appends from torn writes or sudden power loss
+//!    are detected via checksums and automatically truncated on restart.
+//! 4. Queue Expiry While Queued: Records whose validity has expired while queued
+//!    are discarded with audit drops rather than retrying stale authority.
+//! 5. Bounded Quotas: Per-spool byte quotas reject bursts when full without
+//!    corrupting previously persisted history.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_MAX_OUTBOX_BYTES: usize = 16 * 1024 * 1024; // 16 MB bounded spool
+pub const SPOOL_MAGIC: &[u8; 4] = b"KGSP"; // KaRGuS SPool
+pub const SPOOL_RECORD_VERSION: u16 = 1;
+pub const HEADER_LEN: usize = 28;
 
-#[derive(Debug)]
-pub struct DurableEgressOutbox {
-    spool_path: PathBuf,
-    max_bytes: usize,
+#[derive(Debug, Default)]
+pub struct DurableSpoolMetrics {
+    pub records_enqueued: AtomicU64,
+    pub records_delivered: AtomicU64,
+    pub records_expired_dropped: AtomicU64,
+    pub records_corrupted_truncated: AtomicU64,
 }
 
-impl DurableEgressOutbox {
+#[derive(Debug)]
+pub struct DurableSpool {
+    spool_path: PathBuf,
+    max_bytes: usize,
+    metrics: Arc<DurableSpoolMetrics>,
+}
+
+pub type DurableEgressOutbox = DurableSpool;
+pub type InboundAssessorOutbox = DurableSpool;
+pub type OutboundPeerOutbox = DurableSpool;
+
+impl DurableSpool {
+    /// Opens or creates a durable spool file, automatically recovering and truncating
+    /// any torn records from prior crash/kill events.
     pub fn open(spool_path: impl Into<PathBuf>, max_bytes: usize) -> io::Result<Self> {
         let spool_path = spool_path.into();
         if let Some(parent) = spool_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+
+        let max_bytes = if max_bytes > 0 {
+            max_bytes
+        } else {
+            DEFAULT_MAX_OUTBOX_BYTES
+        };
+
+        let metrics = Arc::new(DurableSpoolMetrics::default());
+
         // Ensure spool file exists
-        let _ = OpenOptions::new()
-            .create(true)
+        let mut file = OpenOptions::new()
+            .read(true)
             .write(true)
-            .append(true)
+            .create(true)
             .open(&spool_path)?;
+
+        // Perform crash-recovery scan: find the last valid record boundary
+        let file_len = file.metadata()?.len() as usize;
+        if file_len > 0 {
+            let mut buffer = Vec::with_capacity(file_len);
+            file.read_to_end(&mut buffer)?;
+
+            let mut offset = 0;
+            let mut last_valid_offset = 0;
+
+            while offset < buffer.len() {
+                if offset + HEADER_LEN <= buffer.len() && &buffer[offset..offset + 4] == SPOOL_MAGIC {
+                    let version = u16::from_be_bytes([buffer[offset + 4], buffer[offset + 5]]);
+                    if version != SPOOL_RECORD_VERSION {
+                        break;
+                    }
+                    let payload_len = u32::from_be_bytes([
+                        buffer[offset + 16],
+                        buffer[offset + 17],
+                        buffer[offset + 18],
+                        buffer[offset + 19],
+                    ]) as usize;
+                    let mut expected_cksum = [0u8; 8];
+                    expected_cksum.copy_from_slice(&buffer[offset + 20..offset + 28]);
+                    let record_end = offset + HEADER_LEN + payload_len;
+                    if record_end > buffer.len() {
+                        // Truncated / torn write
+                        break;
+                    }
+                    let payload = &buffer[offset + HEADER_LEN..record_end];
+                    let hash = blake3::hash(payload);
+                    if &hash.as_bytes()[..8] != expected_cksum {
+                        // Corrupted payload
+                        break;
+                    }
+                    last_valid_offset = record_end;
+                    offset = record_end;
+                } else if offset + 4 <= buffer.len() {
+                    // Legacy length-prefix format support
+                    let payload_len = u32::from_be_bytes([
+                        buffer[offset],
+                        buffer[offset + 1],
+                        buffer[offset + 2],
+                        buffer[offset + 3],
+                    ]) as usize;
+                    let record_end = offset + 4 + payload_len;
+                    if record_end > buffer.len() {
+                        break;
+                    }
+                    last_valid_offset = record_end;
+                    offset = record_end;
+                } else {
+                    break;
+                }
+            }
+
+            if last_valid_offset < file_len {
+                // Torn write detected: truncate file to last valid record
+                let truncated_bytes = file_len - last_valid_offset;
+                eprintln!(
+                    "[SPOOL-RECOVERY] Detected partial/torn write in spool {} ({} trailing bytes); truncating to last valid record at offset {}",
+                    spool_path.display(),
+                    truncated_bytes,
+                    last_valid_offset
+                );
+                file.set_len(last_valid_offset as u64)?;
+                file.sync_data()?;
+                metrics
+                    .records_corrupted_truncated
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
         Ok(Self {
             spool_path,
-            max_bytes: if max_bytes > 0 {
-                max_bytes
-            } else {
-                DEFAULT_MAX_OUTBOX_BYTES
-            },
+            max_bytes,
+            metrics,
         })
     }
 
     pub fn spool_path(&self) -> &Path {
         &self.spool_path
+    }
+
+    pub fn metrics(&self) -> Arc<DurableSpoolMetrics> {
+        Arc::clone(&self.metrics)
     }
 
     pub fn pending_bytes(&self) -> io::Result<u64> {
@@ -52,14 +168,21 @@ impl DurableEgressOutbox {
         Ok(meta.len())
     }
 
+    /// Enqueues data without an explicit expiration timestamp (unlimited queue lifetime).
     pub fn enqueue(&mut self, data: &[u8]) -> io::Result<()> {
+        self.enqueue_with_expiry(data, 0)
+    }
+
+    /// Enqueues data with an explicit nanosecond expiration timestamp ($t_v$).
+    /// Enforces persist-before-ACK: writes, flushes, and fsyncs (`sync_data`) to disk.
+    pub fn enqueue_with_expiry(&mut self, data: &[u8], expiry_timestamp_ns: u64) -> io::Result<()> {
         let current_len = self.pending_bytes()?;
-        let record_len = 4 + data.len() as u64;
+        let record_len = (HEADER_LEN + data.len()) as u64;
         if current_len + record_len > self.max_bytes as u64 {
             return Err(io::Error::new(
                 io::ErrorKind::OutOfMemory,
                 format!(
-                    "Durable egress outbox at {} reached maximum capacity ({} bytes)",
+                    "Durable egress spool at {} reached maximum capacity ({} bytes)",
                     self.spool_path.display(),
                     self.max_bytes
                 ),
@@ -70,19 +193,41 @@ impl DurableEgressOutbox {
             .create(true)
             .append(true)
             .open(&self.spool_path)?;
-        let len_prefix = (data.len() as u32).to_be_bytes();
-        file.write_all(&len_prefix)?;
+
+        let mut header = [0u8; HEADER_LEN];
+        header[0..4].copy_from_slice(SPOOL_MAGIC);
+        header[4..6].copy_from_slice(&SPOOL_RECORD_VERSION.to_be_bytes());
+        header[6..8].copy_from_slice(&0u16.to_be_bytes()); // flags / reserved
+        header[8..16].copy_from_slice(&expiry_timestamp_ns.to_be_bytes());
+        header[16..20].copy_from_slice(&(data.len() as u32).to_be_bytes());
+        let hash = blake3::hash(data);
+        header[20..28].copy_from_slice(&hash.as_bytes()[..8]);
+
+        file.write_all(&header)?;
         file.write_all(data)?;
         file.flush()?;
         file.sync_data()?;
+
+        self.metrics.records_enqueued.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    /// Attempts to drain all enqueued records to the target Unix Domain Socket.
-    /// Requires end-to-end 4-byte receiver ACK_OK ([0, 0, 0, 0]) before advancing
-    /// and truncating durable spool records (R-05).
-    /// Returns the number of successfully delivered and acknowledged records.
+    /// Drains enqueued records to a Unix Domain Socket using wall-clock time for expiration checks.
     pub async fn drain_to_socket(&mut self, socket_path: &str) -> io::Result<usize> {
+        let now_ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        self.drain_to_socket_with_time(socket_path, now_ns).await
+    }
+
+    /// Drains enqueued records to a Unix Domain Socket, discarding records whose
+    /// expiration timestamp is less than `current_time_ns` (drop expired authority).
+    pub async fn drain_to_socket_with_time(
+        &mut self,
+        socket_path: &str,
+        current_time_ns: u64,
+    ) -> io::Result<usize> {
         let current_len = self.pending_bytes()?;
         if current_len == 0 {
             return Ok(0);
@@ -102,26 +247,69 @@ impl DurableEgressOutbox {
             Err(e) => return Err(e),
         };
 
-        while offset + 4 <= buffer.len() {
-            let msg_len = u32::from_be_bytes([
-                buffer[offset],
-                buffer[offset + 1],
-                buffer[offset + 2],
-                buffer[offset + 3],
-            ]) as usize;
-            let record_end = offset + 4 + msg_len;
-            if record_end > buffer.len() {
-                // Incomplete or corrupt record at end of spool
-                break;
+        while offset < buffer.len() {
+            let (msg_len, expiry_ns, record_end, is_versioned) =
+                if offset + HEADER_LEN <= buffer.len() && &buffer[offset..offset + 4] == SPOOL_MAGIC {
+                    let version = u16::from_be_bytes([buffer[offset + 4], buffer[offset + 5]]);
+                    if version != SPOOL_RECORD_VERSION {
+                        break;
+                    }
+                    let expiry = u64::from_be_bytes([
+                        buffer[offset + 8], buffer[offset + 9], buffer[offset + 10], buffer[offset + 11],
+                        buffer[offset + 12], buffer[offset + 13], buffer[offset + 14], buffer[offset + 15],
+                    ]);
+                    let len = u32::from_be_bytes([
+                        buffer[offset + 16], buffer[offset + 17], buffer[offset + 18], buffer[offset + 19],
+                    ]) as usize;
+                    let mut expected_cksum = [0u8; 8];
+                    expected_cksum.copy_from_slice(&buffer[offset + 20..offset + 28]);
+                    let rec_end = offset + HEADER_LEN + len;
+                    if rec_end > buffer.len() {
+                        break;
+                    }
+                    let payload = &buffer[offset + HEADER_LEN..rec_end];
+                    let hash = blake3::hash(payload);
+                    if &hash.as_bytes()[..8] != expected_cksum {
+                        break;
+                    }
+                    (len, expiry, rec_end, true)
+                } else if offset + 4 <= buffer.len() {
+                    let len = u32::from_be_bytes([
+                        buffer[offset], buffer[offset + 1], buffer[offset + 2], buffer[offset + 3],
+                    ]) as usize;
+                    let rec_end = offset + 4 + len;
+                    if rec_end > buffer.len() {
+                        break;
+                    }
+                    (len, 0, rec_end, false)
+                } else {
+                    break;
+                };
+
+            // Check if record expired while sitting in the queue (drop expired authority)
+            if expiry_ns != 0 && current_time_ns > expiry_ns {
+                eprintln!(
+                    "[SPOOL-EXPIRED] Dropping expired evidence from spool (expiry {} ns < current {} ns)",
+                    expiry_ns, current_time_ns
+                );
+                self.metrics
+                    .records_expired_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+                offset = record_end;
+                continue;
             }
 
-            let msg_data = &buffer[offset + 4..record_end];
-            let len_prefix = (msg_len as u32).to_be_bytes();
+            let msg_data = if is_versioned {
+                &buffer[offset + HEADER_LEN..record_end]
+            } else {
+                &buffer[offset + 4..record_end]
+            };
 
+            let len_prefix = (msg_len as u32).to_be_bytes();
             if stream.write_all(&len_prefix).await.is_ok()
                 && stream.write_all(msg_data).await.is_ok()
             {
-                // Await 4-byte receiver receipt ACK (0x00000000) for delivery confirmation (R-05)
+                // Await 4-byte receiver receipt ACK (0x00000000) for delivery confirmation
                 let mut ack = [0u8; 4];
                 let ack_res = tokio::time::timeout(
                     tokio::time::Duration::from_millis(1000),
@@ -130,6 +318,7 @@ impl DurableEgressOutbox {
                 .await;
                 if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
                     delivered += 1;
+                    self.metrics.records_delivered.fetch_add(1, Ordering::Relaxed);
                     offset = record_end;
                 } else {
                     undelivered_from = Some(offset);
@@ -141,9 +330,9 @@ impl DurableEgressOutbox {
             }
         }
 
-        if delivered > 0 {
+        if delivered > 0 || (undelivered_from.is_none() && offset > 0) {
             if offset >= buffer.len() || undelivered_from.is_none() {
-                // All records drained; truncate spool
+                // All records drained or dropped; truncate spool
                 let mut truncated = OpenOptions::new()
                     .write(true)
                     .truncate(true)
@@ -151,7 +340,7 @@ impl DurableEgressOutbox {
                 truncated.flush()?;
                 truncated.sync_data()?;
             } else {
-                // Partial drain: rewrite remaining bytes
+                // Partial drain: rewrite remaining bytes atomically
                 let remaining = &buffer[offset..];
                 let mut temp_file = OpenOptions::new()
                     .write(true)
@@ -178,14 +367,109 @@ mod tests {
         let _ = std::fs::remove_dir_all(&temp_dir);
         let spool_path = temp_dir.join("test_outbox.spool");
 
-        let mut outbox = DurableEgressOutbox::open(&spool_path, 1024).unwrap();
+        let mut outbox = DurableSpool::open(&spool_path, 1024).unwrap();
         assert_eq!(outbox.pending_bytes().unwrap(), 0);
 
         outbox.enqueue(b"payload1").unwrap();
-        assert_eq!(outbox.pending_bytes().unwrap(), 4 + 8);
+        assert_eq!(outbox.pending_bytes().unwrap(), HEADER_LEN as u64 + 8);
 
         outbox.enqueue(b"payload2").unwrap();
-        assert_eq!(outbox.pending_bytes().unwrap(), (4 + 8) * 2);
+        assert_eq!(outbox.pending_bytes().unwrap(), (HEADER_LEN as u64 + 8) * 2);
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_outbox_crash_recovery_partial_append_truncation() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("kargus_test_crash_recovery_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let spool_path = temp_dir.join("test_crash.spool");
+
+        let intact_record_a = b"record_alpha_intact";
+        let intact_record_b = b"record_beta_intact";
+        let intact_expected_size =
+            (HEADER_LEN + intact_record_a.len() + HEADER_LEN + intact_record_b.len()) as u64;
+
+        {
+            let mut outbox = DurableSpool::open(&spool_path, 4096).unwrap();
+            outbox.enqueue(intact_record_a).unwrap();
+            outbox.enqueue(intact_record_b).unwrap();
+            assert_eq!(outbox.pending_bytes().unwrap(), intact_expected_size);
+        }
+
+        // Simulate a power failure / torn append: write 12 garbage bytes
+        {
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(&spool_path)
+                .unwrap();
+            file.write_all(b"KGSP_PARTIAL").unwrap();
+            file.sync_data().unwrap();
+        }
+
+        let initial_size = std::fs::metadata(&spool_path).unwrap().len();
+        assert_eq!(initial_size, intact_expected_size + 12);
+
+        // Re-opening spool must auto-recover and truncate trailing torn bytes
+        let outbox = DurableSpool::open(&spool_path, 4096).unwrap();
+        let recovered_size = outbox.pending_bytes().unwrap();
+        assert_eq!(recovered_size, intact_expected_size);
+        assert_eq!(
+            outbox
+                .metrics()
+                .records_corrupted_truncated
+                .load(Ordering::Relaxed),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[tokio::test]
+    async fn test_outbox_queue_expiry_dropped_while_queued() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let temp_dir =
+            std::env::temp_dir().join(format!("kargus_test_outbox_expiry_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        let spool_path = temp_dir.join("test_expiry.spool");
+        let sock_path = temp_dir.join("mock_receiver.sock");
+        let _ = std::fs::create_dir_all(&temp_dir);
+
+        let mut outbox = DurableSpool::open(&spool_path, 4096).unwrap();
+        // Record 1: expires at t = 1000
+        outbox.enqueue_with_expiry(b"expired_record", 1_000).unwrap();
+        // Record 2: expires at t = 5000 (valid)
+        outbox.enqueue_with_expiry(b"valid_record", 5_000).unwrap();
+
+        let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
+        let sock_path_str = sock_path.to_str().unwrap().to_string();
+
+        let receiver_task = tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut len_buf = [0u8; 4];
+            conn.read_exact(&mut len_buf).await.unwrap();
+            let msg_len = u32::from_be_bytes(len_buf) as usize;
+            let mut payload = vec![0u8; msg_len];
+            conn.read_exact(&mut payload).await.unwrap();
+            conn.write_all(&[0u8; 4]).await.unwrap();
+            payload
+        });
+
+        // Drain at current_time = 2000 ns -> Record 1 is expired and MUST be dropped!
+        let drained = outbox
+            .drain_to_socket_with_time(&sock_path_str, 2_000)
+            .await
+            .unwrap();
+        assert_eq!(drained, 1, "Only 1 valid record should be delivered");
+        assert_eq!(outbox.pending_bytes().unwrap(), 0);
+
+        let received = receiver_task.await.unwrap();
+        assert_eq!(received, b"valid_record");
+
+        let metrics = outbox.metrics();
+        assert_eq!(metrics.records_expired_dropped.load(Ordering::Relaxed), 1);
+        assert_eq!(metrics.records_delivered.load(Ordering::Relaxed), 1);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
@@ -200,7 +484,7 @@ mod tests {
         let sock_path = temp_dir.join("mock_receiver.sock");
         let _ = std::fs::create_dir_all(&temp_dir);
 
-        let mut outbox = DurableEgressOutbox::open(&spool_path, 4096).unwrap();
+        let mut outbox = DurableSpool::open(&spool_path, 4096).unwrap();
         outbox.enqueue(b"message_with_ack").unwrap();
         assert!(outbox.pending_bytes().unwrap() > 0);
 

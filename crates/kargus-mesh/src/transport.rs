@@ -111,6 +111,10 @@ impl MeshServer {
         ))
     }
 
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+
     pub async fn run(self, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
         loop {
             tokio::select! {
@@ -143,7 +147,8 @@ impl MeshServer {
                     };
 
                     tokio::spawn(async move {
-                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx, queue_memory_budget, permit, peer_budgets).await {
+                        if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx,
+                            ConnectionResources { queue_memory_budget, _connection_permit: permit, peer_budgets }).await {
                             eprintln!("[INFO] Peer connection ({}) closed: {}", peer_addr, e);
                         }
                     });
@@ -153,16 +158,25 @@ impl MeshServer {
     }
 }
 
+struct ConnectionResources {
+    queue_memory_budget: Arc<Semaphore>,
+    _connection_permit: OwnedSemaphorePermit,
+    peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
+}
+
 async fn handle_connection(
     tcp_stream: TcpStream,
     _peer_addr: SocketAddr,
     acceptor: TlsAcceptor,
     validator: Arc<ReceiverValidator>,
     queue_tx: mpsc::Sender<QueuedAdmittedEvidence>,
-    queue_memory_budget: Arc<Semaphore>,
-    _connection_permit: OwnedSemaphorePermit,
-    peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
+    resources: ConnectionResources,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let ConnectionResources {
+        queue_memory_budget,
+        _connection_permit,
+        peer_budgets,
+    } = resources;
     // Do not let unauthenticated slow handshakes hold one of the bounded
     // connection slots indefinitely.
     let tls_stream = tokio::time::timeout(Duration::from_secs(5), acceptor.accept(tcp_stream))
@@ -303,10 +317,7 @@ async fn handle_connection(
         })
         .await
         .map_err(|error| {
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("mesh validation worker failed: {error}"),
-            )
+            std::io::Error::other(format!("mesh validation worker failed: {error}"))
         })?;
 
         let ack = match delivery {
@@ -388,12 +399,9 @@ impl PeerSessionPermit {
         peer_id: String,
         limit: usize,
     ) -> Result<Self, std::io::Error> {
-        let mut active = budgets.lock().map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::Other,
-                "peer connection budget lock poisoned",
-            )
-        })?;
+        let mut active = budgets
+            .lock()
+            .map_err(|_| std::io::Error::other("peer connection budget lock poisoned"))?;
         let count = active.entry(peer_id.clone()).or_insert(0);
         if *count >= limit {
             return Err(std::io::Error::new(
@@ -422,5 +430,52 @@ impl Drop for PeerSessionPermit {
                 *count -= 1;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod resource_lifetime_tests {
+    use super::*;
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    #[tokio::test]
+    async fn pending_handshake_holds_connection_slot_until_future_is_dropped() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let _client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (stream, address) = listener.accept().await.unwrap();
+        // No identity/frame is sent. An empty resolver creates only a pending
+        // negative fixture; it cannot authenticate a peer or admit evidence.
+        let config = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(rustls::server::ResolvesServerCertUsingSni::new()));
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let validator = Arc::new(ReceiverValidator::new(
+            "spiffe://fixture.invalid/receiver".into(),
+            HashMap::new(),
+            5_000_000_000,
+        ));
+        let (queue, _receiver) = mpsc::channel(1);
+        let slots = Arc::new(Semaphore::new(1));
+        let permit = slots.clone().try_acquire_owned().unwrap();
+        let mut handler = Box::pin(handle_connection(
+            stream,
+            address,
+            acceptor,
+            validator,
+            queue,
+            ConnectionResources {
+                queue_memory_budget: Arc::new(Semaphore::new(DEFAULT_MAX_QUEUE_BYTES)),
+                _connection_permit: permit,
+                peer_budgets: Arc::new(Mutex::new(HashMap::new())),
+            },
+        ));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(handler.as_mut().poll(&mut context).is_pending());
+        assert_eq!(slots.available_permits(), 0);
+        drop(handler);
+        assert_eq!(slots.available_permits(), 1);
     }
 }
