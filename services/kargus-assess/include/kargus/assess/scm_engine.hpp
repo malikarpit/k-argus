@@ -8,6 +8,7 @@
 #include <unordered_set>
 #include <optional>
 #include "kargus/assess/dag_engine.hpp"
+#include "kargus/assess/typed_service.hpp"
 
 namespace kargus::assess {
 
@@ -89,6 +90,16 @@ public:
     /// Registers or updates node structural properties in the SCM arena.
     void register_node_properties(const SCMNodeProperties& props);
 
+    /// Registers a typed service node in the SCM arena.
+    void register_typed_service(const TypedServiceNode& node);
+
+    /// Registers a shared resource pool in the SCM arena.
+    void register_shared_resource(const SharedResourcePool& pool);
+
+    /// Access to the underlying typed service evaluator.
+    [[nodiscard]] const TypedServiceEvaluator& typed_evaluator() const noexcept { return typed_evaluator_; }
+    [[nodiscard]] TypedServiceEvaluator& typed_evaluator() noexcept { return typed_evaluator_; }
+
     /// Retrieves registered node properties if present.
     [[nodiscard]] std::optional<SCMNodeProperties> get_node_properties(const std::string& id) const;
 
@@ -101,15 +112,16 @@ public:
     ) const;
 
     /// Checks if alternative redundant routes or healthy peer replicas exist (P3, P4).
-    [[nodiscard]] bool has_healthy_redundancy(const std::string& target_node_id) const;
+    [[nodiscard]] bool has_healthy_redundancy(const std::string& target_node_id, uint64_t now = 0) const;
 
     /// Evaluates if an intervention breaks service quorum (N_alive < ceil((N+1)/2)).
-    [[nodiscard]] bool preserves_quorum(const std::string& target_node_id) const;
+    [[nodiscard]] bool preserves_quorum(const std::string& target_node_id, uint64_t now = 0) const;
 
     void clear() noexcept;
 
 private:
     std::unordered_map<std::string, SCMNodeProperties> node_props_;
+    TypedServiceEvaluator typed_evaluator_;
 };
 
 } // namespace kargus::assess

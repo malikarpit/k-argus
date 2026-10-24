@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.assurance.budgets.v1",
+  "batch_id": "C08-B03",
+  "model_version": "SCM-v2.1.0-ASSURANCE",
+  "description": "Golden benchmark matrix for epistemic assurance classes, sound abstract transformers, computation budgets, and unproved guarantee non-admission (C08-B03 / Problem 4 §8.8).",
+  "scenarios": [
+    {
+      "id": "SCENARIO-ASSURANCE-ABSTRACT-TRANSFORMER-01",
+      "description": "Abstract transformer interval over-approximation on parameter box lambda in [20, 40], mu in [30, 50], Q0 in [5, 15]. Concrete outcomes across dense grid are guaranteed to lie within abstract interval.",
+      "parameter_domain": {
+        "lambda_min": 20.0,
+        "lambda_max": 40.0,
+        "mu_min": 30.0,
+        "mu_max": 50.0,
+        "q0_min": 5.0,
+        "q0_max": 15.0,
+        "queue_capacity": 100.0,
+        "simulation_horizon_sec": 3.0
+      },
+      "abstract_expected": {
+        "assurance_class": "INTERVAL_OVERAPPROXIMATION",
+        "is_mathematically_proved": true,
+        "supremum_queue_depth": 45.0,
+        "infimum_queue_depth": 0.0,
+        "supremum_overflow": false,
+        "soundness_verified_grid_points": 100
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-SAMPLE-NOT-PROOF-02",
+      "description": "Sampling five discrete scenarios is tagged as SAMPLED_ESTIMATE, not a mathematical supremum proof. Shows adversarial interior point exceeding discrete sample max.",
+      "inputs": {
+        "sampled_scenario_count": 5,
+        "adversarial_arrival_mult": 1.45
+      },
+      "expected": {
+        "assurance_class": "SAMPLED_ESTIMATE",
+        "is_mathematically_proved": false,
+        "permits_autonomous_high_impact_actuation": false
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-BUDGET-STRICT-5MS-03",
+      "description": "Strict 5ms computation budget (REALTIME_STRICT_5MS = 5000us). Normal fast evaluation finishes in under 2000us.",
+      "budget": {
+        "deadline_class": "REALTIME_STRICT_5MS",
+        "max_budget_us": 5000
+      },
+      "expected": {
+        "budget_exceeded": false,
+        "status": "COMPLETED"
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-BUDGET-TIMEOUT-EXCEEDED-04",
+      "description": "Computation budget exhausted (tight 100us deadline). Early abort triggers COMPUTE_UNKNOWN with conservative non-admission.",
+      "budget": {
+        "deadline_class": "REALTIME_STRICT_5MS",
+        "max_budget_us": 100
+      },
+      "expected": {
+        "budget_exceeded": true,
+        "assurance_class": "COMPUTE_UNKNOWN",
+        "passed_gate2": false,
+        "decision": "SAFE_HOLD"
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-DEADLINE-CLASS-SEPARATION-05",
+      "description": "Strict separation between online 5ms PEP evaluation and 50ms deferred analytical evaluation. Running 50ms solve under 5ms class is rejected.",
+      "classes": [
+        {"class": "REALTIME_STRICT_5MS", "budget_us": 5000, "allowed_in_pep_path": true},
+        {"class": "DEFERRED_BATCH_50MS", "budget_us": 50000, "allowed_in_pep_path": false},
+        {"class": "EXTENDED_RESEARCH", "budget_us": 1000000, "allowed_in_pep_path": false}
+      ]
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-UNPROVED-REJECTS-MINTING-06",
+      "description": "High-impact action (KILL_PROCESS / CGROUP_FREEZE) with unproved guarantee (SAMPLED_ESTIMATE) is rejected from autonomous minting.",
+      "action": "KILL_PROCESS",
+      "assurance": {
+        "assurance_class": "SAMPLED_ESTIMATE",
+        "is_mathematically_proved": false
+      },
+      "expected": {
+        "can_mint_autonomous_token": false,
+        "require_human_override": true,
+        "fallback_action": "SAFE_HOLD"
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-PROVED-ADMISSION-07",
+      "description": "Action with proved INTERVAL_OVERAPPROXIMATION where supremum outage prob <= policy SLO limit (5.0%) successfully passes Gate 2.",
+      "action": "RATE_LIMIT",
+      "assurance": {
+        "assurance_class": "INTERVAL_OVERAPPROXIMATION",
+        "is_mathematically_proved": true,
+        "worst_case_outage_prob": 0.035
+      },
+      "policy_max_outage_prob": 0.050,
+      "expected": {
+        "passed_gate2": true,
+        "can_mint_autonomous_token": true
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-MISSING-INPUTS-COMPUTE-UNKNOWN-08",
+      "description": "Missing queuing capacity or unmeasured dependency telemetry returns COMPUTE_UNKNOWN rather than fabricating defaults.",
+      "inputs": {
+        "has_missing_provenance": true
+      },
+      "expected": {
+        "assurance_class": "COMPUTE_UNKNOWN",
+        "passed_gate2": false,
+        "fallback_action": "SAFE_HOLD"
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-ARRIVAL-PERTURBATION-ACTIVE-09",
+      "description": "Arrival rate perturbation factor (+30% arrival) is actively multiplied into arrival stream, correcting the ignored scenario parameter bug.",
+      "inputs": {
+        "nominal_arrival": 50.0,
+        "arrival_multiplier": 1.30
+      },
+      "expected": {
+        "perturbed_arrival": 65.0,
+        "actively_evaluated": true
+      }
+    },
+    {
+      "id": "SCENARIO-ASSURANCE-STRUCTURAL-BOX-BOUND-10",
+      "description": "Deterministic structural bound based on topological cut and aggregate downstream capacity.",
+      "graph": {
+        "downstream_nodes": 4,
+        "max_node_capacity": 100.0
+      },
+      "expected": {
+        "assurance_class": "STRUCTURAL_BOUND",
+        "is_mathematically_proved": true,
+        "max_possible_impact": 400.0
+      }
+    }
+  ]
+}

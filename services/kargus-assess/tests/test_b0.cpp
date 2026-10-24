@@ -1,5 +1,6 @@
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/baseline_b0.hpp"
+#include "kargus/assess/counterfactual_evaluator.hpp"
 #include <iostream>
 #include <cassert>
 
@@ -364,6 +365,28 @@ void test_b0_paraconsistent_conflict_downgrade_to_safe_hold() {
               << " > 0.50) downgraded proposal to SAFE_HOLD with human override\n";
 }
 
+void test_b0_rejects_unrepresentable_rate_limit() {
+    CausalDagEngine dag;
+    BaselineB0Evaluator evaluator;
+    PolicyThresholds policy;
+    policy.min_required_security_gain = 0.50;
+    CounterfactualEvaluator counterfactual(policy);
+    DagNode node{"rate-limit-target", "suspicious", StateRisk::Clean,
+                 1000, 0, 8080, 1000, "/tmp/unknown", false};
+    assert(dag.add_node(node));
+    const auto selected = counterfactual.evaluate_candidate_actions(dag, node.id, 0.90, 5000);
+    assert(selected.selected_action.has_value());
+    assert(selected.selected_action->action == ContainmentActionType::RATE_LIMIT);
+    const auto proposals = evaluator.evaluate_exec(dag, node, "", "rate-evidence", 5000, &counterfactual);
+    assert(proposals.size() == 1);
+    assert(proposals[0].action_type == 6); // Never wire 2 (LSM block).
+    assert(proposals[0].certificate.proposed_action == "SAFE_HOLD");
+    assert(proposals[0].require_human_override);
+    assert(proposals[0].estimated_availability_impact == 0.0);
+    assert(proposals[0].estimated_security_benefit == 0.0);
+    assert(proposals[0].certificate.predicted_security_gain == 0.0);
+}
+
 void test_b0_missing_ancestry_reduces_authority() {
     CausalDagEngine dag;
     BaselineB0Evaluator evaluator;
@@ -497,6 +520,7 @@ int main() {
     test_b0_detects_privilege_mutation();
     test_b0_permits_legitimate_sudo();
     test_b0_deterministic_shield_veto();
+    test_b0_rejects_unrepresentable_rate_limit();
     test_b0_permits_node_exporter();
     test_b0_detects_traversal_uncertainty();
     test_b0_detects_spawning_os_parent_lineage();

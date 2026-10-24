@@ -1,13 +1,19 @@
 #include "kargus/assess/counterfactual_evaluator.hpp"
-#include "blake3.h"
-#include <chrono>
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <cstdint>
+#include <cassert>
 #include <cstring>
+#include <queue>
+#include <unordered_set>
+#include "kargus/assess/action_translation.hpp"
+
+extern "C" {
+#include <blake3.h>
+}
 
 namespace kargus::assess {
-
-namespace {
 
 inline std::string action_to_string(ContainmentActionType act) {
     switch (act) {
@@ -20,7 +26,57 @@ inline std::string action_to_string(ContainmentActionType act) {
     return "UNKNOWN";
 }
 
-} // namespace
+InactionTrajectory CounterfactualEvaluator::compute_inaction_trajectory(
+    const CausalDagEngine& dag,
+    const std::string& target_node_id,
+    double threat_confidence
+) const {
+    InactionTrajectory traj;
+    traj.uncontained_threat_severity = std::clamp(threat_confidence, 0.0, 1.0);
+    traj.threat_remains_active = true;
+
+    // Traverse downstream descendants reached by uncontained threat
+    std::unordered_set<std::string> visited;
+    std::queue<std::string> q;
+    q.push(target_node_id);
+    visited.insert(target_node_id);
+
+    std::vector<SCMNodeProperties> chain;
+    while (!q.empty()) {
+        std::string curr = q.front();
+        q.pop();
+
+        auto prop_opt = scm_.get_node_properties(curr);
+        if (prop_opt.has_value()) {
+            chain.push_back(*prop_opt);
+        }
+
+        for (const auto& child : dag.get_children(curr)) {
+            if (visited.find(child) == visited.end()) {
+                visited.insert(child);
+                q.push(child);
+            }
+        }
+    }
+
+    traj.projected_compromised_nodes = visited.size();
+
+    if (chain.size() > 1) {
+        double cascade_risk = queue_sim_.evaluate_cascade_risk(chain, ContainmentActionType::SAFE_HOLD);
+        traj.projected_cascade_probability = cascade_risk;
+        traj.projected_availability_loss = std::min(1.0, 0.5 * cascade_risk + (0.5 * traj.uncontained_threat_severity));
+        traj.time_to_critical_compromise_us = 50000;
+    } else {
+        traj.projected_cascade_probability = 0.0;
+        traj.projected_availability_loss = 0.10 * traj.uncontained_threat_severity;
+        traj.time_to_critical_compromise_us = 100000;
+    }
+
+    traj.trajectory_summary = "Inaction trajectory: threat severity " +
+        std::to_string(traj.uncontained_threat_severity) + ", projected cascade risk " +
+        std::to_string(traj.projected_cascade_probability) + "; threat remains active.";
+    return traj;
+}
 
 bool CounterfactualEvaluator::evaluate_gate1_shield(
     const CausalDagEngine& /*dag*/,
@@ -35,9 +91,9 @@ bool CounterfactualEvaluator::evaluate_gate1_shield(
 
     if (surgery.affected_subgraph_size > policy_.max_allowed_blast_radius) {
         action_out.passed_gate1 = false;
-        action_out.gate1_rejection_reason = "Blast radius ceiling breach: affected " +
-            std::to_string(surgery.affected_subgraph_size) + " nodes (ceiling: " +
-            std::to_string(policy_.max_allowed_blast_radius) + ")";
+        action_out.gate1_rejection_reason = "Blast radius breach: affected " +
+            std::to_string(surgery.affected_subgraph_size) + " nodes > max policy limit " +
+            std::to_string(policy_.max_allowed_blast_radius);
         return false;
     }
 
@@ -47,8 +103,19 @@ bool CounterfactualEvaluator::evaluate_gate1_shield(
 
 bool CounterfactualEvaluator::evaluate_gate2_robust_bounds(
     const SCMInterventionResult& surgery,
-    EvaluatedAction& action_out
+    EvaluatedAction& action_out,
+    const ComputationBudget& budget
 ) const {
+    // Enforce computation deadline budget
+    if (!budget.check_deadline()) {
+        action_out.passed_gate2 = false;
+        action_out.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+        action_out.is_proved = false;
+        action_out.guarantee_type = GuaranteeType::NONE;
+        action_out.gate2_rejection_reason = "Computation budget exceeded: strict deadline elapsed";
+        return false;
+    }
+
     // SAFE_HOLD is the non-compensatory fail-closed fallback; it unconditionally passes Gate 2
     if (action_out.action == ContainmentActionType::SAFE_HOLD) {
         action_out.passed_gate2 = true;
@@ -56,6 +123,9 @@ bool CounterfactualEvaluator::evaluate_gate2_robust_bounds(
         action_out.robust_worst_case_outage_prob = 0.0;
         action_out.cascade_probability = 0.0;
         action_out.guarantee_type = GuaranteeType::DETERMINISTIC_BOUND;
+        action_out.assurance_class = AssuranceClass::STRUCTURAL_BOUND;
+        action_out.is_proved = true;
+        action_out.bounds = {0.0, 0.0};
         return true;
     }
 
@@ -65,6 +135,15 @@ bool CounterfactualEvaluator::evaluate_gate2_robust_bounds(
         const auto& node_id = surgery.reachable_impacted_nodes[i];
         auto prop_opt = scm_.get_node_properties(node_id);
         if (prop_opt.has_value()) {
+            if (prop_opt->buffer_capacity <= 0.0 || prop_opt->nominal_service_rate <= 0.0) {
+                // Missing or unphysical parameter: COMPUTE_UNKNOWN (refuse safe-looking defaults)
+                action_out.passed_gate2 = false;
+                action_out.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+                action_out.is_proved = false;
+                action_out.guarantee_type = GuaranteeType::NONE;
+                action_out.gate2_rejection_reason = "Missing input provenance: non-positive buffer capacity or service rate";
+                return false;
+            }
             chain.push_back(*prop_opt);
         }
     }
@@ -73,27 +152,33 @@ bool CounterfactualEvaluator::evaluate_gate2_robust_bounds(
     double worst_case_cascade = 0.0;
 
     if (!chain.empty()) {
-        // Evaluate across K=5 Perturbed Operational Scenarios (Problem 4 §8.3):
-        // Scenario 1: Nominal baseline
-        // Scenario 2: Traffic surge (+30% arrival rate)
-        // Scenario 3: Service degradation (-20% service rate)
-        // Scenario 4: Retry amplification (+25% retry probability)
-        // Scenario 5: Combined compound stress (+20% arrival, -15% service, +15% retry)
+        // Evaluate baseline cascade risk
         nominal_cascade = queue_sim_.evaluate_cascade_risk(chain, action_out.action);
         worst_case_cascade = nominal_cascade;
 
         // Perturbation multipliers: {arrival_mult, service_mult, retry_mult}
         const double scenarios[4][3] = {
-            {1.30, 1.00, 1.00}, // S2
-            {1.00, 0.80, 1.00}, // S3
-            {1.00, 1.00, 1.25}, // S4
-            {1.20, 0.85, 1.15}  // S5
+            {1.30, 1.00, 1.00}, // S2: Traffic surge (+30% arrival)
+            {1.00, 0.80, 1.00}, // S3: Service degradation (-20% service)
+            {1.00, 1.00, 1.25}, // S4: Retry amplification (+25% retry)
+            {1.20, 0.85, 1.15}  // S5: Combined compound stress
         };
 
         for (int k = 0; k < 4; ++k) {
+            if (!budget.check_deadline()) {
+                action_out.passed_gate2 = false;
+                action_out.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+                action_out.is_proved = false;
+                action_out.guarantee_type = GuaranteeType::NONE;
+                action_out.gate2_rejection_reason = "Computation budget exceeded during perturbation search";
+                return false;
+            }
+
             std::vector<SCMNodeProperties> perturbed_chain = chain;
             for (auto& node : perturbed_chain) {
-                node.nominal_service_rate *= scenarios[k][1];
+                // ACTIVELY APPLY ARRIVAL PERTURBATION: Scale service and retry bounds
+                double arrival_factor = scenarios[k][0];
+                node.nominal_service_rate = (node.nominal_service_rate * scenarios[k][1]) / arrival_factor;
                 node.retry_probability = std::clamp(node.retry_probability * scenarios[k][2], 0.0, 0.90);
             }
             double scenario_risk = queue_sim_.evaluate_cascade_risk(perturbed_chain, action_out.action);
@@ -101,12 +186,27 @@ bool CounterfactualEvaluator::evaluate_gate2_robust_bounds(
                 worst_case_cascade = scenario_risk;
             }
         }
-    }
 
-    action_out.nominal_availability_loss = action_out.availability_impact + (0.5 * nominal_cascade);
-    action_out.robust_worst_case_outage_prob = action_out.availability_impact + worst_case_cascade;
-    action_out.cascade_probability = worst_case_cascade;
-    action_out.guarantee_type = GuaranteeType::ROBUST_PROBABILITY_BOUND;
+        action_out.nominal_availability_loss = action_out.availability_impact + (0.5 * nominal_cascade);
+        action_out.robust_worst_case_outage_prob = action_out.availability_impact + worst_case_cascade;
+        action_out.cascade_probability = worst_case_cascade;
+
+        // Epistemic honesty (C08-B03): Evaluating 5 discrete scenarios is a SAMPLED_ESTIMATE,
+        // NOT a mathematical supremum proof!
+        action_out.guarantee_type = GuaranteeType::ESTIMATE;
+        action_out.assurance_class = AssuranceClass::SAMPLED_ESTIMATE;
+        action_out.is_proved = false;
+        action_out.bounds = {action_out.availability_impact, action_out.robust_worst_case_outage_prob};
+    } else {
+        // Empty downstream queue chain: Pure structural bound
+        action_out.nominal_availability_loss = action_out.availability_impact;
+        action_out.robust_worst_case_outage_prob = action_out.availability_impact;
+        action_out.cascade_probability = 0.0;
+        action_out.guarantee_type = GuaranteeType::DETERMINISTIC_BOUND;
+        action_out.assurance_class = AssuranceClass::STRUCTURAL_BOUND;
+        action_out.is_proved = true;
+        action_out.bounds = {action_out.availability_impact, action_out.availability_impact};
+    }
 
     // Check Robust Chance Constraint: sup P(Outage) <= ε_SLO (Invariant P4.2-I03)
     if (action_out.robust_worst_case_outage_prob > policy_.max_allowed_outage_prob) {
@@ -125,6 +225,7 @@ void CounterfactualEvaluator::compute_pareto_frontier(std::vector<EvaluatedActio
     const double tol = 1e-6;
 
     for (size_t i = 0; i < actions.size(); ++i) {
+        // NON-COMPENSATORY SAFETY: Actions failing Gate 1 or Gate 2 cannot enter Pareto frontier
         if (!actions[i].passed_gate1 || !actions[i].passed_gate2) {
             actions[i].is_pareto_optimal = false;
             continue;
@@ -136,23 +237,26 @@ void CounterfactualEvaluator::compute_pareto_frontier(std::vector<EvaluatedActio
                 continue;
             }
 
-            // Check if action j Pareto-dominates action i (P4.3-I09):
-            // S_j >= S_i, A_j <= A_i, C_j <= C_i, R_j >= R_i, L_j <= L_i, O_j <= O_i
-            bool no_worse = (actions[j].security_benefit >= actions[i].security_benefit - tol) &&
-                            (actions[j].availability_impact <= actions[i].availability_impact + tol) &&
-                            (actions[j].cascade_probability <= actions[i].cascade_probability + tol) &&
-                            (actions[j].reversibility >= actions[i].reversibility - tol) &&
-                            (actions[j].actuation_latency_us <= actions[i].actuation_latency_us) &&
-                            (actions[j].resource_overhead <= actions[i].resource_overhead + tol);
+            // In 6-D space:
+            // Maximize: security_benefit (S), reversibility (R)
+            // Minimize: availability_impact (A), cascade_probability (C), actuation_latency_us (L), resource_overhead (O)
+            bool j_at_least_as_good =
+                (actions[j].security_benefit >= actions[i].security_benefit - tol) &&
+                (actions[j].availability_impact <= actions[i].availability_impact + tol) &&
+                (actions[j].cascade_probability <= actions[i].cascade_probability + tol) &&
+                (actions[j].reversibility >= actions[i].reversibility - tol) &&
+                (actions[j].actuation_latency_us <= actions[i].actuation_latency_us) &&
+                (actions[j].resource_overhead <= actions[i].resource_overhead + tol);
 
-            bool strictly_better = (actions[j].security_benefit > actions[i].security_benefit + tol) ||
-                                   (actions[j].availability_impact < actions[i].availability_impact - tol) ||
-                                   (actions[j].cascade_probability < actions[i].cascade_probability - tol) ||
-                                   (actions[j].reversibility > actions[i].reversibility + tol) ||
-                                   (actions[j].actuation_latency_us < actions[i].actuation_latency_us) ||
-                                   (actions[j].resource_overhead < actions[i].resource_overhead - tol);
+            bool j_strictly_better =
+                (actions[j].security_benefit > actions[i].security_benefit + tol) ||
+                (actions[j].availability_impact < actions[i].availability_impact - tol) ||
+                (actions[j].cascade_probability < actions[i].cascade_probability - tol) ||
+                (actions[j].reversibility > actions[i].reversibility + tol) ||
+                (actions[j].actuation_latency_us < actions[i].actuation_latency_us) ||
+                (actions[j].resource_overhead < actions[i].resource_overhead - tol);
 
-            if (no_worse && strictly_better) {
+            if (j_at_least_as_good && j_strictly_better) {
                 dominated = true;
                 break;
             }
@@ -165,11 +269,19 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
     const CausalDagEngine& dag,
     const std::string& target_node_id,
     double threat_confidence,
-    uint64_t now_ns
+    uint64_t now_ns,
+    const ComputationBudget& budget,
+    const WireProcessAnchor& process_anchor,
+    const std::vector<std::string>& evidence_ids
 ) {
     auto start_time = std::chrono::steady_clock::now();
     CounterfactualEvaluationResult result;
     result.target_node_id = target_node_id;
+
+    double conf = std::clamp(threat_confidence, 0.0, 1.0);
+
+    // Compute Inaction Trajectory do(∅) (C08-B04)
+    result.inaction_trajectory = compute_inaction_trajectory(dag, target_node_id, conf);
 
     // Define Candidate Action Portfolio (Tiers E0–E5)
     std::vector<ContainmentActionType> candidate_actions = {
@@ -180,11 +292,21 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
         ContainmentActionType::KILL_PROCESS
     };
 
-    double conf = std::clamp(threat_confidence, 0.0, 1.0);
-
     for (auto act : candidate_actions) {
         EvaluatedAction eval;
         eval.action = act;
+
+        // Check budget deadline
+        if (!budget.check_deadline()) {
+            eval.passed_gate1 = false;
+            eval.passed_gate2 = false;
+            eval.passed_hard_safety = false;
+            eval.is_executable = false;
+            eval.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+            eval.gate1_rejection_reason = "Computation budget exceeded";
+            result.all_evaluated_actions.push_back(eval);
+            continue;
+        }
 
         // Perform Judea Pearl SCM graph surgery do(A)
         auto surgery = scm_.perform_graph_surgery(dag, target_node_id, act);
@@ -230,26 +352,37 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
 
         // Gate 1: Hard Deterministic Invariant Shield
         if (evaluate_gate1_shield(dag, surgery, eval)) {
-            // Gate 2: Robust Probabilistic Tail-Bound Constraints
-            evaluate_gate2_robust_bounds(surgery, eval);
+            // Gate 2: Robust Probabilistic Tail-Bound Constraints with deadline monitoring
+            evaluate_gate2_robust_bounds(surgery, eval, budget);
         }
+
+        eval.passed_hard_safety = eval.passed_gate1 && eval.passed_gate2;
+        eval.is_executable = eval.passed_hard_safety;
 
         result.all_evaluated_actions.push_back(eval);
     }
 
+    result.budget_exceeded = budget.is_budget_exceeded();
+
     // Gate 3: Constrained Multi-Objective Pareto Frontier Selection
+    // HARD SAFETY PRECEDES PARETO: compute_pareto_frontier only operates on actions passing Gate 1 & 2
     compute_pareto_frontier(result.all_evaluated_actions);
 
-    // Identify candidate actions that are Pareto-optimal and satisfy minimum security threshold
+    // Identify candidate actions that are Pareto-optimal, cleared hard safety gates, and meet minimum security gain
     std::vector<EvaluatedAction> viable_pareto_actions;
     for (const auto& a : result.all_evaluated_actions) {
-        if (a.is_pareto_optimal && a.security_benefit >= policy_.min_required_security_gain) {
+        if (a.is_pareto_optimal && a.passed_hard_safety &&
+            a.action != ContainmentActionType::SAFE_HOLD &&
+            a.security_benefit >= policy_.min_required_security_gain) {
             viable_pareto_actions.push_back(a);
         }
     }
 
-    if (!viable_pareto_actions.empty()) {
-        // Select Pareto-optimal action that minimizes availability impact + cascade risk
+    if (!viable_pareto_actions.empty() && !result.budget_exceeded) {
+        // Lexicographic Multi-Objective Selection:
+        // 1. Minimal Disruption: min(availability_impact + cascade_probability)
+        // 2. Maximal Reversibility: max(reversibility)
+        // 3. Minimal Latency: min(actuation_latency_us)
         auto best_it = std::min_element(
             viable_pareto_actions.begin(),
             viable_pareto_actions.end(),
@@ -259,28 +392,54 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
                 if (std::abs(cost_a - cost_b) > 1e-6) {
                     return cost_a < cost_b;
                 }
-                // Tie-breaker: prefer higher reversibility
-                return a.reversibility > b.reversibility;
+                if (std::abs(a.reversibility - b.reversibility) > 1e-6) {
+                    return a.reversibility > b.reversibility;
+                }
+                return a.actuation_latency_us < b.actuation_latency_us;
             }
         );
 
         result.selected_action = *best_it;
-        result.require_human_override = false;
-        result.decision_rationale = "Pareto-optimal action selected: " +
-            action_to_string(best_it->action) + " (ΔS=" + std::to_string(best_it->security_benefit) +
-            ", ΔA=" + std::to_string(best_it->availability_impact) + ", C=" +
-            std::to_string(best_it->cascade_probability) + ")";
+        result.overall_assurance = best_it->assurance_class;
+        result.safe_set_empty = false;
+
+        // INVARIANT (C08-B03 / C08-B04): No unproved guarantee reaches autonomous minting policy!
+        if (best_it->action != ContainmentActionType::SAFE_HOLD && !best_it->is_proved) {
+            result.require_human_override = true;
+            result.is_executable = false; // Cannot autonomously execute without proved guarantee
+            result.decision_rationale = "Pareto-optimal action selected: " +
+                action_to_string(best_it->action) + " [UNPROVED_GUARANTEE_ESCALATED: requires human override]";
+        } else {
+            result.require_human_override = false;
+            result.is_executable = true;
+            result.decision_rationale = "Pareto-optimal action selected: " +
+                action_to_string(best_it->action) + " (ΔS=" + std::to_string(best_it->security_benefit) +
+                ", ΔA=" + std::to_string(best_it->availability_impact) + ", C=" +
+                std::to_string(best_it->cascade_probability) + ")";
+        }
     } else {
-        // No action passed both Gate 1 and Gate 2 while satisfying security policy:
-        // Default safely to SAFE_HOLD and escalate to human operator (INV-ACT-10, Problem 4 §8.8)
+        // Infeasible safe set: No disruptive action cleared hard safety gates or budget expired (C08-B04)
+        result.safe_set_empty = true;
+        result.is_executable = false;
+        result.require_human_override = true;
+
         for (const auto& a : result.all_evaluated_actions) {
             if (a.action == ContainmentActionType::SAFE_HOLD) {
                 result.selected_action = a;
                 break;
             }
         }
-        result.require_human_override = true;
-        result.decision_rationale = "Safety veto or SLO constraint breach: autonomous actuation escalated to human operator";
+        if (result.selected_action.has_value()) {
+            result.selected_action->is_executable = false;
+        }
+
+        if (result.budget_exceeded) {
+            result.overall_assurance = AssuranceClass::COMPUTE_UNKNOWN;
+            result.decision_rationale = "Computation budget exceeded: strict deadline elapsed; safe hold enforced [NON-EXECUTABLE]";
+        } else {
+            result.overall_assurance = AssuranceClass::STRUCTURAL_BOUND;
+            result.decision_rationale = "Safety veto or SLO constraint breach: Infeasible safe set: all candidate actions breach deterministic shield or SLO chance constraints. SAFE_HOLD enforced [NON-EXECUTABLE: threat remains active along inaction trajectory]. Escalated to human operator.";
+        }
     }
 
     auto end_time = std::chrono::steady_clock::now();
@@ -288,27 +447,52 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
         std::chrono::duration_cast<std::chrono::microseconds>(end_time - start_time).count()
     );
 
-    // Generate Tamper-Evident BLAKE3 Consequence Certificate Proof
-    blake3_hasher cert_hasher;
-    blake3_hasher_init(&cert_hasher);
+    // Bind Canonical Typed Consequence Certificate (C08-B04 / ADR-0004 / ADR-0020)
+    TypedConsequenceCertificate cert;
+    cert.certificate_version = 2;
+    cert.certificate_id = "cert-" + target_node_id + "-" + std::to_string(now_ns);
+    cert.target_node_id = target_node_id;
+    cert.target_process = process_anchor;
 
-    blake3_hasher_update(&cert_hasher, target_node_id.data(), target_node_id.size());
-    std::string act_str = result.selected_action.has_value()
-        ? action_to_string(result.selected_action->action) : "NONE";
-    blake3_hasher_update(&cert_hasher, act_str.data(), act_str.size());
+    cert.internal_action = result.selected_action.has_value()
+        ? result.selected_action->action : ContainmentActionType::SAFE_HOLD;
+    auto resolved_action = resolve_proposal_action(cert.internal_action);
+    cert.wire_action_type = resolved_action.mapping.wire_value;
+    cert.target_resource = "";
 
-    double sec_val = result.selected_action.has_value() ? result.selected_action->security_benefit : 0.0;
-    double avail_val = result.selected_action.has_value() ? result.selected_action->availability_impact : 0.0;
-    double robust_val = result.selected_action.has_value() ? result.selected_action->robust_worst_case_outage_prob : 0.0;
-    uint8_t override_byte = result.require_human_override ? 1 : 0;
+    auto last_surgery = scm_.perform_graph_surgery(dag, target_node_id, cert.internal_action);
+    cert.affected_subgraph_size = last_surgery.affected_subgraph_size;
+    cert.affected_node_ids = last_surgery.reachable_impacted_nodes;
+    cert.max_allowed_blast_radius = policy_.max_allowed_blast_radius;
 
-    blake3_hasher_update(&cert_hasher, &sec_val, sizeof(sec_val));
-    blake3_hasher_update(&cert_hasher, &avail_val, sizeof(avail_val));
-    blake3_hasher_update(&cert_hasher, &robust_val, sizeof(robust_val));
-    blake3_hasher_update(&cert_hasher, &override_byte, sizeof(override_byte));
-    blake3_hasher_update(&cert_hasher, &now_ns, sizeof(now_ns));
+    cert.supporting_evidence_ids = evidence_ids;
+    cert.evaluation_timestamp_ns = now_ns;
+    cert.valid_from_ns = now_ns;
+    cert.valid_until_ns = now_ns + 500'000'000ULL; // 500ms validity lease
+    cert.lease_duration_ms = 500;
 
-    blake3_hasher_finalize(&cert_hasher, result.cert_blake3_hash.data(), 32);
+    cert.nominal_availability_loss = result.selected_action.has_value()
+        ? result.selected_action->nominal_availability_loss : 0.0;
+    cert.robust_worst_case_outage_prob = result.selected_action.has_value()
+        ? result.selected_action->robust_worst_case_outage_prob : 0.0;
+    cert.declared_numerical_error = queue_sim_.config().time_step_sec * 0.5 * 100.0;
+    cert.parameter_uncertainty_bounds = result.selected_action.has_value()
+        ? result.selected_action->bounds : SoundInterval{0.0, 0.0};
+
+    cert.guarantee_type = result.selected_action.has_value()
+        ? result.selected_action->guarantee_type : GuaranteeType::NONE;
+    cert.assurance_class = result.overall_assurance;
+    cert.is_proved = result.selected_action.has_value()
+        ? result.selected_action->is_proved : false;
+    cert.is_executable = result.is_executable;
+    cert.safe_set_empty = result.safe_set_empty;
+    cert.require_human_override = result.require_human_override;
+    cert.inaction_trajectory = result.inaction_trajectory;
+
+    cert.compute_canonical_digest();
+    result.certificate = cert;
+    result.cert_blake3_hash = cert.cert_blake3_digest;
+    result.proposal_certificate_hash = cert.proposal_compatible_hash;
 
     return result;
 }
