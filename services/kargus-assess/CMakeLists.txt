@@ -263,6 +263,14 @@ target_link_libraries(kargus_c08_b01_tests PRIVATE
     kargus_assess_core
 )
 
+# Batch C08-B02: Queue Transition & Intervention Semantics Tests
+add_executable(kargus_c08_b02_tests
+    tests/test_c08_b02_queue_transitions.cpp
+)
+target_link_libraries(kargus_c08_b02_tests PRIVATE
+    kargus_assess_core
+)
+
 
 # Assertions are acceptance oracles and often contain the test stimulus itself.
 # Keep them active even for Release/RelWithDebInfo; the forced header makes any

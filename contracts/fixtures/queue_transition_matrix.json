@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.queue.transition.v1",
+  "batch_id": "C08-B02",
+  "model_version": "SCM-v2.1.0-QUEUE-TRANSITION",
+  "description": "Golden benchmark matrix for fluid queue kinetics, finite retry caps, circuit breakers, exact solvable queues, and tiny graph intervention surgery (C08-B02 / EV-F31 / P4-P05).",
+  "scenarios": [
+    {
+      "id": "SCENARIO-QUEUE-STABLE-01",
+      "description": "Exact solvable stable queue where service rate exceeds arrival rate (lambda < mu). Queue drains linearly to 0 without overflow.",
+      "inputs": {
+        "arrival_rate": 20.0,
+        "service_rate": 40.0,
+        "initial_queue": 50.0,
+        "queue_capacity": 200.0,
+        "simulation_horizon_sec": 5.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 0.0,
+        "max_retry_attempts": 1,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "net_drift_rate": -20.0,
+        "time_to_drain_sec": 2.5,
+        "peak_queue_depth": 50.0,
+        "final_queue_depth": 0.0,
+        "buffer_overflow_occurred": false,
+        "time_to_overflow_sec": -1.0,
+        "predicted_dropped_requests": 0.0,
+        "retry_amplification_factor": 1.0,
+        "calibrated_probability_available": false
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-OVERFLOW-02",
+      "description": "Exact solvable overflow queue where arrival rate exceeds service rate (lambda > mu). Queue accumulates linearly until buffer capacity is breached.",
+      "inputs": {
+        "arrival_rate": 50.0,
+        "service_rate": 20.0,
+        "initial_queue": 10.0,
+        "queue_capacity": 100.0,
+        "simulation_horizon_sec": 5.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 0.0,
+        "max_retry_attempts": 1,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "net_drift_rate": 30.0,
+        "time_to_overflow_sec": 3.0,
+        "overflow_duration_sec": 2.0,
+        "peak_queue_depth": 100.0,
+        "final_queue_depth": 100.0,
+        "buffer_overflow_occurred": true,
+        "predicted_dropped_requests": 60.0,
+        "retry_amplification_factor": 1.0,
+        "calibrated_probability_available": false
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-FREEZE-03",
+      "description": "Zero capacity / cgroup freeze intervention (mu = 0.0). Queue fills at arrival rate and drops all excess offered traffic.",
+      "inputs": {
+        "arrival_rate": 25.0,
+        "service_rate": 0.0,
+        "initial_queue": 0.0,
+        "queue_capacity": 50.0,
+        "simulation_horizon_sec": 4.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 0.0,
+        "max_retry_attempts": 1,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "net_drift_rate": 25.0,
+        "time_to_overflow_sec": 2.0,
+        "overflow_duration_sec": 2.0,
+        "peak_queue_depth": 50.0,
+        "final_queue_depth": 50.0,
+        "buffer_overflow_occurred": true,
+        "predicted_dropped_requests": 50.0,
+        "retry_amplification_factor": 1.0,
+        "calibrated_probability_available": false
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-RETRY-CAPPED-04",
+      "description": "Finite capped retry multiplier (EV-F31) with r = 0.5 and K = 3 attempts. Multiplier E[N] = (1 - r^K)/(1 - r) = 1.75.",
+      "inputs": {
+        "arrival_rate": 20.0,
+        "service_rate": 30.0,
+        "initial_queue": 10.0,
+        "queue_capacity": 50.0,
+        "simulation_horizon_sec": 2.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 0.5,
+        "max_retry_attempts": 3,
+        "timeout_threshold_sec": 0.2,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "retry_amplification_factor": 1.75,
+        "effective_arrival_rate": 35.0,
+        "net_drift_rate": 5.0,
+        "time_to_overflow_sec": -1.0,
+        "peak_queue_depth": 20.0,
+        "final_queue_depth": 20.0,
+        "buffer_overflow_occurred": false,
+        "predicted_dropped_requests": 0.0
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-RETRY-UNITY-05",
+      "description": "Finite capped retry multiplier (EV-F31) at r = 1.0 and K = 4 attempts. Rejects division by zero (1/(1-r)); strictly yields K = 4.0.",
+      "inputs": {
+        "arrival_rate": 10.0,
+        "service_rate": 50.0,
+        "initial_queue": 0.0,
+        "queue_capacity": 100.0,
+        "simulation_horizon_sec": 2.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 1.0,
+        "max_retry_attempts": 4,
+        "timeout_threshold_sec": 0.0,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "retry_amplification_factor": 4.0,
+        "effective_arrival_rate": 40.0,
+        "net_drift_rate": -10.0,
+        "buffer_overflow_occurred": false,
+        "predicted_dropped_requests": 0.0
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-CIRCUIT-BREAKER-06",
+      "description": "Circuit breaker dynamic protection with trip threshold at 85% capacity and 90% load shedding, preventing catastrophic overflow.",
+      "inputs": {
+        "arrival_rate": 60.0,
+        "service_rate": 30.0,
+        "initial_queue": 70.0,
+        "queue_capacity": 100.0,
+        "simulation_horizon_sec": 5.0,
+        "time_step_sec": 0.01,
+        "retry_probability": 0.0,
+        "max_retry_attempts": 1,
+        "circuit_breaker_active": true,
+        "cb_trip_threshold_ratio": 0.85,
+        "cb_reset_threshold_ratio": 0.40,
+        "cb_shed_fraction": 0.90
+      },
+      "analytical_expected": {
+        "time_to_trip_sec": 0.5,
+        "trip_threshold": 85.0,
+        "reset_threshold": 40.0,
+        "circuit_breaker_tripped": true,
+        "buffer_overflow_occurred": false,
+        "predicted_dropped_requests": 0.0
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-NEGATIVE-GUARD-07",
+      "description": "Physical non-negativity constraint. A queue cannot serve more than available depth plus incoming requests in time dt (Q(t) >= 0.0 always).",
+      "inputs": {
+        "arrival_rate": 10.0,
+        "service_rate": 200.0,
+        "initial_queue": 5.0,
+        "queue_capacity": 50.0,
+        "simulation_horizon_sec": 1.0,
+        "time_step_sec": 0.05,
+        "retry_probability": 0.0,
+        "max_retry_attempts": 1,
+        "circuit_breaker_active": false
+      },
+      "analytical_expected": {
+        "min_queue_depth": 0.0,
+        "negative_queue_excursions": 0,
+        "final_queue_depth": 0.0,
+        "buffer_overflow_occurred": false
+      }
+    },
+    {
+      "id": "SCENARIO-QUEUE-DT-CONVERGENCE-08",
+      "description": "Time-step refinement convergence test showing O(dt) linear convergence of Euler integration error toward exact analytical solution.",
+      "inputs": {
+        "arrival_rate": 45.0,
+        "service_rate": 25.0,
+        "initial_queue": 5.0,
+        "queue_capacity": 80.0,
+        "simulation_horizon_sec": 3.0,
+        "steps_to_test": [0.05, 0.01, 0.002, 0.0005]
+      },
+      "analytical_expected": {
+        "exact_time_to_overflow": 3.75,
+        "will_overflow_before_horizon": false,
+        "exact_final_queue": 65.0,
+        "convergence_order": "O(dt)"
+      }
+    },
+    {
+      "id": "SCENARIO-ACTION-MAPPING-EXHAUSTIVE-09",
+      "description": "Exhaustive EV-F31 action mapping test proving no raw integer casting and exact translation between internal SCM and wire proposal enums.",
+      "mappings": [
+        {"internal": "SAFE_HOLD", "internal_val": 0, "wire_val": 6, "wire_name": "SAFE_HOLD", "supported": true},
+        {"internal": "CGROUP_FREEZE", "internal_val": 1, "wire_val": 1, "wire_name": "CGROUP_FREEZE", "supported": true},
+        {"internal": "RATE_LIMIT", "internal_val": 2, "wire_val": null, "wire_name": null, "supported": false, "fallback_wire_val": 6},
+        {"internal": "NETWORK_ISOLATE", "internal_val": 3, "wire_val": 3, "wire_name": "NETWORK_ISOLATE", "supported": true},
+        {"internal": "KILL_PROCESS", "internal_val": 5, "wire_val": 4, "wire_name": "PROCESS_TERMINATE", "supported": true}
+      ]
+    },
+    {
+      "id": "SCENARIO-TINY-GRAPH-SURGERY-10",
+      "description": "Tiny graph Judea Pearl do(A) surgery preserving outgoing edges in G_{\\overline{A}} while severing only incoming edges.",
+      "graph": {
+        "nodes": ["A", "B", "C"],
+        "edges": [{"from": "A", "to": "B"}, {"from": "B", "to": "C"}]
+      },
+      "intervention": {
+        "target": "B",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "severed_edges": ["A -> B"],
+        "preserved_outgoing_edges": ["B -> C"],
+        "clamped_state": "FROZEN",
+        "reachable_impacted_nodes": ["B", "C"]
+      }
+    }
+  ]
+}
