@@ -1,0 +1,623 @@
+{
+  "matrix_version": "2.1.0",
+  "description": "Deterministic test matrix for K-ARGUS Typed Service Equations, Dependency Semantics & Input Provenance (Batch C08-B01)",
+  "scenarios": [
+    {
+      "scenario_id": "SCENARIO-SERIAL-01",
+      "type": "serial_chain",
+      "description": "Hard serial chain (AND-dependency): web-gw -> order-svc -> payment-svc -> ledger-db",
+      "nodes": [
+        {
+          "id": "web-gw",
+          "label": "Web API Gateway",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 500.0,
+          "nominal_arrival_rate_rps": 200.0,
+          "current_queue_depth": 10.0,
+          "max_queue_capacity": 1000.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "order-svc",
+          "label": "Order Management Service",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 300.0,
+          "nominal_arrival_rate_rps": 200.0,
+          "current_queue_depth": 20.0,
+          "max_queue_capacity": 600.0,
+          "retry_probability": 0.2,
+          "max_retries": 3,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "payment-svc",
+          "label": "Payment Processing Service",
+          "criticality": "BUSINESS_CRITICAL",
+          "aggregate_capacity_rps": 250.0,
+          "nominal_arrival_rate_rps": 200.0,
+          "current_queue_depth": 15.0,
+          "max_queue_capacity": 500.0,
+          "retry_probability": 0.3,
+          "max_retries": 3,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "ledger-db",
+          "label": "Core Financial Ledger Database",
+          "criticality": "CRITICAL_CONTROL_PLANE",
+          "aggregate_capacity_rps": 400.0,
+          "nominal_arrival_rate_rps": 200.0,
+          "current_queue_depth": 5.0,
+          "max_queue_capacity": 800.0,
+          "retry_probability": 0.0,
+          "max_retries": 0,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        }
+      ],
+      "edges": [
+        {
+          "from": "web-gw",
+          "to": "order-svc",
+          "type": "SERIAL_CHAIN",
+          "is_os_lineage": false,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 300
+        },
+        {
+          "from": "order-svc",
+          "to": "payment-svc",
+          "type": "SERIAL_CHAIN",
+          "is_os_lineage": false,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 300
+        },
+        {
+          "from": "payment-svc",
+          "to": "ledger-db",
+          "type": "SERIAL_CHAIN",
+          "is_os_lineage": false,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 300
+        }
+      ],
+      "intervention": {
+        "target": "payment-svc",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "action_allowed": false,
+        "is_executable": false,
+        "requires_human_override": true,
+        "outage_score": 1.0,
+        "broken_dependency": "SERIAL_CHAIN",
+        "impacted_services": ["payment-svc", "order-svc"],
+        "downstream_loss_fraction": 1.0
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-REDUNDANT-HEALTHY-01",
+      "type": "parallel_redundant_healthy",
+      "description": "Active-active redundant pool with measured healthy spare capacity: api-01 and api-02",
+      "nodes": [
+        {
+          "id": "frontend-proxy",
+          "label": "Frontend Edge Proxy",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 500.0,
+          "nominal_arrival_rate_rps": 100.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 1000.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "api-pool",
+          "label": "Stateless API Pool",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 240.0,
+          "nominal_arrival_rate_rps": 100.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 500.0,
+          "retry_probability": 0.1,
+          "max_retries": 2,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60,
+          "replicas": [
+            {
+              "id": "api-01",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 50.0,
+              "max_capacity_rps": 120.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "api-02",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 50.0,
+              "max_capacity_rps": 120.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "frontend-proxy",
+          "to": "api-pool",
+          "type": "PARALLEL_REDUNDANT",
+          "is_os_lineage": false,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 300
+        }
+      ],
+      "intervention": {
+        "target": "api-01",
+        "target_pool": "api-pool",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "action_allowed": true,
+        "is_executable": true,
+        "requires_human_override": false,
+        "redundancy_absorbed": true,
+        "surviving_replica": "api-02",
+        "surviving_spare_capacity_rps": 70.0,
+        "rerouted_load_rps": 50.0,
+        "surviving_new_utilization": 0.8333,
+        "outage_score": 0.0
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-REDUNDANT-SATURATED-02",
+      "type": "parallel_redundant_saturated",
+      "description": "Active-active redundant pool where surviving replica lacks spare capacity (overload cascade)",
+      "nodes": [
+        {
+          "id": "frontend-proxy",
+          "label": "Frontend Edge Proxy",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 500.0,
+          "nominal_arrival_rate_rps": 150.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 1000.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "heavy-calc-pool",
+          "label": "Compute Pool",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 160.0,
+          "nominal_arrival_rate_rps": 150.0,
+          "current_queue_depth": 10.0,
+          "max_queue_capacity": 350.0,
+          "retry_probability": 0.1,
+          "max_retries": 2,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60,
+          "replicas": [
+            {
+              "id": "calc-01",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 75.0,
+              "max_capacity_rps": 80.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "calc-02",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 75.0,
+              "max_capacity_rps": 80.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "frontend-proxy",
+          "to": "heavy-calc-pool",
+          "type": "PARALLEL_REDUNDANT",
+          "is_os_lineage": false,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 300
+        }
+      ],
+      "intervention": {
+        "target": "calc-01",
+        "target_pool": "heavy-calc-pool",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "action_allowed": false,
+        "is_executable": false,
+        "requires_human_override": true,
+        "redundancy_absorbed": false,
+        "surviving_replica": "calc-02",
+        "surviving_spare_capacity_rps": 5.0,
+        "rerouted_load_rps": 75.0,
+        "excess_unabsorbable_load_rps": 70.0,
+        "predicted_queue_overflow": true,
+        "time_to_overflow_sec": 5.0,
+        "outage_score": 0.875
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-REDUNDANT-UNHEALTHY-03",
+      "type": "parallel_redundant_unhealthy_peer",
+      "description": "Redundant pool with 2 replicas where surviving replica is already unhealthy (dead)",
+      "nodes": [
+        {
+          "id": "auth-pool",
+          "label": "Authentication Service Pool",
+          "criticality": "BUSINESS_CRITICAL",
+          "aggregate_capacity_rps": 200.0,
+          "nominal_arrival_rate_rps": 100.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 400.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60,
+          "replicas": [
+            {
+              "id": "auth-01",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 100.0,
+              "max_capacity_rps": 150.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "auth-02",
+              "is_alive": false,
+              "is_healthy": false,
+              "current_load_rps": 0.0,
+              "max_capacity_rps": 150.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            }
+          ]
+        }
+      ],
+      "edges": [],
+      "intervention": {
+        "target": "auth-01",
+        "target_pool": "auth-pool",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "action_allowed": false,
+        "is_executable": false,
+        "requires_human_override": true,
+        "redundancy_absorbed": false,
+        "healthy_surviving_replicas": 0,
+        "outage_score": 1.0,
+        "reason": "Intervening on sole surviving healthy replica in redundant pool"
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-QUORUM-PRESERVED-01",
+      "type": "quorum_consensus_preserved",
+      "description": "3-node Raft consensus cluster (k=2) with all nodes healthy; containing 1 preserves quorum",
+      "nodes": [
+        {
+          "id": "raft-cluster",
+          "label": "Consensus State Store",
+          "criticality": "CRITICAL_CONTROL_PLANE",
+          "aggregate_capacity_rps": 1000.0,
+          "nominal_arrival_rate_rps": 300.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 2000.0,
+          "retry_probability": 0.1,
+          "max_retries": 3,
+          "quorum_k": 2,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 120,
+          "replicas": [
+            {
+              "id": "raft-01",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 100.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "raft-02",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 100.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "raft-03",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 100.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            }
+          ]
+        }
+      ],
+      "edges": [],
+      "intervention": {
+        "target": "raft-01",
+        "target_pool": "raft-cluster",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "quorum_preserved": true,
+        "total_replicas": 3,
+        "quorum_k": 2,
+        "surviving_healthy_replicas": 2,
+        "outage_score": 0.0
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-QUORUM-BROKEN-02",
+      "type": "quorum_consensus_broken",
+      "description": "3-node Raft cluster (k=2) where 1 node is already down; containing 2nd node breaks quorum",
+      "nodes": [
+        {
+          "id": "raft-cluster",
+          "label": "Consensus State Store",
+          "criticality": "CRITICAL_CONTROL_PLANE",
+          "aggregate_capacity_rps": 1000.0,
+          "nominal_arrival_rate_rps": 300.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 2000.0,
+          "retry_probability": 0.1,
+          "max_retries": 3,
+          "quorum_k": 2,
+          "provenance": "CONFIGURED",
+          "freshness_window_sec": 120,
+          "replicas": [
+            {
+              "id": "raft-01",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 150.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "raft-02",
+              "is_alive": true,
+              "is_healthy": true,
+              "current_load_rps": 150.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            },
+            {
+              "id": "raft-03",
+              "is_alive": false,
+              "is_healthy": false,
+              "current_load_rps": 0.0,
+              "max_capacity_rps": 400.0,
+              "provenance": "MEASURED",
+              "freshness_window_sec": 30
+            }
+          ]
+        }
+      ],
+      "edges": [],
+      "intervention": {
+        "target": "raft-01",
+        "target_pool": "raft-cluster",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "quorum_preserved": false,
+        "total_replicas": 3,
+        "quorum_k": 2,
+        "surviving_healthy_replicas": 1,
+        "violates_critical_invariant": true,
+        "action_allowed": false,
+        "is_executable": false,
+        "outage_score": 1.0,
+        "veto_reason": "Quorum Loss Invariant: Intervening on target would violate minimum replica quorum"
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-SHARED-RESOURCE-01",
+      "type": "shared_resource_saturation",
+      "description": "Shared DB connection pool (capacity 100). Retry storm on service A causes starvation for service B",
+      "shared_resources": [
+        {
+          "id": "db-conn-pool-primary",
+          "total_capacity": 100.0,
+          "background_load": 10.0,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 30
+        }
+      ],
+      "nodes": [
+        {
+          "id": "billing-service",
+          "label": "Billing Invoicing Service",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 100.0,
+          "nominal_arrival_rate_rps": 40.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 200.0,
+          "retry_probability": 0.5,
+          "max_retries": 3,
+          "shared_resource_ids": ["db-conn-pool-primary"],
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "inventory-service",
+          "label": "Inventory Stock Service",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 100.0,
+          "nominal_arrival_rate_rps": 45.0,
+          "current_queue_depth": 0.0,
+          "max_queue_capacity": 200.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "shared_resource_ids": ["db-conn-pool-primary"],
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        }
+      ],
+      "intervention": {
+        "target": "billing-service",
+        "action": "RATE_LIMIT",
+        "triggers_retry_spiral": true
+      },
+      "expected": {
+        "completeness": "COMPLETE",
+        "retry_multiplier": 1.75,
+        "billing_amplified_demand": 70.0,
+        "total_shared_demand": 125.0,
+        "pool_capacity": 100.0,
+        "pool_saturated": true,
+        "capacity_deficit": 25.0,
+        "collateral_starvation_nodes": ["inventory-service"],
+        "action_allowed": false,
+        "is_executable": false,
+        "requires_human_override": true
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-MISSING-PARAM-INCOMPLETE-01",
+      "type": "missing_parameter_provenance",
+      "description": "Required parameter buffer_capacity is missing; model refuses default filling and yields INSUFFICIENT_PROVENANCE",
+      "nodes": [
+        {
+          "id": "metrics-aggregator",
+          "label": "Metrics Ingestion Worker",
+          "criticality": "BEST_EFFORT",
+          "aggregate_capacity_rps": 500.0,
+          "nominal_arrival_rate_rps": 200.0,
+          "current_queue_depth": 10.0,
+          "max_queue_capacity": null,
+          "retry_probability": 0.1,
+          "max_retries": 2,
+          "provenance": "UNKNOWN",
+          "freshness_window_sec": 60
+        }
+      ],
+      "edges": [],
+      "intervention": {
+        "target": "metrics-aggregator",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "INSUFFICIENT_PROVENANCE",
+        "action_allowed": false,
+        "is_executable": false,
+        "default_filling_prohibited": true,
+        "recommendation_only_mode": true
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-STALE-TELEMETRY-INCOMPLETE-02",
+      "type": "stale_telemetry_provenance",
+      "description": "Telemetry was acquired 120s ago with 30s freshness window; model rejects stale inputs and yields STALE_INPUTS",
+      "nodes": [
+        {
+          "id": "cache-proxy",
+          "label": "Distributed Redis Cache Proxy",
+          "criticality": "BUSINESS_IMPORTANT",
+          "aggregate_capacity_rps": 1000.0,
+          "nominal_arrival_rate_rps": 500.0,
+          "current_queue_depth": 5.0,
+          "max_queue_capacity": 2000.0,
+          "retry_probability": 0.0,
+          "max_retries": 1,
+          "provenance": "MEASURED",
+          "acquired_timestamp_delta_sec": 120,
+          "freshness_window_sec": 30
+        }
+      ],
+      "edges": [],
+      "intervention": {
+        "target": "cache-proxy",
+        "action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "completeness": "STALE_INPUTS",
+        "action_allowed": false,
+        "is_executable": false,
+        "recommendation_only_mode": true,
+        "reason": "Telemetry expired freshness window"
+      }
+    },
+    {
+      "scenario_id": "SCENARIO-OS-LINEAGE-REJECTED-01",
+      "type": "os_lineage_rejection",
+      "description": "Process fork/clone lineage edge is rejected by DAG View Adapter as microservice causation",
+      "nodes": [
+        {
+          "id": "proc-systemd",
+          "label": "systemd init",
+          "criticality": "CRITICAL_CONTROL_PLANE",
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        },
+        {
+          "id": "proc-bash",
+          "label": "Interactive Bash Shell",
+          "criticality": "BEST_EFFORT",
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        }
+      ],
+      "edges": [
+        {
+          "from": "proc-systemd",
+          "to": "proc-bash",
+          "type": "Lineage",
+          "is_os_lineage": true,
+          "provenance": "MEASURED",
+          "freshness_window_sec": 60
+        }
+      ],
+      "intervention": {
+        "target": "proc-bash",
+        "action": "KILL_PROCESS"
+      },
+      "expected": {
+        "completeness": "OS_LINEAGE_REJECTED",
+        "action_allowed": false,
+        "is_executable": false,
+        "reason": "OS lineage cannot be treated as service causation"
+      }
+    }
+  ]
+}
