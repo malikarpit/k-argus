@@ -602,6 +602,10 @@ pub use proto::*;
 pub mod enforcement;
 pub use enforcement::*;
 
+// Phase C09-B02: Exact Capability and Recovery Scope
+pub mod action_scope;
+pub use action_scope::*;
+
 // Phase ENG-11: Distributed Failure Behavior, Epoch State Machine, Deduplication & History Ledger
 pub mod epoch;
 pub use epoch::{crc32_ieee, EpochSlot, PersistentEpochStore};

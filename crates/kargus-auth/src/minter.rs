@@ -11,7 +11,7 @@ use crate::sequences::PersistentTargetSequenceStore;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use kargus_common::{
     parse_cgroup_id, parse_uuid_to_bytes, process_anchor_replay_key, ActionProposalObject,
-    CapabilityEnvelope, CapabilityToken, FreshnessEpochs, ParameterBounds, SignatureEntry,
+    CapabilityEnvelope, CapabilityToken, ContainmentActionType, FreshnessEpochs, ParameterBounds, SignatureEntry,
     ValidityWindow,
 };
 use prost::Message;
@@ -31,6 +31,10 @@ pub enum MintingError {
     InvalidTargetAnchor,
     #[error("durable target sequence allocation failed: {0}")]
     SequenceStoreUnavailable(String),
+    #[error("action conversion failed: {0}")]
+    ActionConversionFailed(#[from] kargus_common::ActionConversionError),
+    #[error("scope validation failed: {0}")]
+    ScopeValidationFailed(#[from] kargus_common::ScopeValidationError),
     #[error("serialization error: {0}")]
     SerializationError(#[from] prost::EncodeError),
 }
@@ -157,7 +161,8 @@ impl CapabilityMinter {
         lease_duration_ms: u64,
     ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
         // 1. Evaluate proposal under policy rules
-        self.policy_engine.evaluate(proposal)?;
+        self.policy_engine
+            .evaluate_at(proposal, current_wall_time_unix_ns)?;
 
         let target_process = proposal
             .target_process
@@ -165,6 +170,17 @@ impl CapabilityMinter {
             .ok_or(MintingError::MissingTargetProcess)?;
 
         let action = proposal.action_type();
+        if action == ContainmentActionType::ActionTypeUnspecified {
+            return Err(MintingError::CanonicalFailed(CanonicalError::UnsupportedActionType));
+        }
+
+        // Scope validation: disallow wildcard release or invalid resource formats (C09-B02)
+        kargus_common::validate_resource_scope(action, &proposal.target_resource)?;
+
+        // Derive exact authorized symmetric undo action and fallback (ADR-0024)
+        let authorized_undo = kargus_common::paired_recovery_action(action)?;
+        let fallback_action = ContainmentActionType::ActionTypeSafeHold;
+
         let subsystem = action_type_subsystem(action)?;
 
         let parameter_bounds = ParameterBounds {
@@ -200,7 +216,7 @@ impl CapabilityMinter {
         let capability_id = format!("cap-{}", nonce_uuid);
         let undo_saga_id = format!("saga-{}", nonce_uuid);
 
-        // 4. Assemble 10-Tuple CapabilityToken
+        // 4. Assemble 10-Tuple CapabilityToken with Frozen Recovery Scope
         let token = CapabilityToken {
             capability_id,
             issuer_authority_id: self.authority_id.clone(),
@@ -222,6 +238,9 @@ impl CapabilityMinter {
             minter_clock_quality: None,
             required_target_incarnation: proposal.required_target_incarnation,
             challenge_coordinate: None,
+            authorized_undo_action: authorized_undo as i32,
+            fallback_action: fallback_action as i32,
+            token_schema_version: kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION,
         };
 
         // 5. Deterministically serialize token

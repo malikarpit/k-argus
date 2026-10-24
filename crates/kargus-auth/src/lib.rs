@@ -26,7 +26,10 @@ pub use partition_policy::{
     DEFAULT_MAX_STALE_LEASE_NS, DEFAULT_RECOVERY_DWELL_NS,
 };
 pub use policy::{
-    compute_consequence_certificate_hash, PolicyEngine, PolicyEvaluationError, PolicyRuleSet,
+    compute_consequence_certificate_hash, CertificateStore, ConsequenceCertificateRecord,
+    EnrolledEvidenceRecord, EnrolledTargetRecord, EpistemicAssuranceClass, EvidenceTrustStore,
+    InMemoryCertificateStore, InMemoryEvidenceTrustStore, InMemoryTargetRegistry, PolicyEngine,
+    PolicyEvaluationError, PolicyRuleSet, TargetEnrollmentRegistry,
 };
 pub use presenter::{build_execution_request, present_capability_to_pep, sign_dpop};
 pub use rotation::{
