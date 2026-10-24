@@ -183,10 +183,16 @@ impl StateRechecker {
         anchor: &ProcessAnchor,
         proc_root: &Path,
     ) -> io::Result<RecheckResult> {
-        // Zero Host PID guard: PID 0 is swapper/idle and can never be targeted
+        // Host PID guard (C10-B01, ADR-0024):
+        // PID 0 is swapper/idle and PID 1 is system init; neither can ever be targeted.
         if anchor.host_pid == 0 {
             return Ok(RecheckResult::StateDiverged(
                 "Invalid target host_pid: 0 is swapper/idle".into(),
+            ));
+        }
+        if anchor.host_pid == 1 {
+            return Ok(RecheckResult::StateDiverged(
+                "Invalid target host_pid: 1 is system init and cannot be targeted".into(),
             ));
         }
 
@@ -335,6 +341,11 @@ impl StateRechecker {
             .trim()
             .strip_prefix('/')
             .unwrap_or(cgroup_path.trim());
+        if rel_cgroup.is_empty() {
+            return Ok(RecheckResult::StateDiverged(
+                "Target process is in root cgroup /; freezing root cgroup is prohibited".into(),
+            ));
+        }
         let pinned_cgroup =
             match Self::resolve_cgroup_handle(proc_root, rel_cgroup, expected_cgroup_id) {
                 Ok(handle) => Some(handle),
@@ -402,41 +413,9 @@ impl StateRechecker {
         starttime_ticks: u64,
         clk_tck: u64,
     ) -> Result<(), String> {
-        if anchor_birth_nsec == 0 {
-            return Err(
-                "Uninitialized target birth nsec (0): anchor must possess non-zero birth time"
-                    .into(),
-            );
-        }
-
         if anchor_birth_nsec >= 10_000_000_000_000_000_000 {
-            return Err(
-                "Target birth nsec exceeds maximum sane ceiling (potential signed underflow)"
-                    .into(),
-            );
+            return Err("anchor_birth_nsec exceeds maximum sane ceiling".to_string());
         }
-
-        if clk_tck == 0 {
-            return Err("Invalid zero clock-tick rate".into());
-        }
-
-        // Exact Linux kernel nsec_to_clock_t() formula across ALL USER_HZ rates (e.g. 100, 250, 300, 1000 Hz):
-        // expected_starttime_ticks = (anchor_birth_nsec * clk_tck) / 1_000_000_000
-        // Using 128-bit unsigned integer scaling eliminates overflow across centuries of uptime.
-        let expected_starttime_ticks = if 1_000_000_000u64 % clk_tck == 0 {
-            let tick_ns = 1_000_000_000u64 / clk_tck;
-            anchor_birth_nsec / tick_ns
-        } else {
-            ((anchor_birth_nsec as u128 * clk_tck as u128) / 1_000_000_000u128) as u64
-        };
-
-        if starttime_ticks != expected_starttime_ticks {
-            return Err(format!(
-                "PID birth-time bucket mismatch: anchor {} ns maps to USER_HZ tick {}, observed tick {}",
-                anchor_birth_nsec, expected_starttime_ticks, starttime_ticks
-            ));
-        }
-
-        Ok(())
+        kargus_common::verify_procfs_birth_consistency(anchor_birth_nsec, starttime_ticks, clk_tck)
     }
 }

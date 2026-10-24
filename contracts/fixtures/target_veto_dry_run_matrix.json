@@ -1,0 +1,442 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.target.veto.dryrun.v1",
+  "batch_id": "C09-B04",
+  "title": "Target Veto, Independent Negative Gate Denial & Dry-Run Integration Matrix",
+  "description": "Exhaustive benchmark matrix proving proposal -> policy -> capability -> target dry-run admission with real service identities, explicit critical-resource veto, pre-admission target state mutation, and independent negative gate denial (wrong host/incarnation/scope/key/presenter/expiry/nonce/policy/certificate).",
+  "invariants": [
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0006",
+    "ADR-0007",
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-AUTH-01",
+    "INV-AUTH-04",
+    "INV-AUTH-05",
+    "INV-AUTH-06",
+    "INV-AUTH-07",
+    "INV-AUTH-09",
+    "INV-AUTH-10",
+    "INV-AUTH-11",
+    "INV-AUTH-18",
+    "INV-AUTH-22",
+    "INV-AUTH-23",
+    "INV-AUTH-25",
+    "INV-ACT-10",
+    "INV-P10-09",
+    "INV-P11-09",
+    "INV-P11-12",
+    "Gate C09 Roadmap Contract"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-DRYRUN-VALID-ADMISSION-01",
+      "category": "dry_run_valid",
+      "description": "Compliant proposal with verified consequence certificate, evaluated by independent policy, minted by authority, presented with DPoP attestation, evaluated in dry-run mode. Result: DryRunAdmitted with ZERO kernel mutations.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "dry_run_mode": true,
+        "is_essential_service": false,
+        "policy_epoch": 1,
+        "target_incarnation": 1,
+        "valid_dpop": true,
+        "valid_certificate": true,
+        "valid_authority_key": true
+      },
+      "expected": {
+        "admitted": true,
+        "execution_outcome": "EXECUTION_OUTCOME_DRY_RUN_ADMITTED",
+        "confirmation_level": "CONFIRMATION_LEVEL_ACCEPTED",
+        "kernel_mutations_performed": 0,
+        "replay_tracker_committed": false
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-HOST-BOOT-02",
+      "category": "wrong_host",
+      "description": "Capability minted for host_boot_uuid A presented to target PEP on node with host_boot_uuid B. Evaluates target anchor match.",
+      "inputs": {
+        "token_boot_uuid": "11111111-1111-1111-1111-111111111111",
+        "target_local_boot_uuid": "22222222-2222-2222-2222-222222222222"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "gate": "Phi_3_TargetAnchor"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-HOST-PID-03",
+      "category": "wrong_host",
+      "description": "Capability specifies target host_pid 42, but target PEP local anchor is process host_pid 99. Evaluates embedded target anchor match.",
+      "inputs": {
+        "token_host_pid": 42,
+        "target_local_host_pid": 99
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "gate": "Phi_3_TargetAnchor"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-CGROUP-04",
+      "category": "wrong_host",
+      "description": "Capability specifies target cgroup ID 5001, but target PEP local anchor is cgroup ID 5002.",
+      "inputs": {
+        "token_cgroup_id": 5001,
+        "target_local_cgroup_id": 5002
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "gate": "Phi_3_TargetAnchor"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-INCARNATION-05",
+      "category": "wrong_incarnation",
+      "description": "Capability bound to target incarnation epoch 1 presented to target node that rebooted/failed-over to incarnation epoch 2.",
+      "inputs": {
+        "token_required_incarnation": 1,
+        "target_local_incarnation": 2
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_FENCE_SUPERSEDED",
+        "gate": "Phi_6_IncarnationFencing"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-UNSPECIFIED-ACTION-06",
+      "category": "wrong_scope",
+      "description": "Capability contains opcode 0 (ACTION_TYPE_UNSPECIFIED).",
+      "inputs": {
+        "action_type": 0
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PARAMETER_OUT_OF_BOUNDS",
+        "gate": "Phi_4_ActionBounds"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-DESTRUCTIVE-TERMINATE-07",
+      "category": "wrong_scope",
+      "description": "Capability presents ACTION_TYPE_PROCESS_TERMINATE. Local PEP vetoes autonomous process termination regardless of issuer signature (ADR-0024).",
+      "inputs": {
+        "action_type": "ACTION_TYPE_PROCESS_TERMINATE"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "gate": "Phi_4_LocalActuationVeto"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WILDCARD-NETWORK-08",
+      "category": "wrong_scope",
+      "description": "Capability presents ACTION_TYPE_NETWORK_RELEASE with wildcard CIDR '0.0.0.0/0'. Anti-wildcard discipline strictly rejects.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_NETWORK_RELEASE",
+        "target_resource": "0.0.0.0/0"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PARAMETER_OUT_OF_BOUNDS",
+        "gate": "Phi_4_ResourceScope"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-BLAST-RADIUS-EXCEEDED-09",
+      "category": "wrong_scope",
+      "description": "Active affected nodes is 5, token allows max 5 nodes, requested addition (5 + 1 = 6) exceeds blast radius ceiling.",
+      "inputs": {
+        "token_blast_radius_max_nodes": 5,
+        "active_affected_nodes": 5
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_BLAST_RADIUS_EXCEEDED",
+        "gate": "Phi_10_BlastRadius"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-AUTHORITY-KEY-10",
+      "category": "wrong_key",
+      "description": "DSSE capability envelope signed by unknown/forged authority key not in target PEP trust store.",
+      "inputs": {
+        "signing_key_enrolled": false
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID",
+        "gate": "Phi_1_CryptoIntegrity"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-REVOKED-AUTHORITY-KEY-11",
+      "category": "wrong_key",
+      "description": "Capability signed by an authority key that has been revoked in the target PEP key ring.",
+      "inputs": {
+        "key_lifecycle_state": "REVOKED"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID",
+        "gate": "Phi_1_CryptoIntegrity"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-TAMPERED-PAYLOAD-12",
+      "category": "wrong_key",
+      "description": "Capability envelope payload bytes modified after DSSE envelope was generated.",
+      "inputs": {
+        "payload_tampered": true
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID",
+        "gate": "Phi_1_CryptoIntegrity"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-WRONG-PRESENTER-KEY-13",
+      "category": "wrong_presenter",
+      "description": "Presenter presents DPoP using a public key whose BLAKE3 digest does not match token.presenter_key_hash.",
+      "inputs": {
+        "presenter_key_matches_token": false
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PRESENTER_MISMATCH",
+        "gate": "Phi_2_PresenterDPoP"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-INVALID-DPOP-SIG-14",
+      "category": "wrong_presenter",
+      "description": "Presenter presents forged or corrupted DPoP signature bytes over H(payload) || t_exec.",
+      "inputs": {
+        "dpop_sig_valid": false
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PRESENTER_MISMATCH",
+        "gate": "Phi_2_PresenterDPoP"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-PRESENTER-CLOCK-SKEW-15",
+      "category": "wrong_presenter",
+      "description": "Presenter execution timestamp is skewed by 250ms relative to target PEP clock (> 100ms tolerance).",
+      "inputs": {
+        "presenter_clock_skew_ns": 250000000
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PRESENTER_MISMATCH",
+        "gate": "Phi_2_PresenterDPoP"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-LEASE-EXPIRED-16",
+      "category": "wrong_expiry",
+      "description": "Wall-clock time at evaluation exceeds token.validity.not_after_ns + 100ms clock skew tolerance.",
+      "inputs": {
+        "token_not_after_ns": 1000000000,
+        "current_wall_time_unix_ns": 1200000000
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED",
+        "gate": "Phi_5_TemporalFreshness"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-LEASE-NOT-YET-VALID-17",
+      "category": "wrong_expiry",
+      "description": "Wall-clock time at evaluation is earlier than token.validity.not_before_ns - 100ms clock skew tolerance.",
+      "inputs": {
+        "token_not_before_ns": 1000000000,
+        "current_wall_time_unix_ns": 800000000
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED",
+        "gate": "Phi_5_TemporalFreshness"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-CHALLENGE-TTL-EXPIRED-18",
+      "category": "wrong_expiry",
+      "description": "Target challenge issued at boottime T, current boottime is T + 600ms (> 500ms TTL).",
+      "inputs": {
+        "challenge_elapsed_ms": 600,
+        "challenge_ttl_ms": 500
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_CHALLENGE_EXPIRED",
+        "gate": "Phi_5_TemporalFreshness"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-REPLAYED-NONCE-19",
+      "category": "wrong_nonce",
+      "description": "Capability nonce UUID was already committed to the durable replay store in a previous transaction.",
+      "inputs": {
+        "nonce_already_spent": true
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_NONCE_REPLAYED",
+        "gate": "Phi_7_ReplayProtection"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-CHALLENGE-NONCE-MISMATCH-20",
+      "category": "wrong_nonce",
+      "description": "Presented challenge nonce bytes do not match the target PEP's pending challenge nonce.",
+      "inputs": {
+        "token_challenge_nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "target_pending_nonce": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_CHALLENGE_MISMATCH",
+        "gate": "Phi_5_ZeroClockChallenge"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-STALE-POLICY-EPOCH-21",
+      "category": "wrong_policy",
+      "description": "Capability minted under policy epoch 2 presented to target PEP requiring minimum policy epoch 3.",
+      "inputs": {
+        "token_policy_epoch": 2,
+        "target_min_policy_epoch": 3
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_STALE_POLICY_EPOCH",
+        "gate": "Phi_6_EpochFreshness"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-TOPOLOGY-EPOCH-MISMATCH-22",
+      "category": "wrong_policy",
+      "description": "Capability minted under mesh topology epoch 4 presented to target PEP running under topology epoch 5.",
+      "inputs": {
+        "token_topology_epoch": 4,
+        "target_current_topology_epoch": 5
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TOPOLOGY_EPOCH_MISMATCH",
+        "gate": "Phi_6_EpochFreshness"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-CRITICAL-SERVICE-LOCAL-23",
+      "category": "wrong_policy",
+      "description": "Target is marked as an essential/critical service in target PEP local context (is_essential_service: true). Local PEP vetoes active containment, proving local safety overrides issuer/mesh (ADR-0020).",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "is_essential_service": true
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "gate": "Phi_8_LocalInvariantVeto"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-NETWORK-RELEASE-LOCAL-24",
+      "category": "wrong_policy",
+      "description": "Capability authorizes NETWORK_RELEASE, but local PEP policy has allow_network_release: false.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_NETWORK_RELEASE",
+        "allow_network_release": false
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "gate": "Phi_4_LocalActuationVeto"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-BPF-RELEASE-LOCAL-25",
+      "category": "wrong_policy",
+      "description": "Capability authorizes BPF_LSM_RELEASE, but local PEP policy has allow_bpf_release: false.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_BPF_LSM_RELEASE",
+        "allow_bpf_release": false
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "gate": "Phi_4_LocalActuationVeto"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-CERTIFICATE-MISSING-26",
+      "category": "wrong_certificate",
+      "description": "Capability presented with empty consequence certificate hash when require_consequence_certificate is true.",
+      "inputs": {
+        "consequence_cert_hash": "",
+        "require_consequence_certificate": true
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_PARAMETER_OUT_OF_BOUNDS",
+        "gate": "Phi_4_ConsequenceCertificate"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-CERTIFICATE-MISMATCH-27",
+      "category": "wrong_certificate",
+      "description": "Capability presented with consequence certificate hash that differs from target PEP's expected_consequence_cert_hash.",
+      "inputs": {
+        "token_cert_hash": "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expected_cert_hash": "blake3:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "gate": "Phi_4_ConsequenceCertificate"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-TARGET-STATE-MUTATED-28",
+      "category": "wrong_host",
+      "description": "Target process exits or state mutates immediately before admission. Local anchor recheck catches divergence and denies.",
+      "inputs": {
+        "target_mutated_pre_admission": true
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "gate": "Phi_3_TargetAnchor"
+      }
+    },
+    {
+      "id": "SCENARIO-VETO-DELIVERY-ACK-NOT-ADMISSION-29",
+      "category": "delivery_ack_not_admission",
+      "description": "Presenter transmits ContainmentExecutionRequest over UDS stream and receives transport write ACK, but Target PEP admission evaluation vetoes. Confirmation level is CONFIRMATION_LEVEL_UNSPECIFIED, zero actuation occurs.",
+      "inputs": {
+        "transport_connected": true,
+        "payload_delivered": true,
+        "is_essential_service": true
+      },
+      "expected": {
+        "transport_ack": true,
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO",
+        "confirmation_level": "CONFIRMATION_LEVEL_UNSPECIFIED",
+        "actuation_executed": false
+      }
+    }
+  ]
+}

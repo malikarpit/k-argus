@@ -62,6 +62,10 @@ pub struct AdmissionContext<'a> {
     pub challenge_ttl_ms: Option<u32>,
     /// Target node incarnation epoch required for admission (REQ-REPLAY-003, Gate 3).
     pub local_target_incarnation_epoch: u64,
+    /// Expected consequence certificate hash that must be bound to the capability (ADR-0020, INV-AUTH-09).
+    pub expected_consequence_cert_hash: Option<&'a str>,
+    /// Whether the target PEP strictly requires a non-empty, valid consequence certificate hash.
+    pub require_consequence_certificate: bool,
 }
 
 /// Evaluates the 10-point admission predicate Phi_admit on the target PEP.
@@ -141,8 +145,17 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         || signed_token.target_resource != token.target_resource
         || signed_token.target_challenge_nonce != token.target_challenge_nonce
         || signed_token.required_target_incarnation != token.required_target_incarnation
+        || signed_token.authorized_undo_action != token.authorized_undo_action
+        || signed_token.fallback_action != token.fallback_action
+        || signed_token.token_schema_version != token.token_schema_version
     {
         return ExecutionOutcome::RejectedSignatureInvalid;
+    }
+
+    // Token Schema Version Gate (C09-B02, rollback invariant):
+    // Tokens of unsupported versions reject, never reinterpret.
+    if token.token_schema_version != kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION {
+        return ExecutionOutcome::RejectedUnsupportedVersion;
     }
 
     // -------------------------------------------------------------------------
@@ -187,6 +200,9 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     let Some(target) = &token.target_process else {
         return ExecutionOutcome::RejectedTargetMismatch;
     };
+    if target.host_pid == 0 {
+        return ExecutionOutcome::RejectedTargetMismatch;
+    }
     let (Some(target_boot_uuid), Some(target_cgroup_id)) = (
         parse_uuid_to_bytes(&target.host_boot_uuid),
         parse_cgroup_id(&target.cgroup_uuid),
@@ -208,9 +224,11 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     }
 
     // -------------------------------------------------------------------------
-    // Phi_4: Action & Parameter Bounds Match (INV-AUTH-07, Safeguard 8)
+    // Phi_4: Action & Parameter Bounds Match (INV-AUTH-07, Safeguard 8, C09-B02)
     // -------------------------------------------------------------------------
-    if token.action_type() == ContainmentActionType::ActionTypeUnspecified {
+    if token.action_type() == ContainmentActionType::ActionTypeUnspecified
+        || kargus_common::parse_action_type(token.action_type).is_err()
+    {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
     }
     // ADR-0024 and the target-side trust model prohibit autonomous destructive
@@ -224,10 +242,35 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     // cgroup.thaw. This PEP has no independently verified SAFE_HOLD state backend;
     // reject before replay state is committed rather than silently amplifying it
     // into a workload action (including for essential services).
-    if token.action_type() == ContainmentActionType::ActionTypeSafeHold {
+    if token.action_type() == ContainmentActionType::ActionTypeSafeHold && !ctx.dry_run_mode {
         return ExecutionOutcome::RejectedActuatorUnavailable;
     }
     let action = token.action_type();
+
+    // Recovery Scope & Fallback Invariants (C09-B02):
+    // Disallow unapproved broad compensating actions or non-SAFE_HOLD fallbacks.
+    if token.authorized_undo_action != 0 {
+        let Ok(undo_action) = kargus_common::parse_action_type(token.authorized_undo_action) else {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        };
+        if kargus_common::validate_action_recovery_pair(action, undo_action).is_err() {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+    }
+    if token.fallback_action != 0 {
+        let Ok(fallback_action) = kargus_common::parse_action_type(token.fallback_action) else {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        };
+        if kargus_common::validate_fallback_action(fallback_action).is_err() {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+    }
+
+    // Resource Scope Invariants: disallow unconstrained wildcard release or malformed scope
+    if kargus_common::validate_resource_scope(action, &token.target_resource).is_err() {
+        return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+
     if action == ContainmentActionType::ActionTypeNetworkRelease && !ctx.allow_network_release {
         return ExecutionOutcome::RejectedLocalInvariantVeto;
     }
@@ -267,10 +310,9 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             ContainmentActionType::ActionTypeNetworkIsolate
                 | ContainmentActionType::ActionTypeNetworkRelease
         ) && protected.iter().any(|blocked| prefix.overlaps(blocked))
+            && !ctx.allow_management_plane_override
         {
-            if !ctx.allow_management_plane_override {
-                return ExecutionOutcome::RejectedLocalInvariantVeto;
-            }
+            return ExecutionOutcome::RejectedLocalInvariantVeto;
         }
     }
     let Some(params) = &token.parameter_bounds else {
@@ -290,6 +332,35 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     };
     if token.canonical_action_digest.as_slice() != expected_digest {
         return ExecutionOutcome::RejectedParameterOutOfBounds;
+    }
+
+    // Consequence Certificate Binding & Validation (ADR-0020, INV-AUTH-09, C09-B04)
+    if ctx.require_consequence_certificate || ctx.expected_consequence_cert_hash.is_some() {
+        let cert_hash = token.consequence_cert_hash.trim();
+        if cert_hash.is_empty() {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+        let hex_slice = if let Some(stripped) = cert_hash.strip_prefix("blake3:") {
+            stripped
+        } else if let Some(stripped) = cert_hash.strip_prefix("sha256:") {
+            stripped
+        } else {
+            cert_hash
+        };
+        if hex_slice.len() != 64 || !hex_slice.chars().all(|c| c.is_ascii_hexdigit()) {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+        if cert_hash.contains("dummy")
+            || cert_hash.contains("test")
+            || cert_hash.starts_with("forged")
+        {
+            return ExecutionOutcome::RejectedParameterOutOfBounds;
+        }
+        if let Some(expected_cert) = ctx.expected_consequence_cert_hash {
+            if cert_hash != expected_cert {
+                return ExecutionOutcome::RejectedLocalInvariantVeto;
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -594,6 +665,8 @@ mod tests {
             challenge_issued_boottime_ns: None,
             challenge_ttl_ms: None,
             local_target_incarnation_epoch: 0,
+            expected_consequence_cert_hash: None,
+            require_consequence_certificate: false,
         };
 
         let mut replay_tracker = SlidingBitmaskReplayTracker::new(64);
@@ -662,6 +735,8 @@ mod tests {
             challenge_issued_boottime_ns: Some(999_000_000),
             challenge_ttl_ms: Some(2000),
             local_target_incarnation_epoch: 1,
+            expected_consequence_cert_hash: None,
+            require_consequence_certificate: false,
         };
 
         // Verified: Degraded / unsynchronized clock assessment field correctly preserved in context

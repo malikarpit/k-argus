@@ -67,6 +67,7 @@ impl DryRunTracer {
             ExecutionOutcome::RejectedChallengeMismatch => "REJECTED_CHALLENGE_MISMATCH",
             ExecutionOutcome::RejectedChallengeExpired => "REJECTED_CHALLENGE_EXPIRED",
             ExecutionOutcome::SafeHold => "SAFE_HOLD",
+            ExecutionOutcome::RejectedUnsupportedVersion => "REJECTED_UNSUPPORTED_VERSION",
             ExecutionOutcome::Unspecified => "UNSPECIFIED",
         };
 
