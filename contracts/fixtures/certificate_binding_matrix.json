@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.certificate.binding.v1",
+  "batch_id": "C08-B04",
+  "model_version": "SCM-v2.1.0-CERT-BINDING",
+  "description": "Golden benchmark matrix for typed consequence certificate binding, hard safety gates, inaction trajectory contrast, and receiving-boundary verification (C08-B04 / Problem 4 §8.8 / ADR-0004 / ADR-0020).",
+  "scenarios": [
+    {
+      "id": "SCENARIO-CERT-PROVED-ADMISSION-01",
+      "description": "Valid proved certificate with non-empty safe set, matching proposal fields, within validity window, non-critical service -> ADMIT.",
+      "inputs": {
+        "target_node_id": "proc-webserver",
+        "action_type": "CGROUP_FREEZE",
+        "wire_action_type": 1,
+        "affected_subgraph_size": 2,
+        "is_proved": true,
+        "assurance_class": "INTERVAL_OVERAPPROXIMATION",
+        "nominal_availability_impact": 0.010,
+        "worst_case_outage_prob": 0.025,
+        "is_critical_service": false,
+        "validity_window_ms": 500,
+        "elapsed_time_ms": 50
+      },
+      "expected": {
+        "verdict": "ADMIT",
+        "safe_set_empty": false,
+        "is_executable": true,
+        "can_mint_autonomous_authority": true,
+        "require_human_override": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-EMPTY-SAFE-SET-NON-EXECUTABLE-02",
+      "description": "Infeasible safe set: all candidate containment actions breach hard safety gates (SLO/blast radius). SAFE_HOLD emitted as non-executable fallback.",
+      "inputs": {
+        "target_node_id": "proc-isolated-app",
+        "candidate_actions_tested": ["RATE_LIMIT", "CGROUP_FREEZE", "NETWORK_ISOLATE", "KILL_PROCESS"],
+        "all_actions_breach_gates": true,
+        "forced_outage_prob": 0.20,
+        "slo_limit": 0.05
+      },
+      "expected": {
+        "verdict": "REJECT_EMPTY_SAFE_SET",
+        "safe_set_empty": true,
+        "is_executable": false,
+        "selected_action": "SAFE_HOLD",
+        "can_mint_autonomous_authority": false,
+        "require_human_override": true,
+        "rejection_reason": "Infeasible safe set: all candidate actions breach deterministic shield or SLO chance constraints"
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-TAMPERED-ACTION-REJECTED-03",
+      "description": "Certificate bound to CGROUP_FREEZE (wire 1), but proposal action tampered to KILL_PROCESS (wire 4) -> REJECT.",
+      "inputs": {
+        "cert_action": "CGROUP_FREEZE",
+        "cert_wire_action": 1,
+        "proposal_action": "PROCESS_TERMINATE",
+        "proposal_wire_action": 4
+      },
+      "expected": {
+        "verdict": "REJECT_FIELD_MISMATCH",
+        "error_code": "FIELD_MISMATCH_ACTION",
+        "can_mint_autonomous_authority": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-TAMPERED-SCOPE-REJECTED-04",
+      "description": "Certificate bound to blast radius 2, but proposal scope tampered to 15 nodes -> REJECT.",
+      "inputs": {
+        "cert_affected_count": 2,
+        "proposal_affected_count": 15
+      },
+      "expected": {
+        "verdict": "REJECT_FIELD_MISMATCH",
+        "error_code": "FIELD_MISMATCH_SCOPE",
+        "can_mint_autonomous_authority": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-TAMPERED-TARGET-REJECTED-05",
+      "description": "Certificate bound to host_pid 1234, but proposal target anchor specifies host_pid 9999 -> REJECT.",
+      "inputs": {
+        "cert_host_pid": 1234,
+        "proposal_host_pid": 9999
+      },
+      "expected": {
+        "verdict": "REJECT_FIELD_MISMATCH",
+        "error_code": "FIELD_MISMATCH_TARGET",
+        "can_mint_autonomous_authority": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-EXPIRED-VALIDITY-REJECTED-06",
+      "description": "Certificate validity window 500ms; current presentation time is 750ms after creation -> REJECT.",
+      "inputs": {
+        "validity_duration_ms": 500,
+        "presentation_delay_ms": 750
+      },
+      "expected": {
+        "verdict": "REJECT_EXPIRED",
+        "error_code": "CERTIFICATE_EXPIRED",
+        "can_mint_autonomous_authority": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-UNPROVED-REJECTS-AUTONOMOUS-07",
+      "description": "Consequence guarantee is SAMPLED_ESTIMATE (is_proved = false). Rejects autonomous authority minting.",
+      "inputs": {
+        "is_proved": false,
+        "assurance_class": "SAMPLED_ESTIMATE"
+      },
+      "expected": {
+        "verdict": "REJECT_UNPROVED_GUARANTEE",
+        "can_mint_autonomous_authority": false,
+        "require_human_override": true
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-CRITICAL-SERVICE-VETO-08",
+      "description": "Target is marked as critical service. Autonomous authority minting strictly vetoed without operator quorum.",
+      "inputs": {
+        "is_critical_service": true,
+        "proposed_action": "CGROUP_FREEZE"
+      },
+      "expected": {
+        "verdict": "REJECT_CRITICAL_SERVICE",
+        "can_mint_autonomous_authority": false,
+        "require_human_override": true
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-INACTION-CONTRAST-ACTIVE-THREAT-09",
+      "description": "Inaction trajectory evaluation demonstrates threat remains active (threat_severity=0.90, projected_loss=0.45). Proves SAFE_HOLD is not proof of harmlessness.",
+      "inputs": {
+        "threat_confidence": 0.90,
+        "action": "SAFE_HOLD"
+      },
+      "expected": {
+        "inaction_threat_active": true,
+        "inaction_projected_loss": 0.45,
+        "safe_hold_implies_harmless": false
+      }
+    },
+    {
+      "id": "SCENARIO-CERT-WEIGHTED-BENEFIT-CANNOT-CANCEL-SLO-10",
+      "description": "High security benefit (0.99) with weighted utility > 0 cannot cancel a 15% availability outage (SLO=5%). Hard safety gate 2 strictly eliminates action before Pareto selection.",
+      "inputs": {
+        "security_benefit": 0.99,
+        "worst_case_outage_prob": 0.15,
+        "slo_limit": 0.05,
+        "security_weight": 0.80,
+        "availability_weight": 0.20
+      },
+      "expected": {
+        "gate2_passed": false,
+        "eligible_for_pareto": false,
+        "is_selected": false,
+        "weighted_benefit_canceled_slo": false
+      }
+    }
+  ]
+}

@@ -236,7 +236,7 @@ void UdsStreamListener::stop() {
     peer_channel_.stop();
 }
 
-int UdsStreamListener::poll_channel_client(Channel& ch, short revents, const FrameCallback& callback) {
+int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ChannelFrameCallback& callback) {
     if (ch.client_fd < 0) return 0;
 
     bool close_after_dispatch = (revents & (POLLERR | POLLNVAL)) != 0;
@@ -261,7 +261,7 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, const Fra
                 }
                 const size_t frame_size = 4 + static_cast<size_t>(frame_len);
                 if (ch.rx_buffer.size() == frame_size) {
-                    callback(ch.rx_buffer.data() + 4, frame_len);
+                    callback(channel_type, ch.rx_buffer.data() + 4, frame_len);
                     // Send 4-byte receiver receipt ACK_OK (0x00000000) for end-to-end delivery proof (R-05)
                     uint8_t ack_payload[4] = {0, 0, 0, 0};
                     ::send(ch.client_fd, ack_payload, sizeof(ack_payload), MSG_NOSIGNAL);
@@ -310,6 +310,12 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, const Fra
 }
 
 int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& callback) {
+    return poll_and_dispatch(timeout_ms, [&](IngressChannel /*channel*/, const uint8_t* data, size_t len) {
+        callback(data, len);
+    });
+}
+
+int UdsStreamListener::poll_and_dispatch(int timeout_ms, const ChannelFrameCallback& callback) {
     if (local_channel_.server_fd < 0 && peer_channel_.server_fd < 0) return -1;
 
     constexpr auto kClientIdleTimeout = std::chrono::seconds(2);
@@ -407,10 +413,10 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& ca
 
     int total_frames = 0;
     if (local_cli_idx >= 0 && local_channel_.client_fd >= 0) {
-        total_frames += poll_channel_client(local_channel_, pfds[local_cli_idx].revents, callback);
+        total_frames += poll_channel_client(local_channel_, pfds[local_cli_idx].revents, IngressChannel::LOCAL_OBSERVATION, callback);
     }
     if (peer_cli_idx >= 0 && peer_channel_.client_fd >= 0) {
-        total_frames += poll_channel_client(peer_channel_, pfds[peer_cli_idx].revents, callback);
+        total_frames += poll_channel_client(peer_channel_, pfds[peer_cli_idx].revents, IngressChannel::PEER_MESH, callback);
     }
     return total_frames;
 }

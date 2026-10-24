@@ -10,7 +10,13 @@
 
 namespace kargus::assess {
 
+enum class IngressChannel : uint8_t {
+    LOCAL_OBSERVATION = 0,
+    PEER_MESH = 1
+};
+
 using FrameCallback = std::function<void(const uint8_t* data, size_t length)>;
+using ChannelFrameCallback = std::function<void(IngressChannel channel, const uint8_t* data, size_t length)>;
 
 /**
  * High-performance Unix Domain Socket (SOCK_STREAM) multi-channel listener.
@@ -48,6 +54,14 @@ public:
      * @return Number of complete frames dispatched, or -1 on error.
      */
     int poll_and_dispatch(int timeout_ms, const FrameCallback& callback);
+
+    /**
+     * Channel-aware poll and dispatch.
+     * @param timeout_ms Poll timeout in milliseconds
+     * @param callback Function invoked with IngressChannel indicator and complete frame
+     * @return Number of complete frames dispatched, or -1 on error.
+     */
+    int poll_and_dispatch(int timeout_ms, const ChannelFrameCallback& callback);
 
     /**
      * Shuts down connected clients and server sockets, and unlinks socket files.
@@ -100,7 +114,7 @@ private:
 
     [[nodiscard]] static bool bind_channel(Channel& ch);
     [[nodiscard]] static bool authenticate_peer(int fd, uint32_t expected_uid);
-    int poll_channel_client(Channel& ch, short revents, const FrameCallback& callback);
+    int poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ChannelFrameCallback& callback);
 
     Channel local_channel_;
     Channel peer_channel_;
