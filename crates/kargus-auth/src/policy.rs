@@ -5,7 +5,9 @@
 use kargus_common::{
     parse_cgroup_id, parse_uuid_to_bytes, ActionProposalObject, ContainmentActionType,
 };
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -44,6 +46,236 @@ pub enum PolicyEvaluationError {
     BpfReleaseDisabled,
     #[error("proposal impact or benefit score is NaN, infinite, or out of [0.0, 1.0] bounds")]
     InvalidScoreBounds,
+
+    // C09-B01 Independent Proposal Basis Validation variants:
+    #[error("proposal cites supporting evidence {0} that is not enrolled in authority store (INV-AUTH-22)")]
+    UnenrolledEvidence(String),
+    #[error("evidence signer {0} is not enrolled in authority trust store (INV-AUTH-23)")]
+    UnenrolledSigner(String),
+    #[error("evidence signer {0} is revoked in authority trust store (INV-AUTH-22)")]
+    RevokedSignerKey(String),
+    #[error("supporting evidence {0} is stale (age exceeds max allowed lease) (INV-AUTH-08)")]
+    StaleEvidence(String),
+    #[error("supporting evidence contains mutually contradictory observations: {0}")]
+    ContradictoryEvidence(String),
+    #[error("supporting evidence failure diversity {0} below required minimum {1}")]
+    InsufficientEvidenceDiversity(usize, usize),
+    #[error("consequence certificate {0} is not enrolled or verified in authority store")]
+    UnenrolledCertificate(String),
+    #[error("consequence certificate validity lease has expired")]
+    CertificateExpired,
+    #[error("consequence certificate indicates infeasible empty safe set; action is non-executable")]
+    InfeasibleSafeSet,
+    #[error("epistemic assurance class {0:?} is unproved; cannot authorize autonomous containment")]
+    UnsupportedConsequenceClass(EpistemicAssuranceClass),
+    #[error("target process {0} is not enrolled in local authority registry")]
+    TargetNotEnrolled(String),
+    #[error("target process {0} is a critical service; autonomous containment vetoed by local policy (INV-ACT-10)")]
+    CriticalTargetVeto(String),
+    #[error("target incarnation {0} is stale compared to active incarnation {1}")]
+    StaleTargetIncarnation(u64, u64),
+    #[error("proposed action exceeds target maximum permitted action ceiling")]
+    ActionExceedsTargetCeiling,
+    #[error("proposal supporting evidence count {0} exceeds maximum lookup budget {1} (anti-DoS)")]
+    ExcessiveEvidenceCount(usize, usize),
+    #[error("proposal contains empty supporting evidence basis; autonomous containment requires verified evidence")]
+    EmptyEvidenceBasis,
+}
+
+/// Epistemic assurance class of consequence evaluation (C08-B03, C08-B04, C09-B01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum EpistemicAssuranceClass {
+    StructuralBound = 0,
+    IntervalOverapproximation = 1,
+    BoundedEnumeration = 2,
+    CalibratedProbability = 3,
+    SampledEstimate = 4,
+    ComputeUnknown = 5,
+}
+
+impl EpistemicAssuranceClass {
+    /// True if and only if the assurance class represents a formally proved mathematical bound (C08-B03/B04).
+    #[inline]
+    pub fn is_proved_guarantee(&self) -> bool {
+        matches!(
+            self,
+            EpistemicAssuranceClass::StructuralBound
+                | EpistemicAssuranceClass::IntervalOverapproximation
+                | EpistemicAssuranceClass::BoundedEnumeration
+        )
+    }
+}
+
+/// Enrolled evidence record verified and indexed by Authority (Zone 3A).
+/// Prevents unauthenticated, unverified or fabricated claims from acting as proposal basis (INV-AUTH-22).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrolledEvidenceRecord {
+    pub evidence_id: String,
+    pub signer_key_id: String,
+    pub observation_time_ns: u64,
+    pub failure_domain: String,
+    pub modality: String,
+    pub observed_target_cgroup: Option<String>,
+    pub observed_target_pid: Option<u32>,
+    pub is_anomalous: bool,
+    pub claims_active_threat: bool,
+}
+
+/// Authority's view of verified evidence.
+pub trait EvidenceTrustStore: Send + Sync + std::fmt::Debug {
+    fn lookup_evidence(&self, evidence_id: &str) -> Option<EnrolledEvidenceRecord>;
+    fn is_signer_enrolled(&self, signer_key_id: &str) -> bool;
+    fn is_signer_revoked(&self, signer_key_id: &str) -> bool;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryEvidenceTrustStore {
+    evidence: HashMap<String, EnrolledEvidenceRecord>,
+    enrolled_signers: HashSet<String>,
+    revoked_signers: HashSet<String>,
+}
+
+impl InMemoryEvidenceTrustStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert_evidence(&mut self, record: EnrolledEvidenceRecord) {
+        self.evidence.insert(record.evidence_id.clone(), record);
+    }
+
+    pub fn enroll_signer(&mut self, signer_key_id: impl Into<String>) {
+        let key = signer_key_id.into();
+        self.revoked_signers.remove(&key);
+        self.enrolled_signers.insert(key);
+    }
+
+    pub fn revoke_signer(&mut self, signer_key_id: impl Into<String>) {
+        let key = signer_key_id.into();
+        self.enrolled_signers.remove(&key);
+        self.revoked_signers.insert(key);
+    }
+}
+
+impl EvidenceTrustStore for InMemoryEvidenceTrustStore {
+    fn lookup_evidence(&self, evidence_id: &str) -> Option<EnrolledEvidenceRecord> {
+        self.evidence.get(evidence_id).cloned()
+    }
+
+    fn is_signer_enrolled(&self, signer_key_id: &str) -> bool {
+        self.enrolled_signers.contains(signer_key_id)
+    }
+
+    fn is_signer_revoked(&self, signer_key_id: &str) -> bool {
+        self.revoked_signers.contains(signer_key_id)
+    }
+}
+
+/// Target workload enrolled in local authority jurisdiction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrolledTargetRecord {
+    pub host_boot_uuid: String,
+    pub cgroup_uuid: String,
+    pub workload_name: String,
+    pub is_critical_service: bool,
+    pub max_permitted_action: ContainmentActionType,
+    pub active_incarnation: u64,
+}
+
+pub trait TargetEnrollmentRegistry: Send + Sync + std::fmt::Debug {
+    fn lookup_target(&self, host_boot_uuid: &str, cgroup_uuid: &str) -> Option<EnrolledTargetRecord>;
+    fn is_critical_target(&self, host_boot_uuid: &str, cgroup_uuid: &str, host_pid: u32) -> bool;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryTargetRegistry {
+    targets: HashMap<(String, String), EnrolledTargetRecord>,
+    critical_pids: HashSet<u32>,
+    critical_cgroups: HashSet<String>,
+}
+
+impl InMemoryTargetRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn enroll_target(&mut self, target: EnrolledTargetRecord) {
+        let key = (target.host_boot_uuid.clone(), target.cgroup_uuid.clone());
+        if target.is_critical_service {
+            self.critical_cgroups.insert(target.cgroup_uuid.clone());
+        }
+        self.targets.insert(key, target);
+    }
+
+    pub fn mark_critical_pid(&mut self, pid: u32) {
+        self.critical_pids.insert(pid);
+    }
+
+    pub fn mark_critical_cgroup(&mut self, cgroup_uuid: impl Into<String>) {
+        self.critical_cgroups.insert(cgroup_uuid.into());
+    }
+}
+
+impl TargetEnrollmentRegistry for InMemoryTargetRegistry {
+    fn lookup_target(&self, host_boot_uuid: &str, cgroup_uuid: &str) -> Option<EnrolledTargetRecord> {
+        self.targets.get(&(host_boot_uuid.to_string(), cgroup_uuid.to_string())).cloned()
+    }
+
+    fn is_critical_target(&self, host_boot_uuid: &str, cgroup_uuid: &str, host_pid: u32) -> bool {
+        if host_pid == 1 || self.critical_pids.contains(&host_pid) {
+            return true;
+        }
+        if self.critical_cgroups.contains(cgroup_uuid) {
+            return true;
+        }
+        if let Some(target) = self.lookup_target(host_boot_uuid, cgroup_uuid) {
+            return target.is_critical_service;
+        }
+        false
+    }
+}
+
+/// Consequence Certificate record tracked by Authority.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConsequenceCertificateRecord {
+    pub certificate_id: String,
+    pub certificate_hash: String,
+    pub assurance_class: EpistemicAssuranceClass,
+    pub is_proved: bool,
+    pub is_executable: bool,
+    pub safe_set_empty: bool,
+    pub require_human_override: bool,
+    pub nominal_availability_loss: f64,
+    pub worst_case_outage_prob: f64,
+    pub valid_from_ns: u64,
+    pub valid_until_ns: u64,
+    pub supporting_evidence_digest: String,
+}
+
+pub trait CertificateStore: Send + Sync + std::fmt::Debug {
+    fn lookup_certificate(&self, cert_hash: &str) -> Option<ConsequenceCertificateRecord>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct InMemoryCertificateStore {
+    certs: HashMap<String, ConsequenceCertificateRecord>,
+}
+
+impl InMemoryCertificateStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert_certificate(&mut self, cert: ConsequenceCertificateRecord) {
+        self.certs.insert(cert.certificate_hash.clone(), cert);
+    }
+}
+
+impl CertificateStore for InMemoryCertificateStore {
+    fn lookup_certificate(&self, cert_hash: &str) -> Option<ConsequenceCertificateRecord> {
+        self.certs.get(cert_hash).cloned()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +291,12 @@ pub struct PolicyRuleSet {
     pub min_policy_epoch: u64,
     pub current_topology_epoch: u64,
     pub enforce_strict_certificate_binding: bool,
+    pub enforce_independent_basis_validation: bool,
+    pub max_supporting_evidence_count: usize,
+    pub min_effective_failure_domains: usize,
+    pub max_evidence_age_ns: u64,
+    pub require_proved_guarantee_for_autonomous: bool,
+    pub default_evidence_trust_domain: String,
 }
 
 impl Default for PolicyRuleSet {
@@ -77,21 +315,70 @@ impl Default for PolicyRuleSet {
             min_policy_epoch: 1,
             current_topology_epoch: 1,
             enforce_strict_certificate_binding: false,
+            enforce_independent_basis_validation: false,
+            max_supporting_evidence_count: 16,
+            min_effective_failure_domains: 1,
+            max_evidence_age_ns: 60_000_000_000, // 60 seconds
+            require_proved_guarantee_for_autonomous: true,
+            default_evidence_trust_domain: "spiffe://kargus.local".to_string(),
         }
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct PolicyEngine {
     rules: PolicyRuleSet,
+    evidence_store: Option<Arc<dyn EvidenceTrustStore>>,
+    target_registry: Option<Arc<dyn TargetEnrollmentRegistry>>,
+    certificate_store: Option<Arc<dyn CertificateStore>>,
 }
 
 impl PolicyEngine {
     pub fn new(rules: PolicyRuleSet) -> Self {
-        Self { rules }
+        Self {
+            rules,
+            evidence_store: None,
+            target_registry: None,
+            certificate_store: None,
+        }
+    }
+
+    pub fn with_stores(
+        mut self,
+        evidence_store: Option<Arc<dyn EvidenceTrustStore>>,
+        target_registry: Option<Arc<dyn TargetEnrollmentRegistry>>,
+        certificate_store: Option<Arc<dyn CertificateStore>>,
+    ) -> Self {
+        self.evidence_store = evidence_store;
+        self.target_registry = target_registry;
+        self.certificate_store = certificate_store;
+        self.rules.enforce_independent_basis_validation = true;
+        self
+    }
+
+    pub fn set_evidence_store(&mut self, store: Arc<dyn EvidenceTrustStore>) {
+        self.evidence_store = Some(store);
+    }
+
+    pub fn set_target_registry(&mut self, registry: Arc<dyn TargetEnrollmentRegistry>) {
+        self.target_registry = Some(registry);
+    }
+
+    pub fn set_certificate_store(&mut self, store: Arc<dyn CertificateStore>) {
+        self.certificate_store = Some(store);
     }
 
     /// Evaluates an ActionProposalObject (O4) and determines if a capability token can be minted.
     pub fn evaluate(&self, proposal: &ActionProposalObject) -> Result<(), PolicyEvaluationError> {
+        self.evaluate_at(proposal, 0)
+    }
+
+    /// Evaluates an ActionProposalObject (O4) with wall-clock time context for freshness checks.
+    pub fn evaluate_at(
+        &self,
+        proposal: &ActionProposalObject,
+        current_wall_time_unix_ns: u64,
+    ) -> Result<(), PolicyEvaluationError> {
         if proposal.proposal_time_ns == 0 {
             return Err(PolicyEvaluationError::InvalidTimestamp);
         }
@@ -243,6 +530,193 @@ impl PolicyEngine {
                 format!("{:.2}", proposal.estimated_security_benefit),
                 format!("{:.2}", self.rules.min_security_benefit),
             ));
+        }
+
+        // 6. Independent Proposal Basis Validation (C09-B01 / ADR-0020 / Problem 5)
+        if self.rules.enforce_independent_basis_validation
+            || self.evidence_store.is_some()
+            || self.target_registry.is_some()
+            || self.certificate_store.is_some()
+        {
+            self.validate_proposal_basis(proposal, current_wall_time_unix_ns)?;
+        }
+
+        Ok(())
+    }
+
+    /// Independently validates the evidence, target enrollment, and certificate basis of a proposal.
+    /// Core Doctrine: Proposer-supplied probability, support, and criticality are NEVER trusted on their face.
+    pub fn validate_proposal_basis(
+        &self,
+        proposal: &ActionProposalObject,
+        current_wall_time_unix_ns: u64,
+    ) -> Result<(), PolicyEvaluationError> {
+        let ev_count = proposal.supporting_evidence_ids.len();
+        if ev_count > self.rules.max_supporting_evidence_count {
+            return Err(PolicyEvaluationError::ExcessiveEvidenceCount(
+                ev_count,
+                self.rules.max_supporting_evidence_count,
+            ));
+        }
+        if ev_count == 0 {
+            return Err(PolicyEvaluationError::EmptyEvidenceBasis);
+        }
+
+        // 1. Evidence Trust Store validation
+        if let Some(store) = &self.evidence_store {
+            let mut resolved_evidence = Vec::with_capacity(ev_count);
+            let mut failure_domains = HashSet::new();
+
+            for ev_id in &proposal.supporting_evidence_ids {
+                let record = store
+                    .lookup_evidence(ev_id)
+                    .ok_or_else(|| PolicyEvaluationError::UnenrolledEvidence(ev_id.clone()))?;
+
+                if store.is_signer_revoked(&record.signer_key_id) {
+                    return Err(PolicyEvaluationError::RevokedSignerKey(record.signer_key_id.clone()));
+                }
+                if !store.is_signer_enrolled(&record.signer_key_id) {
+                    return Err(PolicyEvaluationError::UnenrolledSigner(record.signer_key_id.clone()));
+                }
+
+                if current_wall_time_unix_ns > 0 {
+                    if current_wall_time_unix_ns > record.observation_time_ns + self.rules.max_evidence_age_ns {
+                        return Err(PolicyEvaluationError::StaleEvidence(ev_id.clone()));
+                    }
+                }
+
+                failure_domains.insert(record.failure_domain.clone());
+                resolved_evidence.push(record);
+            }
+
+            // Contradiction detection across resolved evidence
+            for i in 0..resolved_evidence.len() {
+                for j in (i + 1)..resolved_evidence.len() {
+                    let e1 = &resolved_evidence[i];
+                    let e2 = &resolved_evidence[j];
+
+                    if let (Some(cg1), Some(cg2)) = (&e1.observed_target_cgroup, &e2.observed_target_cgroup) {
+                        if cg1 != cg2 {
+                            return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
+                                "evidence {} and {} assert different target cgroups: {} vs {}",
+                                e1.evidence_id, e2.evidence_id, cg1, cg2
+                            )));
+                        }
+                    }
+
+                    if let (Some(pid1), Some(pid2)) = (&e1.observed_target_pid, &e2.observed_target_pid) {
+                        if pid1 != pid2 {
+                            return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
+                                "evidence {} and {} assert different target PIDs: {} vs {}",
+                                e1.evidence_id, e2.evidence_id, pid1, pid2
+                            )));
+                        }
+                    }
+
+                    if e1.modality == e2.modality
+                        && e1.observed_target_cgroup == e2.observed_target_cgroup
+                        && (e1.is_anomalous != e2.is_anomalous || e1.claims_active_threat != e2.claims_active_threat)
+                    {
+                        return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
+                            "evidence {} and {} assert contradictory anomaly/threat status for modality {}",
+                            e1.evidence_id, e2.evidence_id, e1.modality
+                        )));
+                    }
+                }
+            }
+
+            let num_domains = failure_domains.len();
+            if num_domains < self.rules.min_effective_failure_domains {
+                return Err(PolicyEvaluationError::InsufficientEvidenceDiversity(
+                    num_domains,
+                    self.rules.min_effective_failure_domains,
+                ));
+            }
+        }
+
+        // 2. Target Enrollment & Local Criticality Veto
+        if let Some(target_reg) = &self.target_registry {
+            let target_proc = proposal
+                .target_process
+                .as_ref()
+                .ok_or(PolicyEvaluationError::MissingTargetProcess)?;
+
+            let enrolled = target_reg
+                .lookup_target(&target_proc.host_boot_uuid, &target_proc.cgroup_uuid)
+                .ok_or_else(|| {
+                    PolicyEvaluationError::TargetNotEnrolled(format!(
+                        "{}/{}",
+                        target_proc.host_boot_uuid, target_proc.cgroup_uuid
+                    ))
+                })?;
+
+            if proposal.required_target_incarnation > 0
+                && proposal.required_target_incarnation < enrolled.active_incarnation
+            {
+                return Err(PolicyEvaluationError::StaleTargetIncarnation(
+                    proposal.required_target_incarnation,
+                    enrolled.active_incarnation,
+                ));
+            }
+
+            // INDEPENDENT CRITICAL TARGET VETO: NEVER TRUST PROPOSER-SUPPLIED CRITICALITY
+            let is_critical = target_reg.is_critical_target(
+                &target_proc.host_boot_uuid,
+                &target_proc.cgroup_uuid,
+                target_proc.host_pid,
+            );
+            if is_critical {
+                return Err(PolicyEvaluationError::CriticalTargetVeto(format!(
+                    "host_pid={} cgroup={}",
+                    target_proc.host_pid, target_proc.cgroup_uuid
+                )));
+            }
+
+            if proposal.action_type() as u32 > enrolled.max_permitted_action as u32 {
+                return Err(PolicyEvaluationError::ActionExceedsTargetCeiling);
+            }
+        }
+
+        // 3. Consequence Certificate Store validation
+        if let Some(cert_store) = &self.certificate_store {
+            let cert = cert_store
+                .lookup_certificate(&proposal.consequence_certificate_hash)
+                .ok_or_else(|| {
+                    PolicyEvaluationError::UnenrolledCertificate(
+                        proposal.consequence_certificate_hash.clone(),
+                    )
+                })?;
+
+            if current_wall_time_unix_ns > 0 {
+                if current_wall_time_unix_ns < cert.valid_from_ns
+                    || current_wall_time_unix_ns > cert.valid_until_ns
+                {
+                    return Err(PolicyEvaluationError::CertificateExpired);
+                }
+            }
+
+            if cert.safe_set_empty || !cert.is_executable {
+                return Err(PolicyEvaluationError::InfeasibleSafeSet);
+            }
+
+            let is_autonomous_containment = matches!(
+                proposal.action_type(),
+                ContainmentActionType::ActionTypeCgroupFreeze
+                    | ContainmentActionType::ActionTypeBpfLsmBlock
+                    | ContainmentActionType::ActionTypeNetworkIsolate
+            );
+
+            if is_autonomous_containment && self.rules.require_proved_guarantee_for_autonomous {
+                if !cert.is_proved || !cert.assurance_class.is_proved_guarantee() {
+                    return Err(PolicyEvaluationError::UnsupportedConsequenceClass(
+                        cert.assurance_class,
+                    ));
+                }
+            }
+
+            if cert.require_human_override {
+                return Err(PolicyEvaluationError::HumanApprovalRequired);
+            }
         }
 
         Ok(())
@@ -681,5 +1155,443 @@ mod tests {
         );
         assert!(p.consequence_certificate_hash.starts_with("blake3:"));
         assert!(engine.evaluate(&p).is_ok());
+    }
+
+    // --- C09-B01 Independent Proposal Basis Validation Test Suite ---
+
+    fn bind_valid_consequence_cert(
+        proposal: &mut ActionProposalObject,
+        cert_store: &mut InMemoryCertificateStore,
+        assurance: EpistemicAssuranceClass,
+        is_proved: bool,
+        is_executable: bool,
+        safe_set_empty: bool,
+    ) {
+        let cert_hash = compute_consequence_certificate_hash(proposal);
+        proposal.consequence_certificate_hash = cert_hash.clone();
+        cert_store.insert_certificate(ConsequenceCertificateRecord {
+            certificate_id: format!("cert-{}", proposal.proposal_id),
+            certificate_hash: cert_hash,
+            assurance_class: assurance,
+            is_proved,
+            is_executable,
+            safe_set_empty,
+            require_human_override: proposal.require_human_override,
+            nominal_availability_loss: proposal.estimated_availability_impact,
+            worst_case_outage_prob: 0.10,
+            valid_from_ns: 1_699_999_999_000,
+            valid_until_ns: 1_700_000_100_000,
+            supporting_evidence_digest: "blake3:feedcafe".to_string(),
+        });
+    }
+
+    fn setup_test_basis_fixtures() -> (
+        InMemoryEvidenceTrustStore,
+        InMemoryTargetRegistry,
+        InMemoryCertificateStore,
+        ActionProposalObject,
+    ) {
+        let mut evidence_store = InMemoryEvidenceTrustStore::new();
+        evidence_store.enroll_signer("key-zone1-broker-01");
+        evidence_store.insert_evidence(EnrolledEvidenceRecord {
+            evidence_id: "ev-exec-001".to_string(),
+            signer_key_id: "key-zone1-broker-01".to_string(),
+            observation_time_ns: 1_700_000_000_000,
+            failure_domain: "sensor-host-01-ebpf".to_string(),
+            modality: "PROCESS_EXEC".to_string(),
+            observed_target_cgroup: Some("24576".to_string()),
+            observed_target_pid: Some(1234),
+            is_anomalous: true,
+            claims_active_threat: true,
+        });
+        evidence_store.insert_evidence(EnrolledEvidenceRecord {
+            evidence_id: "ev-net-002".to_string(),
+            signer_key_id: "key-zone1-broker-01".to_string(),
+            observation_time_ns: 1_700_000_000_100,
+            failure_domain: "sensor-host-01-tc".to_string(),
+            modality: "SOCKET_CONNECT".to_string(),
+            observed_target_cgroup: Some("24576".to_string()),
+            observed_target_pid: Some(1234),
+            is_anomalous: true,
+            claims_active_threat: true,
+        });
+
+        let mut target_registry = InMemoryTargetRegistry::new();
+        target_registry.enroll_target(EnrolledTargetRecord {
+            host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+            cgroup_uuid: "24576".to_string(),
+            workload_name: "web-worker".to_string(),
+            is_critical_service: false,
+            max_permitted_action: ContainmentActionType::ActionTypeCgroupFreeze,
+            active_incarnation: 1,
+        });
+
+        let mut cert_store = InMemoryCertificateStore::new();
+
+        let mut proposal = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "valid-blake3",
+            0.05,
+            0.95,
+        );
+        proposal.supporting_evidence_ids = vec!["ev-exec-001".to_string(), "ev-net-002".to_string()];
+
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+
+        (evidence_store, target_registry, cert_store, proposal)
+    }
+
+    #[test]
+    fn test_basis_valid_admission_01() {
+        let (ev_store, target_reg, cert_store, proposal) = setup_test_basis_fixtures();
+        let mut rules = PolicyRuleSet::default();
+        rules.min_effective_failure_domains = 2;
+        let engine = PolicyEngine::new(rules).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert!(res.is_ok(), "Expected valid admission, got {:?}", res);
+    }
+
+    #[test]
+    fn test_basis_unenrolled_evidence_rejected_02() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        proposal.supporting_evidence_ids.push("ev-fabricated-bogus-999".to_string());
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::UnenrolledEvidence(
+                "ev-fabricated-bogus-999".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_revoked_signer_rejected_03() {
+        let (mut ev_store, target_reg, cert_store, proposal) = setup_test_basis_fixtures();
+        ev_store.revoke_signer("key-zone1-broker-01");
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::RevokedSignerKey(
+                "key-zone1-broker-01".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_unenrolled_signer_rejected_04() {
+        let (mut ev_store, target_reg, mut cert_store, proposal) = setup_test_basis_fixtures();
+        ev_store.insert_evidence(EnrolledEvidenceRecord {
+            evidence_id: "ev-untrusted-001".to_string(),
+            signer_key_id: "key-foreign-attacker-99".to_string(),
+            observation_time_ns: 1_700_000_000_000,
+            failure_domain: "sensor-foreign".to_string(),
+            modality: "PROCESS_EXEC".to_string(),
+            observed_target_cgroup: Some("24576".to_string()),
+            observed_target_pid: Some(1234),
+            is_anomalous: true,
+            claims_active_threat: true,
+        });
+        let mut p = proposal;
+        p.supporting_evidence_ids = vec!["ev-untrusted-001".to_string()];
+        bind_valid_consequence_cert(
+            &mut p,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&p, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::UnenrolledSigner(
+                "key-foreign-attacker-99".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_stale_evidence_rejected_05() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        // Current time is 120s after evidence observation; default max_age is 60s
+        let current_time_ns = 1_700_000_000_000 + 120_000_000_000;
+        let cert_hash = compute_consequence_certificate_hash(&proposal);
+        proposal.consequence_certificate_hash = cert_hash.clone();
+        cert_store.insert_certificate(ConsequenceCertificateRecord {
+            certificate_id: format!("cert-{}", proposal.proposal_id),
+            certificate_hash: cert_hash,
+            assurance_class: EpistemicAssuranceClass::IntervalOverapproximation,
+            is_proved: true,
+            is_executable: true,
+            safe_set_empty: false,
+            require_human_override: false,
+            nominal_availability_loss: 0.05,
+            worst_case_outage_prob: 0.10,
+            valid_from_ns: 1_699_999_999_000,
+            valid_until_ns: current_time_ns + 10_000_000_000, // Valid certificate window
+            supporting_evidence_digest: "blake3:feedcafe".to_string(),
+        });
+
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, current_time_ns);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::StaleEvidence(
+                "ev-exec-001".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_contradictory_evidence_rejected_06() {
+        let (mut ev_store, target_reg, mut cert_store, proposal) = setup_test_basis_fixtures();
+        // Insert contradictory evidence item for same target and modality
+        ev_store.insert_evidence(EnrolledEvidenceRecord {
+            evidence_id: "ev-exec-contradictory".to_string(),
+            signer_key_id: "key-zone1-broker-01".to_string(),
+            observation_time_ns: 1_700_000_000_010,
+            failure_domain: "sensor-host-01-ebpf".to_string(),
+            modality: "PROCESS_EXEC".to_string(),
+            observed_target_cgroup: Some("24576".to_string()),
+            observed_target_pid: Some(1234),
+            is_anomalous: false, // Contradicts ev-exec-001 which asserts true!
+            claims_active_threat: false,
+        });
+        let mut p = proposal;
+        p.supporting_evidence_ids.push("ev-exec-contradictory".to_string());
+        bind_valid_consequence_cert(
+            &mut p,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&p, 1_700_000_000_050);
+        match res {
+            Err(PolicyEvaluationError::ContradictoryEvidence(_)) => {}
+            other => panic!("Expected ContradictoryEvidence, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_basis_insufficient_diversity_rejected_07() {
+        let (mut ev_store, target_reg, mut cert_store, proposal) = setup_test_basis_fixtures();
+        // Set both evidence items to the exact same failure domain
+        ev_store.insert_evidence(EnrolledEvidenceRecord {
+            evidence_id: "ev-single-domain-2".to_string(),
+            signer_key_id: "key-zone1-broker-01".to_string(),
+            observation_time_ns: 1_700_000_000_020,
+            failure_domain: "sensor-host-01-ebpf".to_string(), // Duplicate domain!
+            modality: "FILE_OPEN".to_string(),
+            observed_target_cgroup: Some("24576".to_string()),
+            observed_target_pid: Some(1234),
+            is_anomalous: true,
+            claims_active_threat: true,
+        });
+        let mut p = proposal;
+        p.supporting_evidence_ids = vec!["ev-exec-001".to_string(), "ev-single-domain-2".to_string()];
+        bind_valid_consequence_cert(
+            &mut p,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+
+        let mut rules = PolicyRuleSet::default();
+        rules.min_effective_failure_domains = 2; // Requires at least 2 distinct domains
+        let engine = PolicyEngine::new(rules).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&p, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::InsufficientEvidenceDiversity(1, 2))
+        );
+    }
+
+    #[test]
+    fn test_basis_unenrolled_target_rejected_08() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        // Modify target anchor to unmanaged workload
+        if let Some(target) = proposal.target_process.as_mut() {
+            target.cgroup_uuid = "99999".to_string();
+        }
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::TargetNotEnrolled(
+                "11111111-2222-3333-4444-555555555555/99999".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_critical_target_veto_09() {
+        let (ev_store, mut target_reg, cert_store, proposal) = setup_test_basis_fixtures();
+        // Mark the target cgroup as critical in Authority's registry
+        target_reg.mark_critical_cgroup("24576");
+        // Proposer sets require_human_override = false, but Authority must independently veto!
+        assert!(!proposal.require_human_override);
+
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::CriticalTargetVeto(
+                "host_pid=1234 cgroup=24576".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_unproved_consequence_rejected_10() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        // Update certificate to SampledEstimate with is_proved = false
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::SampledEstimate,
+            false,
+            true,
+            false,
+        );
+
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::UnsupportedConsequenceClass(
+                EpistemicAssuranceClass::SampledEstimate
+            ))
+        );
+    }
+
+    #[test]
+    fn test_basis_excessive_evidence_dos_rejected_11() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        // Provide 25 evidence IDs exceeding cap of 16
+        proposal.supporting_evidence_ids = (0..25).map(|i| format!("ev-{:03}", i)).collect();
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            true,
+            false,
+        );
+
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(
+            res,
+            Err(PolicyEvaluationError::ExcessiveEvidenceCount(25, 16))
+        );
+    }
+
+    #[test]
+    fn test_basis_empty_safe_set_rejected_12() {
+        let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
+        // Consequence certificate indicates empty safe set
+        bind_valid_consequence_cert(
+            &mut proposal,
+            &mut cert_store,
+            EpistemicAssuranceClass::IntervalOverapproximation,
+            true,
+            false,
+            true,
+        );
+
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(ev_store)),
+            Some(Arc::new(target_reg)),
+            Some(Arc::new(cert_store)),
+        );
+
+        let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
+        assert_eq!(res, Err(PolicyEvaluationError::InfeasibleSafeSet));
     }
 }

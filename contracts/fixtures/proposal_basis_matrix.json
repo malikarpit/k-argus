@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.proposal.basis.v1",
+  "batch_id": "C09-B01",
+  "description": "Golden benchmark matrix for independent proposal basis validation in Zone 3A Policy Authority (C09-B01 / Problem 5 / ADR-0020 / ADR-0022). Proves that compromised Zone 2 cannot expand authority via fabricated, stale, contradictory, unproved, or unenrolled claims.",
+  "scenarios": [
+    {
+      "id": "SCENARIO-BASIS-VALID-ADMISSION-01",
+      "description": "Valid proposal basis: enrolled evidence across 2 distinct failure domains, enrolled valid signer, fresh timestamps, non-critical enrolled target, and proved certificate -> ADMIT.",
+      "inputs": {
+        "evidence_ids": ["ev-exec-001", "ev-net-002"],
+        "signer_key_id": "key-zone1-broker-01",
+        "signer_enrolled": true,
+        "signer_revoked": false,
+        "evidence_age_ms": 100,
+        "distinct_failure_domains": ["sensor-host-01-ebpf", "sensor-host-01-tc"],
+        "target_boot_uuid": "11111111-2222-3333-4444-555555555555",
+        "target_cgroup_uuid": "24576",
+        "target_host_pid": 1234,
+        "target_enrolled": true,
+        "target_is_critical": false,
+        "proposer_claimed_human_override": false,
+        "certificate_assurance_class": "INTERVAL_OVERAPPROXIMATION",
+        "certificate_is_proved": true,
+        "certificate_safe_set_empty": false,
+        "certificate_is_executable": true
+      },
+      "expected": {
+        "verdict": "ADMIT",
+        "can_mint_autonomous_authority": true,
+        "error_code": null
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-UNENROLLED-EVIDENCE-REJECTED-02",
+      "description": "Compromised Zone 2 submits arbitrary fabricated evidence ID not tracked in Authority trust store -> REJECT_UNENROLLED_EVIDENCE.",
+      "inputs": {
+        "evidence_ids": ["ev-fabricated-bogus-999"],
+        "signer_key_id": "key-zone1-broker-01",
+        "evidence_enrolled": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "UNENROLLED_EVIDENCE",
+        "rejection_reason": "proposal cites supporting evidence that is not enrolled in authority store"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-REVOKED-SIGNER-REJECTED-03",
+      "description": "Supporting evidence signed by a compromised or revoked Zone 1 signing key -> REJECT_REVOKED_SIGNER.",
+      "inputs": {
+        "evidence_ids": ["ev-tainted-001"],
+        "signer_key_id": "key-zone1-compromised-03",
+        "signer_enrolled": true,
+        "signer_revoked": true
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "REVOKED_SIGNER_KEY",
+        "rejection_reason": "evidence signer is revoked in authority trust store"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-UNENROLLED-SIGNER-REJECTED-04",
+      "description": "Supporting evidence signed by an unknown or foreign key not in the trust store -> REJECT_UNENROLLED_SIGNER.",
+      "inputs": {
+        "evidence_ids": ["ev-untrusted-001"],
+        "signer_key_id": "key-foreign-attacker-99",
+        "signer_enrolled": false,
+        "signer_revoked": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "UNENROLLED_SIGNER",
+        "rejection_reason": "evidence signer is not enrolled in authority trust store"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-STALE-EVIDENCE-REJECTED-05",
+      "description": "Compromised Zone 2 attempts replay using expired evidence older than maximum freshness lease (60s) -> REJECT_STALE_EVIDENCE.",
+      "inputs": {
+        "evidence_ids": ["ev-stale-001"],
+        "signer_key_id": "key-zone1-broker-01",
+        "evidence_age_ms": 120000,
+        "max_allowed_age_ms": 60000
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "STALE_EVIDENCE",
+        "rejection_reason": "supporting evidence is stale (age exceeds max allowed lease)"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-CONTRADICTORY-EVIDENCE-REJECTED-06",
+      "description": "Supporting evidence items assert contradictory state for the same target and modality (anomalous vs normal) -> REJECT_CONTRADICTORY_EVIDENCE.",
+      "inputs": {
+        "evidence_ids": ["ev-exploit-asserted-001", "ev-normal-asserted-002"],
+        "conflicting_claims": true,
+        "modality": "PROCESS_EXEC"
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "CONTRADICTORY_EVIDENCE",
+        "rejection_reason": "supporting evidence contains mutually contradictory observations"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-INSUFFICIENT-DIVERSITY-REJECTED-07",
+      "description": "Multiple evidence IDs all originate from the single same failure domain (N_eff = 1 < 2 required) -> REJECT_INSUFFICIENT_DIVERSITY.",
+      "inputs": {
+        "evidence_ids": ["ev-probe1-a", "ev-probe1-b", "ev-probe1-c"],
+        "failure_domains": ["sensor-host-01-ebpf", "sensor-host-01-ebpf", "sensor-host-01-ebpf"],
+        "min_required_domains": 2
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "INSUFFICIENT_EVIDENCE_DIVERSITY",
+        "rejection_reason": "supporting evidence failure diversity below required minimum"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-UNENROLLED-TARGET-REJECTED-08",
+      "description": "Proposal targets a cgroup or host boot UUID not registered in the local authority target inventory -> REJECT_TARGET_NOT_ENROLLED.",
+      "inputs": {
+        "target_boot_uuid": "99999999-9999-9999-9999-999999999999",
+        "target_cgroup_uuid": "99999",
+        "target_enrolled": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "TARGET_NOT_ENROLLED",
+        "rejection_reason": "target process is not enrolled in local authority registry"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-CRITICAL-TARGET-VETO-09",
+      "description": "Target is classified as critical in Authority's local registry; proposer claims require_human_override = false; Authority ignores proposer and vetoes autonomous containment -> REJECT_CRITICAL_TARGET_VETO.",
+      "inputs": {
+        "target_boot_uuid": "11111111-2222-3333-4444-555555555555",
+        "target_cgroup_uuid": "24576",
+        "target_host_pid": 1,
+        "target_enrolled": true,
+        "target_is_critical": true,
+        "proposer_claimed_human_override": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "CRITICAL_TARGET_VETO",
+        "rejection_reason": "target process is a critical service; autonomous containment vetoed by local policy"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-UNPROVED-CONSEQUENCE-REJECTED-10",
+      "description": "Certificate is tagged with SAMPLED_ESTIMATE (unproved statistical estimate); autonomous path strictly requires a proved mathematical bound -> REJECT_UNSUPPORTED_CONSEQUENCE_CLASS.",
+      "inputs": {
+        "certificate_assurance_class": "SAMPLED_ESTIMATE",
+        "certificate_is_proved": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "UNSUPPORTED_CONSEQUENCE_CLASS",
+        "rejection_reason": "epistemic assurance class is unproved; cannot authorize autonomous containment"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-EXCESSIVE-EVIDENCE-DOS-REJECTED-11",
+      "description": "Proposal provides 25 supporting evidence IDs exceeding anti-DoS lookup bound of 16 -> REJECT_EXCESSIVE_EVIDENCE_COUNT.",
+      "inputs": {
+        "evidence_count": 25,
+        "max_allowed_evidence_count": 16
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "EXCESSIVE_EVIDENCE_COUNT",
+        "rejection_reason": "proposal supporting evidence count exceeds maximum lookup budget"
+      }
+    },
+    {
+      "id": "SCENARIO-BASIS-EMPTY-SAFE-SET-REJECTED-12",
+      "description": "Consequence certificate specifies safe_set_empty = true (all candidate containment actions breach safety constraints) -> REJECT_INFEASIBLE_SAFE_SET.",
+      "inputs": {
+        "certificate_safe_set_empty": true,
+        "certificate_is_executable": false
+      },
+      "expected": {
+        "verdict": "REJECT",
+        "can_mint_autonomous_authority": false,
+        "error_code": "INFEASIBLE_SAFE_SET",
+        "rejection_reason": "consequence certificate indicates infeasible empty safe set; action is non-executable"
+      }
+    }
+  ]
+}
