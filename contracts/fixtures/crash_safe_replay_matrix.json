@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.crash.safe.replay.v1",
+  "batch_id": "C09-B03",
+  "description": "Golden benchmark matrix for crash-safe expiry, replay, and revocation verification (C09-B03 / ADR-0004 / ADR-0017 / ADR-0020 / Gate C09). Verifies target-local boottime challenge semantics, suspend expiration, reboot anchor fences, durable WAL crash consistency, rollback detection, key lifecycle rotation, and instant revocation of outstanding tokens.",
+  "scenarios": [
+    {
+      "id": "SCENARIO-CRASH-SAFE-NORMAL-COMMIT-01",
+      "description": "Valid forward capability presented against clean DurablePepReplayStore -> ADMITTED_AND_ENFORCED and committed to WAL.",
+      "category": "durable_wal",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-DUPLICATE-PRESENTATION-REJECTED-02",
+      "description": "Same capability presented twice in same session -> second presentation rejected with REJECTED_NONCE_REPLAYED.",
+      "category": "nonce_linearization",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_NONCE_REPLAYED",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-RESTART-RECOVERY-REPLAY-REJECTED-03",
+      "description": "Token committed, store crashes/restarts, same token presented post-recovery -> rejected with REJECTED_NONCE_REPLAYED.",
+      "category": "crash_consistency",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_NONCE_REPLAYED",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-TORN-WAL-WRITE-RECOVERY-04",
+      "description": "Unsynced trailing partial record in WAL -> truncated cleanly on reopen, previous records preserved as replayed, new valid token admitted.",
+      "category": "crash_consistency",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-CORRUPT-WAL-HEADER-FAIL-CLOSED-05",
+      "description": "Corrupted WAL header magic/checksum -> store fails to open (fails closed with InvalidData).",
+      "category": "crash_consistency",
+      "expected": {
+        "verdict": "FAIL_CLOSED",
+        "outcome": "STORE_OPEN_FAILED_INVALID_DATA",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-CORRUPT-WAL-RECORD-FAIL-CLOSED-06",
+      "description": "Corrupted record checksum in WAL -> store fails to open (fails closed with InvalidData).",
+      "category": "crash_consistency",
+      "expected": {
+        "verdict": "FAIL_CLOSED",
+        "outcome": "STORE_OPEN_FAILED_INVALID_DATA",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-COMPACTION-CRASH-RECOVERY-07",
+      "description": "Compaction created replay.snapshot.next before crash -> store recovers cleanly from existing snapshot and WAL.",
+      "category": "crash_consistency",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-ROLLBACK-DETECTION-FAIL-CLOSED-08",
+      "description": "WAL generation newer than snapshot generation (snapshot roll-back detected) -> store fails to open (fails closed).",
+      "category": "rollback_detection",
+      "expected": {
+        "verdict": "FAIL_CLOSED",
+        "outcome": "STORE_OPEN_FAILED_ROLLBACK_DETECTED",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-CONCURRENT-LOCK-MUTEX-09",
+      "description": "Second process attempts to open same replay state directory concurrently -> rejected with WouldBlock (flock mutual exclusion).",
+      "category": "concurrency",
+      "expected": {
+        "verdict": "FAIL_CLOSED",
+        "outcome": "STORE_OPEN_FAILED_WOULD_BLOCK",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-TARGET-BOOTTIME-VALID-10",
+      "description": "Target challenge issued at t_boot, verified within TTL on target boottime -> ADMIT.",
+      "category": "target_local_time",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-SUSPEND-EXPIRED-CHALLENGE-REJECTED-11",
+      "description": "Host suspends, CLOCK_BOOTTIME advances past challenge_ttl_ms -> rejected with REJECTED_CHALLENGE_EXPIRED.",
+      "category": "suspend_behavior",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_CHALLENGE_EXPIRED",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-CLOCK-STEP-BACKWARD-REJECTED-12",
+      "description": "Negative elapsed time (now_boot < issued_boot) from clock step backward -> rejected with REJECTED_CHALLENGE_EXPIRED.",
+      "category": "target_local_time",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_CHALLENGE_EXPIRED",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-POST-REBOOT-ANCHOR-MISMATCH-REJECTED-13",
+      "description": "Token with pre-reboot host_boot_uuid presented post-reboot -> rejected with REJECTED_TARGET_MISMATCH.",
+      "category": "reboot_isolation",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-KEY-ACTIVE-VALID-14",
+      "description": "Token signed by active key in keyring -> ADMIT.",
+      "category": "key_lifecycle",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-KEY-RETIRING-WITHIN-GRACE-VALID-15",
+      "description": "Key in Retiring state within grace period -> ADMIT.",
+      "category": "key_lifecycle",
+      "expected": {
+        "verdict": "ADMIT",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "is_executable": true
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-KEY-RETIRING-EXPIRED-GRACE-REJECTED-16",
+      "description": "Key in Retiring state after grace period expires -> rejected with REJECTED_SIGNATURE_INVALID.",
+      "category": "key_lifecycle",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-KEY-REVOKED-OUTSTANDING-REJECTED-17",
+      "description": "Key marked Revoked in ring -> outstanding token previously minted is immediately rejected with REJECTED_SIGNATURE_INVALID.",
+      "category": "revocation_strategy",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-STALE-POLICY-EPOCH-REJECTED-18",
+      "description": "Policy epoch incremented to 2, token minted with policy_epoch 1 -> rejected with REJECTED_STALE_POLICY_EPOCH.",
+      "category": "epoch_fencing",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_STALE_POLICY_EPOCH",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-TOPOLOGY-EPOCH-MISMATCH-REJECTED-19",
+      "description": "Target topology shifted to epoch 2, token with topology_epoch 1 -> rejected with REJECTED_TOPOLOGY_EPOCH_MISMATCH.",
+      "category": "epoch_fencing",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_TOPOLOGY_EPOCH_MISMATCH",
+        "is_executable": false
+      }
+    },
+    {
+      "id": "SCENARIO-CRASH-SAFE-INCARNATION-FENCING-REJECTED-20",
+      "description": "Node restarted with local incarnation epoch 2, token presents required_target_incarnation 1 -> rejected with REJECTED_FENCE_SUPERSEDED.",
+      "category": "incarnation_fencing",
+      "expected": {
+        "verdict": "REJECT",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_FENCE_SUPERSEDED",
+        "is_executable": false
+      }
+    }
+  ]
+}

@@ -29,7 +29,7 @@ const SNAPSHOT_MAGIC: &[u8; 8] = b"KGRSNP01";
 /// Replay state is scoped to ADR-0017's immutable process anchor, not to the
 /// PEP process. Including boot UUID and birth time prevents PID/cgroup reuse
 /// from inheriting another workload's replay window.
-pub(crate) fn target_replay_key(
+pub fn target_replay_key(
     boot_uuid: &[u8; 16],
     cgroup_id: u64,
     pidfd_birth_nsec: u64,
@@ -103,11 +103,9 @@ impl SlidingBitmaskReplayTracker {
     /// GUARANTEE: Zero side-effects; never mutates bitmask or consumes nonces during dry-run (INV-AUTH-05).
     pub fn check_replay(&self, seq: u64, uuid_bytes: &[u8; 16]) -> bool {
         // 1. UUID uniqueness check in ring buffer (O(W) bounded memory)
-        for slot in &self.recent_uuids {
-            if let Some(existing) = slot {
-                if existing == uuid_bytes {
-                    return false; // Replay detected!
-                }
+        for existing in self.recent_uuids.iter().flatten() {
+            if existing == uuid_bytes {
+                return false; // Replay detected!
             }
         }
 
@@ -202,7 +200,7 @@ impl PepReplayTracker for SlidingBitmaskReplayTracker {
     ) -> bool {
         if self
             .bound_target_key
-            .map_or(false, |bound| bound != *target_key)
+            .is_some_and(|bound| bound != *target_key)
         {
             return false;
         }
@@ -217,7 +215,7 @@ impl PepReplayTracker for SlidingBitmaskReplayTracker {
     ) -> bool {
         if self
             .bound_target_key
-            .map_or(false, |bound| bound != *target_key)
+            .is_some_and(|bound| bound != *target_key)
         {
             return false;
         }
