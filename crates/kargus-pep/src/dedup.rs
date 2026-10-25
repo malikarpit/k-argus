@@ -7,7 +7,7 @@
 
 use kargus_common::enforcement::IdempotencyClass;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::sync::RwLock;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,8 +77,8 @@ impl DeduplicationStore {
     /// Records completed execution receipt in deduplication cache with deterministic FIFO eviction.
     pub fn record(&self, key: [u8; 32], idempotency: IdempotencyClass, receipt: ExecutionReceipt) {
         let mut state = self.state.write().unwrap();
-        if state.cache.contains_key(&key) {
-            state.cache.insert(key, (idempotency, receipt));
+        if let Entry::Occupied(mut entry) = state.cache.entry(key) {
+            entry.insert((idempotency, receipt));
             return;
         }
 

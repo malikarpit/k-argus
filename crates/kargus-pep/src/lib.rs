@@ -20,6 +20,7 @@ pub mod pipeline;
 pub mod recheck;
 pub mod saga;
 pub mod timing;
+pub mod transaction;
 
 pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
@@ -51,3 +52,8 @@ pub use pipeline::{PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
 pub use timing::PepTimingAdapter;
+pub use transaction::{
+    AuthorizedFallbackValidator, FallbackVetoError, PreCommitInspector,
+    TransactionalExecutionState, TransactionalFeedbackReceipt, TransactionalLogRecord,
+    TransactionalWalJournal,
+};

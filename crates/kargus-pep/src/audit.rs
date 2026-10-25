@@ -16,6 +16,10 @@ pub const AUDIT_HEAD_LEN: usize = 48;
 
 /// Deterministically computes the BLAKE3 hash of an ActionAuditRecord binding
 /// all security outcome fields and chaining to the previous record hash.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Preserve the public audit hash API and its existing field order/bytes"
+)]
 pub fn compute_audit_record_hash(
     audit_id: &str,
     capability_id: &str,
@@ -250,6 +254,10 @@ impl AuditLogger {
     /// Emits a sealed ActionAuditRecord (O6) binding outcome, latency, confirmation level, and BLAKE3 hash chaining.
     /// If durable WAL is enabled, atomically appends, syncs with fdatasync(), and updates external anchor head.
     /// Strictly fails closed on any write/sync error and does not advance the in-memory hash chain.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public audit append API used by PEP callers"
+    )]
     pub fn emit_audit_record(
         &mut self,
         audit_id: String,
@@ -289,7 +297,7 @@ impl AuditLogger {
         };
 
         if let Some(file) = &mut self.wal_file {
-            let start_pos = file.seek(SeekFrom::Current(0))?;
+            let start_pos = file.stream_position()?;
             let mut payload = Vec::new();
             record.encode(&mut payload).map_err(|e| {
                 io::Error::new(

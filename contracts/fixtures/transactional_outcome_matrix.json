@@ -1,0 +1,194 @@
+{
+  "schema_version": "kargus.transactional.outcome.v1",
+  "batch_id": "C10-B04",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 813,
+  "title": "Prove transactional outcomes, authorized fallback and audit",
+  "invariants": [
+    "ADR-0015",
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-AUTH-01",
+    "INV-AUTH-02",
+    "INV-AUTH-03",
+    "INV-AUTH-04",
+    "INV-AUTH-05",
+    "INV-AUTH-07",
+    "INV-ACT-10",
+    "P5.7-01",
+    "P5.7-02",
+    "P5.7-03",
+    "P5.7-04",
+    "P5.7-05",
+    "P5.7-06",
+    "P5.7-07",
+    "P5.7-08",
+    "P5.7-09",
+    "P5.7-10",
+    "P5.7-11",
+    "P5.7-12",
+    "P5.7-13",
+    "P5.7-14",
+    "P5.7-15",
+    "P5.7-16",
+    "SEC-PRIV-02",
+    "SEC-TOCTOU-04"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-TX-FULL-LIFECYCLE-PREPARED-TO-VERIFIED-01",
+      "category": "lifecycle_state_progression",
+      "description": "Compliant freeze transaction progressing through PREPARED -> ADMITTED -> COMMITTED -> VERIFIED. Actuator writes 1 to control file and observation oracle verifies frozen 1.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_cgroup_id": 12345,
+        "oracle_observation": "frozen 1"
+      },
+      "expected": {
+        "initial_state": "PREPARED",
+        "final_state": "VERIFIED",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "confirmation_level": "CONFIRMATION_LEVEL_OBSERVED",
+        "receipt_emitted": true
+      }
+    },
+    {
+      "id": "SCENARIO-TX-RECOVERED-SAGA-LIFECYCLE-02",
+      "category": "undo_saga_recovery",
+      "description": "Two-phase containment and undo saga: COMMITTED -> VERIFIED -> RECOVERED. Authorized thaw action unfreezes leaf without touching unrelated sibling or ancestor workloads.",
+      "inputs": {
+        "containment_action": "ACTION_TYPE_CGROUP_FREEZE",
+        "authorized_undo_action": "ACTION_TYPE_CGROUP_THAW",
+        "undo_saga_id": "saga-tx-recover-02"
+      },
+      "expected": {
+        "containment_state": "VERIFIED",
+        "recovery_state": "RECOVERED",
+        "unrelated_resources_untouched": true,
+        "receipt_emitted": true
+      }
+    },
+    {
+      "id": "SCENARIO-TX-FALLBACK-AUTHORIZED-INDEPENDENT-ADMISSION-03",
+      "category": "authorized_fallback",
+      "description": "D-state stall encountered during cgroup freeze. Token explicitly authorizes fallback_action = ACTION_TYPE_NETWORK_ISOLATE. Fallback independently passes admission before network actuator is engaged.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "freeze_timeout_ms": 20,
+        "fallback_action": "ACTION_TYPE_NETWORK_ISOLATE",
+        "fallback_admission_passed": true
+      },
+      "expected": {
+        "fallback_attempted": true,
+        "fallback_passed_admission": true,
+        "final_state": "VERIFIED",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "tier_e2_escalated": true
+      }
+    },
+    {
+      "id": "SCENARIO-TX-VETO-UNAUTHORIZED-FALLBACK-BROADENING-04",
+      "category": "unauthorized_broadening_refusal",
+      "description": "D-state stall or timeout occurs during freeze, but fallback_action is UNSPECIFIED or unapproved. Pipeline strictly refuses to broaden to network isolation, preserves safe hold, and transitions to PARTIAL.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "freeze_timeout_ms": 20,
+        "fallback_action": "ACTION_TYPE_UNSPECIFIED"
+      },
+      "expected": {
+        "broadening_to_network_refused": true,
+        "network_actuator_touched": false,
+        "final_state": "PARTIAL",
+        "safe_hold_preserved": true
+      }
+    },
+    {
+      "id": "SCENARIO-TX-ORACLE-DISAGREEMENT-REPORTED-PARTIAL-05",
+      "category": "oracle_disagreement_transparency",
+      "description": "Actuator write returned 0, but independent observation oracle reports timeout or diverged state (cgroup.events frozen 0). Pipeline does NOT report false success, preserves oracle disagreement, and records PARTIAL.",
+      "inputs": {
+        "actuator_committed": true,
+        "oracle_observation": "TimeoutOrUnknown"
+      },
+      "expected": {
+        "false_success_suppressed": true,
+        "oracle_disagreement_preserved": true,
+        "final_state": "PARTIAL",
+        "confirmation_level": "CONFIRMATION_LEVEL_COMMITTED"
+      }
+    },
+    {
+      "id": "SCENARIO-TX-DO-NOT-REPORT-ERROR-BEFORE-CHECKING-COMMIT-06",
+      "category": "commit_inspection_discipline",
+      "description": "Timeout occurs on wait queue. Pipeline verifies underlying control file: if 1 was actually written to cgroup.freeze, it recognizes partial commit rather than reporting total failure without checking.",
+      "inputs": {
+        "wait_queue_timeout": true,
+        "cgroup_freeze_content": "1"
+      },
+      "expected": {
+        "checked_commit_before_error": true,
+        "recognized_committed_mutation": true,
+        "final_state": "PARTIAL",
+        "reported_total_failure": false
+      }
+    },
+    {
+      "id": "SCENARIO-TX-WAL-SPEND-JOURNAL-ORDERING-CRASH-SAFE-07",
+      "category": "spend_journal_ordering",
+      "description": "Strict write-ahead logging discipline: ADMITTED state is committed to disk WAL with fsync BEFORE mutating kernel state. Replay after crash detects uncommitted transaction.",
+      "inputs": {
+        "wal_fsync_required": true,
+        "simulate_crash_before_kernel_write": true
+      },
+      "expected": {
+        "wal_committed_before_actuator": true,
+        "crash_recovery_detects_uncommitted": true,
+        "replay_spending_ordered": true
+      }
+    },
+    {
+      "id": "SCENARIO-TX-ENOSPC-JOURNAL-FAILURE-FAILS-CLOSED-08",
+      "category": "enospc_error_injection",
+      "description": "Simulated disk full (ENOSPC) during write-ahead logging. Transaction fails closed immediately; kernel actuators are never touched.",
+      "inputs": {
+        "journal_io_error": "ENOSPC"
+      },
+      "expected": {
+        "failed_closed": true,
+        "kernel_actuator_touched": false,
+        "final_state": "FAILED",
+        "outcome": "EXECUTION_OUTCOME_REJECTED_ACTUATOR_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "SCENARIO-TX-BPF-MAP-ERROR-TRUTHFULLY-FAILED-09",
+      "category": "bpf_map_error_handling",
+      "description": "In-kernel eBPF map update error (E2BIG or ENOMEM). Pipeline catches error, transitions to FAILED, emits explicit audit record, and never claims enforced.",
+      "inputs": {
+        "bpf_map_update_error": "E2BIG"
+      },
+      "expected": {
+        "final_state": "FAILED",
+        "enforcement_claimed": false,
+        "truthful_audit_emitted": true,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_ACTUATOR_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "SCENARIO-TX-DUPLICATE-DELIVERY-COHERENT-HISTORY-10",
+      "category": "idempotent_duplicate_delivery",
+      "description": "Duplicate delivery of previously committed token returns deduplicated cached receipt without duplicate actuator writes or race conditions.",
+      "inputs": {
+        "delivery_count": 2,
+        "same_capability_id": "cap-tx-dup-10"
+      },
+      "expected": {
+        "duplicate_detected": true,
+        "second_actuator_write_prevented": true,
+        "coherent_history_preserved": true,
+        "final_state": "VERIFIED"
+      }
+    }
+  ]
+}

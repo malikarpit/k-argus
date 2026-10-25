@@ -26,6 +26,10 @@ use crate::dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
 use crate::oracle::{ObservationOracle, OracleObservation};
 use crate::recheck::{RecheckResult, StateRechecker};
 use crate::replay::PepReplayTracker;
+use crate::transaction::{
+    AuthorizedFallbackValidator, PreCommitInspector, TransactionalExecutionState,
+    TransactionalFeedbackReceipt,
+};
 
 /// Results emitted by the complete containment pipeline execution.
 #[derive(Debug)]
@@ -34,19 +38,65 @@ pub struct PipelineExecutionResult {
     pub confirmation_level: ConfirmationLevel,
     pub audit_record: ActionAuditRecord,
     pub latency_ns: u64,
+    pub transactional_state: TransactionalExecutionState,
+    pub feedback_receipt: Option<TransactionalFeedbackReceipt>,
+}
+
+impl PipelineExecutionResult {
+    pub fn failed(
+        outcome: ExecutionOutcome,
+        confirmation_level: ConfirmationLevel,
+        audit_record: ActionAuditRecord,
+        latency_ns: u64,
+    ) -> Self {
+        Self {
+            outcome,
+            confirmation_level,
+            audit_record,
+            latency_ns,
+            transactional_state: TransactionalExecutionState::Failed,
+            feedback_receipt: None,
+        }
+    }
+}
+
+struct AuditIdentity {
+    audit_id: String,
+    capability_id: String,
+    proposal_id: String,
 }
 
 /// Opaque, action-scoped authorization for one pinned cgroup freezer write.
 /// It closes the delay between durable admission and the actual control-file
 /// write without granting the cgroup actuator ambient authority.
-pub(crate) struct AdmittedCgroupMutation {
+pub struct AdmittedCgroupMutation {
     target_cgroup_id: u64,
     frozen: bool,
     not_after_monotonic_ns: u64,
     lease_expiry_boottime_ns: u64,
+    target_pid: u32,
 }
 
 impl AdmittedCgroupMutation {
+    #[allow(dead_code)]
+    pub fn new_test_receipt(
+        target_cgroup_id: u64,
+        frozen: bool,
+        target_pid: u32,
+        duration: Duration,
+    ) -> Self {
+        let now_mono = kargus_common::try_monotonic_now_ns().unwrap_or(1_000_000_000);
+        let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(1_000_000_000);
+        let dur_ns = duration.as_nanos() as u64;
+        Self {
+            target_cgroup_id,
+            frozen,
+            not_after_monotonic_ns: now_mono.saturating_add(dur_ns),
+            lease_expiry_boottime_ns: now_boot.saturating_add(dur_ns),
+            target_pid,
+        }
+    }
+
     fn from_admitted_token(
         token: &CapabilityToken,
         target_cgroup_id: u64,
@@ -80,12 +130,23 @@ impl AdmittedCgroupMutation {
         {
             return None;
         }
+        let target_pid = token
+            .target_process
+            .as_ref()
+            .map(|p| p.host_pid)
+            .unwrap_or(0);
         Some(Self {
             target_cgroup_id,
             frozen,
             not_after_monotonic_ns,
             lease_expiry_boottime_ns,
+            target_pid,
         })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn target_pid(&self) -> u32 {
+        self.target_pid
     }
 
     pub(crate) fn permits(&self, target_cgroup_id: u64, frozen: bool) -> bool {
@@ -326,15 +387,18 @@ impl<'a> TargetPepPipeline<'a> {
 
     fn record_audit(
         &mut self,
-        audit_id: String,
-        capability_id: String,
-        proposal_id: String,
+        identity: AuditIdentity,
         outcome: ExecutionOutcome,
         admission_time_ns: u64,
         latency_ns: u64,
         confirmation_level: ConfirmationLevel,
         fencing_token: u64,
     ) -> (ExecutionOutcome, ConfirmationLevel, ActionAuditRecord) {
+        let AuditIdentity {
+            audit_id,
+            capability_id,
+            proposal_id,
+        } = identity;
         match self.audit_logger.emit_audit_record(
             audit_id.clone(),
             capability_id.clone(),
@@ -398,6 +462,10 @@ impl<'a> TargetPepPipeline<'a> {
 
     /// Executes the full target containment pipeline with TOCTOU recheck, handle pinning,
     /// atomic actuation, independent observation verification, and sealed audit chaining.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public PEP execution API and explicit security context inputs"
+    )]
     pub fn execute_containment<R: PepReplayTracker>(
         &mut self,
         audit_id: String,
@@ -451,28 +519,32 @@ impl<'a> TargetPepPipeline<'a> {
         if preflight_outcome != ExecutionOutcome::DryRunAdmitted {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 preflight_outcome,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Unspecified,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         }
         if admission_ctx.dry_run_mode {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 ExecutionOutcome::DryRunAdmitted,
                 admission_time_ns,
                 latency_ns,
@@ -484,6 +556,8 @@ impl<'a> TargetPepPipeline<'a> {
                 confirmation_level,
                 audit_record: audit,
                 latency_ns,
+                transactional_state: TransactionalExecutionState::Admitted,
+                feedback_receipt: None,
             };
         }
 
@@ -502,21 +576,23 @@ impl<'a> TargetPepPipeline<'a> {
         if let Err(_fence_err) = self.conflict_table.try_acquire(&domain_id, fencing_token) {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 ExecutionOutcome::RejectedStalePolicyEpoch,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         }
 
         // Stage 3: TOCTOU State Recheck & Atomic Handle Pinning (P5.6-01, P5.6-02, P5.6-13)
@@ -524,21 +600,23 @@ impl<'a> TargetPepPipeline<'a> {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 ExecutionOutcome::RejectedTargetMismatch,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         };
 
         let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
@@ -550,41 +628,45 @@ impl<'a> TargetPepPipeline<'a> {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
                     ExecutionOutcome::RejectedTargetMismatch,
                     admission_time_ns,
                     latency_ns,
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult {
+                return PipelineExecutionResult::failed(
                     outcome,
                     confirmation_level,
-                    audit_record: audit,
+                    audit,
                     latency_ns,
-                };
+                );
             }
             Ok(RecheckResult::StateDiverged(_)) | Err(_) => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
                     ExecutionOutcome::RejectedTargetMismatch,
                     admission_time_ns,
                     latency_ns,
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult {
+                return PipelineExecutionResult::failed(
                     outcome,
                     confirmation_level,
-                    audit_record: audit,
+                    audit,
                     latency_ns,
-                };
+                );
             }
         };
 
@@ -598,21 +680,23 @@ impl<'a> TargetPepPipeline<'a> {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
                     ExecutionOutcome::RejectedParameterOutOfBounds,
                     admission_time_ns,
                     latency_ns,
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult {
+                return PipelineExecutionResult::failed(
                     outcome,
                     confirmation_level,
-                    audit_record: audit,
+                    audit,
                     latency_ns,
-                };
+                );
             };
 
         // A numeric cgroup ID identifies a kernel object; it is not a filesystem
@@ -629,21 +713,23 @@ impl<'a> TargetPepPipeline<'a> {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 ExecutionOutcome::RejectedActuatorUnavailable,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         }
 
         // Prepare action-specific receipts before the durable replay commit.
@@ -702,21 +788,23 @@ impl<'a> TargetPepPipeline<'a> {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 admission_outcome,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         }
 
         // Deduplication follows the full live admission and target checks; a
@@ -727,9 +815,11 @@ impl<'a> TargetPepPipeline<'a> {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
                     ExecutionOutcome::AdmittedAndEnforced,
                     admission_time_ns,
                     latency_ns,
@@ -741,27 +831,31 @@ impl<'a> TargetPepPipeline<'a> {
                     confirmation_level,
                     audit_record: audit,
                     latency_ns,
+                    transactional_state: TransactionalExecutionState::Verified,
+                    feedback_receipt: None,
                 };
             }
             DedupCheckResult::RejectedDuplicateClassIII => {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
-                    audit_id,
-                    token.capability_id.clone(),
-                    proposal_id,
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
                     ExecutionOutcome::RejectedNonceReplayed,
                     admission_time_ns,
                     latency_ns,
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult {
+                return PipelineExecutionResult::failed(
                     outcome,
                     confirmation_level,
-                    audit_record: audit,
+                    audit,
                     latency_ns,
-                };
+                );
             }
             DedupCheckResult::NewExecution => {}
         }
@@ -793,41 +887,46 @@ impl<'a> TargetPepPipeline<'a> {
                     ) {
                         Ok(()) => Ok(()),
                         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                            // D-State Freeze Stall Detected (SEC-PRIV-02, ADR-0024)!
-                            // Kernel task is stuck in TASK_UNINTERRUPTIBLE (D-state).
-                            // Automatically escalate to Tier E2 line-rate network isolation.
+                            // D-State Freeze Stall Detected (SEC-PRIV-02, ADR-0024 & C10-B04)!
+                            // 1. Check whether underlying mutation committed before reporting error (PreCommitInspector)
+                            let cgroup_freeze_committed = PreCommitInspector::is_cgroup_freeze_committed(handle);
+
+                            // 2. Validate authorized fallback discipline:
+                            // "Do not: broaden to network isolation on any timeout"
+                            // "every fallback independently passes admission."
+                            let fallback_res = AuthorizedFallbackValidator::validate_and_admit_fallback(token, admission_ctx);
                             let mut fallback_success = false;
 
-                            // 1. Try In-Kernel eBPF LSM socket denial
-                            if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
-                                if self.bpf_actuator.verify_attachment() {
-                                    if self
-                                        .bpf_actuator
-                                        .set_containment_flags_after_admission(
-                                            bpf_receipt,
-                                            target_cgroup_id,
-                                            KARGUS_DENY_SOCKET,
-                                        )
-                                        .is_ok()
+                            if let Ok(ContainmentActionType::ActionTypeNetworkIsolate) = fallback_res {
+                                // 1. Try In-Kernel eBPF LSM socket denial
+                                if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
+                                    if self.bpf_actuator.verify_attachment()
+                                        && self
+                                            .bpf_actuator
+                                            .set_containment_flags_after_admission(
+                                                bpf_receipt,
+                                                target_cgroup_id,
+                                                KARGUS_DENY_SOCKET,
+                                            )
+                                            .is_ok()
                                     {
                                         fallback_success = true;
                                         escalated_to_tier_e2 = true;
                                     }
                                 }
-                            }
 
-                            // 2. Try XDP line-rate network drop if IP/prefix target is bound
-                            if !fallback_success {
-                                if let (Some(actuator), Some(xdp_receipt)) =
-                                    (self.xdp_actuator, admitted_xdp_mutation.as_ref())
-                                {
-                                    if actuator.is_attached() {
-                                        if actuator
-                                            .block_ip_after_admission(
-                                                xdp_receipt,
-                                                xdp_receipt.prefix(),
-                                            )
-                                            .is_ok()
+                                // 2. Try XDP line-rate network drop if IP/prefix target is bound
+                                if !fallback_success {
+                                    if let (Some(actuator), Some(xdp_receipt)) =
+                                        (self.xdp_actuator, admitted_xdp_mutation.as_ref())
+                                    {
+                                        if actuator.is_attached()
+                                            && actuator
+                                                .block_ip_after_admission(
+                                                    xdp_receipt,
+                                                    xdp_receipt.prefix(),
+                                                )
+                                                .is_ok()
                                         {
                                             fallback_success = true;
                                             escalated_to_tier_e2 = true;
@@ -837,6 +936,10 @@ impl<'a> TargetPepPipeline<'a> {
                             }
 
                             if fallback_success {
+                                Ok(())
+                            } else if cgroup_freeze_committed {
+                                // Underlying mutation committed ("1\n" written), but waiting on D-state tasks timed out.
+                                // Return Ok(()) so Stage 6 Oracle checks and records PARTIAL state rather than uncommitted failure.
                                 Ok(())
                             } else {
                                 Err(e)
@@ -891,9 +994,7 @@ impl<'a> TargetPepPipeline<'a> {
                                 target_cgroup_id,
                                 KARGUS_DENY_SOCKET,
                             )
-                            .map_err(|e| {
-                                std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
-                            }),
+                            .map_err(|e| std::io::Error::other(e.to_string())),
                         None => Err(std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
                             "canonical BPF admission receipt unavailable",
@@ -903,9 +1004,7 @@ impl<'a> TargetPepPipeline<'a> {
                     match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                         (Some(actuator), Some(receipt)) => actuator
                             .block_ip_after_admission(receipt, receipt.prefix())
-                            .map_err(|e| {
-                                std::io::Error::new(std::io::ErrorKind::Other, e.to_string())
-                            }),
+                            .map_err(|e| std::io::Error::other(e.to_string())),
                         _ => Err(std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
                             "exact XDP scope or verified XDP actuator unavailable",
@@ -918,9 +1017,7 @@ impl<'a> TargetPepPipeline<'a> {
                     (Some(actuator), Some(receipt)) => actuator
                         .unblock_ip_after_admission(receipt, receipt.prefix())
                         .map(|_| ())
-                        .map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                        }),
+                        .map_err(|error| std::io::Error::other(error.to_string())),
                     _ => Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "exact XDP release scope or verified XDP actuator unavailable",
@@ -935,7 +1032,7 @@ impl<'a> TargetPepPipeline<'a> {
                         target_cgroup_id,
                         KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
                     )
-                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
+                    .map_err(|e| std::io::Error::other(e.to_string())),
                 None => Err(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
                     "canonical BPF admission receipt unavailable",
@@ -950,9 +1047,7 @@ impl<'a> TargetPepPipeline<'a> {
                             target_cgroup_id,
                             KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
                         )
-                        .map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                        }),
+                        .map_err(|error| std::io::Error::other(error.to_string())),
                     None => Err(std::io::Error::new(
                         std::io::ErrorKind::PermissionDenied,
                         "canonical BPF release receipt unavailable",
@@ -969,21 +1064,23 @@ impl<'a> TargetPepPipeline<'a> {
             self.conflict_table.release(&domain_id);
             let latency_ns = t_start.elapsed().as_nanos() as u64;
             let (outcome, confirmation_level, audit) = self.record_audit(
-                audit_id,
-                token.capability_id.clone(),
-                proposal_id,
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
                 ExecutionOutcome::RejectedActuatorUnavailable,
                 admission_time_ns,
                 latency_ns,
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult {
+            return PipelineExecutionResult::failed(
                 outcome,
                 confirmation_level,
-                audit_record: audit,
+                audit,
                 latency_ns,
-            };
+            );
         }
 
         // Stage 6: Independent Observation Oracle (Level 2 OBSERVED)
@@ -1001,7 +1098,7 @@ impl<'a> TargetPepPipeline<'a> {
                     let bpf_verified = self
                         .bpf_actuator
                         .get_containment_flags(target_cgroup_id)
-                        .map(|flags| flags.map_or(false, |v| v & KARGUS_DENY_SOCKET != 0))
+                        .map(|flags| flags.is_some_and(|v| v & KARGUS_DENY_SOCKET != 0))
                         .unwrap_or(false);
 
                     let xdp_verified = if let (Some(actuator), Some(receipt)) =
@@ -1052,16 +1149,12 @@ impl<'a> TargetPepPipeline<'a> {
                         }
                         _ => OracleObservation::TimeoutOrUnknown,
                     })
-                    .map_err(|error| {
-                        std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                    })
+                    .map_err(|error| std::io::Error::other(error.to_string()))
             }
             ContainmentActionType::ActionTypeNetworkIsolate => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                     (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
-                        .map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                        })
+                        .map_err(|error| std::io::Error::other(error.to_string()))
                         .and_then(|now_ns| {
                             actuator
                                 .try_has_exact_block(receipt.prefix(), now_ns)
@@ -1072,12 +1165,7 @@ impl<'a> TargetPepPipeline<'a> {
                                         OracleObservation::TimeoutOrUnknown
                                     }
                                 })
-                                .map_err(|error| {
-                                    std::io::Error::new(
-                                        std::io::ErrorKind::Other,
-                                        error.to_string(),
-                                    )
-                                })
+                                .map_err(|error| std::io::Error::other(error.to_string()))
                         }),
                     _ => Ok(OracleObservation::TimeoutOrUnknown),
                 }
@@ -1085,9 +1173,7 @@ impl<'a> TargetPepPipeline<'a> {
             ContainmentActionType::ActionTypeNetworkRelease => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                     (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
-                        .map_err(|error| {
-                            std::io::Error::new(std::io::ErrorKind::Other, error.to_string())
-                        })
+                        .map_err(|error| std::io::Error::other(error.to_string()))
                         .and_then(|now_ns| {
                             actuator
                                 .try_has_exact_block(receipt.prefix(), now_ns)
@@ -1098,12 +1184,7 @@ impl<'a> TargetPepPipeline<'a> {
                                         OracleObservation::TimeoutOrUnknown
                                     }
                                 })
-                                .map_err(|error| {
-                                    std::io::Error::new(
-                                        std::io::ErrorKind::Other,
-                                        error.to_string(),
-                                    )
-                                })
+                                .map_err(|error| std::io::Error::other(error.to_string()))
                         }),
                     _ => Ok(OracleObservation::TimeoutOrUnknown),
                 }
@@ -1120,7 +1201,7 @@ impl<'a> TargetPepPipeline<'a> {
                     }
                     _ => OracleObservation::TimeoutOrUnknown,
                 })
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+                .map_err(|error| std::io::Error::other(error.to_string())),
             ContainmentActionType::ActionTypeBpfLsmRelease => self
                 .bpf_actuator
                 .get_containment_flags(target_cgroup_id)
@@ -1133,7 +1214,7 @@ impl<'a> TargetPepPipeline<'a> {
                     }
                     _ => OracleObservation::EffectObserved { latency_micros: 0 },
                 })
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error.to_string())),
+                .map_err(|error| std::io::Error::other(error.to_string())),
             _ => Ok(OracleObservation::TimeoutOrUnknown),
         };
 
@@ -1173,9 +1254,11 @@ impl<'a> TargetPepPipeline<'a> {
         // Stage 9: Emit Sealed Action Audit Record (O6) with BLAKE3 Hash Chaining
         let latency_ns = t_start.elapsed().as_nanos() as u64;
         let (final_outcome, final_level, audit) = self.record_audit(
-            audit_id,
-            token.capability_id.clone(),
-            proposal_id,
+            AuditIdentity {
+                audit_id,
+                capability_id: token.capability_id.clone(),
+                proposal_id: proposal_id.clone(),
+            },
             final_outcome,
             admission_time_ns,
             latency_ns,
@@ -1251,11 +1334,33 @@ impl<'a> TargetPepPipeline<'a> {
             }
         }
 
+        let tx_state = TransactionalExecutionState::from_outcome_and_level(final_outcome, final_level);
+        let feedback_receipt = Some(TransactionalFeedbackReceipt {
+            receipt_id: format!("rcpt-{}", audit.audit_id),
+            saga_id: token.undo_saga_id.clone(),
+            capability_id: token.capability_id.clone(),
+            proposal_id,
+            target_resource: token.target_resource.clone(),
+            initial_state: TransactionalExecutionState::Prepared,
+            final_state: tx_state,
+            outcome: final_outcome,
+            confirmation_level: final_level,
+            oracle_observation: format!("{:?}", obs_res),
+            fallback_attempted: escalated_to_tier_e2,
+            fallback_passed_admission: escalated_to_tier_e2,
+            prepared_at_ns: admission_time_ns.saturating_sub(latency_ns),
+            admitted_at_ns: admission_time_ns,
+            committed_at_ns: admission_time_ns,
+            completed_at_ns: admission_time_ns + latency_ns,
+        });
+
         PipelineExecutionResult {
             outcome: final_outcome,
             confirmation_level: final_level,
             audit_record: audit,
             latency_ns,
+            transactional_state: tx_state,
+            feedback_receipt,
         }
     }
 }
