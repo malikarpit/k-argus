@@ -101,6 +101,8 @@ fn standard_context<'a>(auth_pubkey: &'a [u8; 32]) -> AdmissionContext<'a> {
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
         local_target_incarnation_epoch: 0,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
     }
 }
 

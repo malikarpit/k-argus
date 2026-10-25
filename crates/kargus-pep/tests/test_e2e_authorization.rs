@@ -92,7 +92,7 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         )
         .expect("Minting must succeed for compliant proposal");
 
-    assert_eq!(token.capability_id.starts_with("cap-"), true);
+    assert!(token.capability_id.starts_with("cap-"));
     assert_eq!(envelope.signatures.len(), 1);
 
     // 2. Presenter DPoP Attestation
@@ -122,6 +122,8 @@ fn test_e2e_proposal_to_minter_to_pep_to_audit() {
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
         local_target_incarnation_epoch: 0,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -240,6 +242,8 @@ fn test_dry_run_zero_side_effect() {
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
         local_target_incarnation_epoch: 0,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
     };
 
     let dpop_sig = sign_dpop(&pres_key, &envelope.payload, ctx.current_time_ns);
@@ -257,8 +261,8 @@ fn test_dry_run_zero_side_effect() {
 
     assert_eq!(trace.evaluated_outcome, "DRY_RUN_ADMITTED");
     assert_eq!(trace.outcome_code, ExecutionOutcome::DryRunAdmitted as i32);
-    assert_eq!(trace.dry_run_mode, true);
-    assert_eq!(trace.zero_side_effects_guaranteed, true);
+    assert!(trace.dry_run_mode);
+    assert!(trace.zero_side_effects_guaranteed);
 
     // Verify replay filter was NOT consumed by dry-run: actual live admission succeeds!
     let live_outcome = evaluate_admission(
@@ -416,6 +420,8 @@ fn test_performance_latency_budgets() {
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
         local_target_incarnation_epoch: 0,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
     };
 
     let mut tokens = Vec::with_capacity(iterations);

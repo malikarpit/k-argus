@@ -14,3 +14,11 @@ thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 libc = { workspace = true }
+
+[dev-dependencies]
+kargus-fault-harness = { path = "../../testbed/fault" }
+kargus-chaos = { path = "../../testbed/chaos" }
+kargus-obs = { path = "../kargus-obs" }
+kargus-mesh = { path = "../kargus-mesh" }
+
+

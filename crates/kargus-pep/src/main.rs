@@ -217,18 +217,15 @@ fn handle_client(
     }
 
     // Zero-Clock Target Challenge verification binding (VULN-19, INV-AUTH-11)
-    if !token.target_challenge_nonce.is_empty() {
-        if token.target_challenge_nonce.len() == 16 {
-            let mut nonce_arr = [0u8; 16];
-            nonce_arr.copy_from_slice(&token.target_challenge_nonce);
-            let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_ns);
-            pending_challenges.retain(|_, c| c.is_fresh(now_boot));
-            if let Some(challenge) = pending_challenges.remove(&nonce_arr) {
-                request_admission_ctx.pending_challenge_nonce = Some(challenge.nonce);
-                request_admission_ctx.challenge_issued_boottime_ns =
-                    Some(challenge.issued_boottime_ns);
-                request_admission_ctx.challenge_ttl_ms = Some(challenge.ttl_ms);
-            }
+    if !token.target_challenge_nonce.is_empty() && token.target_challenge_nonce.len() == 16 {
+        let mut nonce_arr = [0u8; 16];
+        nonce_arr.copy_from_slice(&token.target_challenge_nonce);
+        let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_ns);
+        pending_challenges.retain(|_, c| c.is_fresh(now_boot));
+        if let Some(challenge) = pending_challenges.remove(&nonce_arr) {
+            request_admission_ctx.pending_challenge_nonce = Some(challenge.nonce);
+            request_admission_ctx.challenge_issued_boottime_ns = Some(challenge.issued_boottime_ns);
+            request_admission_ctx.challenge_ttl_ms = Some(challenge.ttl_ms);
         }
     }
 
@@ -695,6 +692,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         challenge_issued_boottime_ns: None,
         challenge_ttl_ms: None,
         local_target_incarnation_epoch: target_incarnation_epoch,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
     };
 
     println!("[PEP] Initialized local admission and audit state.");

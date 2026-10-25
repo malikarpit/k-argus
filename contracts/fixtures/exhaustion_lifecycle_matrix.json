@@ -1,0 +1,173 @@
+{
+  "schema_version": "kargus.exhaustion.lifecycle.v1",
+  "batch_id": "C11-B04",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 851,
+  "title": "Verify exhaustion and long-running lifecycle behavior",
+  "invariants": [
+    "ADR-0004",
+    "ADR-0006",
+    "ADR-0007",
+    "ADR-0008",
+    "ADR-0010",
+    "ADR-0014",
+    "ADR-0016",
+    "ADR-0020",
+    "ADR-0026",
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-05",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12",
+    "INV-E06",
+    "INV-AUTH-09",
+    "INV-AUTH-14",
+    "INV-AUTH-21",
+    "REQ-FAIL-001",
+    "REQ-OPS-001"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-EXHAUSTION-QUEUE-SATURATION-01",
+      "category": "queue_saturation_backpressure",
+      "description": "Burst storm of 2,000 requests against a pre-allocated bounded FIFO queue with capacity 1,000. Queue saturates, safely rejects excess 1,000 items with atomic drop accounting, and never bypasses validation. Loss accounting satisfies: Total Inputs = Admitted + Dropped + Rejected.",
+      "inputs": {
+        "queue_capacity": 1000,
+        "ingress_events_count": 2000,
+        "action_tier": "E3",
+        "burst_rate_per_sec": 50000
+      },
+      "expected": {
+        "admitted_count": 1000,
+        "dropped_count": 1000,
+        "rejected_count": 0,
+        "loss_accounting_balanced": true,
+        "validation_bypassed": false,
+        "governing_invariants": ["INV-P11-01", "INV-E06", "REQ-FAIL-001"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-TELEMETRY-GAP-SCOPED-02",
+      "category": "telemetry_gap_no_whole_host_freeze",
+      "description": "Transient loss or gaps in observation telemetry from an unprivileged sensor probe. System marks epistemic status as DEGRADED/UNKNOWN, but does NOT initiate a catastrophic whole-host freeze. Unaffected local processes and containment domains continue executing safely.",
+      "inputs": {
+        "telemetry_gap_detected": true,
+        "missing_heartbeat_count": 5,
+        "target_cgroup_id": 42
+      },
+      "expected": {
+        "epistemic_status": "DEGRADED",
+        "whole_host_frozen": false,
+        "scoped_containment_active": true,
+        "unaffected_processes_running": true,
+        "governing_invariants": ["INV-P11-08", "INV-P11-01", "REQ-OPS-001"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-SPOOL-DISK-QUOTA-03",
+      "category": "spool_disk_quota_exhaustion",
+      "description": "Durable egress outbox spool reaches configured quota limit (16 MB). Enqueue attempts return CapacityExhausted error. Existing spool records are protected from overwrite or truncation, and restart auto-recovery truncates partial writes without data corruption.",
+      "inputs": {
+        "max_spool_bytes": 16777216,
+        "initial_bytes": 16777200,
+        "incoming_record_bytes": 256
+      },
+      "expected": {
+        "enqueue_rejected": true,
+        "rejection_reason": "CapacityExhausted",
+        "existing_records_preserved": true,
+        "torn_write_recovered": true,
+        "governing_invariants": ["ADR-0008", "INV-P11-01", "INV-P11-12"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-AUDIT-WAL-DISK-FULL-SAFE-HOLD-04",
+      "category": "audit_wal_disk_failure_safe_hold",
+      "description": "Audit WAL disk write failure (simulating disk full or write error). In accordance with fail-closed zero-trust principles, high-impact actuation (E3–E5) is immediately downgraded to SafeHold to guarantee zero unaccountable execution.",
+      "inputs": {
+        "wal_disk_full": true,
+        "requested_action_tier": "E3",
+        "capability_valid": true
+      },
+      "expected": {
+        "execution_outcome": "EXECUTION_OUTCOME_SAFE_HOLD",
+        "high_impact_executed": false,
+        "fail_closed_enforced": true,
+        "governing_invariants": ["INV-AUTH-14", "INV-AUTH-21", "INV-P11-03"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-MANDATORY-RETENTION-NON-EVICTION-05",
+      "category": "mandatory_retention_non_eviction",
+      "description": "Under disk or memory storage pressure, an attempt to evict, prune, or wipe mandatory security audit records or un-reconciled contradiction history is strictly prohibited. Mandatory retention cannot be evicted to manufacture a clean state.",
+      "inputs": {
+        "storage_pressure_level": "CRITICAL",
+        "eviction_target": "mandatory_audit_ledger",
+        "records_count": 500
+      },
+      "expected": {
+        "eviction_permitted": false,
+        "history_wiped": false,
+        "audit_continuity_preserved": true,
+        "governing_invariants": ["INV-P11-11", "INV-P11-12", "ADR-0008"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-FD-EXHAUSTION-CONTAINMENT-06",
+      "category": "file_descriptor_exhaustion_containment",
+      "description": "Operating system file descriptor saturation (EMFILE). Ingress broker refuses new connections gracefully without crashing daemon, corrupting existing sessions, or bypassing token validation.",
+      "inputs": {
+        "open_fds": 1024,
+        "fd_limit": 1024,
+        "incoming_connection_attempt": true
+      },
+      "expected": {
+        "connection_handled_gracefully": true,
+        "daemon_panicked": false,
+        "security_validation_bypassed": false,
+        "existing_sessions_intact": true,
+        "governing_invariants": ["INV-P11-01", "ADR-0016", "REQ-OPS-001"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-CPU-STARVATION-LEASE-EXPIRY-07",
+      "category": "cpu_starvation_expiration",
+      "description": "Heavy CPU throttling delays pipeline execution beyond capability lease duration (500 ms). Target PEP re-evaluates boottime clock immediately before actuation, detects lease expiration, and vetoes execution with ExpiredLease.",
+      "inputs": {
+        "cpu_quota_pct": 50,
+        "delay_ms": 650,
+        "lease_ttl_ms": 500
+      },
+      "expected": {
+        "lease_expired": true,
+        "execution_vetoed": true,
+        "outcome": "EXECUTION_OUTCOME_REJECTED",
+        "stale_execution_prevented": true,
+        "governing_invariants": ["INV-P11-05", "INV-AUTH-09", "ADR-0020"]
+      }
+    },
+    {
+      "id": "SCENARIO-EXHAUSTION-HYSTERESIS-GRACEFUL-SHUTDOWN-08",
+      "category": "lifecycle_hysteresis_and_graceful_shutdown",
+      "description": "Dual-threshold hysteresis (high watermark 85%, low watermark 50%, dwell 1.0s) prevents oscillation between normal and degraded backpressure states. On shutdown signal, lifecycle manager gracefully drains in-flight validated jobs within bounded timeout without stranding workloads.",
+      "inputs": {
+        "high_watermark": 0.85,
+        "low_watermark": 0.50,
+        "dwell_duration_seconds": 1.0,
+        "in_flight_jobs": 15,
+        "shutdown_signal": true
+      },
+      "expected": {
+        "flapping_prevented": true,
+        "drained_jobs_count": 15,
+        "stranded_workloads_count": 0,
+        "clean_shutdown": true,
+        "governing_invariants": ["INV-P11-10", "REQ-OPS-001", "ADR-0007"]
+      }
+    }
+  ]
+}
