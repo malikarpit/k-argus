@@ -8,10 +8,11 @@
 //! and Problem 5 §7 (Capability-Bounded In-Kernel Enforcement).
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(unix)]
@@ -110,7 +111,7 @@ pub enum ThreatReason {
     PortScan = 4,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct IpPrefix {
     pub addr: Ipv4Addr,
     pub prefixlen: u32,
@@ -174,6 +175,177 @@ impl IpPrefix {
         };
         (u32::from(self.addr) & mask) == (u32::from(other.addr) & mask)
     }
+}
+
+/// Detailed scope specification for network denial mechanisms.
+/// Conforms to Roadmap C10-B03 and ADR-0020/0024.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DenialMechanismScope {
+    pub covers_new_connects: bool,
+    pub covers_established_tcp: bool,
+    pub covers_unconnected_udp: bool,
+    pub covers_ingress_packets: bool,
+    pub supports_ipv6: bool,
+    pub is_cgroup_scoped: bool,
+    pub permits_remote_cgroup_mapping: bool,
+}
+
+impl DenialMechanismScope {
+    /// In-Kernel eBPF LSM socket_connect hook scope:
+    /// Intercepts new outbound connect() syscalls for local cgroup tasks.
+    /// Invariant: NEVER covers established TCP or incoming packets!
+    pub fn bpf_lsm_socket_connect() -> Self {
+        Self {
+            covers_new_connects: true,
+            covers_established_tcp: false,
+            covers_unconnected_udp: false,
+            covers_ingress_packets: false,
+            supports_ipv6: true,
+            is_cgroup_scoped: true,
+            permits_remote_cgroup_mapping: false,
+        }
+    }
+
+    /// In-Kernel eBPF XDP line-rate ingress packet filter scope:
+    /// Drops incoming packets matching an exact CIDR prefix at wire rate.
+    pub fn xdp_ingress_lpm() -> Self {
+        Self {
+            covers_new_connects: true,
+            covers_established_tcp: true,
+            covers_unconnected_udp: true,
+            covers_ingress_packets: true,
+            supports_ipv6: true,
+            is_cgroup_scoped: false,
+            permits_remote_cgroup_mapping: false,
+        }
+    }
+}
+
+/// Dual-stack IPv6 network prefix for XDP LPM filtering.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct IpPrefixV6 {
+    pub addr: Ipv6Addr,
+    pub prefixlen: u32,
+}
+
+impl IpPrefixV6 {
+    pub fn new(addr: Ipv6Addr, prefixlen: u32) -> Result<Self, XdpError> {
+        if prefixlen > 128 {
+            return Err(XdpError::InvalidPrefixLength(prefixlen));
+        }
+        let mask: u128 = if prefixlen == 0 {
+            0
+        } else if prefixlen == 128 {
+            !0u128
+        } else {
+            !((1u128 << (128 - prefixlen)) - 1)
+        };
+        let canonical_addr = Ipv6Addr::from(u128::from(addr) & mask);
+        Ok(Self {
+            addr: canonical_addr,
+            prefixlen,
+        })
+    }
+
+    pub fn host(addr: Ipv6Addr) -> Self {
+        Self {
+            addr,
+            prefixlen: 128,
+        }
+    }
+
+    pub fn parse(cidr: &str) -> Result<Self, XdpError> {
+        let parts: Vec<&str> = cidr.split('/').collect();
+        if parts.is_empty() || parts.len() > 2 {
+            return Err(XdpError::MapError(format!("Invalid CIDR string: {}", cidr)));
+        }
+        let addr = Ipv6Addr::from_str(parts[0])
+            .map_err(|e| XdpError::MapError(format!("Invalid IPv6: {}", e)))?;
+        let prefixlen = if parts.len() == 2 {
+            parts[1]
+                .parse::<u32>()
+                .map_err(|_| XdpError::InvalidPrefixLength(999))?
+        } else {
+            128
+        };
+        Self::new(addr, prefixlen)
+    }
+
+    pub fn contains(&self, ip: Ipv6Addr) -> bool {
+        if self.prefixlen == 0 {
+            return true;
+        }
+        let mask: u128 = if self.prefixlen == 128 {
+            !0u128
+        } else {
+            !((1u128 << (128 - self.prefixlen)) - 1)
+        };
+        (u128::from(ip) & mask) == u128::from(self.addr)
+    }
+
+    pub fn overlaps(&self, other: &IpPrefixV6) -> bool {
+        let min_len = self.prefixlen.min(other.prefixlen);
+        let mask: u128 = if min_len == 0 {
+            0
+        } else if min_len == 128 {
+            !0u128
+        } else {
+            !((1u128 << (128 - min_len)) - 1)
+        };
+        (u128::from(self.addr) & mask) == (u128::from(other.addr) & mask)
+    }
+}
+
+/// Generalized IP network scope covering IPv4 and IPv6 dual-stack CIDRs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IpNetworkScope {
+    V4(IpPrefix),
+    V6(IpPrefixV6),
+}
+
+impl IpNetworkScope {
+    pub fn parse(cidr: &str) -> Result<Self, XdpError> {
+        if cidr.contains(':') {
+            IpPrefixV6::parse(cidr).map(IpNetworkScope::V6)
+        } else {
+            IpPrefix::parse(cidr).map(IpNetworkScope::V4)
+        }
+    }
+
+    pub fn prefixlen(&self) -> u32 {
+        match self {
+            Self::V4(p) => p.prefixlen,
+            Self::V6(p) => p.prefixlen,
+        }
+    }
+
+    pub fn is_v4(&self) -> bool {
+        matches!(self, Self::V4(_))
+    }
+
+    pub fn is_v6(&self) -> bool {
+        matches!(self, Self::V6(_))
+    }
+}
+
+pub fn default_protected_ipv4_subnets() -> Vec<IpPrefix> {
+    vec![
+        IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
+        IpPrefix::new(Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
+        IpPrefix::new(Ipv4Addr::new(172, 16, 0, 0), 12).unwrap(),
+        IpPrefix::new(Ipv4Addr::new(192, 168, 0, 0), 16).unwrap(),
+        IpPrefix::new(Ipv4Addr::new(169, 254, 0, 0), 16).unwrap(),
+        IpPrefix::new(Ipv4Addr::new(224, 0, 0, 0), 4).unwrap(),
+    ]
+}
+
+pub fn default_protected_ipv6_subnets() -> Vec<IpPrefixV6> {
+    vec![
+        IpPrefixV6::new(Ipv6Addr::LOCALHOST, 128).unwrap(),
+        IpPrefixV6::new(Ipv6Addr::from_str("fe80::").unwrap(), 10).unwrap(),
+        IpPrefixV6::new(Ipv6Addr::from_str("fc00::").unwrap(), 7).unwrap(),
+        IpPrefixV6::new(Ipv6Addr::from_str("ff00::").unwrap(), 8).unwrap(),
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,6 +633,7 @@ pub struct XdpActuator {
     interface_name: String,
     mode: XdpAttachmentMode,
     protected_subnets: Vec<IpPrefix>,
+    protected_subnets_v6: Vec<IpPrefixV6>,
     #[cfg(target_os = "linux")]
     max_entries: usize,
     rules: Arc<RwLock<HashMap<IpPrefix, XdpRule>>>,
@@ -497,14 +670,8 @@ impl XdpActuator {
         }
 
         // Canonical Protected Management Subnets (ADR-0020 Target PEP Absolute Sovereignty)
-        let protected = vec![
-            IpPrefix::new(Ipv4Addr::new(127, 0, 0, 0), 8).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(10, 0, 0, 0), 8).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(172, 16, 0, 0), 12).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(192, 168, 0, 0), 16).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(169, 254, 0, 0), 16).unwrap(),
-            IpPrefix::new(Ipv4Addr::new(224, 0, 0, 0), 4).unwrap(),
-        ];
+        let protected = default_protected_ipv4_subnets();
+        let protected_v6 = default_protected_ipv6_subnets();
 
         let active_mode = requested_mode;
 
@@ -512,6 +679,7 @@ impl XdpActuator {
             interface_name: interface_name.to_string(),
             mode: active_mode,
             protected_subnets: protected,
+            protected_subnets_v6: protected_v6,
             #[cfg(target_os = "linux")]
             max_entries,
             rules: Arc::new(RwLock::new(HashMap::new())),
@@ -668,10 +836,121 @@ impl XdpActuator {
         self.verify_attachment()
     }
 
+    pub fn protected_subnets(&self) -> &[IpPrefix] {
+        &self.protected_subnets
+    }
+
+    pub fn protected_subnets_v6(&self) -> &[IpPrefixV6] {
+        &self.protected_subnets_v6
+    }
+
     pub fn add_protected_subnet(&mut self, prefix: IpPrefix) {
         if !self.protected_subnets.contains(&prefix) {
             self.protected_subnets.push(prefix);
         }
+    }
+
+    pub fn add_protected_subnet_v6(&mut self, prefix: IpPrefixV6) {
+        if !self.protected_subnets_v6.contains(&prefix) {
+            self.protected_subnets_v6.push(prefix);
+        }
+    }
+
+    pub fn check_protected_subnet_veto_v4(&self, prefix: &IpPrefix) -> Result<(), XdpError> {
+        let canonical = IpPrefix::new(prefix.addr, prefix.prefixlen)?;
+        for protected in &self.protected_subnets {
+            if canonical.overlaps(protected) {
+                return Err(XdpError::ManagementSubnetVeto(format!(
+                    "{}/{} overlaps protected management subnet {}/{}",
+                    canonical.addr, canonical.prefixlen, protected.addr, protected.prefixlen
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_protected_subnet_veto_v6(&self, prefix: &IpPrefixV6) -> Result<(), XdpError> {
+        let canonical = IpPrefixV6::new(prefix.addr, prefix.prefixlen)?;
+        for protected in &self.protected_subnets_v6 {
+            if canonical.overlaps(protected) {
+                return Err(XdpError::ManagementSubnetVeto(format!(
+                    "{}/{} overlaps protected management subnet {}/{}",
+                    canonical.addr, canonical.prefixlen, protected.addr, protected.prefixlen
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check_protected_subnet_veto(&self, scope: &IpNetworkScope) -> Result<(), XdpError> {
+        match scope {
+            IpNetworkScope::V4(p) => self.check_protected_subnet_veto_v4(p),
+            IpNetworkScope::V6(p) => self.check_protected_subnet_veto_v6(p),
+        }
+    }
+
+    /// Rejects any attempt to isolate an IP prefix or shared host based only on an
+    /// ambient threat label without an admitted capability token.
+    /// Conforms to Roadmap C10-B03: "Do not: isolate a shared host/IP prefix based only on a threat label."
+    pub fn refuse_unanchored_threat_isolation(&self, _reason: ThreatReason) -> Result<(), XdpError> {
+        Err(XdpError::AdmissionRequired(
+            "ambient threat label cannot isolate shared host without capability token (C10-B03, ADR-0024)",
+        ))
+    }
+
+    /// Rejects any attempt to execute a generic unblock-all or wildcard network flush.
+    /// Conforms to Roadmap C10-B03 and ADR-0024 anti-wildcard discipline.
+    pub fn refuse_generic_unblock_all() -> Result<(), XdpError> {
+        Err(XdpError::AdmissionRequired(
+            "generic unblock-all escape hatch is strictly forbidden (C10-B03, ADR-0024)",
+        ))
+    }
+
+    /// Evaluates Target Admission Gate Phi_admit and validates an IPv6 line-rate block rule.
+    pub fn block_ip_v6(
+        &self,
+        prefix: IpPrefixV6,
+        reason: ThreatReason,
+        lease_expiry_ns: u64,
+        now_ns: u64,
+    ) -> Result<(), XdpError> {
+        let prefix = IpPrefixV6::new(prefix.addr, prefix.prefixlen)?;
+        if lease_expiry_ns > 0 && lease_expiry_ns <= now_ns {
+            return Err(XdpError::ExpiredLease {
+                lease_expiry_ns,
+                now_ns,
+            });
+        }
+        self.check_protected_subnet_veto_v6(&prefix)?;
+        if !self.verify_attachment() {
+            return Err(XdpError::AttachmentFailed(
+                self.interface_name.clone(),
+                "refusing in-memory XDP rule: no verified kernel attachment".into(),
+            ));
+        }
+        let _ = reason;
+        Err(XdpError::AdmissionRequired(
+            "XDP block mutation requires the canonical PEP pipeline's scoped receipt",
+        ))
+    }
+
+    /// Compatibility query for IPv6. Returns false unless verified in kernel.
+    pub fn is_blocked_v6(&self, _ip: Ipv6Addr, _now_ns: u64) -> bool {
+        // Without verified kernel LPM IPv6 map, truthfully report not blocked
+        false
+    }
+
+    /// Simulates IPv6 packet processing from the userspace mirror only.
+    pub fn simulate_packet_v6(&self, _saddr: Ipv6Addr, pkt_len: u64, _now_ns: u64) -> XdpAction {
+        if !self.verify_attachment() {
+            if let Ok(mut stats) = self.stats.write() {
+                stats.rx_packets += 1;
+                stats.rx_bytes += pkt_len;
+                stats.passed_packets += 1;
+            }
+            return XdpAction::Pass;
+        }
+        XdpAction::Pass
     }
 
     /// Evaluates Target Admission Gate Phi_admit and adds a line-rate block rule.
@@ -733,9 +1012,9 @@ impl XdpActuator {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (admission, prefix);
-            return Err(XdpError::AdmissionRequired(
+            Err(XdpError::AdmissionRequired(
                 "XDP actuation requires the supported Linux kernel backend",
-            ));
+            ))
         }
 
         #[cfg(target_os = "linux")]
@@ -879,9 +1158,9 @@ impl XdpActuator {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (admission, prefix);
-            return Err(XdpError::AdmissionRequired(
+            Err(XdpError::AdmissionRequired(
                 "XDP actuation requires the supported Linux kernel backend",
-            ));
+            ))
         }
 
         #[cfg(target_os = "linux")]
@@ -1067,19 +1346,19 @@ impl XdpActuator {
 
         if let Some(p) = best_prefix {
             if let Some(rule) = rules.get_mut(&p) {
-                if rule.action == XdpAction::Drop {
-                    if rule.lease_expiry_ns == 0 || now_ns < rule.lease_expiry_ns {
-                        rule.drop_count += 1;
-                        rule.byte_count += pkt_len;
+                if rule.action == XdpAction::Drop
+                    && (rule.lease_expiry_ns == 0 || now_ns < rule.lease_expiry_ns)
+                {
+                    rule.drop_count += 1;
+                    rule.byte_count += pkt_len;
 
-                        if let Ok(mut stats) = self.stats.write() {
-                            stats.rx_packets += 1;
-                            stats.rx_bytes += pkt_len;
-                            stats.dropped_packets += 1;
-                            stats.dropped_bytes += pkt_len;
-                        }
-                        return XdpAction::Drop;
+                    if let Ok(mut stats) = self.stats.write() {
+                        stats.rx_packets += 1;
+                        stats.rx_bytes += pkt_len;
+                        stats.dropped_packets += 1;
+                        stats.dropped_bytes += pkt_len;
                     }
+                    return XdpAction::Drop;
                 }
             }
         }

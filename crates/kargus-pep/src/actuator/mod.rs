@@ -30,9 +30,10 @@ pub use reconciliation::{
     ReconciliationStatus,
 };
 pub use xdp::{
-    IpPrefix, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal, ThreatReason, XdpAction,
-    XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
-    DEFAULT_XDP_LPM_MAP_PIN_PATH,
+    default_protected_ipv4_subnets, default_protected_ipv6_subnets, DenialMechanismScope,
+    IpNetworkScope, IpPrefix, IpPrefixV6, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal,
+    ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES,
+    DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH,
 };
 
 use thiserror::Error;

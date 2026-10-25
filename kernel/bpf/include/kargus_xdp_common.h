@@ -9,12 +9,14 @@
  * Conforms to ADR-0010, ADR-0015, ADR-0020, ADR-0024, and Problem 5 §7.
  */
 
+#ifndef __VMLINUX_H__
 #ifdef __linux__
 #include <linux/types.h>
 #else
 typedef unsigned int __u32;
 typedef unsigned long long __u64;
 typedef unsigned char __u8;
+#endif
 #endif
 
 /* Maximum capacity of the in-kernel LPM trie */

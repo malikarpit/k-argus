@@ -1,0 +1,189 @@
+{
+  "schema_version": "kargus.scoped.network.v1",
+  "batch_id": "C10-B03",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 805,
+  "title": "Add a precisely scoped network effect only if in release scope",
+  "invariants": [
+    "ADR-0003",
+    "ADR-0010",
+    "ADR-0015",
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-AUTH-01",
+    "INV-AUTH-03",
+    "INV-AUTH-05",
+    "INV-ACT-10",
+    "P5.7-01",
+    "P5.7-02",
+    "P5.7-03",
+    "P5.7-04",
+    "P5.7-05",
+    "P5.7-06",
+    "P5.7-07",
+    "P5.7-08",
+    "P5.7-09",
+    "P5.7-10",
+    "P5.7-11",
+    "P5.7-12",
+    "P5.7-13",
+    "P5.7-14",
+    "P5.7-15",
+    "P5.7-16",
+    "SEC-PRIV-02",
+    "SEC-TOCTOU-04"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-NET-EXACT-CIDR-ADMITTED-01",
+      "category": "exact_cidr_admission",
+      "description": "Admitted capability token authorizing exact IPv4 CIDR prefix (198.51.100.0/24) denial via XDP fast path. Confirms rule committed to LPM trie with valid lease.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_NETWORK_ISOLATE",
+        "target_resource": "198.51.100.0/24",
+        "lease_duration_ms": 10000,
+        "mechanism": "xdp_ingress_lpm"
+      },
+      "expected": {
+        "admitted": true,
+        "execution_outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "confirmation_level": "CONFIRMATION_LEVEL_COMMITTED",
+        "exact_prefix_blocked": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-BENIGN-SIBLING-TRAFFIC-UNBLOCKED-02",
+      "category": "blast_radius_containment",
+      "description": "When 198.51.100.0/24 is blocked by XDP, benign sibling traffic destined for 203.0.113.0/24 passes cleanly without collateral impact.",
+      "inputs": {
+        "blocked_cidr": "198.51.100.0/24",
+        "probe_saddr": "203.0.113.42"
+      },
+      "expected": {
+        "action": "PASS",
+        "sibling_blocked": false,
+        "blast_radius_contained": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-VETO-MANAGEMENT-SUBNETS-03",
+      "category": "management_subnet_protection",
+      "description": "Capability attempting to isolate protected management networks (127.0.0.1/32, 10.0.0.0/8, or IPv6 ::1/128) is vetoed fail-closed to protect control plane and recovery paths.",
+      "inputs": {
+        "target_resources": [
+          "127.0.0.1/32",
+          "10.0.0.0/8",
+          "::1/128"
+        ]
+      },
+      "expected": {
+        "admitted": false,
+        "error": "ManagementSubnetVeto",
+        "control_plane_preserved": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-LSM-SOCKET-CONNECT-SCOPE-04",
+      "category": "denial_scope_distinction",
+      "description": "eBPF LSM socket denial covers only new outbound sys_connect calls from the admitted local cgroup. Explicitly does not stop existing TCP streams or unconnected UDP.",
+      "inputs": {
+        "mechanism": "bpf_lsm_socket_connect",
+        "cgroup_id": 12345
+      },
+      "expected": {
+        "covers_new_connects": true,
+        "covers_established_tcp": false,
+        "covers_unconnected_udp": false,
+        "covers_ingress_packets": false
+      }
+    },
+    {
+      "id": "SCENARIO-NET-IPV6-DUAL-STACK-PREFIX-05",
+      "category": "dual_stack_validation",
+      "description": "Dual-stack IPv6 prefixes: valid prefix (2001:db8::/32) is admitted; invalid prefix length (> 128) is rejected fail-closed.",
+      "inputs": {
+        "valid_v6_cidr": "2001:db8::/32",
+        "invalid_v6_cidr": "2001:db8::/129"
+      },
+      "expected": {
+        "valid_prefix_admitted": true,
+        "invalid_prefix_error": "InvalidPrefixLength"
+      }
+    },
+    {
+      "id": "SCENARIO-NET-VETO-UNANCHORED-THREAT-LABEL-06",
+      "category": "threat_label_discipline",
+      "description": "Attempt to isolate a shared host or IP prefix based only on an unanchored threat label (e.g. C2Beacon) without an admitted cryptographic capability token is vetoed fail-closed.",
+      "inputs": {
+        "threat_reason": "C2Beacon",
+        "has_valid_capability": false,
+        "target_ip": "198.51.100.99"
+      },
+      "expected": {
+        "admitted": false,
+        "reason": "ambient threat label cannot isolate shared host without capability token",
+        "isolated": false
+      }
+    },
+    {
+      "id": "SCENARIO-NET-VETO-REMOTE-CGROUP-MAPPING-07",
+      "category": "remote_cgroup_discipline",
+      "description": "Capability referencing a remote or foreign cgroup ID not matching local host cgroup topology is rejected fail-closed. No remote cgroup mapping permitted.",
+      "inputs": {
+        "local_host_boot_uuid": "host-uuid-local-001",
+        "target_host_boot_uuid": "host-uuid-remote-999",
+        "remote_cgroup_id": 99999
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "remote_mapping_prevented": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-AUTHORIZED-RECOVERY-EXACT-SCOPE-08",
+      "category": "exact_recovery_scope",
+      "description": "Authorized recovery (ActionTypeNetworkRelease) removes ONLY the exact admitted rule (198.51.100.0/24), preserving sibling rules and rejecting generic wildcard unblock-all.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_NETWORK_RELEASE",
+        "release_cidr": "198.51.100.0/24",
+        "sibling_cidr": "198.51.200.0/24"
+      },
+      "expected": {
+        "exact_rule_removed": true,
+        "sibling_rule_preserved": true,
+        "generic_unblock_refused": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-TRUTHFUL-SHADOW-STATE-DETACHED-09",
+      "category": "truthful_shadow_state",
+      "description": "When XDP/LSM kernel backend is detached or unverified, queries truthfully return unblocked/error and packet simulation returns Pass. Zero false enforcement claims.",
+      "inputs": {
+        "backend_attached": false,
+        "target_ip": "198.51.100.10"
+      },
+      "expected": {
+        "try_is_blocked_fails": true,
+        "simulate_packet_action": "PASS",
+        "active_rules_empty": true,
+        "truthful_shadow_state": true
+      }
+    },
+    {
+      "id": "SCENARIO-NET-LEASE-EXPIRY-AUTO-PRUNING-10",
+      "category": "lease_expiry_pruning",
+      "description": "Rules with expired validity leases are recognized as inactive by query methods and purged by supervisor. Truthful shadow state reflects expiration immediately.",
+      "inputs": {
+        "lease_duration_ms": 100,
+        "advance_time_ms": 500
+      },
+      "expected": {
+        "is_blocked_after_expiry": false,
+        "purged_count": 1,
+        "truthful_shadow_state": true
+      }
+    }
+  ]
+}
