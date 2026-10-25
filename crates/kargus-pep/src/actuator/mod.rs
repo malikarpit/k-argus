@@ -9,6 +9,7 @@ pub mod bpf;
 pub mod bpf_sys;
 pub mod cgroup;
 pub mod pidfd;
+pub mod recovery;
 pub mod reconciliation;
 pub mod xdp;
 
@@ -18,6 +19,11 @@ pub use bpf::{
 };
 pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 pub use pidfd::PidfdActuator;
+pub use recovery::{
+    CgroupRecoverySupervisor, ContainmentLeaseRecord, DurableContainmentJournal,
+    DurableNetworkLeaseJournal, LeaseState, NetworkContainmentLeaseRecord,
+    NetworkRecoverySupervisor, ThawOutcome,
+};
 pub use reconciliation::{
     plan_reconciliation_diff, DeclaredSecurityPosture, ObservedSecurityState,
     PepReconciliationActuator, ReconciliationAction, ReconciliationAuthContext,

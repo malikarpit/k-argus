@@ -1,0 +1,149 @@
+{
+  "schema_version": "kargus.thaw.recovery.v1",
+  "batch_id": "C10-B02",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 797,
+  "title": "Verify thaw, expiry and PEP-death recovery",
+  "invariants": [
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-AUTH-01",
+    "INV-AUTH-05",
+    "INV-AUTH-06",
+    "INV-ACT-10",
+    "INV-TOCTOU-01",
+    "INV-TOCTOU-04",
+    "P5.7-05",
+    "P5.7-10",
+    "P5.7-11",
+    "P5.7-16",
+    "SEC-PRIV-02"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-THAW-VALID-ADMITTED-COMMITTED-01",
+      "category": "scoped_thaw_valid",
+      "description": "Compliant thaw operation with valid capability token and admitted undo scope. Writes 0 to descriptor-pinned cgroup.freeze and observes cgroup.events frozen 0.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_THAW",
+        "target_cgroup_id": 12345,
+        "target_cgroup_path": "kargus_test/leaf_42",
+        "initial_state_frozen": true,
+        "ancestor_frozen": false
+      },
+      "expected": {
+        "admitted": true,
+        "cgroup_freeze_written": "0",
+        "observed_frozen": false,
+        "execution_outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "confirmation_level": "CONFIRMATION_LEVEL_COMMITTED"
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-LEASE-EXPIRED-AUTO-RELEASE-02",
+      "category": "lease_expiry_recovery",
+      "description": "Active containment lease in durable journal exceeds validity deadline. Recovery supervisor automatically initiates scoped thaw and transitions journal state to Expired.",
+      "inputs": {
+        "lease_id": "lease-c10-b02-001",
+        "target_cgroup_id": 12345,
+        "lease_valid_until_ns": 1000000000,
+        "current_time_ns": 1000000500,
+        "lease_expired": true
+      },
+      "expected": {
+        "recovery_triggered": true,
+        "scoped_thaw_executed": true,
+        "journal_state_transition": "Expired",
+        "observed_frozen": false
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-PEP-DEATH-SUPERVISED-RESTORATION-03",
+      "category": "pep_death_recovery",
+      "description": "PEP process terminates abruptly (SIGKILL). On startup, RecoverySupervisor parses durable journal WAL, discovers unreleased lease with dead PEP owner, and performs scoped release.",
+      "inputs": {
+        "pep_process_alive": false,
+        "unreleased_active_leases": 1,
+        "cgroup_id": 12345
+      },
+      "expected": {
+        "unreleased_lease_detected": true,
+        "cgroup_freeze_written": "0",
+        "journal_state_transition": "RecoveredAfterCrash",
+        "observed_frozen": false
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-ANCESTOR-FREEZE-LEAF-RESTORED-04",
+      "category": "ancestor_freeze_handling",
+      "description": "Parent or ancestor cgroup was frozen externally. Leaf cgroup.freeze is written 0, but cgroup.events remains frozen 1 due to ancestor. Supervisor refuses to thaw unowned ancestor.",
+      "inputs": {
+        "target_cgroup_id": 12345,
+        "ancestor_cgroup_frozen": true
+      },
+      "expected": {
+        "leaf_freeze_written": "0",
+        "ancestor_thaw_refused": true,
+        "reason": "refusing to thaw unowned ancestor cgroup restriction",
+        "partial_recovery_documented": true
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-WORKLOAD-MIGRATED-OWNED-SCOPE-05",
+      "category": "workload_migrated_scope",
+      "description": "Contained workload migrated to another cgroup while frozen. Thaw restores only the admitted owned cgroup; does not search for or thaw unowned migration targets.",
+      "inputs": {
+        "target_pid_in_cgroup": false,
+        "target_cgroup_id": 12345
+      },
+      "expected": {
+        "restores_owned_cgroup_only": true,
+        "unowned_targets_touched": 0,
+        "unfreeze_all_refused": true
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-VETO-GENERIC-UNFREEZE-ALL-06",
+      "category": "veto_generic_escape_hatch",
+      "description": "Request to unfreeze all cgroups or execute unanchored wildcard thaw is vetoed fail-closed.",
+      "inputs": {
+        "wildcard_thaw_requested": true,
+        "unanchored_path": "/sys/fs/cgroup"
+      },
+      "expected": {
+        "actuation_permitted": false,
+        "error_type": "SecurityViolation",
+        "reason": "generic unfreeze-all escape hatch is strictly forbidden"
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-VETO-EXPIRED-AUTHORITY-RESURRECTION-07",
+      "category": "veto_expired_authority",
+      "description": "Attempt to use an expired capability token to resurrect authority or claim fresh containment/release is rejected fail-closed.",
+      "inputs": {
+        "token_valid_until_ns": 1000000000,
+        "current_time_ns": 2000000000
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED",
+        "authority_resurrected": false
+      }
+    },
+    {
+      "id": "SCENARIO-RECOVERY-FAILED-VISIBILITY-ESCALATION-08",
+      "category": "recovery_failure_escalation",
+      "description": "Recovery encounter persistent I/O failure (e.g. descriptor revoked or device fault). Failure is latched into durable journal as RecoveryFailed and triggers bounded operational alert.",
+      "inputs": {
+        "io_error_simulated": true,
+        "cgroup_id": 12345
+      },
+      "expected": {
+        "journal_state_transition": "RecoveryFailed",
+        "error_remains_visible": true,
+        "bounded_escalation_alert": true
+      }
+    }
+  ]
+}
