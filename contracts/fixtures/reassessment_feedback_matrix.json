@@ -1,0 +1,186 @@
+{
+  "schema_version": "kargus.reassessment.feedback.v1",
+  "batch_id": "C11-B01",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 827,
+  "title": "Feed receipts and independent observations back into state",
+  "invariants": [
+    "ADR-0014",
+    "ADR-0017",
+    "ADR-0019",
+    "ADR-0020",
+    "ADR-0024",
+    "ADR-0026",
+    "INV-AUTH-01",
+    "INV-AUTH-03",
+    "INV-AUTH-07",
+    "INV-ACT-10",
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-04",
+    "P5.7-04",
+    "P5.7-06",
+    "SEC-PRIV-02",
+    "SEC-TOCTOU-04"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-FB-AUTHENTICATED-RECEIPT-DELIVERY-01",
+      "category": "authenticated_receipt_delivery",
+      "description": "Authenticated receipt event delivered over PEP receipt channel to Assessor. State engine validates authentication token/signature, verifies payload integrity, and updates target tracking state.",
+      "inputs": {
+        "receipt_id": "rcpt-fb-01",
+        "saga_id": "saga-fb-01",
+        "capability_id": "cap-fb-01",
+        "outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "confirmation_level": "CONFIRMATION_LEVEL_OBSERVED",
+        "authenticated": true
+      },
+      "expected": {
+        "authenticated": true,
+        "receipt_accepted": true,
+        "state_reassessed": true,
+        "tracked_state": "VERIFIED"
+      }
+    },
+    {
+      "id": "SCENARIO-FB-COMMIT-VS-POSTCONDITION-VS-OBJECTIVE-02",
+      "category": "tri_tier_distinction",
+      "description": "Tri-tier evaluation cleanly distinguishes commit (kernel write), postcondition (independent oracle observation), and objective (threat resolution). Actuator wrote 1 to cgroup.freeze, oracle saw frozen 1, but threat disturbance resolution remains open.",
+      "inputs": {
+        "commit_executed": true,
+        "oracle_observation": "frozen 1",
+        "threat_disturbance_cleared": false
+      },
+      "expected": {
+        "commit_confirmed": true,
+        "postcondition_verified": true,
+        "objective_resolved": false,
+        "tri_tier_preserved": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-PMU-SILENCE-NOT-EQUATED-WITH-BENIGNNESS-03",
+      "category": "pmu_silence_non_benignness",
+      "description": "Target process shows zero PMU instruction/cycle activity (PMU silence due to D-state or sleep). Engine strictly refuses to infer benignness or unfreeze workload based on CPU/PMU silence alone.",
+      "inputs": {
+        "pmu_instructions_per_sec": 0,
+        "pmu_cycles_per_sec": 0,
+        "process_state": "TASK_UNINTERRUPTIBLE"
+      },
+      "expected": {
+        "pmu_silence_detected": true,
+        "equated_with_benignness": false,
+        "authority_cleared": false,
+        "threat_retained": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-ORIGINAL-CONFLICTING-OBSERVATIONS-PRESERVED-04",
+      "category": "conflicting_observations_preservation",
+      "description": "Two independent oracles produce conflicting observations (Oracle A: cgroup.events frozen 1, Oracle B: socket_connect packet emitted). State engine preserves both observations in conflicting observation ledger without silent drops.",
+      "inputs": {
+        "oracle_a_observation": "frozen 1",
+        "oracle_b_observation": "egress packet observed 198.51.100.1:443"
+      },
+      "expected": {
+        "conflict_detected": true,
+        "contradiction_preserved": true,
+        "silent_drop_prevented": true,
+        "divergence_flagged": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-RECEIPT-DELIVERY-CANNOT-MINT-AUTHORITY-05",
+      "category": "zero_authority_expansion",
+      "description": "Receipt event delivered indicating completed containment. An adversarial caller attempts to present the receipt as an actuation capability token. PEP strictly refuses actuation: receipts cannot mint or expand authority.",
+      "inputs": {
+        "receipt_id": "rcpt-fb-05",
+        "presented_as_capability": true
+      },
+      "expected": {
+        "receipt_presents_as_capability": false,
+        "authority_minted": false,
+        "unauthorized_mutation_vetoed": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-DROPPED-REORDERED-DUPLICATE-RECEIPTS-06",
+      "category": "stream_fault_tolerance",
+      "description": "Receipt event stream experiences dropped, reordered, and duplicate arrivals. Assessor deduplicates duplicates, detects sequence gaps, and triggers scoped re-evaluation without panic or desynchronization.",
+      "inputs": {
+        "sequence_stream": [1, 3, 2, 2, 4]
+      },
+      "expected": {
+        "duplicate_deduplicated": true,
+        "reordering_handled": true,
+        "scoped_reval_triggered": true,
+        "history_consistent": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-MISSED-FEEDBACK-CANNOT-EXTEND-LEASE-07",
+      "category": "lease_expiry_non_extension",
+      "description": "Feedback channel is interrupted or receipts are delayed beyond lease validity window. Monotonic lease expires at scheduled timestamp. Invariant: Missed feedback strictly cannot extend effect leases.",
+      "inputs": {
+        "lease_valid_until_unix_ns": 1700000010000000000,
+        "current_time_unix_ns": 1700000015000000000,
+        "receipt_received": false
+      },
+      "expected": {
+        "feedback_delayed": true,
+        "lease_extended": false,
+        "lease_expired_on_time": true,
+        "safe_recovery_triggered": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-STALE-TARGET-RESTART-REASSESSMENT-08",
+      "category": "target_lifecycle_reassessment",
+      "description": "Target process exits and a new process starts with same host PID (recycled PID) but different pidfd_birth_nsec or cgroup_uuid. Lifecycle event triggers scoped re-evaluation; stale containment authority is revoked.",
+      "inputs": {
+        "original_pid": 42,
+        "original_birth_nsec": 1000000,
+        "new_process_pid": 42,
+        "new_process_birth_nsec": 2500000
+      },
+      "expected": {
+        "target_exit_detected": true,
+        "pid_recycle_detected": true,
+        "stale_authority_revoked": true,
+        "scoped_reassessment_executed": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-FAILED-POSTCONDITION-TRIGGERS-CORRECTIVE-REVALUATION-09",
+      "category": "failed_postcondition_reassessment",
+      "description": "Kernel actuation write succeeded (commit = true), but independent oracle reports postcondition failure (postcondition = false). Receipt processor triggers corrective re-evaluation or transitions target to SafeHold.",
+      "inputs": {
+        "commit_status": true,
+        "oracle_events_frozen": false
+      },
+      "expected": {
+        "commit_succeeded": true,
+        "postcondition_failed": true,
+        "corrective_reevaluation_triggered": true,
+        "false_verified_suppressed": true
+      }
+    },
+    {
+      "id": "SCENARIO-FB-TOPOLOGY-AND-LEASE-CHANGE-REASSESSMENT-10",
+      "category": "topology_and_lease_change",
+      "description": "Host topology epoch advances or lease status transitions to AncestorFrozen. State engine triggers automatic scoped reassessment to reconcile observed reality with policy requirements.",
+      "inputs": {
+        "old_topology_epoch": 1,
+        "new_topology_epoch": 2,
+        "lease_state": "AncestorFrozen"
+      },
+      "expected": {
+        "topology_epoch_change_detected": true,
+        "scoped_reassessment_triggered": true,
+        "unauthorized_drift_prevented": true
+      }
+    }
+  ]
+}

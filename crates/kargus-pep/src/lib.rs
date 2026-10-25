@@ -21,6 +21,7 @@ pub mod recheck;
 pub mod saga;
 pub mod timing;
 pub mod transaction;
+pub mod feedback;
 
 pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
@@ -45,6 +46,11 @@ pub use actuator::{
 };
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
+pub use feedback::{
+    AuthenticatedReceiptEvent, ConflictingObservationRecord, FeedbackError,
+    PmuActivityAssessment, ReassessmentAction, ReassessmentFeedbackProcessor,
+    ReassessmentTriggerReason, TriTierStatus,
+};
 pub use kargus_auth::presenter;
 pub use kargus_auth::presenter::{build_execution_request, present_capability_to_pep, sign_dpop};
 pub use oracle::{ObservationOracle, OracleObservation};
