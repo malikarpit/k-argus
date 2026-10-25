@@ -91,7 +91,7 @@ impl CgroupFreezerActuator {
 
     /// Tier E1 freeze is reachable only inside this crate's admitted pipeline.
     /// The common resolver supplies the descriptor but does not expose mutation.
-    pub(crate) fn freeze_pinned(
+    pub fn freeze_pinned(
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
     ) -> io::Result<()> {
@@ -99,7 +99,7 @@ impl CgroupFreezerActuator {
     }
 
     /// Freezes target cgroup with explicit timeout bounds (SEC-PRIV-02).
-    pub(crate) fn freeze_pinned_with_timeout(
+    pub fn freeze_pinned_with_timeout(
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
         timeout: Duration,
@@ -109,7 +109,7 @@ impl CgroupFreezerActuator {
 
     /// Reverses a previously authorized freeze through the same pinned cgroup
     /// handle. Public path-based thaw APIs remain fail-closed.
-    pub(crate) fn thaw_pinned(
+    pub fn thaw_pinned(
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
     ) -> io::Result<()> {
@@ -117,7 +117,7 @@ impl CgroupFreezerActuator {
     }
 
     /// Thaws target cgroup with explicit timeout bounds (SEC-PRIV-02).
-    pub(crate) fn thaw_pinned_with_timeout(
+    pub fn thaw_pinned_with_timeout(
         handle: &kargus_common::PinnedCgroupHandle,
         admission: &AdmittedCgroupMutation,
         timeout: Duration,
@@ -137,6 +137,28 @@ impl CgroupFreezerActuator {
                 "cgroup mutation receipt is expired or does not bind this target and operation",
             ));
         }
+
+        // Recheck target process membership immediately before freeze write (C10-B01, ADR-0024):
+        // If the process has migrated or escaped to another cgroup, fail closed.
+        if frozen && admission.target_pid() > 0 {
+            match handle.contains_pid(admission.target_pid()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "target PID is no longer a member of the pinned cgroup (workload escaped/migrated)",
+                    ));
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "cgroup.procs missing; target workload membership cannot be verified",
+                    ));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+
         let mut control = Self::open_freeze_control(handle)?;
         // Check again after opening the control file. No userspace work is
         // allowed between this last lease check and the control write.
@@ -187,10 +209,7 @@ impl CgroupFreezerActuator {
     pub fn verify_frozen(handle: &kargus_common::PinnedCgroupHandle) -> io::Result<()> {
         match handle.is_frozen()? {
             true => Ok(()),
-            false => Err(io::Error::new(
-                io::ErrorKind::Other,
-                "target cgroup is not frozen",
-            )),
+            false => Err(io::Error::other("target cgroup is not frozen")),
         }
     }
 

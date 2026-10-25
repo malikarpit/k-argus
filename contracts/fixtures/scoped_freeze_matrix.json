@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "kargus.scoped.freeze.v1",
+  "batch_id": "C10-B01",
+  "title": "Scoped Cgroup Freeze Actuation & Independent Observation Matrix",
+  "description": "Exhaustive matrix covering descriptor-relative access, pre-write identity/membership/criticality recheck, cgroup.events completion observation, PID1 veto, host root cgroup veto, escaped workload veto, PID exit detection, bounded timeout, and scoped thaw recovery.",
+  "invariants": [
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-AUTH-01",
+    "INV-AUTH-07",
+    "INV-AUTH-17",
+    "INV-ACT-10",
+    "INV-TOCTOU-01",
+    "INV-TOCTOU-04",
+    "P5.6-01",
+    "P5.6-02",
+    "P5.6-13",
+    "P5.7-03",
+    "SEC-PRIV-02"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-FREEZE-VALID-ADMITTED-COMMITTED-01",
+      "category": "scoped_freeze_valid",
+      "description": "Compliant freeze capability on valid target process in leaf cgroup. Descriptor-relative openat2 pin, pre-write membership verified in cgroup.procs, writes 1, and observes cgroup.events frozen 1 within deadline.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 42,
+        "target_cgroup_path": "kargus_test/leaf_42",
+        "membership_in_procs": true,
+        "cgroup_events_frozen": true,
+        "timeout_ms": 50
+      },
+      "expected": {
+        "admitted": true,
+        "execution_outcome": "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED",
+        "observed_frozen": true,
+        "confirmation_level": "CONFIRMATION_LEVEL_COMMITTED"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-PID1-SYSTEM-INIT-02",
+      "category": "veto_critical_target",
+      "description": "Target process specifies host_pid = 1 (system init/systemd). PEP admission and recheck independently veto freeze.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 1,
+        "target_cgroup_path": "system.slice/init.scope"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "gate": "Phi_3_TargetAnchor"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-HOST-ROOT-CGROUP-03",
+      "category": "veto_hierarchy_root",
+      "description": "Target process belongs to root cgroup / (/sys/fs/cgroup). Freezing root cgroup disrupts entire host OS and is vetoed.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 42,
+        "target_cgroup_path": "/"
+      },
+      "expected": {
+        "admitted": false,
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_STATE_DIVERGED",
+        "gate": "Stage3_StateRecheck"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-MEMBER-MIGRATED-BEFORE-WRITE-04",
+      "category": "veto_escaped_workload",
+      "description": "Target PID was initially verified, but migrated or escaped from the cgroup before the freeze write. Membership recheck in cgroup.procs fails closed.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 42,
+        "target_cgroup_path": "kargus_test/leaf_42",
+        "membership_in_procs": false
+      },
+      "expected": {
+        "actuation_permitted": false,
+        "error_kind": "NotFound",
+        "reason": "target PID is no longer a member of the pinned cgroup"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-PID-RECYCLED-BEFORE-WRITE-05",
+      "category": "veto_recycled_target",
+      "description": "Target process exits or recycles immediately before actuation. pidfd polling indicates exit or birth time differs.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 42,
+        "pidfd_exited": true
+      },
+      "expected": {
+        "admitted": false,
+        "recheck_result": "TargetExited",
+        "execution_outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_EXITED"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-TIMEOUT-DSTATE-STALL-ESCALATE-06",
+      "category": "freeze_timeout_dstate",
+      "description": "Target process enters kernel D-state. Control write 1 succeeds, but cgroup.events fails to transition to frozen 1 within declared timeout. Returns TimedOut.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_FREEZE",
+        "target_pid": 42,
+        "cgroup_events_frozen": false,
+        "timeout_ms": 20
+      },
+      "expected": {
+        "write_succeeded": true,
+        "observed_frozen": false,
+        "timed_out": true,
+        "error_kind": "TimedOut"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-RECOVERY-SCOPED-THAW-07",
+      "category": "scoped_thaw_recovery",
+      "description": "Authorized compensating thaw writes 0 through the admitted descriptor-pinned cgroup handle and verifies cgroup.events reports frozen 0 within SLA.",
+      "inputs": {
+        "action_type": "ACTION_TYPE_CGROUP_THAW",
+        "target_cgroup_id": 12345,
+        "cgroup_events_frozen_initial": true
+      },
+      "expected": {
+        "thaw_succeeded": true,
+        "observed_frozen": false,
+        "kernel_state_restored": true
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-UNPINNED-PATH-08",
+      "category": "veto_unanchored_path",
+      "description": "Path-only invocation without descriptor-pinned handle from canonical admission is refused fail-closed.",
+      "inputs": {
+        "path_only_invocation": true
+      },
+      "expected": {
+        "actuation_permitted": false,
+        "error_type": "ActuationUnavailable"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-MOUNT-SPOOFING-09",
+      "category": "veto_mount_spoof",
+      "description": "Target directory is located on ext4/tmpfs rather than genuine cgroup2 unified hierarchy (f_type != 0x63677270).",
+      "inputs": {
+        "mount_f_type": "0x01021994"
+      },
+      "expected": {
+        "actuation_permitted": false,
+        "error_type": "SecurityViolation"
+      }
+    },
+    {
+      "id": "SCENARIO-FREEZE-VETO-ANCESTOR-TRAVERSAL-10",
+      "category": "veto_ancestor_traversal",
+      "description": "Target path attempts directory traversal (../..) out of /sys/fs/cgroup. openat2 with RESOLVE_BENEATH rejects.",
+      "inputs": {
+        "cgroup_path": "/sys/fs/cgroup/../../etc/passwd"
+      },
+      "expected": {
+        "actuation_permitted": false,
+        "error_kind": "PermissionDenied"
+      }
+    }
+  ]
+}

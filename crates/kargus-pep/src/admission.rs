@@ -200,7 +200,7 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     let Some(target) = &token.target_process else {
         return ExecutionOutcome::RejectedTargetMismatch;
     };
-    if target.host_pid == 0 {
+    if target.host_pid <= 1 {
         return ExecutionOutcome::RejectedTargetMismatch;
     }
     let (Some(target_boot_uuid), Some(target_cgroup_id)) = (
