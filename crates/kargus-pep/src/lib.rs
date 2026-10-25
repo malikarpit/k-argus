@@ -22,6 +22,7 @@ pub mod saga;
 pub mod timing;
 pub mod transaction;
 pub mod feedback;
+pub mod partition;
 
 pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
@@ -58,6 +59,10 @@ pub use pipeline::{PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
 pub use timing::PepTimingAdapter;
+pub use partition::{
+    ActionImpactTier, MergedHistorySummary, ParaconsistentObservation, PartitionPolicyGuard,
+    PartitionTopologyState, ReconnectDwellSuppressed, MIN_STABILITY_DWELL_NS,
+};
 pub use transaction::{
     AuthorizedFallbackValidator, FallbackVetoError, PreCommitInspector,
     TransactionalExecutionState, TransactionalFeedbackReceipt, TransactionalLogRecord,

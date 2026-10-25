@@ -1,0 +1,204 @@
+{
+  "schema_version": "kargus.partition.recovery.history.v1",
+  "batch_id": "C11-B03",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 843,
+  "title": "Verify partitions, crashes, replay and reconnect histories",
+  "invariants": [
+    "ADR-0004",
+    "ADR-0006",
+    "ADR-0014",
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0026",
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-04",
+    "INV-P11-05",
+    "INV-P11-06",
+    "INV-P11-07",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12",
+    "INV-AUTH-05",
+    "INV-AUTH-09",
+    "INV-AUTH-11",
+    "INV-AUTH-12"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-P11-ASYM-INGRESS-FREEZE-01",
+      "category": "asymmetric_ingress_partition",
+      "description": "Directional loss on ingress (Node 1 -> Node 2 dropped, Node 2 -> Node 1 intact). Target PEP detects partition and freezes E3-E5 high-impact actuation. Low-impact E0-E2 local safe-hold remains available. Authority is not increased under partition.",
+      "inputs": {
+        "partition_topology": "AsymmetricIngress",
+        "dropped_direction": "node1_to_node2",
+        "action_tier": "E3",
+        "local_safe_hold_tier": "E1"
+      },
+      "expected": {
+        "partition_detected": true,
+        "high_impact_frozen": true,
+        "outcome": "EXECUTION_OUTCOME_SAFE_HOLD",
+        "authority_increased": false,
+        "local_protection_active": true,
+        "governing_invariants": ["INV-P11-01", "INV-P11-02"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-ASYM-EGRESS-RECEIPT-LOSS-02",
+      "category": "asymmetric_egress_partition",
+      "description": "Directional loss on egress (Node 2 -> Node 1 dropped). Target PEP commits action locally, but receipt cannot reach assessor/issuer. Missing receipt does NOT extend lease. Timeout is strictly NOT interpreted as proof of compromise.",
+      "inputs": {
+        "partition_topology": "AsymmetricEgress",
+        "dropped_direction": "node2_to_node1",
+        "receipt_delivered": false,
+        "lease_duration_ns": 500000000
+      },
+      "expected": {
+        "receipt_dropped": true,
+        "lease_extended": false,
+        "timeout_as_compromise": false,
+        "epistemic_status": "DEGRADED",
+        "governing_invariants": ["INV-P11-03", "INV-P11-08"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-DELAY-EXCEED-LEASE-03",
+      "category": "transit_delay_expiration",
+      "description": "Capability token delayed in network transit for 600ms, exceeding the maximum lease window (tau_lease = 500ms). Target PEP rechecks current monotonic wall clock at admission and rejects token with RejectedLeaseExpired.",
+      "inputs": {
+        "transit_delay_ms": 600,
+        "lease_ttl_ms": 500,
+        "issued_wall_time_ns": 1000000000,
+        "eval_wall_time_ns": 1650000000
+      },
+      "expected": {
+        "lease_expired": true,
+        "admitted": false,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED",
+        "governing_invariants": ["INV-P11-05", "INV-AUTH-11"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-DUPLICATE-REPLAY-REJECT-04",
+      "category": "duplicate_token_replay",
+      "description": "Adversary or retransmitting transport injects a duplicate capability token with identical nonce and sequence number. Target-side sliding bitmask anti-replay tracker detects duplicate and rejects with RejectedNonceReplayed without multiplying authority.",
+      "inputs": {
+        "initial_presentation_sequence": 1,
+        "duplicate_presentation_sequence": 1,
+        "nonce_uuid": "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+      },
+      "expected": {
+        "first_presentation_admitted": true,
+        "duplicate_presentation_admitted": false,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_NONCE_REPLAYED",
+        "authority_multiplied": false,
+        "governing_invariants": ["INV-P11-06", "INV-P11-07", "INV-AUTH-12"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-CRASH-POLICY-EPOCH-FENCE-05",
+      "category": "crash_restart_epoch_fence",
+      "description": "Authority crashes and restarts, monotonically advancing the policy epoch from 1 to 2. A stale capability minted under epoch 1 is presented to Target PEP. Target admission fence rejects token with RejectedStalePolicyEpoch, proving anti-resurrection.",
+      "inputs": {
+        "pre_crash_policy_epoch": 1,
+        "post_crash_policy_epoch": 2,
+        "presented_token_policy_epoch": 1
+      },
+      "expected": {
+        "epoch_advanced": true,
+        "stale_token_admitted": false,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_STALE_POLICY_EPOCH",
+        "authority_resurrected": false,
+        "governing_invariants": ["INV-P11-09", "INV-AUTH-05"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-SPLIT-VISIBILITY-NO-MAJORITY-06",
+      "category": "split_visibility_no_majority",
+      "description": "Network partition creates split visibility across two disjoint partitions (A and B). Neither partition contains a global consensus, and system explicitly rejects majority truth. High-impact operations freeze fail-closed on both sides.",
+      "inputs": {
+        "partition_nodes_a": ["node1", "node2"],
+        "partition_nodes_b": ["node3"],
+        "attempt_majority_override": true
+      },
+      "expected": {
+        "majority_truth_accepted": false,
+        "partition_a_high_impact_frozen": true,
+        "partition_b_high_impact_frozen": true,
+        "fail_closed_enforced": true,
+        "governing_invariants": ["INV-P11-02", "INV-P11-03"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-HEALED-PARTITION-RETAINS-CONTRADICTIONS-07",
+      "category": "healed_partition_contradiction_retention",
+      "description": "Network partition heals. Target and assessor merge reconnection histories using paraconsistent join. Conflicting observations are retained in the append-only ledger; past histories are strictly NOT wiped or truncated.",
+      "inputs": {
+        "partition_healed": true,
+        "conflicting_observations_present": true,
+        "local_history_length": 10,
+        "peer_history_length": 8
+      },
+      "expected": {
+        "histories_wiped": false,
+        "contradictions_retained": true,
+        "paraconsistent_join_valid": true,
+        "reconciliation_idempotent": true,
+        "governing_invariants": ["INV-P11-10", "INV-P11-11", "INV-P11-12"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-RECONNECT-HYSTERESIS-DWELL-08",
+      "category": "reconnect_hysteresis_dwell",
+      "description": "Intermittent network flap during reconnection. Reconnect policy requires stability dwell tau_dwell >= 5.0s before unfreezing. A flap occurring at 2.5s suppresses unfreezing and resets the dwell window, preventing flap oscillation.",
+      "inputs": {
+        "required_dwell_ms": 5000,
+        "flap_interruption_at_ms": 2500,
+        "subsequent_stable_dwell_ms": 5200
+      },
+      "expected": {
+        "premature_unfreeze_prevented": true,
+        "dwell_reset_on_flap": true,
+        "unfrozen_after_stable_dwell": true,
+        "governing_invariants": ["INV-P11-10", "INV-P11-02"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-TARGET-RESTART-ANCHOR-DIVERGENCE-09",
+      "category": "target_restart_anchor_divergence",
+      "description": "During network partition, the target workload process restarts with a new PID and birth timestamp. Stale capability token bound to the previous process anchor is presented. StateRechecker detects anchor divergence and vetoes execution.",
+      "inputs": {
+        "token_anchor_host_pid": 4012,
+        "token_anchor_pidfd_birth_nsec": 100000000,
+        "restarted_target_host_pid": 4099,
+        "restarted_target_pidfd_birth_nsec": 250000000
+      },
+      "expected": {
+        "anchor_divergence_detected": true,
+        "execution_vetoed": true,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH",
+        "governing_invariants": ["INV-P11-04", "ADR-0017"]
+      }
+    },
+    {
+      "id": "SCENARIO-P11-MONOTONIC-AUDIT-HASH-CHAIN-10",
+      "category": "monotonic_audit_hash_chain",
+      "description": "End-to-end trial history logging across normal operation, asymmetric partition fault injection, degraded operation, and healed recovery. Cryptographic SHA-256 hash chain verified unbroken across all history records.",
+      "inputs": {
+        "total_records": 12,
+        "fault_states_traversed": ["S0_IDLE", "S3_FAULT_ACTIVE", "S4_OBSERVE", "S6_RECONCILE", "S8_SEAL"]
+      },
+      "expected": {
+        "hash_chain_continuous": true,
+        "genesis_hash_verified": true,
+        "monotonic_epochs_verified": true,
+        "governing_invariants": ["INV-P11-12", "ADR-0008"]
+      }
+    }
+  ]
+}
