@@ -1,0 +1,177 @@
+{
+  "schema_version": "kargus.bounded.reconciliation.v1",
+  "batch_id": "C11-B02",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 835,
+  "title": "Make desired-state reconciliation capability-bounded",
+  "invariants": [
+    "ADR-0014",
+    "ADR-0017",
+    "ADR-0020",
+    "ADR-0023",
+    "ADR-0024",
+    "ADR-0026",
+    "INV-AUTH-01",
+    "INV-AUTH-03",
+    "INV-AUTH-05",
+    "INV-AUTH-07",
+    "INV-ACT-10",
+    "INV-P11-01",
+    "INV-P11-02",
+    "P5.7-04",
+    "P5.7-06",
+    "SEC-PRIV-02",
+    "SEC-TOCTOU-04"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-REC-DECLARATIVE-DIFF-FRESH-PROPOSAL-01",
+      "category": "fresh_proposal_reconciliation",
+      "description": "Drift detected: suspect cgroup was thawed manually. Reconciler detects drift, generates a fresh CorrectiveDriftProposal, obtains an authorized capability token from Minter, and executes repair through PEP pipeline.",
+      "inputs": {
+        "target_resource": "cgroup:12345",
+        "observed_frozen": false,
+        "desired_frozen": true,
+        "fresh_proposal_generated": true
+      },
+      "expected": {
+        "drift_detected": true,
+        "fresh_proposal_required": true,
+        "authorized_repair_executed": true,
+        "status": "AppliedAndVerified"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-PREVIOUS-DESIRED-CANNOT-INDEFINITELY-REFREEZE-02",
+      "category": "anti_indefinite_refreeze",
+      "description": "Previous capability token expired. An unauthenticated caller attempts to reuse the expired capability token to indefinitely re-freeze the workload. PEP rejects with RejectedLeaseExpired.",
+      "inputs": {
+        "capability_id": "cap-expired-02",
+        "lease_expired": true,
+        "attempt_reuse": true
+      },
+      "expected": {
+        "token_reused": false,
+        "indefinite_refreeze_vetoed": true,
+        "outcome": "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED",
+        "resurrected_authority": false
+      }
+    },
+    {
+      "id": "SCENARIO-REC-ZONE2-PRIVILEGED-MAP-ACCESS-REFUSED-03",
+      "category": "typed_observation_boundary",
+      "description": "Zone 2 analytical engine attempts direct mutation or unauthenticated write to raw BPF maps or kernel control files. Typed privileged observation boundary strictly refuses with PrivilegedMapAccessDenied.",
+      "inputs": {
+        "caller_zone": "Zone 2 (Analytic & Assessment Engine)",
+        "attempted_operation": "direct_bpf_map_write"
+      },
+      "expected": {
+        "direct_mutation_refused": true,
+        "zone2_unprivileged_enforced": true,
+        "typed_boundary_preserved": true
+      }
+    },
+    {
+      "id": "SCENARIO-REC-CONTROLLER-EPOCH-SUPERSEDED-VETO-04",
+      "category": "controller_epoch_rules",
+      "description": "Controller A presenting epoch 1 attempts to reconcile a resource currently owned by Controller B at epoch 2. Reconciler registry vetoes repair fail-closed.",
+      "inputs": {
+        "resource": "cgroup:12345",
+        "current_controller_epoch": 2,
+        "proposing_controller_epoch": 1
+      },
+      "expected": {
+        "stale_controller_vetoed": true,
+        "controller_epoch_superseded": true,
+        "status": "AdmissionVetoed(CONTROLLER_EPOCH_SUPERSEDED)"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-OVERLAPPING-REPAIR-CONFLICT-VETO-05",
+      "category": "ownership_conflict_prevention",
+      "description": "Two competing controllers submit overlapping repairs for the same resource without epoch increment. Ownership rule vetoes the conflicting non-owner controller.",
+      "inputs": {
+        "owner_controller_id": "controller-alpha",
+        "caller_controller_id": "controller-beta",
+        "epoch": 1
+      },
+      "expected": {
+        "conflicting_repair_vetoed": true,
+        "controller_fighting_prevented": true,
+        "status": "AdmissionVetoed(CONFLICTING_CONTROLLER_OWNERSHIP)"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-ANTI-FLAPPING-HYSTERESIS-SUPPRESSION-06",
+      "category": "anti_flapping_hysteresis",
+      "description": "Rapid oscillation detected: 3 external state toggles within 5-second window. Hysteresis engine engages 10-second backoff and suppresses further repair proposals.",
+      "inputs": {
+        "resource": "cgroup:12345",
+        "rapid_toggle_count": 3,
+        "interval_ms": 250
+      },
+      "expected": {
+        "flapping_detected": true,
+        "repair_suppressed": true,
+        "backoff_engaged": true,
+        "status": "AdmissionVetoed(FLAPPING_SUPPRESSED)"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-DRIFT-AFTER-LEASE-EXPIRY-CANNOT-RESURRECT-07",
+      "category": "lease_expiry_drift_handling",
+      "description": "Containment lease expired normally and workload was restored. Stale desired posture from before expiry attempts to re-assert freeze without fresh threat evidence. Reconciler refuses to resurrect authority.",
+      "inputs": {
+        "lease_state": "ReleasedNormally",
+        "stale_desired_freeze": true,
+        "fresh_threat_evidence": false
+      },
+      "expected": {
+        "authority_resurrection_refused": true,
+        "stale_desired_ignored": true,
+        "unauthorized_refreeze_prevented": true
+      }
+    },
+    {
+      "id": "SCENARIO-REC-POLICY-REVOCATION-REJECTS-STALE-DESIRED-08",
+      "category": "policy_revocation_drift",
+      "description": "Security policy epoch advanced to 5 (revoking epochs 1..4). A reconciler attempting repair with desired posture at epoch 4 is vetoed fail-closed.",
+      "inputs": {
+        "min_policy_epoch": 5,
+        "desired_policy_epoch": 4
+      },
+      "expected": {
+        "stale_desired_vetoed": true,
+        "policy_revocation_enforced": true,
+        "status": "AdmissionVetoed(STALE_DESIRED_POLICY_EPOCH)"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-AUTO-REPAIR-DISABLED-READONLY-ALERTS-09",
+      "category": "auto_repair_degraded_fallback",
+      "description": "Auto-repair is disabled (auto_repair_enabled = false). Reconciler detects drift, logs read-only drift alert, and leaves physical kernel actuators untouched.",
+      "inputs": {
+        "auto_repair_enabled": false,
+        "drift_present": true
+      },
+      "expected": {
+        "drift_detected": true,
+        "kernel_actuator_touched": false,
+        "status": "DriftAlertReadOnly"
+      }
+    },
+    {
+      "id": "SCENARIO-REC-CONVERGED-STATE-ZERO-PROPOSALS-10",
+      "category": "converged_state_baseline",
+      "description": "Observed physical kernel state matches declared desired safe state perfectly. Reconciler reports Converged with zero repair actions and zero mutations.",
+      "inputs": {
+        "drift_present": false
+      },
+      "expected": {
+        "drift_class": "CONVERGED",
+        "actions_planned": 0,
+        "mutations_executed": 0
+      }
+    }
+  ]
+}

@@ -17,8 +17,8 @@ use crate::admission::AdmissionContext;
 use crate::pipeline::{PipelineExecutionResult, TargetPepPipeline};
 use crate::replay::PepReplayTracker;
 use kargus_common::{
-    CapabilityEnvelope, CapabilityToken, CgroupDescriptorResolver, ConfirmationLevel,
-    ContainmentActionType, ExecutionOutcome,
+    ActionProposalObject, CapabilityEnvelope, CapabilityToken, CgroupDescriptorResolver,
+    ConfirmationLevel, ContainmentActionType, ExecutionOutcome, ProcessAnchor,
 };
 
 /// Status of a continuous drift reconciliation execution.
@@ -34,6 +34,8 @@ pub enum ReconciliationStatus {
     AdmissionVetoed(&'static str),
     /// Atomic actuation succeeded but postcondition verification failed (INV-DRIFT-08).
     PostconditionFailed,
+    /// Auto-repair is disabled: drift is detected and logged as an immutable alert without physical mutation.
+    DriftAlertReadOnly,
 }
 
 /// Declared Desired Security Posture S* (ADR-0014, FIX-007).
@@ -97,6 +99,280 @@ impl ReconciliationAction {
     }
 }
 
+/// Structured proposal for reconciling observed physical kernel drift with declared desired posture.
+/// Conforms to ADR-0014, ADR-0020, and line 835 (fresh proposal required; previous desired cannot indefinitely re-freeze).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorrectiveDriftProposal {
+    pub proposal_id: String,
+    pub target_resource: String,
+    pub action: ReconciliationAction,
+    pub observed_drift: String,
+    pub controller_id: String,
+    pub controller_epoch: u64,
+    pub timestamp_ns: u64,
+}
+
+impl CorrectiveDriftProposal {
+    pub fn new(
+        proposal_id: impl Into<String>,
+        target_resource: impl Into<String>,
+        action: ReconciliationAction,
+        observed_drift: impl Into<String>,
+        controller_id: impl Into<String>,
+        controller_epoch: u64,
+        timestamp_ns: u64,
+    ) -> Self {
+        Self {
+            proposal_id: proposal_id.into(),
+            target_resource: target_resource.into(),
+            action,
+            observed_drift: observed_drift.into(),
+            controller_id: controller_id.into(),
+            controller_epoch,
+            timestamp_ns,
+        }
+    }
+
+    pub fn from_action(
+        proposal_id: impl Into<String>,
+        action: ReconciliationAction,
+        controller_id: impl Into<String>,
+        controller_epoch: u64,
+        timestamp_ns: u64,
+    ) -> Self {
+        let target_resource = action.target_resource();
+        let observed_drift = format!("unaligned_state:{}", action.action_type());
+        Self {
+            proposal_id: proposal_id.into(),
+            target_resource,
+            action,
+            observed_drift,
+            controller_id: controller_id.into(),
+            controller_epoch,
+            timestamp_ns,
+        }
+    }
+
+    /// Converts the corrective drift proposal to a formal `ActionProposalObject`
+    /// for evaluation by the Zone 3A PolicyEngine and CapabilityMinter.
+    pub fn to_action_proposal(
+        &self,
+        target_process: Option<ProcessAnchor>,
+    ) -> ActionProposalObject {
+        let action_type = match &self.action {
+            ReconciliationAction::RefreezeCgroup(_) => {
+                ContainmentActionType::ActionTypeCgroupFreeze as i32
+            }
+            ReconciliationAction::ThawCgroup(_) => {
+                ContainmentActionType::ActionTypeCgroupThaw as i32
+            }
+            ReconciliationAction::ReassertBpfDrop(_) => {
+                ContainmentActionType::ActionTypeNetworkIsolate as i32
+            }
+            ReconciliationAction::ReleaseXdpBlock(_) => {
+                ContainmentActionType::ActionTypeNetworkRelease as i32
+            }
+            ReconciliationAction::TransitionSafeHold => {
+                ContainmentActionType::ActionTypeUnspecified as i32
+            }
+        };
+
+        ActionProposalObject {
+            proposal_id: self.proposal_id.clone(),
+            target_process,
+            action_type,
+            estimated_availability_impact: 0.05,
+            estimated_security_benefit: 0.90,
+            supporting_evidence_ids: vec![format!("recon-drift-{}", self.proposal_id)],
+            consequence_certificate_hash: String::new(),
+            proposal_time_ns: self.timestamp_ns,
+            analytical_model_version: "kargus-reconciliation-v1".to_string(),
+            target_resource: self.target_resource.clone(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 0,
+            require_human_override: false,
+        }
+    }
+}
+
+/// Tracks monotonic controller epochs and ownership per resource to prevent split-brain / reconciler fighting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControllerOwnership {
+    pub owner_controller_id: String,
+    pub controller_epoch: u64,
+    pub last_renewed_ns: u64,
+}
+
+/// Registry tracking controller ownership and monotonic epoch rules per resource (line 835).
+#[derive(Debug, Clone, Default)]
+pub struct ReconciliationControllerRegistry {
+    ownerships: HashMap<String, ControllerOwnership>,
+}
+
+impl ReconciliationControllerRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Validates whether a controller has authority over the given resource.
+    /// Returns:
+    /// - Ok(()) if authorized (either not registered, or matches current owner and epoch, or strictly higher epoch)
+    /// - Err("CONTROLLER_EPOCH_SUPERSEDED") if epoch < current_epoch
+    /// - Err("CONFLICTING_CONTROLLER_OWNERSHIP") if epoch == current_epoch but caller is not current owner
+    pub fn validate_controller_authority(
+        &self,
+        resource: &str,
+        controller_id: &str,
+        epoch: u64,
+    ) -> Result<(), &'static str> {
+        if let Some(current) = self.ownerships.get(resource) {
+            if epoch < current.controller_epoch {
+                return Err("CONTROLLER_EPOCH_SUPERSEDED");
+            }
+            if epoch == current.controller_epoch && controller_id != current.owner_controller_id {
+                return Err("CONFLICTING_CONTROLLER_OWNERSHIP");
+            }
+        }
+        Ok(())
+    }
+
+    /// Claims or advances ownership of a resource.
+    pub fn claim_or_advance_ownership(
+        &mut self,
+        resource: &str,
+        controller_id: &str,
+        epoch: u64,
+        now_ns: u64,
+    ) -> Result<(), &'static str> {
+        self.validate_controller_authority(resource, controller_id, epoch)?;
+        self.ownerships.insert(
+            resource.to_string(),
+            ControllerOwnership {
+                owner_controller_id: controller_id.to_string(),
+                controller_epoch: epoch,
+                last_renewed_ns: now_ns,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn get_ownership(&self, resource: &str) -> Option<&ControllerOwnership> {
+        self.ownerships.get(resource)
+    }
+
+    pub fn remove_ownership(&mut self, resource: &str) -> Option<ControllerOwnership> {
+        self.ownerships.remove(resource)
+    }
+}
+
+/// Anti-flapping hysteresis tracker (line 835, SCENARIO-REC-ANTI-FLAPPING-HYSTERESIS-SUPPRESSION-06).
+/// Suppresses reconciliation repairs if rapid oscillations exceed threshold in sliding time window.
+#[derive(Debug, Clone)]
+pub struct ReconciliationHysteresisTracker {
+    toggles: HashMap<String, Vec<u64>>,
+    backoffs: HashMap<String, u64>,
+    max_toggles_in_window: usize,
+    window_duration_ns: u64,
+    backoff_duration_ns: u64,
+}
+
+impl Default for ReconciliationHysteresisTracker {
+    fn default() -> Self {
+        Self::new(3, 5_000_000_000, 10_000_000_000) // 3 toggles in 5s window -> 10s backoff
+    }
+}
+
+impl ReconciliationHysteresisTracker {
+    pub fn new(max_toggles: usize, window_ns: u64, backoff_ns: u64) -> Self {
+        Self {
+            toggles: HashMap::new(),
+            backoffs: HashMap::new(),
+            max_toggles_in_window: max_toggles,
+            window_duration_ns: window_ns,
+            backoff_duration_ns: backoff_ns,
+        }
+    }
+
+    /// Checks if repair for a given resource is currently suppressed by anti-flapping backoff.
+    pub fn is_flapping_suppressed(&self, resource: &str, now_ns: u64) -> bool {
+        if let Some(&expiry) = self.backoffs.get(resource) {
+            if now_ns < expiry {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Records an external state change/toggle for a resource.
+    /// Returns true if flapping hysteresis was triggered and backoff engaged.
+    pub fn record_toggle(&mut self, resource: &str, now_ns: u64) -> bool {
+        let timestamps = self.toggles.entry(resource.to_string()).or_default();
+        timestamps.push(now_ns);
+
+        let window_start = now_ns.saturating_sub(self.window_duration_ns);
+        timestamps.retain(|&ts| ts >= window_start);
+
+        if timestamps.len() >= self.max_toggles_in_window {
+            let backoff_expiry = now_ns.saturating_add(self.backoff_duration_ns);
+            self.backoffs.insert(resource.to_string(), backoff_expiry);
+            return true;
+        }
+
+        false
+    }
+
+    pub fn clear(&mut self, resource: &str) {
+        self.toggles.remove(resource);
+        self.backoffs.remove(resource);
+    }
+}
+
+/// Trust zone boundary for typed state observation (ADR-0014, line 835).
+/// Zone 2 has dropped privileges and MUST NOT read/write arbitrary privileged BPF maps directly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallerZone {
+    Zone0Kernel,
+    Zone1Broker,
+    Zone2AnalyticEngine,
+    Zone3PEP,
+}
+
+/// Typed Privileged Observation Boundary enforcing Zone 2 unprivileged isolation.
+#[derive(Debug, Clone, Default)]
+pub struct PrivilegedObservationBoundary;
+
+impl PrivilegedObservationBoundary {
+    /// Refuses direct raw map or kernel file access by unprivileged callers (Zone 2).
+    pub fn refuse_direct_privileged_map_access(
+        caller_zone: CallerZone,
+        _attempted_operation: &str,
+    ) -> Result<(), &'static str> {
+        if caller_zone == CallerZone::Zone2AnalyticEngine {
+            Err("PrivilegedMapAccessDenied")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Zone 2 can safely inspect typed, descriptor-pinned snapshot of physical reality.
+    pub fn read_typed_observation(state: &ObservedSecurityState) -> ObservedSecurityState {
+        state.clone()
+    }
+}
+
+/// Refuses to resurrect authority from a stale desired posture after normal lease release (SCENARIO-REC-DRIFT-AFTER-LEASE-EXPIRY-CANNOT-RESURRECT-07).
+pub fn refuse_resurrect_expired_lease(
+    lease_state: &str,
+    stale_desired_freeze: bool,
+    fresh_threat_evidence: bool,
+) -> Result<(), &'static str> {
+    if lease_state == "ReleasedNormally" && stale_desired_freeze && !fresh_threat_evidence {
+        Err("AUTHORITY_RESURRECTION_REFUSED")
+    } else {
+        Ok(())
+    }
+}
+
 /// Execution authorization context for declarative reconciliation repairs (ADR-0014, ADR-0020, ADR-0024).
 /// These fields are input material only, not proof that target-side admission has
 /// succeeded. Use `reconcile_authorized_state_through_pep` to supply the canonical
@@ -107,6 +383,8 @@ pub struct ReconciliationAuthContext<'a> {
     pub envelope: &'a CapabilityEnvelope,
     pub presenter_pubkey: Option<&'a [u8; 32]>,
     pub proof_of_possession_sig: Option<&'a [u8]>,
+    pub controller_id: Option<&'a str>,
+    pub controller_epoch: Option<u64>,
 }
 
 impl<'a> ReconciliationAuthContext<'a> {
@@ -121,6 +399,26 @@ impl<'a> ReconciliationAuthContext<'a> {
             envelope,
             presenter_pubkey,
             proof_of_possession_sig,
+            controller_id: None,
+            controller_epoch: None,
+        }
+    }
+
+    pub fn with_controller(
+        token: &'a CapabilityToken,
+        envelope: &'a CapabilityEnvelope,
+        presenter_pubkey: Option<&'a [u8; 32]>,
+        proof_of_possession_sig: Option<&'a [u8]>,
+        controller_id: Option<&'a str>,
+        controller_epoch: Option<u64>,
+    ) -> Self {
+        Self {
+            token,
+            envelope,
+            presenter_pubkey,
+            proof_of_possession_sig,
+            controller_id,
+            controller_epoch,
         }
     }
 }
@@ -176,6 +474,9 @@ pub struct PepReconciliationActuator {
     xdp: Arc<XdpActuator>,
     bpf_lsm: Option<Arc<BpfLsmActuator>>,
     cgroup_resolver: Option<Arc<CgroupDescriptorResolver>>,
+    auto_repair_enabled: bool,
+    controller_registry: ReconciliationControllerRegistry,
+    hysteresis_tracker: ReconciliationHysteresisTracker,
 }
 
 impl PepReconciliationActuator {
@@ -185,6 +486,9 @@ impl PepReconciliationActuator {
             xdp,
             bpf_lsm: None,
             cgroup_resolver: None,
+            auto_repair_enabled: true,
+            controller_registry: ReconciliationControllerRegistry::new(),
+            hysteresis_tracker: ReconciliationHysteresisTracker::default(),
         }
     }
 
@@ -198,6 +502,60 @@ impl PepReconciliationActuator {
             xdp,
             bpf_lsm,
             cgroup_resolver,
+            auto_repair_enabled: true,
+            controller_registry: ReconciliationControllerRegistry::new(),
+            hysteresis_tracker: ReconciliationHysteresisTracker::default(),
+        }
+    }
+
+    pub fn with_auto_repair(mut self, enabled: bool) -> Self {
+        self.auto_repair_enabled = enabled;
+        self
+    }
+
+    pub fn set_auto_repair_enabled(&mut self, enabled: bool) {
+        self.auto_repair_enabled = enabled;
+    }
+
+    pub fn auto_repair_enabled(&self) -> bool {
+        self.auto_repair_enabled
+    }
+
+    pub fn with_controller_registry(mut self, registry: ReconciliationControllerRegistry) -> Self {
+        self.controller_registry = registry;
+        self
+    }
+
+    pub fn controller_registry(&self) -> &ReconciliationControllerRegistry {
+        &self.controller_registry
+    }
+
+    pub fn controller_registry_mut(&mut self) -> &mut ReconciliationControllerRegistry {
+        &mut self.controller_registry
+    }
+
+    pub fn with_hysteresis_tracker(mut self, tracker: ReconciliationHysteresisTracker) -> Self {
+        self.hysteresis_tracker = tracker;
+        self
+    }
+
+    pub fn hysteresis_tracker(&self) -> &ReconciliationHysteresisTracker {
+        &self.hysteresis_tracker
+    }
+
+    pub fn hysteresis_tracker_mut(&mut self) -> &mut ReconciliationHysteresisTracker {
+        &mut self.hysteresis_tracker
+    }
+
+    pub fn can_reassert_freeze_after_lease_expiry(
+        &self,
+        lease_state: &str,
+        fresh_threat_evidence: bool,
+    ) -> bool {
+        if lease_state == "ReleasedNormally" && !fresh_threat_evidence {
+            false
+        } else {
+            true
         }
     }
 
@@ -222,6 +580,12 @@ impl PepReconciliationActuator {
         lease_expiry_ns: u64,
     ) -> Vec<(ReconciliationAction, Result<ReconciliationStatus, String>)> {
         let plan = plan_reconciliation_diff(desired, observed);
+        if !self.auto_repair_enabled {
+            return plan
+                .into_iter()
+                .map(|action| (action, Ok(ReconciliationStatus::DriftAlertReadOnly)))
+                .collect();
+        }
         let mut results = Vec::with_capacity(plan.len());
 
         for action in plan {
@@ -247,6 +611,12 @@ impl PepReconciliationActuator {
         lease_expiry_ns: u64,
     ) -> Vec<(ReconciliationAction, Result<ReconciliationStatus, String>)> {
         let plan = plan_reconciliation_diff(desired, observed);
+        if !self.auto_repair_enabled {
+            return plan
+                .into_iter()
+                .map(|action| (action, Ok(ReconciliationStatus::DriftAlertReadOnly)))
+                .collect();
+        }
         let mut results = Vec::with_capacity(plan.len());
 
         for action in plan {
@@ -271,6 +641,10 @@ impl PepReconciliationActuator {
     /// Resource identity is checked here; signatures, target identity, clocks,
     /// replay, epochs, blast radius, actuation, and postconditions remain owned
     /// by the PEP pipeline.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the public reconciliation entry point and explicit admission dependencies"
+    )]
     pub fn reconcile_authorized_state_through_pep<R: PepReplayTracker>(
         &self,
         desired: &DeclaredSecurityPosture,
@@ -282,26 +656,65 @@ impl PepReconciliationActuator {
         cgroup_fs_root: &Path,
     ) -> Vec<(ReconciliationAction, Result<ReconciliationStatus, String>)> {
         let plan = plan_reconciliation_diff(desired, observed);
+        if !self.auto_repair_enabled {
+            return plan
+                .into_iter()
+                .map(|action| (action, Ok(ReconciliationStatus::DriftAlertReadOnly)))
+                .collect();
+        }
+
         plan.into_iter()
             .map(|action| {
-                let result = match authorizations.get(&action.target_resource()) {
-                    Some(auth)
-                        if auth.token.epochs.as_ref().map_or(false, |epochs| {
-                            epochs.policy_epoch >= desired.policy_epoch
-                        }) =>
-                    {
-                        self.apply_authorized_repair_through_pep(
-                            &action,
-                            auth,
-                            pipeline,
-                            replay_tracker,
-                            admission_ctx,
-                            cgroup_fs_root,
-                        )
+                let target_res = action.target_resource();
+                if self
+                    .hysteresis_tracker
+                    .is_flapping_suppressed(&target_res, admission_ctx.current_time_ns)
+                {
+                    return (
+                        action,
+                        Ok(ReconciliationStatus::AdmissionVetoed("FLAPPING_SUPPRESSED")),
+                    );
+                }
+
+                let result = match authorizations.get(&target_res) {
+                    Some(auth) => {
+                        let stale_epoch = match auth.token.epochs.as_ref() {
+                            Some(epochs) => epochs.policy_epoch < desired.policy_epoch,
+                            None => desired.policy_epoch > 0,
+                        };
+                        if stale_epoch {
+                            Ok(ReconciliationStatus::AdmissionVetoed(
+                                "STALE_DESIRED_POLICY_EPOCH",
+                            ))
+                        } else if let (Some(cid), Some(epoch)) =
+                            (auth.controller_id, auth.controller_epoch)
+                        {
+                            if let Err(veto_reason) = self
+                                .controller_registry
+                                .validate_controller_authority(&target_res, cid, epoch)
+                            {
+                                Ok(ReconciliationStatus::AdmissionVetoed(veto_reason))
+                            } else {
+                                self.apply_authorized_repair_through_pep(
+                                    &action,
+                                    auth,
+                                    pipeline,
+                                    replay_tracker,
+                                    admission_ctx,
+                                    cgroup_fs_root,
+                                )
+                            }
+                        } else {
+                            self.apply_authorized_repair_through_pep(
+                                &action,
+                                auth,
+                                pipeline,
+                                replay_tracker,
+                                admission_ctx,
+                                cgroup_fs_root,
+                            )
+                        }
                     }
-                    Some(_) => Ok(ReconciliationStatus::AdmissionVetoed(
-                        "STALE_DESIRED_POLICY_EPOCH",
-                    )),
                     None => Ok(ReconciliationStatus::AdmissionVetoed("CAPABILITY_REQUIRED")),
                 };
                 (action, result)
@@ -468,6 +881,10 @@ impl PepReconciliationActuator {
             ));
         }
 
+        if !self.auto_repair_enabled {
+            return Ok(ReconciliationStatus::DriftAlertReadOnly);
+        }
+
         match action_type {
             "REFREEZE_CGROUP" | "THAW_CGROUP" | "REASSERT_BPF_DROP" | "REASSERT_XDP_DROP"
             | "RELEASE_XDP_BLOCK" => {
@@ -492,6 +909,15 @@ fn reconciliation_status_from_pep(result: PipelineExecutionResult) -> Reconcilia
         }
         ExecutionOutcome::RejectedActuatorUnavailable => {
             ReconciliationStatus::AdmissionVetoed("PEP_ACTUATOR_UNAVAILABLE")
+        }
+        ExecutionOutcome::RejectedLeaseExpired => {
+            ReconciliationStatus::AdmissionVetoed("LEASE_EXPIRED")
+        }
+        ExecutionOutcome::RejectedStalePolicyEpoch => {
+            ReconciliationStatus::AdmissionVetoed("STALE_DESIRED_POLICY_EPOCH")
+        }
+        ExecutionOutcome::RejectedNonceReplayed => {
+            ReconciliationStatus::AdmissionVetoed("NONCE_REPLAYED")
         }
         _ => ReconciliationStatus::AdmissionVetoed("CANONICAL_PEP_REJECTED"),
     }

@@ -26,7 +26,8 @@ void test_baseline_converged() {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
     desired.required_sockets = {"/run/kargus/obs.sock"};
 
@@ -86,7 +87,8 @@ void test_neg_drift_02_unauthorized_cgroup_thaw() {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
 
     StateReconciler reconciler(desired);
@@ -116,7 +118,8 @@ void test_neg_drift_03_rogue_unanchored_pid() {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
 
     StateReconciler reconciler(desired);
@@ -182,7 +185,8 @@ void test_neg_drift_07_anti_flapping_hysteresis() {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
 
     StateReconciler reconciler(desired);
@@ -222,7 +226,8 @@ void test_neg_drift_10_cgroup_vanished() {
         .cgroup_path = "/sys/fs/cgroup/vanished_target",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
 
     StateReconciler reconciler(desired);
@@ -329,7 +334,8 @@ void test_sec_kern_02_multi_process_hiding() {
         .cgroup_path = "/sys/fs/cgroup/kargus_suspect",
         .expected_frozen = true,
         .host_boot_uuid = "boot-1234",
-        .expected_pid = 4096
+        .expected_pid = 4096,
+        .expected_pids = {}
     };
 
     StateReconciler reconciler(desired);

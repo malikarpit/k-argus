@@ -9,8 +9,8 @@ pub mod bpf;
 pub mod bpf_sys;
 pub mod cgroup;
 pub mod pidfd;
-pub mod recovery;
 pub mod reconciliation;
+pub mod recovery;
 pub mod xdp;
 
 pub use bpf::{
@@ -19,15 +19,17 @@ pub use bpf::{
 };
 pub use cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 pub use pidfd::PidfdActuator;
+pub use reconciliation::{
+    plan_reconciliation_diff, refuse_resurrect_expired_lease, CallerZone, ControllerOwnership,
+    CorrectiveDriftProposal, DeclaredSecurityPosture, ObservedSecurityState,
+    PepReconciliationActuator, PrivilegedObservationBoundary, ReconciliationAction,
+    ReconciliationAuthContext, ReconciliationControllerRegistry, ReconciliationHysteresisTracker,
+    ReconciliationStatus,
+};
 pub use recovery::{
     CgroupRecoverySupervisor, ContainmentLeaseRecord, DurableContainmentJournal,
     DurableNetworkLeaseJournal, LeaseState, NetworkContainmentLeaseRecord,
     NetworkRecoverySupervisor, ThawOutcome,
-};
-pub use reconciliation::{
-    plan_reconciliation_diff, DeclaredSecurityPosture, ObservedSecurityState,
-    PepReconciliationActuator, ReconciliationAction, ReconciliationAuthContext,
-    ReconciliationStatus,
 };
 pub use xdp::{
     default_protected_ipv4_subnets, default_protected_ipv6_subnets, DenialMechanismScope,

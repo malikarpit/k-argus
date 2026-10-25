@@ -55,7 +55,7 @@ struct CgroupTargetState {
     bool expected_frozen{true};
     std::string host_boot_uuid;
     uint32_t expected_pid{0};
-    std::vector<uint32_t> expected_pids; // Optional whitelist of multiple authorized PIDs (SEC-KERN-02)
+    std::vector<uint32_t> expected_pids{}; // Optional whitelist of multiple authorized PIDs (SEC-KERN-02)
 };
 
 /**

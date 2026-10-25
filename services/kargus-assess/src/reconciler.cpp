@@ -99,8 +99,9 @@ bool parse_procfs_stat_birth_time(
         }
 
 #if defined(__SIZEOF_INT128__)
+        __extension__ typedef unsigned __int128 kargus_uint128_t;
         out_birth_time_ns = static_cast<uint64_t>(
-            (static_cast<unsigned __int128>(starttime_ticks) * 1'000'000'000ULL) / static_cast<uint64_t>(clk_tck)
+            (static_cast<kargus_uint128_t>(starttime_ticks) * 1'000'000'000ULL) / static_cast<uint64_t>(clk_tck)
         );
 #else
         // Exact quotient and remainder scaling without 64-bit overflow:
