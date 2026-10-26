@@ -12,7 +12,7 @@
     "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md"
   ],
   "artifact_digests": {
-    "testbed/results/comparator_comparative_matrix.json": "ef1ccca8ec8e7642ab1af530d84522b8b74086cee6e40f40fbaf3369b79b354f",
+    "testbed/results/comparator_comparative_matrix.json": "29010356cf11d536bd4ff0c080756ae062cb7b9adfa4a9b995fc192a238f7c89",
     "docs/reports/EXTERNAL_COMPARATOR_FAIRNESS_WORKSHEET.md": "c50dac5932297d0ccef45d6b860eb43af232efa38d6d74189c76bac91d89005e"
   },
   "metrics": {

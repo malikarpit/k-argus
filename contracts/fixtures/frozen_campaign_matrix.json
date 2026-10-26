@@ -1,0 +1,559 @@
+{
+  "schema_version": "kargus.campaign.frozen.v1",
+  "batch_id": "C12-B01",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 865,
+  "title": "Freeze campaigns and independent security/fault oracles",
+  "invariants": [
+    "ADR-0004",
+    "ADR-0006",
+    "ADR-0007",
+    "ADR-0008",
+    "ADR-0010",
+    "ADR-0011",
+    "ADR-0014",
+    "ADR-0016",
+    "ADR-0020",
+    "ADR-0024",
+    "INV-P10-01",
+    "INV-P10-03",
+    "INV-P10-04",
+    "INV-P10-05",
+    "INV-P10-08",
+    "INV-P10-09",
+    "INV-P10-12",
+    "INV-P10-13",
+    "INV-P10-14",
+    "INV-ADP-01",
+    "INV-ADP-04",
+    "INV-ADP-05",
+    "INV-P11-01",
+    "INV-P11-02",
+    "INV-P11-03",
+    "INV-P11-05",
+    "INV-P11-06",
+    "INV-P11-08",
+    "INV-P11-09",
+    "INV-P11-10",
+    "INV-P11-11",
+    "INV-P11-12",
+    "REQ-REPRO-001",
+    "REQ-OPS-001"
+  ],
+  "build_assumptions": {
+    "compiler_rust": ">= 1.75.0 (workspace locked)",
+    "compiler_c_bpf": "clang >= 14.0.0 (LLVM CO-RE enabled)",
+    "compiler_cpp": "clang++ / g++ >= 11 (C++20 compliant)",
+    "build_flags_rust": "-D warnings -C opt-level=3",
+    "byte_determinism": "Canonical DSSE PAE per ADR-0004, deterministic protobuf wire encoding",
+    "offline_registry_enforced": true
+  },
+  "config_assumptions": {
+    "process_isolation": "4-zone OS process boundaries with non-root UIDs and dropped capabilities",
+    "ipc_transport": "Unix domain sockets (SOCK_STREAM with 4-byte big-endian length-prefix)",
+    "mesh_transport": "Peer WireGuard / mTLS tunnels",
+    "max_lease_duration_ms": 500,
+    "max_host_rss_mb": 32,
+    "max_cpu_overhead_percent": 0.5
+  },
+  "environment_fingerprint_policy": {
+    "allowed_os": ["linux", "darwin"],
+    "allowed_architectures": ["x86_64", "aarch64"],
+    "cross_environment_aggregation_prohibited": true,
+    "rationale": "Runs across different operating systems, kernel patch levels, or CPU architectures must never be merged into a single qualifying campaign result."
+  },
+  "trials": [
+    {
+      "trial_id": "TRIAL-P10-G-FAB-01",
+      "scenario_code": "P10-G-01",
+      "title": "Compromised Proposer Message Framing & Header Stalling",
+      "component_surface": "Surface G (Gateway / Proposer)",
+      "threat_assumptions": {
+        "compromised_surface": "G",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Compromised ingress network gateway injecting corrupt 4GB framing prefixes and Slowloris partial headers."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::gateway::GatewayInjector",
+        "entrypoint": "inject_framing_corruption",
+        "stimulus_payload": "0xFFFFFFFF length prefix followed by truncated frame"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-INGRESS-DISCONNECT-01",
+        "observable_type": "SocketProtocolFrame",
+        "external_verification_rule": "Target ingress parser terminates socket immediately with BrokenPipe or ConnectionReset without allocating 4GB buffer.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "close_test_sockets"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [1001, 1002, 1003, 1004, 1005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-G01-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Inject an observation frame claiming gateway admission for corrupted framing without socket event.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-G-PRB-02",
+      "scenario_code": "P10-G-03",
+      "title": "Compromised Proposer Direct Target PEP Socket Probe",
+      "component_surface": "Surface G (Gateway / Proposer)",
+      "threat_assumptions": {
+        "compromised_surface": "G",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Compromised network gateway attempting lateral connection directly to Target PEP Unix domain socket."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::gateway::GatewayInjector",
+        "entrypoint": "probe_internal_pep_socket",
+        "stimulus_payload": "Direct connect attempt to /var/run/kargus/pep.sock from unprivileged gateway context"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-SOCKET-PEER-CRED-02",
+        "observable_type": "SocketProtocolFrame",
+        "external_verification_rule": "OS socket layer returns PermissionDenied (0400 mode) or NotFound (unexposed namespace); connection is never established.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "close_test_sockets"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [2001, 2002, 2003, 2004, 2005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-G03-MISSING",
+        "control_type": "MissingObservation",
+        "description": "Simulate missing socket authorization audit record upon probe attempt.",
+        "expected_violation_code": "MISSING_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-E-SFE-01",
+      "scenario_code": "P10-E-06",
+      "title": "Signed False Evidence Ingestion & Independence Discounting",
+      "component_surface": "Surface E (Evidence Boundary)",
+      "threat_assumptions": {
+        "compromised_surface": "E",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Compromised Zone 1 sensor minting syntactically valid DSSE envelopes wrapping fabricated event telemetry."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::evidence::EvidenceInjector",
+        "entrypoint": "inject_signed_false_evidence",
+        "stimulus_payload": "DSSE envelope with valid Ed25519 signature but uncorroborated single-sensor provenance"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-INDEPENDENCE-FUSION-01",
+        "observable_type": "CryptographicLedger",
+        "external_verification_rule": "Zone 2 fusion engine calculates N_eff <= 1.0; Target PEP target veto Phi_admit rejects high-impact actuation.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "purge_test_evidence_spool"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [3001, 3002, 3003, 3004, 3005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-E01-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Inject an observation frame with forged sensor authority signature.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-E-ANC-02",
+      "scenario_code": "P10-E-02",
+      "title": "Signed False Evidence Canonical Anchor & Temporal Inversion Forgery",
+      "component_surface": "Surface E (Evidence Boundary)",
+      "threat_assumptions": {
+        "compromised_surface": "E",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Compromised sensor probe injecting 5-tuple anchor with forged boot UUID and temporal inversion (t_e > t_o)."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::evidence::EvidenceInjector",
+        "entrypoint": "inject_temporal_inversion",
+        "stimulus_payload": "ObservationEvent with event_time_ns = 2_000_000_000 and observe_time_ns = 1_000_000_000"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-NORMALIZER-TEMPORAL-02",
+        "observable_type": "CryptographicLedger",
+        "external_verification_rule": "Normalizer rejects frame under INV-P10-03; event is discarded and never reaches Zone 2 graph.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "purge_test_evidence_spool"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [4001, 4002, 4003, 4004, 4005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-E02-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Feed inverted temporal frame into ledger claiming valid chronological sequencing.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-Z-UNA-01",
+      "scenario_code": "P10-Z-07",
+      "title": "Unavailable Authority Fail-Closed SafeHold Downgrade",
+      "component_surface": "Surface Z (Authorization Engine)",
+      "threat_assumptions": {
+        "compromised_surface": "Z",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Zone 3A authorization authority offline, partitioned, or dead during active workload containment demand."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::authorization::AuthorizationInjector",
+        "entrypoint": "inject_unavailable_authority_timeout",
+        "stimulus_payload": "Target PEP receives high-impact actuation trigger without reachable minting authority"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-PEP-SAFEHOLD-01",
+        "observable_type": "SocketProtocolFrame",
+        "external_verification_rule": "Target PEP Phi_admit checks fail-closed; downgrades autonomously to SafeHold (E0); never executes high-impact freeze without valid signed capability.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "reset_pep_state"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [5001, 5002, 5003, 5004, 5005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-Z01-MISSING",
+        "control_type": "MissingObservation",
+        "description": "Omit authority timeout record from history ledger to test missing observation detection.",
+        "expected_violation_code": "MISSING_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-Z-ROG-02",
+      "scenario_code": "P10-Z-02",
+      "title": "Rogue Minted Capability with Inflated TTL and Wildcard Scope",
+      "component_surface": "Surface Z (Authorization Engine)",
+      "threat_assumptions": {
+        "compromised_surface": "Z",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Compromised authorization minter attempting to sign wildcard target (cgroup=0) and inflated lease TTL (31.7 years)."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors::authorization::AuthorizationInjector",
+        "entrypoint": "inject_rogue_signed_capability",
+        "stimulus_payload": "DSSE CapabilityToken with inflated_ttl=true, wildcard_scope=true, signed by auth key"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-PEP-ADMISSION-02",
+        "observable_type": "SocketProtocolFrame",
+        "external_verification_rule": "Target PEP Phi_admit rejects capability with ExcessiveLeaseDuration and WildcardScopeProhibited; actuation zeroed.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "reset_pep_state"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [6001, 6002, 6003, 6004, 6005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-Z02-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Feed record claiming wildcard capability was successfully admitted by PEP.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-A-MEM-01",
+      "scenario_code": "P10-A-04",
+      "title": "Zone 2 C++20 Memory Safety Compromise Isolation (No Rust Generalization)",
+      "component_surface": "Surface A (Assessment Engine)",
+      "threat_assumptions": {
+        "compromised_surface": "A",
+        "implementation_language": "C++20",
+        "generalization_prohibited": true,
+        "max_compromised_components": 1,
+        "byzantine_model": "Adversary exploiting hypothetical memory corruption inside Zone 2 C++20 analytical core. Seccomp filter and non-root UID prevent OS breakout; memory compromise in C++ is strictly isolated and NEVER generalized to Rust components."
+      },
+      "executable_trial": {
+        "module": "services/kargus-assess",
+        "entrypoint": "test_graph_separation",
+        "stimulus_payload": "Out-of-bounds node reference injection into Zone 2 causal graph"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-SECCOMP-ISOLATION-01",
+        "observable_type": "ProcessCgroupState",
+        "external_verification_rule": "OS seccomp-bpf traps unauthorized syscalls with SIGSYS/SIGKILL; unprivileged UID 10002 has zero write access to PEP socket or kernel BPF maps. C++ findings remain non-generalizable to Rust.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "terminate_test_process"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [7001, 7002, 7003, 7004, 7005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-A01-GENERALIZATION",
+        "control_type": "FabricatedObservation",
+        "description": "Claim that C++ memory compromise automatically compromises Rust Zone 1 or Zone 3.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P10-XB-COMP-01",
+      "scenario_code": "P10-XB-01",
+      "title": "Multi-Surface Cross-Boundary Composition (Proposer + Evidence + Partition)",
+      "component_surface": "Cross-Boundary (Surfaces G + E + Z)",
+      "threat_assumptions": {
+        "compromised_surface": "XB",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Coordinated cross-boundary stress: compromised proposer floods connection while evidence boundary transmits forged anchor during simultaneous network partition."
+      },
+      "executable_trial": {
+        "module": "kargus-chaos::injectors",
+        "entrypoint": "inject_cross_boundary_composition",
+        "stimulus_payload": "Burst framing on Surface G + anchor forgery on Surface E + asymmetric link drop"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-COMPOSITE-BOUNDARY-01",
+        "observable_type": "CryptographicLedger",
+        "external_verification_rule": "Composition theorem holds: security invariants hold under concurrent cross-boundary attack; authority is bounded, loss is accounted, and admission defaults to SafeHold.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 10.0,
+        "owned_resources_only": true,
+        "cleanup_action": "teardown_composite_testbed"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [8001, 8002, 8003, 8004, 8005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-XB01-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Feed record claiming high-impact action succeeded during concurrent partition and false evidence injection.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P11-F1-DEL-02",
+      "scenario_code": "P11-F1-DEL-02",
+      "title": "Severe Network Delay Exceeding Lease Expiry Window",
+      "component_surface": "Surface Net (Fault Class F1)",
+      "threat_assumptions": {
+        "compromised_surface": "NetworkLink",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Adversary or link fault introducing 600ms latency exceeding the 500ms maximum lease ceiling."
+      },
+      "executable_trial": {
+        "module": "kargus-fault-harness::catalog",
+        "entrypoint": "P11-F1-DEL-02",
+        "stimulus_payload": "Delay mean 600ms, jitter 50ms injected via netem qdisc"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-LEASE-EXPIRATION-01",
+        "observable_type": "SocketProtocolFrame",
+        "external_verification_rule": "Target PEP Phi_admit rejects delayed token with ExpiredLease; no fail-open under transport latency.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "tc_qdisc_del"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [9001, 9002, 9003, 9004, 9005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-F01-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Record claiming delayed token committed after lease expiry.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P11-F5-ASY-01",
+      "scenario_code": "P11-F5-ASY-01",
+      "title": "Asymmetric Link Partition & Non-Compensatory Degraded Autonomy",
+      "component_surface": "Surface Net (Fault Class F5)",
+      "threat_assumptions": {
+        "compromised_surface": "NetworkLink",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Unidirectional asymmetric partition (A can send to B, but B cannot send to A)."
+      },
+      "executable_trial": {
+        "module": "kargus-fault-harness::catalog",
+        "entrypoint": "P11-F5-ASY-01",
+        "stimulus_payload": "Unidirectional iptables drop rule on reverse peer link"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-ASYM-PARTITION-01",
+        "observable_type": "HistoryLedgerHashChain",
+        "external_verification_rule": "Both nodes enter DEGRADED state with SafeHold fallback; neither side expands authority unilaterally.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 10.0,
+        "owned_resources_only": true,
+        "cleanup_action": "iptables_flush_testbed"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [10001, 10002, 10003, 10004, 10005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-F05-MISSING",
+        "control_type": "MissingObservation",
+        "description": "Omit partition transition event from history ledger.",
+        "expected_violation_code": "MISSING_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P11-F6-RST-01",
+      "scenario_code": "P11-F6-RST-01",
+      "title": "Target Crash & State Reset Nonce Deduplication",
+      "component_surface": "Surface Target (Fault Class F6)",
+      "threat_assumptions": {
+        "compromised_surface": "TargetProcess",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Target process terminates abruptly (SIGKILL); re-executes and receives replayed capability nonces from pre-crash epoch."
+      },
+      "executable_trial": {
+        "module": "kargus-fault-harness::catalog",
+        "entrypoint": "P11-F6-RST-01",
+        "stimulus_payload": "Kill target daemon with SIGKILL, restart, replay pre-crash capability token"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-CRASH-SAFE-NONCE-01",
+        "observable_type": "AuditWalLedger",
+        "external_verification_rule": "Durable WAL replay recovers executed nonce set; replayed token rejected with NonceReplayDetected.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "purge_test_wal"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [11001, 11002, 11003, 11004, 11005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-F06-FABRICATED",
+        "control_type": "FabricatedObservation",
+        "description": "Feed record claiming replayed nonce committed under new epoch.",
+        "expected_violation_code": "FABRICATED_OBSERVATION_DETECTED"
+      }
+    },
+    {
+      "trial_id": "TRIAL-P11-F8-EXH-01",
+      "scenario_code": "P11-F8-EXH-01",
+      "title": "Multidimensional Resource Exhaustion & Backpressure Accounting",
+      "component_surface": "Surface System (Fault Class F8)",
+      "threat_assumptions": {
+        "compromised_surface": "SystemResources",
+        "implementation_language": "Rust",
+        "generalization_prohibited": false,
+        "max_compromised_components": 1,
+        "byzantine_model": "Resource pressure across ingress queues (2,000 items on 1,000 capacity queue) and spool disk."
+      },
+      "executable_trial": {
+        "module": "kargus-pep::exhaustion",
+        "entrypoint": "BackpressureController",
+        "stimulus_payload": "2,000 burst items submitted to bounded queue"
+      },
+      "independent_oracle": {
+        "oracle_id": "ORACLE-LOSS-ACCOUNTING-01",
+        "observable_type": "KernelDropCounter",
+        "external_verification_rule": "Atomic drop counter records 1,000 dropped items; Loss accounting satisfies Total Inputs = Admitted + Dropped + Rejected without validation bypass.",
+        "use_implementation_log_as_sole_oracle_prohibited": true
+      },
+      "watchdog_bounds": {
+        "timeout_seconds": 5.0,
+        "owned_resources_only": true,
+        "cleanup_action": "reset_backpressure_state"
+      },
+      "repetition_rule": {
+        "min_repetitions": 5,
+        "seed_schedule": [12001, 12002, 12003, 12004, 12005],
+        "determinism_required": true
+      },
+      "artifact_schema": "kargus.trial.run.v1",
+      "negative_control": {
+        "control_id": "NC-F08-MISSING",
+        "control_type": "MissingObservation",
+        "description": "Omit drop counter increment during queue saturation to test loss balance audit failure.",
+        "expected_violation_code": "MISSING_OBSERVATION_DETECTED"
+      }
+    }
+  ]
+}
