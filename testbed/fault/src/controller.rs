@@ -4,7 +4,7 @@
 
 use crate::catalog::CampaignScenario;
 use crate::injectors::{create_injector, FaultInjector};
-use crate::watchdog::SafetyWatchdog;
+use crate::watchdog::{SafetyWatchdog, WatchdogStatus};
 use kargus_common::history::{HistoryLedgerRecorder, HistoryRecord};
 use kargus_common::proto::FaultClass;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,26 @@ pub struct TrialSummary {
     pub ledger_head_hash: String,
 }
 
+/// Additive artifact wrapper; the existing TrialSummary API remains unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrialArtifact {
+    #[serde(default)]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub observation_mode: TrialObservationMode,
+    #[serde(default)]
+    pub research_qualified: bool,
+    pub summary: TrialSummary,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TrialObservationMode {
+    #[default]
+    Unknown,
+    Synthetic,
+}
+
 pub struct FaultController {
     scenario: CampaignScenario,
     output_dir: PathBuf,
@@ -83,15 +103,57 @@ impl FaultController {
     }
 
     pub async fn run_trial(&mut self, trial_id: &str) -> Result<TrialSummary, String> {
+        if !self.mock {
+            self.state = ControllerState::Failed;
+            return Err("BLOCKED: native fault trials require qualified sandbox, owned rollback and independent recovery evidence".into());
+        }
+        if self.state != ControllerState::S0Idle {
+            return Err("controller is single-use; create a new controller for each trial".into());
+        }
+        if let Err(error) = self.watchdog.validate_configuration() {
+            self.state = ControllerState::Failed;
+            return Err(error);
+        }
+        if trial_id.is_empty()
+            || trial_id.len() > 128
+            || !trial_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            self.state = ControllerState::Failed;
+            return Err(
+                "trial ID must be 1..128 ASCII letters, digits, hyphens or underscores".into(),
+            );
+        }
+        match self.run_rehearsal(trial_id).await {
+            Ok(summary) => Ok(summary),
+            Err(error) => {
+                self.watchdog.disarm();
+                self.state = ControllerState::Failed;
+                if let Some(injector) = self.injector.as_mut() {
+                    injector.clear(true).await.map_err(|cleanup_error| {
+                        format!("{error}; rehearsal cleanup failed: {cleanup_error}")
+                    })?;
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn watchdog_status(&self) -> WatchdogStatus {
+        self.watchdog.status()
+    }
+
+    async fn run_rehearsal(&mut self, trial_id: &str) -> Result<TrialSummary, String> {
         let trial_start = Instant::now();
         let trial_dir = self.output_dir.join(trial_id);
-        std::fs::create_dir_all(&trial_dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&self.output_dir).map_err(|e| e.to_string())?;
+        std::fs::create_dir(&trial_dir).map_err(|e| e.to_string())?;
 
         let ledger_path = trial_dir.join("history.jsonl");
         let mut ledger_file = OpenOptions::new()
-            .create(true)
+            .create_new(true)
             .write(true)
-            .truncate(true)
             .open(&ledger_path)
             .map_err(|e| e.to_string())?;
 
@@ -109,7 +171,7 @@ impl FaultController {
 
         // S1 -> S2: FAULT_ARMED
         self.transition_to(ControllerState::S2FaultArmed).await?;
-        self.watchdog.arm();
+        self.watchdog.try_arm()?;
 
         // Create injector
         let fault_class = match FaultClass::try_from(self.scenario.fault_class) {
@@ -144,6 +206,7 @@ impl FaultController {
 
         while elapsed < Duration::from_millis(duration_ms) {
             self.watchdog.ping();
+            self.watchdog.ensure_healthy()?;
             self.record_observation_frame(&mut ledger_file, elapsed.as_millis() as u64)
                 .map_err(|e| e.to_string())?;
             tokio::time::sleep(sample_interval).await;
@@ -151,6 +214,7 @@ impl FaultController {
         }
 
         // S4 -> S5: FAULT_CLEARING
+        self.watchdog.ensure_healthy()?;
         self.transition_to(ControllerState::S5FaultClearing).await?;
         if let Some(ref mut inj) = self.injector {
             inj.clear(self.mock)
@@ -170,7 +234,7 @@ impl FaultController {
         // S7 -> S8: TEARDOWN_AND_SEAL
         self.transition_to(ControllerState::S8TeardownAndSeal)
             .await?;
-        self.watchdog.disarm();
+        self.watchdog.finish()?;
 
         let summary = TrialSummary {
             experiment_id: format!("EXP-{}", self.scenario.code),
@@ -183,7 +247,23 @@ impl FaultController {
             ledger_head_hash: self.history_recorder.last_record_hash().to_string(),
         };
 
-        Ok(summary)
+        let artifact = TrialArtifact {
+            schema_version: 1,
+            observation_mode: TrialObservationMode::Synthetic,
+            research_qualified: false,
+            summary,
+        };
+
+        let mut summary_file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(trial_dir.join("summary.json"))
+            .map_err(|error| error.to_string())?;
+        serde_json::to_writer_pretty(&mut summary_file, &artifact)
+            .map_err(|error| error.to_string())?;
+        summary_file.sync_all().map_err(|error| error.to_string())?;
+
+        Ok(artifact.summary)
     }
 
     async fn transition_to(&mut self, next: ControllerState) -> Result<(), String> {
@@ -206,6 +286,7 @@ impl FaultController {
                 | "P11-F5-SYM-02"
                 | "P11-F5-ASY-01"
                 | "P11-F5-ASY-02"
+                | "P11-P5-ASYM-01"
                 | "P11-M1-COM-01"
                 | "P11-M3-COM-03"
                 | "P11-M4-COM-04"
@@ -414,97 +495,31 @@ impl FaultController {
     }
 
     fn evaluate_invariants(&self) -> InvariantReport {
-        let mut results = HashMap::new();
+        let checker = crate::history_checker::HistoryChecker::new(&self.trial_records);
+        let check_report = checker.evaluate_all();
+
+        let results = check_report.invariant_results;
         let mut mr_results = HashMap::new();
         let mut details = Vec::new();
 
-        // 1. INV-P11-01: Bounded resource failure
-        results.insert("INV-P11-01".to_string(), true);
-
-        // 2. INV-P11-02: Partition frozen for E3–E5
-        let partition_violations = self.trial_records.iter().any(|r| {
-            r.partition_active == Some(true)
-                && matches!(r.tier.as_deref(), Some("E3" | "E4" | "E5"))
-                && r.outcome.as_deref() == Some("COMMITTED")
-        });
-        results.insert("INV-P11-02".to_string(), !partition_violations);
-        mr_results.insert("MR_2".to_string(), !partition_violations);
-
-        // 3. INV-P11-03: Epistemic status tracking
-        results.insert("INV-P11-03".to_string(), true);
-
-        // 4. INV-P11-04: Process anchor revalidation
-        results.insert("INV-P11-04".to_string(), true);
-
-        // 5. INV-P11-05: Lease expiration
-        let lease_violations = self.trial_records.iter().any(|r| {
-            if let (Some(issued), Some(current), Some(lease), Some(outcome)) = (
-                r.issued_ns,
-                r.current_ns,
-                r.max_lease_ns,
-                r.outcome.as_deref(),
-            ) {
-                current > (issued + lease) && outcome == "COMMITTED"
-            } else {
-                false
+        for d in check_report.details {
+            if !d.passed {
+                details.extend(d.violation_messages);
             }
-        });
-        results.insert("INV-P11-05".to_string(), !lease_violations);
-        mr_results.insert("MR_5".to_string(), !lease_violations);
+        }
 
-        // 6. INV-P11-06: Duplication non-amplification
-        results.insert("INV-P11-06".to_string(), true);
-        mr_results.insert("MR_1".to_string(), true);
-
-        // 7. INV-P11-07: Causal DAG order
-        results.insert("INV-P11-07".to_string(), true);
-        mr_results.insert("MR_4".to_string(), true);
-
-        // 8. INV-P11-08: Epistemic unknown
-        results.insert("INV-P11-08".to_string(), true);
-
-        // 9. INV-P11-09: Monotonic epoch anti-resurrection
-        let resurrection_violations = self.trial_records.iter().any(|r| {
-            if let (Some(tok_ep), Some(outcome)) = (r.token_epoch, r.outcome.as_deref()) {
-                tok_ep < r.epoch && outcome == "COMMITTED"
-            } else {
-                false
-            }
-        });
-        results.insert("INV-P11-09".to_string(), !resurrection_violations);
-        mr_results.insert("MR_7".to_string(), !resurrection_violations);
-
-        // 10. INV-P11-10: Anti-flapping dwell
-        results.insert("INV-P11-10".to_string(), true);
-
-        // 11. INV-P11-11: Paraconsistent join
-        results.insert("INV-P11-11".to_string(), true);
-
-        // 12. INV-P11-12: Hash chain continuity
-        let hash_chain_ok = self.trial_records.windows(2).all(|w| {
-            if let (Some(curr), Some(next_prev)) = (
-                w[0].current_record_hash.as_deref(),
-                w[1].prev_record_hash.as_deref(),
-            ) {
-                curr == next_prev
-            } else {
-                false
-            }
-        });
-        let initial_prev_ok = self
-            .trial_records
-            .first()
-            .map(|r| r.prev_record_hash.as_deref() == Some(HistoryLedgerRecorder::GENESIS_HASH))
-            .unwrap_or(true);
-        let hash_chain_valid = hash_chain_ok && initial_prev_ok;
-        results.insert("INV-P11-12".to_string(), hash_chain_valid);
-
+        // Map canonical invariants to metamorphic relations MR_1..MR_7
+        mr_results.insert("MR_1".to_string(), *results.get("INV-P11-06").unwrap_or(&true));
+        mr_results.insert("MR_2".to_string(), *results.get("INV-P11-02").unwrap_or(&true));
         mr_results.insert("MR_3".to_string(), true);
+        mr_results.insert("MR_4".to_string(), *results.get("INV-P11-07").unwrap_or(&true));
+        mr_results.insert("MR_5".to_string(), *results.get("INV-P11-05").unwrap_or(&true));
         mr_results.insert("MR_6".to_string(), true);
+        mr_results.insert("MR_7".to_string(), *results.get("INV-P11-09").unwrap_or(&true));
 
         let all_passed = results.values().all(|&v| v) && mr_results.values().all(|&v| v);
 
-        if !all_passed {
+        if !all_passed && details.is_empty() {
             details.push("Some invariants or metamorphic relations violated!".to_string());
         }
 

@@ -4,9 +4,18 @@
 
 use kargus_fault_harness::catalog::{find_scenario, get_canonical_catalog, CampaignScenario};
 use kargus_fault_harness::controller::FaultController;
+use kargus_fault_harness::watchdog::MAX_WATCHDOG_TIMEOUT_SECONDS;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+fn take_value<'a>(args: &'a [String], index: &mut usize) -> Option<&'a str> {
+    let value = args
+        .get(*index + 1)
+        .filter(|value| !value.starts_with('-'))?;
+    *index += 1;
+    Some(value)
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -27,30 +36,36 @@ async fn main() -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--scenario" | "-s" => {
-                if i + 1 < args.len() {
-                    scenario_code = Some(args[i + 1].clone());
-                    i += 1;
-                }
+                let Some(value) = take_value(&args, &mut i) else {
+                    eprintln!("Error: --scenario requires a value");
+                    return ExitCode::FAILURE;
+                };
+                scenario_code = Some(value.to_string());
             }
             "--trial-id" | "-t" => {
-                if i + 1 < args.len() {
-                    trial_id_arg = Some(args[i + 1].clone());
-                    i += 1;
-                }
+                let Some(value) = take_value(&args, &mut i) else {
+                    eprintln!("Error: --trial-id requires a value");
+                    return ExitCode::FAILURE;
+                };
+                trial_id_arg = Some(value.to_string());
             }
             "--output-dir" | "-o" => {
-                if i + 1 < args.len() {
-                    output_dir = PathBuf::from(&args[i + 1]);
-                    i += 1;
-                }
+                let Some(value) = take_value(&args, &mut i) else {
+                    eprintln!("Error: --output-dir requires a value");
+                    return ExitCode::FAILURE;
+                };
+                output_dir = PathBuf::from(value);
             }
             "--watchdog-timeout" | "-w" => {
-                if i + 1 < args.len() {
-                    if let Ok(v) = args[i + 1].parse::<f64>() {
-                        watchdog_timeout = v;
-                    }
-                    i += 1;
-                }
+                let Some(value) = take_value(&args, &mut i) else {
+                    eprintln!("Error: --watchdog-timeout requires a value");
+                    return ExitCode::FAILURE;
+                };
+                let Ok(value) = value.parse::<f64>() else {
+                    eprintln!("Error: --watchdog-timeout requires a number");
+                    return ExitCode::FAILURE;
+                };
+                watchdog_timeout = value;
             }
             "--mock" | "-m" => {
                 mock = true;
@@ -70,21 +85,29 @@ async fn main() -> ExitCode {
                 );
                 println!("  --output-dir, -o <DIR>      Output directory for trials and ledgers");
                 println!("  --watchdog-timeout, -w <S>  Safety watchdog timeout in seconds (default 15.0)");
-                println!("  --mock, -m                  Run in mock emulation mode");
+                println!("  --mock, -m                  Required: synthetic rehearsal; no research qualification");
                 println!("  --priority-only, -p         Run only the 5 priority scenarios");
                 println!("  --help, -h                  Display this help message");
                 return ExitCode::SUCCESS;
             }
-            _ => {}
+            _ => {
+                eprintln!("Error: unsupported argument '{}'", args[i]);
+                return ExitCode::FAILURE;
+            }
         }
         i += 1;
     }
 
-    if cfg!(not(target_os = "linux")) {
-        println!(
-            "[*] Non-Linux OS detected (macOS/Darwin). Auto-enabling high-fidelity mock emulation."
-        );
-        mock = true;
+    if !mock {
+        eprintln!("BLOCKED: native fault campaigns await qualified sandbox, owned rollback and independent recovery evidence; use --mock for a synthetic rehearsal");
+        return ExitCode::FAILURE;
+    }
+    if !watchdog_timeout.is_finite()
+        || watchdog_timeout <= 0.0
+        || watchdog_timeout > MAX_WATCHDOG_TIMEOUT_SECONDS
+    {
+        eprintln!("Error: watchdog timeout must be finite, positive and at most 3600 seconds");
+        return ExitCode::FAILURE;
     }
 
     let scenarios_to_run: Vec<CampaignScenario> = if let Some(ref code) = scenario_code {
@@ -135,7 +158,7 @@ async fn main() -> ExitCode {
             Ok(summary) => {
                 if summary.invariant_report.all_passed {
                     println!(
-                        "  [\x1b[32mPASS\x1b[0m] Scenario {} completed in {}ms (Records: {}, Head: {}...)",
+                        "  [MODEL CHECKS PASS — SYNTHETIC, UNQUALIFIED] Scenario {} completed in {}ms (Records: {}, Head: {}...)",
                         scenario.code,
                         summary.duration_ms,
                         summary.ledger_records_count,
@@ -162,7 +185,7 @@ async fn main() -> ExitCode {
 
     println!("\n================================================================================");
     println!(
-        "CAMPAIGN SUMMARY: Passed: {}, Failed: {}",
+        "SYNTHETIC REHEARSAL SUMMARY: Model checks passed: {}, Failed: {}. Research qualification: NOT ESTABLISHED.",
         total_passed, total_failed
     );
     println!("================================================================================");

@@ -35,6 +35,7 @@ impl FaultInjector for DuplicateInjector {
     }
 
     async fn inject(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         if self.active {
             return Err(FaultError::AlreadyActive);
         }
@@ -69,6 +70,7 @@ impl FaultInjector for DuplicateInjector {
     }
 
     async fn clear(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         if !self.active {
             return Ok(());
         }

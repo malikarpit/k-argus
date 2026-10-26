@@ -38,6 +38,17 @@ pub enum FaultError {
     InvalidParameters(String),
 }
 
+pub(crate) fn require_mock(mock: bool) -> Result<(), FaultError> {
+    if mock {
+        Ok(())
+    } else {
+        Err(FaultError::ExecutionFailed(
+            "BLOCKED: native fault operations require qualified owned resources and recovery"
+                .into(),
+        ))
+    }
+}
+
 #[async_trait]
 pub trait FaultInjector: Send + Sync {
     fn name(&self) -> &'static str;

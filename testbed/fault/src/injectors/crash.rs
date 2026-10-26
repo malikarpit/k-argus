@@ -50,6 +50,7 @@ impl FaultInjector for CrashInjector {
     }
 
     async fn inject(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         if self.active {
             return Err(FaultError::AlreadyActive);
         }
@@ -104,7 +105,8 @@ impl FaultInjector for CrashInjector {
         Ok(())
     }
 
-    async fn clear(&mut self, _mock: bool) -> Result<(), FaultError> {
+    async fn clear(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         self.active = false;
         Ok(())
     }

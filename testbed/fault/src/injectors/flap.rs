@@ -9,6 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
+impl Drop for FlapInjector {
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::SeqCst);
+        if let Some(task) = self.task_handle.take() {
+            task.abort();
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct FlapInjector {
     target: String,
@@ -41,6 +50,7 @@ impl FaultInjector for FlapInjector {
     }
 
     async fn inject(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         if self.active {
             return Err(FaultError::AlreadyActive);
         }
@@ -72,6 +82,7 @@ impl FaultInjector for FlapInjector {
     }
 
     async fn clear(&mut self, mock: bool) -> Result<(), FaultError> {
+        super::require_mock(mock)?;
         if !self.active {
             return Ok(());
         }

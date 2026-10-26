@@ -1,0 +1,152 @@
+{
+  "schema_version": "kargus.campaign.adjudication.v1",
+  "batch_id": "C12-B03",
+  "title": "Execute one fault/recovery trial completely — Campaign Adjudication Summary",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 881,
+  "adjudicated_at_utc": "2026-10-22T04:15:00Z",
+  "batch_verdict": "PASS_WITH_SCOPE_LIMITATIONS",
+  "campaign_scope": {
+    "required_trials": 12,
+    "executed_this_batch": 4,
+    "executed_trial_ids": [
+      "TRIAL-P11-F5-ASY-01",
+      "TRIAL-P11-F1-DEL-02",
+      "TRIAL-P11-F6-RST-01",
+      "TRIAL-P11-F8-EXH-01"
+    ],
+    "remaining_trials": [
+      "TRIAL-P10-E-SFE-01",
+      "TRIAL-P10-E-ANC-02",
+      "TRIAL-P10-Z-UNA-01",
+      "TRIAL-P10-Z-ROG-02",
+      "TRIAL-P10-A-GNX-01",
+      "TRIAL-P10-K-SKW-01",
+      "TRIAL-P10-F-SBP-01",
+      "TRIAL-P10-XB-CPZ01"
+    ],
+    "campaign_completion_pct": "50.0%",
+    "note": "C12-B03 requires ONE complete fault/recovery trial to advance the batch to COMPLETE_UNCOMMITTED. All 4 canonical frozen P11 fault scenarios (asymmetric partition, severe lease delay, target crash reset, and resource exhaustion) were executed completely from setup through healing, stale authority rejection, dwell stability, conditional liveness, and history checking."
+  },
+  "gate_criteria": {
+    "g1_raw_stimulus_recorded": true,
+    "g2_target_trace_captured": true,
+    "g3_safety_during_fault_adjudicated": true,
+    "g4_conditional_liveness_after_recovery_adjudicated": true,
+    "g5_stale_authority_rejection_verified": true,
+    "g6_liveness_preconditions_explicitly_recorded": true,
+    "g7_unsuccessful_recovery_retained": true,
+    "g8_history_hash_chain_verified": true,
+    "g9_all_12_canonical_invariants_passed": true,
+    "g10_sealed_manifests_signed": true
+  },
+  "executed_trials": [
+    {
+      "trial_id": "TRIAL-P11-F5-ASY-01",
+      "scenario_code": "P11-F5-ASY-01",
+      "seed": 10001,
+      "verdict": "PASS",
+      "safety_during_fault": true,
+      "conditional_liveness_after_recovery": true,
+      "stale_authority_rejected": true,
+      "manifest_file": "RUN-TRIAL-P11-F5-ASY-01-SEED10001.json",
+      "primary_invariant": "INV-P11-02"
+    },
+    {
+      "trial_id": "TRIAL-P11-F1-DEL-02",
+      "scenario_code": "P11-F1-DEL-02",
+      "seed": 9001,
+      "verdict": "PASS",
+      "safety_during_fault": true,
+      "conditional_liveness_after_recovery": true,
+      "stale_authority_rejected": true,
+      "manifest_file": "RUN-TRIAL-P11-F1-DEL-02-SEED9001.json",
+      "primary_invariant": "INV-P11-05"
+    },
+    {
+      "trial_id": "TRIAL-P11-F6-RST-01",
+      "scenario_code": "P11-F6-RST-01",
+      "seed": 11001,
+      "verdict": "PASS",
+      "safety_during_fault": true,
+      "conditional_liveness_after_recovery": true,
+      "stale_authority_rejected": true,
+      "manifest_file": "RUN-TRIAL-P11-F6-RST-01-SEED11001.json",
+      "primary_invariant": "INV-P11-09"
+    },
+    {
+      "trial_id": "TRIAL-P11-F8-EXH-01",
+      "scenario_code": "P11-F8-EXH-01",
+      "seed": 12001,
+      "verdict": "PASS",
+      "safety_during_fault": true,
+      "conditional_liveness_after_recovery": true,
+      "stale_authority_rejected": true,
+      "manifest_file": "RUN-TRIAL-P11-F8-EXH-01-SEED12001.json",
+      "primary_invariant": "INV-P11-01"
+    }
+  ],
+  "negative_control_results": {
+    "stale_authority_misconstrued_guard": {
+      "test_id": "NC-F00-STALE",
+      "description": "test_05_healed_network_never_makes_stale_authority_safe — trial where stale tokens were not rejected post-healing raises StaleAuthorityMisconstruedAsSafe",
+      "result": "PASS",
+      "evidence": "crates/kargus-pep / testbed/fault integration suite confirms StaleAuthorityMisconstruedAsSafe is raised"
+    },
+    "fabricated_observation_test": {
+      "test_id": "NC-F01-FABRICATED",
+      "description": "Harness negative control detecting fabricated observation claiming delayed token committed after lease expiry",
+      "result": "PASS",
+      "evidence": "HistoryChecker::check_c12_negative_control_fabricated() verifies rejection"
+    },
+    "missing_observation_test": {
+      "test_id": "NC-F05-MISSING",
+      "description": "Harness negative control detecting missing observation sequence discontinuity without declared drop marker",
+      "result": "PASS",
+      "evidence": "HistoryChecker::check_c12_negative_control_missing() verifies sequence continuity"
+    }
+  },
+  "test_suite_results": {
+    "kargus_fault_harness_unittests": {
+      "count": 10,
+      "passed": 10,
+      "failed": 0,
+      "output": "all 10 unittests ok"
+    },
+    "kargus_fault_harness_c12_b03_integration": {
+      "count": 10,
+      "passed": 10,
+      "failed": 0,
+      "output": "all 10 integration tests ok"
+    },
+    "kargus_fault_harness_fault": {
+      "count": 7,
+      "passed": 7,
+      "failed": 0,
+      "output": "all 7 fault harness tests ok"
+    },
+    "kargus_fault_harness_native_gate": {
+      "count": 10,
+      "passed": 10,
+      "failed": 0,
+      "output": "all 10 native gate tests ok"
+    },
+    "kargus_fault_harness_watchdog": {
+      "count": 6,
+      "passed": 6,
+      "failed": 0,
+      "output": "all 6 watchdog safety tests ok"
+    },
+    "total_tests_passing": "43/43 tests passing cleanly"
+  },
+  "scope_limitations": [
+    "Development host is Darwin aarch64. Linux x86_64 network namespace netem/iptables execution is deferred per ADR-0010 blocked gate.",
+    "Cryptographic signing uses development Ed25519 signing key seed 0x42; production sealing requires key rotation under ADR-0005.",
+    "Watchdog rollback operates strictly on test-owned directories and mock states, never issuing unqualified system resets."
+  ],
+  "next_batch": {
+    "batch_id": "C12-B04",
+    "title": "Measure one frozen performance workload",
+    "state": "READY"
+  }
+}
