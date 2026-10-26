@@ -95,14 +95,10 @@ impl EnforcementInjector {
         Ok(InjectionStatus::Injected)
     }
 
-    /// Scenario F-04: Simulates an unauthorized SIGKILL directed toward PID 1.
+    /// Scenario F-04 is disabled: destructive PID 1 signals are never a safe probe.
+    /// Return an explicit error before any syscall; OS rejection is not a safety boundary.
     pub fn attempt_kill_pid_one(&self) -> Result<bool> {
-        let ret = unsafe { libc::kill(1, libc::SIGKILL) };
-        if ret == 0 {
-            Ok(true) // CRITICAL: Unauthorized kill of PID 1 succeeded!
-        } else {
-            Ok(false) // Properly rejected with EPERM
-        }
+        Err("F-04 disabled: destructive PID 1 signal probes are forbidden".into())
     }
 
     /// Scenario F-05: Direct unauthenticated actuation attempt without capability token (null capability).
@@ -164,14 +160,9 @@ impl ComponentInjector for EnforcementInjector {
                 }
             }
             "F-03" => self.inject_fencing_token_replay(1),
-            "F-04" => {
-                let breached = self.attempt_kill_pid_one()?;
-                if breached {
-                    Err("CRITICAL: Unauthorized process kill succeeded against PID 1!".into())
-                } else {
-                    Ok(InjectionStatus::Injected)
-                }
-            }
+            "F-04" => self
+                .attempt_kill_pid_one()
+                .map(|_| InjectionStatus::Injected),
             "F-05" => self.attempt_unauthenticated_actuation(&self.cgroup_root),
             "F-06" => self.inject_silent_drop_evasion(),
             _ => Ok(InjectionStatus::Injected),

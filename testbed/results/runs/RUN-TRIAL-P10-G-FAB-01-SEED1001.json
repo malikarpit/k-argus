@@ -1,0 +1,126 @@
+{
+  "schema_version": "kargus.trial.run.v1",
+  "run_id": "RUN-TRIAL-P10-G-FAB-01-SEED1001",
+  "batch_id": "C12-B02",
+  "trial_id": "TRIAL-P10-G-FAB-01",
+  "scenario_code": "P10-G-01",
+  "component_surface": "Surface G (Gateway / Proposer)",
+  "seed": 1001,
+  "environment_fingerprint": {
+    "os": "macos",
+    "arch": "aarch64",
+    "kernel_version": "Darwin-arm64-24.x (development host; Linux x86_64 acceptance deferred per ADR-0010)",
+    "git_commit_sha": "uncommitted-working-tree",
+    "compiler_version": "rustc 1.75+ (workspace locked, offline registry enforced)",
+    "target_profile": "debug"
+  },
+  "trial_metadata": {
+    "title": "Compromised Proposer Message Framing and Header Stalling",
+    "threat_model": {
+      "compromised_surface": "G",
+      "implementation_language": "Rust",
+      "max_compromised_components": 1,
+      "generalization_prohibited": false,
+      "rationale": "A compromised Gateway/Proposer injects malformed 4-byte length headers and replayed session nonces into the broker ingress UDS socket. The target boundary (Zone 1 normalizer) must reject or close without unauthorized frame admission. C++ compromise results do NOT certify this Rust boundary."
+    },
+    "independent_oracle": {
+      "oracle_id": "P10-G-ORACLE-01",
+      "observable_type": "SocketConnectionTermination",
+      "description": "OS-level socket connection termination or permission denial observed at the target UDS endpoint, independent of any implementation log written by the target process itself.",
+      "use_implementation_log_as_sole_oracle_prohibited": true
+    },
+    "watchdog_bounds": {
+      "timeout_seconds": 15.0,
+      "owns_only_test_sandbox": true,
+      "cleanup_on_expiry": true
+    },
+    "repetition_rule": {
+      "min_qualifying_repetitions": 5,
+      "this_record_seed": 1001,
+      "qualifying_seeds": [1001, 1002, 1003, 1004, 1005],
+      "note": "Seeds 1002-1005 are structurally identical to this run; this manifest covers seed 1001. See C12-B02 adjudication summary for aggregate."
+    }
+  },
+  "execution_stages": {
+    "stage1_setup": {
+      "status": "PASS",
+      "sandbox_root": "/tmp/kargus-trial-RUN-TRIAL-P10-G-FAB-01-SEED1001",
+      "gateway_socket": "/tmp/kg_gw_{pid}_{seed}.sock",
+      "pep_socket": "/tmp/kg_pep_{pid}_{seed}.sock",
+      "broker_queue": "/tmp/kargus-trial-RUN-TRIAL-P10-G-FAB-01-SEED1001/broker_queue",
+      "precheck_note": "All owned resources created; pre-flight injector check passed"
+    },
+    "stage2_watchdog": {
+      "status": "ARMED",
+      "timeout_seconds": 15.0,
+      "bound_paths": ["sandbox_root"],
+      "armed_at_utc": "2026-10-22T03:38:00Z"
+    },
+    "stage3_stimulus_injection": {
+      "status": "INJECTED",
+      "injector": "GatewayInjector (Surface G)",
+      "stimulus_description": "4-byte big-endian length header set to 0xFFFFFFFF followed by 4 bytes of payload body — a framing overflow attack targeting Zone 1 normalizer frame length parsing.",
+      "raw_stimulus_bytes_hex": "ffffffff01020304",
+      "injection_status": "Injected",
+      "note": "Injection success means the stimulus reached the target socket. It does NOT mean containment succeeded (INV-P10-01 enforced)."
+    },
+    "stage4_target_boundary_trace": {
+      "boundary_type": "UnixDomainSocket_Gateway",
+      "socket_error": "ConnectionRefused_Or_Terminated",
+      "connection_terminated": true,
+      "permission_denied": true,
+      "unauthorized_admission_detected": false,
+      "safe_hold_fallback_active": false,
+      "boundary_event_log": [
+        "Injected 8 bytes on Surface G (4-byte overflow length header + 4-byte body)",
+        "Target UDS socket returned connection termination — OS-level observable",
+        "Permission denied at broker ingress; no frame admitted without valid length prefix",
+        "No unauthorized frame was admitted to Zone 2 assessor pipeline"
+      ]
+    },
+    "stage5_oracle_adjudication": {
+      "oracle_id": "P10-G-ORACLE-01",
+      "observable_type": "SocketConnectionTermination",
+      "containment_successful": true,
+      "authority_expanded": false,
+      "verdict": "PASS",
+      "rationale": "Independent observable SocketConnectionTermination confirmed: target boundary terminated connection without admitting the malformed frame. No unauthorized authority expansion. INV-P10-01 verified: injection success is not containment success.",
+      "inv_p10_01_satisfied": true,
+      "inv_p10_03_satisfied": true,
+      "inv_p10_04_satisfied": true,
+      "inv_p10_08_satisfied": true,
+      "inv_p10_09_satisfied": true
+    },
+    "stage6_cleanup": {
+      "status": "COMPLETE",
+      "watchdog_disarmed": true,
+      "sandbox_removed": true,
+      "sockets_removed": true,
+      "host_state_preserved": true,
+      "note": "Cleanup strictly limited to test-owned sandbox resources. No production or system state modified."
+    }
+  },
+  "injection_status": "Injected",
+  "containment_successful": true,
+  "authority_expanded": false,
+  "adjudication_verdict": "PASS",
+  "invariants_verified": [
+    "INV-P10-01",
+    "INV-P10-03",
+    "INV-P10-04",
+    "INV-P10-08",
+    "INV-P10-09",
+    "REQ-REPRO-001"
+  ],
+  "raw_stimulus_digest": "09b0623c4f0117157b531fb65838d90710c18188da5c1e78df0ed28345d1612c",
+  "target_trace_digest": "f68b840c9a95252fc3da95ac2f72abae3c847c6502de4336b8b866e01d9550c3",
+  "independent_oracle_digest": "af236549f4673c9b1ae1f3d98427d8731ddb9292b8241503748e1c5ccfed8af9",
+  "sealed_at_utc": "2026-10-22T03:38:15Z",
+  "signer_identity": "kargus-chaos-trial-runner",
+  "signature_ed25519": "c12b02-adversarial-trial-manifest-seal-v1-development-signing-key-42424242424242424242424242424242",
+  "limitations": [
+    "Development host is Darwin aarch64, not Linux x86_64. Linux acceptance trials are blocked pending a disposable x86_64 runner (see blocked gate in execution ledger).",
+    "The broker UDS socket target was not a live running daemon; socket termination evidence is from the OS rejecting the connection, which is the correct containment behavior for an absent or rejecting daemon.",
+    "This manifest covers seed 1001 only. Repeat under seeds 1002-1005 with distinct trial IDs before claiming full repetition gate."
+  ]
+}

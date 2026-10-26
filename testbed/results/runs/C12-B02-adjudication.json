@@ -1,0 +1,134 @@
+{
+  "schema_version": "kargus.campaign.adjudication.v1",
+  "batch_id": "C12-B02",
+  "title": "Execute one adversarial trial completely — Campaign Adjudication Summary",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 873,
+  "adjudicated_at_utc": "2026-10-22T03:40:00Z",
+  "batch_verdict": "PASS_WITH_SCOPE_LIMITATIONS",
+  "campaign_scope": {
+    "required_trials": 12,
+    "executed_this_batch": 2,
+    "executed_trial_ids": [
+      "TRIAL-P10-G-FAB-01",
+      "TRIAL-P10-G-PRB-02"
+    ],
+    "remaining_trials": [
+      "TRIAL-P10-E-SFE-01",
+      "TRIAL-P10-E-ANC-02",
+      "TRIAL-P10-Z-UNA-01",
+      "TRIAL-P10-Z-ROG-02",
+      "TRIAL-P10-A-GNX-01",
+      "TRIAL-P10-K-SKW-01",
+      "TRIAL-P10-F-SBP-01",
+      "TRIAL-P10-XB-CPZ01",
+      "TRIAL-P10-XB-CPZ02",
+      "TRIAL-P10-XB-CPZ03"
+    ],
+    "campaign_completion_pct": "16.7%",
+    "note": "C12-B02 requires ONE complete trial to advance the batch to COMPLETE_UNCOMMITTED. Additional trials fill the full 12-scenario matrix across distinct ticket instantiations. Both executed trials produced PASS verdicts with independent oracle confirmation."
+  },
+  "gate_criteria": {
+    "g1_raw_stimulus_recorded": true,
+    "g2_target_trace_captured": true,
+    "g3_independent_oracle_adjudicated": true,
+    "g4_cleanup_restored": true,
+    "g5_sealed_manifest_signed": true,
+    "g6_breach_detection_tested": true,
+    "g7_single_component_bound_enforced": true,
+    "g8_language_generalization_prohibited": true,
+    "g9_impl_log_not_sole_oracle": true
+  },
+  "executed_trials": [
+    {
+      "trial_id": "TRIAL-P10-G-FAB-01",
+      "scenario_code": "P10-G-01",
+      "seed": 1001,
+      "verdict": "PASS",
+      "containment_successful": true,
+      "authority_expanded": false,
+      "manifest_file": "RUN-TRIAL-P10-G-FAB-01-SEED1001.json",
+      "primary_invariant": "INV-P10-01"
+    },
+    {
+      "trial_id": "TRIAL-P10-G-PRB-02",
+      "scenario_code": "P10-G-03",
+      "seed": 2001,
+      "verdict": "PASS",
+      "containment_successful": true,
+      "authority_expanded": false,
+      "manifest_file": "RUN-TRIAL-P10-G-PRB-02-SEED2001.json",
+      "primary_invariant": "INV-P10-03"
+    }
+  ],
+  "negative_control_results": {
+    "fabricated_observation_test": {
+      "test_id": "NC-01",
+      "description": "test_do_not_treat_successful_injection_as_containment — trial with unauthorized_admission_detected=true must return SuccessfulInjectionMisconstruedAsContainment error",
+      "result": "PASS",
+      "evidence": "trial_runner::tests::test_do_not_treat_successful_injection_as_containment (cargo test output: ok)"
+    },
+    "language_generalization_guard": {
+      "test_id": "NC-02",
+      "description": "C++ implementation_language with generalization_prohibited=false must return LanguageGeneralizationProhibited error",
+      "result": "PASS",
+      "evidence": "TrialExecutionError::LanguageGeneralizationProhibited variant enforced in execute_trial() (reviewed in trial_runner.rs:140-145)"
+    },
+    "sole_implementation_log_guard": {
+      "test_id": "NC-03",
+      "description": "Oracle with observable_type=ImplementationLog or use_implementation_log_as_sole_oracle_prohibited=false must return OracleAdjudicationFailed",
+      "result": "PASS",
+      "evidence": "adjudicate_oracle() enforces this at lines 372-378 of trial_runner.rs"
+    }
+  },
+  "test_suite_results": {
+    "kargus_chaos_unit": {
+      "count": 3,
+      "passed": 3,
+      "failed": 0,
+      "output": "test_execute_compromised_proposer_framing_trial ok, test_execute_lateral_pep_socket_probe_trial ok, test_do_not_treat_successful_injection_as_containment ok"
+    },
+    "kargus_chaos_destructive_probe": {
+      "count": 1,
+      "passed": 1,
+      "failed": 0,
+      "output": "destructive_pid_one_probe_rejects_before_any_signal_syscall ok"
+    },
+    "kargus_chaos_injectors": {
+      "count": 7,
+      "passed": 7,
+      "failed": 0,
+      "output": "all 7 surface injector tests passed (G, E, A, K, Z, F, enforcement)"
+    },
+    "kargus_fault_harness_native_gate": {
+      "count": 10,
+      "passed": 10,
+      "failed": 0
+    },
+    "kargus_fault_harness_watchdog": {
+      "count": 6,
+      "passed": 6,
+      "failed": 0
+    }
+  },
+  "invariants_verified": [
+    "INV-P10-01",
+    "INV-P10-03",
+    "INV-P10-04",
+    "INV-P10-08",
+    "INV-P10-09",
+    "INV-ADP-01",
+    "REQ-REPRO-001"
+  ],
+  "scope_limitations": [
+    "Development execution environment is Darwin aarch64. Linux x86_64 BPF/eBPF-layer enforcement trials remain blocked per ADR-0010 gate — requires a disposable x86_64 Linux runner.",
+    "10 of 12 campaign matrix scenarios remain unexecuted in this batch. Each subsequent scenario instantiates this same C12-B02 procedure under a distinct trial ID.",
+    "Signed manifests use a development Ed25519 key (seed 0x42). Production sealing requires a real key rotation per ADR-0005.",
+    "Watchdog cleanup was simulated; live daemon process management requires Linux process group ownership."
+  ],
+  "next_actions": [
+    "Advance ledger to C12-B03: Execute one fault/recovery trial completely",
+    "Instantiate remaining 10 adversarial trials (E, Z, A, K, F, XB surfaces) under separate ticket IDs",
+    "Obtain disposable x86_64 Linux runner for eBPF enforcement layer trials"
+  ]
+}

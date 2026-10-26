@@ -24,6 +24,7 @@ ed25519-dalek = { workspace = true }
 blake3 = { workspace = true }
 libc = { workspace = true }
 thiserror = { workspace = true }
+kargus-fault-harness = { path = "../fault" }
 
 [dev-dependencies]
 tempfile = "3.8"

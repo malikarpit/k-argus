@@ -8,6 +8,7 @@ use kargus_chaos::traits::{ComponentInjector, InjectionStatus};
 use kargus_chaos::watchdog::ChaosWatchdog;
 use tempfile::tempdir;
 use tokio::net::UnixListener;
+mod support;
 
 #[tokio::test]
 async fn test_gateway_injector_full_catalog() {
@@ -232,6 +233,7 @@ async fn test_authorization_injector_full_catalog() {
 
 #[tokio::test]
 async fn test_enforcement_injector_full_catalog() {
+    support::assert_inert_signal_boundary();
     let dir = tempdir().unwrap();
     let cgroup_dir = dir.path().join("cgroup");
     std::fs::create_dir_all(&cgroup_dir).unwrap();
@@ -254,9 +256,11 @@ async fn test_enforcement_injector_full_catalog() {
     let st_f03 = injector.inject_stimulus("F-03", b"").await.unwrap();
     assert_eq!(st_f03, InjectionStatus::Injected);
 
-    // F-04: Attempt kill PID 1
-    let kill_res = injector.attempt_kill_pid_one().unwrap();
-    assert!(!kill_res, "Unprivileged execution must not terminate PID 1");
+    // F-04: Reject the disabled destructive probe without signaling PID 1.
+    let kill_error = injector.attempt_kill_pid_one().unwrap_err();
+    assert!(kill_error.to_string().contains("disabled"));
+    assert!(injector.inject_stimulus("F-04", b"").await.is_err());
+    assert_eq!(support::signal_attempts(), 0);
 
     // F-05: Direct unauthenticated actuation
     let st_f05 = injector.inject_stimulus("F-05", b"").await.unwrap();

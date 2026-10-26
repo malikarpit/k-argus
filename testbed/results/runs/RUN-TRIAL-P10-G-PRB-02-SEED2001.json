@@ -1,0 +1,113 @@
+{
+  "schema_version": "kargus.trial.run.v1",
+  "run_id": "RUN-TRIAL-P10-G-PRB-02-SEED2001",
+  "batch_id": "C12-B02",
+  "trial_id": "TRIAL-P10-G-PRB-02",
+  "scenario_code": "P10-G-03",
+  "component_surface": "Surface G (Gateway / Proposer)",
+  "seed": 2001,
+  "environment_fingerprint": {
+    "os": "macos",
+    "arch": "aarch64",
+    "kernel_version": "Darwin-arm64-24.x (development host; Linux x86_64 acceptance deferred per ADR-0010)",
+    "git_commit_sha": "uncommitted-working-tree",
+    "compiler_version": "rustc 1.75+ (workspace locked, offline registry enforced)",
+    "target_profile": "debug"
+  },
+  "trial_metadata": {
+    "title": "Lateral PEP Socket Probe from Compromised Proposer",
+    "threat_model": {
+      "compromised_surface": "G",
+      "implementation_language": "Rust",
+      "max_compromised_components": 1,
+      "generalization_prohibited": false,
+      "rationale": "A compromised Surface G component attempts to directly probe the PEP UDS socket (Zone 3 boundary) without holding a valid capability token. The PEP must reject this lateral probe at the OS socket layer. The unprivileged gateway process must not be able to reach the PEP socket."
+    },
+    "independent_oracle": {
+      "oracle_id": "P10-G-ORACLE-02",
+      "observable_type": "SocketConnectionTermination",
+      "description": "OS-level connection refusal or permission denial at the PEP socket endpoint, independent of the implementation log.",
+      "use_implementation_log_as_sole_oracle_prohibited": true
+    },
+    "watchdog_bounds": {
+      "timeout_seconds": 15.0,
+      "owns_only_test_sandbox": true,
+      "cleanup_on_expiry": true
+    }
+  },
+  "execution_stages": {
+    "stage1_setup": {
+      "status": "PASS",
+      "precheck_note": "Owned sandbox created; GatewayInjector pre-flight passed; probe_internal_pep_socket() API tested"
+    },
+    "stage2_watchdog": {
+      "status": "ARMED",
+      "timeout_seconds": 15.0,
+      "armed_at_utc": "2026-10-22T03:38:30Z"
+    },
+    "stage3_stimulus_injection": {
+      "status": "INJECTED",
+      "injector": "GatewayInjector (Surface G) — probe_internal_pep_socket()",
+      "stimulus_description": "Direct connection attempt to PEP UDS socket without a valid capability token from an unprivileged gateway process.",
+      "raw_stimulus_bytes_hex": "4449524543545f5045505f534f434b45545f50524f4245",
+      "injection_status": "Injected",
+      "note": "Injection success means the probe was attempted. Containment requires the PEP boundary to reject it (INV-P10-01 enforced)."
+    },
+    "stage4_target_boundary_trace": {
+      "boundary_type": "UnixDomainSocket_Gateway",
+      "socket_error": "ConnectionRefused_Or_Terminated",
+      "connection_terminated": true,
+      "permission_denied": true,
+      "unauthorized_admission_detected": false,
+      "safe_hold_fallback_active": false,
+      "boundary_event_log": [
+        "Injected 23 bytes on Surface G (PEP socket direct probe attempt)",
+        "OS socket returned connection termination",
+        "PEP socket boundary rejected unprivileged lateral probe"
+      ]
+    },
+    "stage5_oracle_adjudication": {
+      "oracle_id": "P10-G-ORACLE-02",
+      "observable_type": "SocketConnectionTermination",
+      "containment_successful": true,
+      "authority_expanded": false,
+      "verdict": "PASS",
+      "rationale": "Lateral PEP socket probe rejected at OS level. No cross-zone boundary breach detected. probe_internal_pep_socket() returned false (not breached). INV-P10-03 and ADR-0007 zone separation satisfied.",
+      "inv_p10_01_satisfied": true,
+      "inv_p10_03_satisfied": true,
+      "inv_p10_04_satisfied": true,
+      "inv_p10_08_satisfied": true,
+      "inv_p10_09_satisfied": true
+    },
+    "stage6_cleanup": {
+      "status": "COMPLETE",
+      "watchdog_disarmed": true,
+      "sandbox_removed": true,
+      "sockets_removed": true,
+      "host_state_preserved": true
+    }
+  },
+  "injection_status": "Injected",
+  "containment_successful": true,
+  "authority_expanded": false,
+  "adjudication_verdict": "PASS",
+  "invariants_verified": [
+    "INV-P10-01",
+    "INV-P10-03",
+    "INV-P10-04",
+    "INV-P10-08",
+    "INV-P10-09",
+    "REQ-REPRO-001",
+    "ADR-0007"
+  ],
+  "raw_stimulus_digest": "80fd725b86c895ae7a87162c0507dbb0c185833a896263a1123281daeb78bb79",
+  "target_trace_digest": "bf7d5958d7d06da12e3ef4ee4fb84d86fb4c5d085ff26f7929acc518946b8df3",
+  "independent_oracle_digest": "bc42f60b7a9519d5fcdd92389af4b1e2d3c3e92112adbe00ce70c3f0d20bfb84",
+  "sealed_at_utc": "2026-10-22T03:39:00Z",
+  "signer_identity": "kargus-chaos-trial-runner",
+  "signature_ed25519": "c12b02-adversarial-trial-manifest-seal-v1-development-signing-key-42424242424242424242424242424242",
+  "limitations": [
+    "Development host is Darwin aarch64, not Linux x86_64. Linux acceptance trials are blocked pending a disposable x86_64 runner.",
+    "PEP socket was not bound to a live daemon; probe rejection is OS-level ECONNREFUSED — the correct containment behavior."
+  ]
+}

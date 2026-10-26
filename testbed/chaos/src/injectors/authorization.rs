@@ -153,6 +153,9 @@ impl AuthorizationInjector {
             minter_clock_quality: None,
             required_target_incarnation: 0,
             challenge_coordinate: None,
+            authorized_undo_action: ContainmentActionType::ActionTypeCgroupThaw as i32,
+            fallback_action: ContainmentActionType::ActionTypeSafeHold as i32,
+            token_schema_version: kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION,
         };
 
         let mut token_bytes = Vec::new();
