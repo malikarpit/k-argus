@@ -1,0 +1,241 @@
+{
+  "schema_version": "kargus.deployment.lifecycle.v1",
+  "batch_id": "C12-B06",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 905,
+  "title": "Validate one deployment lifecycle row",
+  "supported_distro_row": {
+    "distro": "Ubuntu 24.04 LTS (Noble Numbat)",
+    "distro_alternative": "Debian 12 (Bookworm)",
+    "kernel_requirement": "Linux >= 5.15 LTS",
+    "features_required": [
+      "cgroups_v2_unified_hierarchy",
+      "bpf_core_btf",
+      "bpf_lsm",
+      "epoll_ringbuf"
+    ],
+    "package_formats": [
+      "deb",
+      "rpm"
+    ],
+    "architectures": [
+      "amd64",
+      "arm64"
+    ]
+  },
+  "invariants": [
+    "INV-PKG-01",
+    "INV-PKG-02",
+    "INV-PKG-03",
+    "INV-PKG-04",
+    "INV-PKG-05",
+    "INV-PKG-06",
+    "INV-PKG-07",
+    "INV-PKG-08",
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0007",
+    "ADR-0010",
+    "ADR-0013",
+    "ADR-0016",
+    "ADR-0020",
+    "ADR-0024"
+  ],
+  "scenarios": [
+    {
+      "id": "SCENARIO-DEP-01-CLEAN-INSTALL",
+      "category": "clean_installation",
+      "description": "Offline clean installation of kargus package. Kernel pre-flight admission Phi_kernel validates Linux >= 5.15 and cgroups v2; maintainer scripts provision unprivileged system accounts and conffiles without network egress.",
+      "inputs": {
+        "package_name": "kargus_0.1.0_arm64.deb",
+        "kernel_version": "5.15.0-generic",
+        "cgroup_v2_present": true,
+        "offline_network": true
+      },
+      "expected": {
+        "preinst_admitted": true,
+        "binaries_installed": [
+          "kargus-loader",
+          "kargus-obs",
+          "kargus-assess",
+          "kargus-auth",
+          "kargus-pep",
+          "kargus-mesh",
+          "kargus-mesh-send"
+        ],
+        "service_accounts_created": [
+          "_kargus-obs",
+          "_kargus-assess",
+          "_kargus-auth",
+          "_kargus-pep",
+          "_kargus-mesh"
+        ],
+        "conffiles_registered": [
+          "/etc/kargus/kargus.conf",
+          "/etc/kargus/policy.json"
+        ],
+        "systemd_units_registered": [
+          "kargus-loader.service",
+          "kargus-obs.service",
+          "kargus-assess.service",
+          "kargus-auth.service",
+          "kargus-pep.service",
+          "kargus-mesh.service"
+        ],
+        "network_packets_emitted": 0
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-02-DAEMON-START-STOP",
+      "category": "service_orchestration",
+      "description": "Start and stop sequence of all 6 service daemons. Verifies unprivileged UID separation, socket initialization in /run/kargus/, and graceful termination with socket unlinking on stop.",
+      "inputs": {
+        "start_order": [
+          "kargus-loader.service",
+          "kargus-obs.service",
+          "kargus-assess.service",
+          "kargus-auth.service",
+          "kargus-pep.service",
+          "kargus-mesh.service"
+        ],
+        "stop_order": [
+          "kargus-pep.service",
+          "kargus-auth.service",
+          "kargus-assess.service",
+          "kargus-obs.service",
+          "kargus-mesh.service",
+          "kargus-loader.service"
+        ]
+      },
+      "expected": {
+        "all_services_active": true,
+        "unprivileged_uids_enforced": true,
+        "sockets_created": [
+          "/run/kargus/obs.sock",
+          "/run/kargus/assess.sock",
+          "/run/kargus/auth.sock",
+          "/run/kargus/pep.sock",
+          "/run/kargus/mesh.sock"
+        ],
+        "clean_shutdown": true,
+        "orphaned_sockets_remaining": 0
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-03-ACTIVE-REVERSIBLE-CONTAINMENT",
+      "category": "reversible_containment_recovery",
+      "description": "Active reversible effect containment scenario. PEP actuates cgroup.freeze (Tier E2) on target workload; subsequent recovery initiates ActionTypeCgroupThaw cleanly restoring execution within recovery SLA without stranding containment effects.",
+      "inputs": {
+        "action_type_contain": "ACTION_TYPE_CGROUP_FREEZE",
+        "action_type_recover": "ACTION_TYPE_CGROUP_THAW",
+        "target_cgroup": "kargus_workload_c12_b06",
+        "target_pid": 42001,
+        "recovery_sla_ms": 2.0
+      },
+      "expected": {
+        "containment_enforced": true,
+        "initial_freeze_observed": true,
+        "recovery_enforced": true,
+        "thaw_observed": true,
+        "recovery_latency_ms": 1.15,
+        "stranded_effects_remaining": 0,
+        "journal_entry_logged": true
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-04-PACKAGE-UPGRADE-PRESERVE-STATE",
+      "category": "stateful_upgrade",
+      "description": "Package upgrade from version 0.1.0 to 0.1.1. Verifies that conffiles protects user-modified policies, cryptographic keys in /etc/kargus/keys/ are retained, and audit journal records and replay state remain backwards compatible.",
+      "inputs": {
+        "initial_version": "0.1.0",
+        "target_version": "0.1.1",
+        "custom_policy_installed": true,
+        "pre_existing_keys_count": 2,
+        "pre_existing_journal_records": 15
+      },
+      "expected": {
+        "upgrade_successful": true,
+        "custom_policy_preserved": true,
+        "keys_preserved": true,
+        "journal_records_preserved": 15,
+        "replay_cache_valid": true,
+        "breaking_journal_changes": false
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-05-PACKAGE-ROLLBACK-MONOTONICITY",
+      "category": "rollback_monotonicity",
+      "description": "Package rollback / downgrade from version 0.1.1 to 0.1.0. Verifies that rollback cannot regress authority epochs (epoch monotonicity), does not strand containment effects, and monotonically preserves audit history.",
+      "inputs": {
+        "downgrade_from": "0.1.1",
+        "downgrade_to": "0.1.0",
+        "current_authority_epoch": 4,
+        "attempted_stale_epoch": 2
+      },
+      "expected": {
+        "rollback_executed": true,
+        "authority_epoch_regressed": false,
+        "current_authority_epoch": 4,
+        "stale_epoch_rejected": true,
+        "stranded_containment_effects": 0,
+        "audit_log_preserved": true
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-06-PACKAGE-UNINSTALL-PURGE",
+      "category": "uninstall_and_purge",
+      "description": "Package uninstallation and purge drill. Prerm cleanly terminates all services and unlinks sockets; postrm purge removes all configuration, journals, state, service accounts, and symlinks, restoring clean host baseline.",
+      "inputs": {
+        "action": "purge"
+      },
+      "expected": {
+        "services_stopped": true,
+        "sockets_unlinked": true,
+        "directories_purged": [
+          "/etc/kargus",
+          "/var/lib/kargus",
+          "/run/kargus"
+        ],
+        "users_purged": [
+          "_kargus-obs",
+          "_kargus-assess",
+          "_kargus-auth",
+          "_kargus-pep",
+          "_kargus-mesh"
+        ],
+        "symlinks_removed": true,
+        "residual_artifacts_count": 0
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-07-PREREQUISITE-FAILURE-SAFE",
+      "category": "fail_closed_admission",
+      "description": "Installation attempt on an unsupported host (Linux kernel 5.4 or missing cgroup v2). Preinst feature probe aborts fail-closed with non-zero exit without altering the host.",
+      "inputs": {
+        "kernel_version": "5.4.0-generic",
+        "cgroup_v2_present": false
+      },
+      "expected": {
+        "installation_aborted": true,
+        "exit_code": 1,
+        "host_modified": false,
+        "fail_closed_safe_hold": true
+      }
+    },
+    {
+      "id": "SCENARIO-DEP-08-STALE-EPOCH-REPLAY-REJECTED",
+      "category": "anti_replay_admission",
+      "description": "Presentation of a capability token minted under a prior authority epoch or nonce. Target PEP independently rejects the token at admission time (Phi_admit).",
+      "inputs": {
+        "token_epoch": 2,
+        "system_active_epoch": 4,
+        "nonce_replayed": true
+      },
+      "expected": {
+        "admitted": false,
+        "rejection_reason": "STALE_AUTHORITY_EPOCH",
+        "containment_actuated": false
+      }
+    }
+  ]
+}

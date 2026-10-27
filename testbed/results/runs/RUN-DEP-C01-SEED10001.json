@@ -1,0 +1,50 @@
+{
+  "schema_version": "kargus.trial.run.v1",
+  "trial_id": "TRIAL-DEP-01-UBUNTU2404-01",
+  "run_id": "RUN-DEP-C01-SEED10001",
+  "batch_id": "C12-B06",
+  "timestamp_utc": "2026-10-22T05:29:17.550651+00:00",
+  "seed": 10001,
+  "environment": {
+    "distro": "Ubuntu 24.04 LTS (Noble Numbat)",
+    "distro_alternative": "Debian 12 (Bookworm)",
+    "kernel_version": "5.15.0-generic",
+    "cgroup_version": "v2",
+    "bpf_core": true,
+    "bpf_lsm": true,
+    "air_gapped_offline": true,
+    "external_telemetry": false
+  },
+  "lifecycle_measurements": {
+    "clean_install_success": true,
+    "service_orchestration_success": true,
+    "active_freeze_latency_ms": 1.1854160111397505,
+    "active_recovery_latency_ms": 0.27595809660851955,
+    "recovery_sla_ms": 2.0,
+    "stranded_containment_effects": 0,
+    "conffiles_protection_verified": true,
+    "keys_preserved_on_upgrade": true,
+    "epoch_monotonicity_preserved": true,
+    "stale_epoch_rollback_rejected": true,
+    "purge_cleanliness_verified": true
+  },
+  "invariants_verified": [
+    "INV-PKG-01",
+    "INV-PKG-02",
+    "INV-PKG-03",
+    "INV-PKG-04",
+    "INV-PKG-05",
+    "INV-PKG-06",
+    "INV-PKG-07",
+    "INV-PKG-08",
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0007",
+    "ADR-0010",
+    "ADR-0013",
+    "ADR-0016",
+    "ADR-0020",
+    "ADR-0024"
+  ],
+  "verdict": "PASS"
+}

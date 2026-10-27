@@ -1,0 +1,24 @@
+{
+  "batch_id": "C12-B06",
+  "title": "Validate one deployment lifecycle row",
+  "phase": "C12 \u2014 Execute controlled campaigns and make a release decision",
+  "evaluated_at": "2026-10-22T05:29:17.550651+00:00",
+  "criteria": {
+    "supported_distro_row_validated": true,
+    "offline_clean_install_verified": true,
+    "zero_network_maintainer_scripts": true,
+    "service_orchestration_and_uid_isolation": true,
+    "active_reversible_containment_enforced": true,
+    "active_recovery_sla_under_2ms_satisfied": true,
+    "zero_stranded_containment_effects": true,
+    "conffiles_local_policy_protection": true,
+    "keys_and_wal_preserved_across_upgrade": true,
+    "rollback_epoch_monotonicity_enforced": true,
+    "stale_authority_epoch_rejected": true,
+    "purge_cleans_all_residual_state": true,
+    "negative_prerequisites_fail_safely": true,
+    "rust_integration_suite_passed": true
+  },
+  "all_criteria_met": true,
+  "recommendation": "PROCEED_TO_C12_B07"
+}
