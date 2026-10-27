@@ -92,11 +92,9 @@ impl PmuCollector {
         let status_path = format!("/proc/{}/status", self.target_pid);
         if let Ok(content) = std::fs::read_to_string(&status_path) {
             for line in content.lines() {
-                if line.starts_with("voluntary_ctxt_switches:") {
-                    if let Some(val) = line.split_whitespace().nth(1) {
-                        sample.context_switches += val.parse::<u64>().unwrap_or(0);
-                    }
-                } else if line.starts_with("nonvoluntary_ctxt_switches:") {
+                if line.starts_with("voluntary_ctxt_switches:")
+                    || line.starts_with("nonvoluntary_ctxt_switches:")
+                {
                     if let Some(val) = line.split_whitespace().nth(1) {
                         sample.context_switches += val.parse::<u64>().unwrap_or(0);
                     }

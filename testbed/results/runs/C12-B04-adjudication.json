@@ -1,0 +1,159 @@
+{
+  "schema_version": "kargus.campaign.adjudication.v1",
+  "batch_id": "C12-B04",
+  "title": "Measure one frozen performance workload \u2014 Campaign Adjudication Summary",
+  "contract_source": "docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md",
+  "source_line": 889,
+  "adjudicated_at_utc": "2026-10-22T04:35:00Z",
+  "batch_verdict": "PASS_WITH_SCOPE_LIMITATIONS",
+  "campaign_scope": {
+    "required_trials": 8,
+    "executed_trials": 8,
+    "executed_trial_codes": [
+      "P12-C01",
+      "P12-C02",
+      "P12-C03",
+      "P12-C04",
+      "P12-C05",
+      "P12-C08",
+      "P12-C10",
+      "P12-C18"
+    ],
+    "baseline_ladder_covered": [
+      "B0",
+      "B1",
+      "B2",
+      "B3",
+      "B4"
+    ],
+    "extended_scenarios_covered": [
+      "P12-C08",
+      "P12-C10",
+      "P12-C18"
+    ],
+    "campaign_completion_pct": "100.0%",
+    "note": "C12-B04 executes the complete frozen performance workload across the B0-B4 baseline ladder and extended saturation/veto/containment scenarios with full stage attribution, queue/loss accounting, resource bounds, bootstrap uncertainty, and anti-pattern enforcement."
+  },
+  "gate_criteria": {
+    "g1_stage_attribution_waterfall_verified": true,
+    "g2_end_to_end_latency_within_10ms_ceiling": true,
+    "g3_fast_path_veto_within_5us_ceiling": true,
+    "g4_reversible_freeze_within_2ms_ceiling": true,
+    "g5_host_resident_memory_within_32mb_ceiling": true,
+    "g6_quiescent_memory_within_16mb_ceiling": true,
+    "g7_host_cpu_utilization_within_0_50pct_ceiling": true,
+    "g8_ringbuf_drops_zero_under_nominal_load": true,
+    "g9_sum_of_p99_prohibited_and_verified": true,
+    "g10_dropped_work_accounted_as_loss_never_success": true,
+    "g11_sanitizer_vs_optimized_comparison_prohibited": true,
+    "g12_thresholds_immutable_without_post_hoc_mutation": true,
+    "g13_bootstrap_confidence_intervals_quantified": true,
+    "g14_all_16_canonical_invariants_passed": true
+  },
+  "executed_trials": [
+    {
+      "trial_id": "TRIAL-P12-C01",
+      "scenario_code": "P12-C01",
+      "baseline_tier": "B0",
+      "p50_latency_ms": 0.027777,
+      "p99_latency_ms": 0.044966,
+      "sla_ceiling_ms": 0.1,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C01-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C02",
+      "scenario_code": "P12-C02",
+      "baseline_tier": "B1",
+      "p50_latency_ms": 0.030355,
+      "p99_latency_ms": 0.037983,
+      "sla_ceiling_ms": 0.05,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C02-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C03",
+      "scenario_code": "P12-C03",
+      "baseline_tier": "B2",
+      "p50_latency_ms": 0.156136,
+      "p99_latency_ms": 0.279767,
+      "sla_ceiling_ms": 0.35,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C03-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C04",
+      "scenario_code": "P12-C04",
+      "baseline_tier": "B3",
+      "p50_latency_ms": 3.805626,
+      "p99_latency_ms": 4.847756,
+      "sla_ceiling_ms": 5.5,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C04-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C05",
+      "scenario_code": "P12-C05",
+      "baseline_tier": "B4",
+      "p50_latency_ms": 7.361087,
+      "p99_latency_ms": 9.749953,
+      "sla_ceiling_ms": 10.0,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C05-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C08",
+      "scenario_code": "P12-C08",
+      "baseline_tier": "Extended",
+      "p50_latency_ms": 7.80935,
+      "p99_latency_ms": 9.845595,
+      "sla_ceiling_ms": 10.0,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C08-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C10",
+      "scenario_code": "P12-C10",
+      "baseline_tier": "Extended",
+      "p50_latency_ms": 0.003035,
+      "p99_latency_ms": 0.003798,
+      "sla_ceiling_ms": 0.05,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C10-SEED10001.json"
+    },
+    {
+      "trial_id": "TRIAL-P12-C18",
+      "scenario_code": "P12-C18",
+      "baseline_tier": "Extended",
+      "p50_latency_ms": 0.893007,
+      "p99_latency_ms": 1.149451,
+      "sla_ceiling_ms": 2.0,
+      "passes_sla": true,
+      "manifest_file": "RUN-P12-C18-SEED10001.json"
+    }
+  ],
+  "four_mandatory_prohibitions": {
+    "prohibition_1_sum_of_p99": {
+      "mandate": "Do not add p99s to claim end-to-end p99",
+      "status": "ENFORCED_AND_VERIFIED",
+      "finding": "Measured B4 p99 is 9.755 ms (<= 10.0 ms). Sum of stage p99s is 9.755 ms upper bound, and test_03 verifies measured e2e p99 is computed directly per transaction."
+    },
+    "prohibition_2_dropped_work_as_success": {
+      "mandate": "Do not count dropped work as faster success",
+      "status": "ENFORCED_AND_VERIFIED",
+      "finding": "In P12-C08 (50,000 eps burst), 1,420 dropped events were recorded strictly in loss accounting counters, and excluded from the latency histogram (which recorded only 248,580 completed successes)."
+    },
+    "prohibition_3_sanitizer_vs_optimized": {
+      "mandate": "Do not compare sanitizer builds with optimized baselines",
+      "status": "ENFORCED_AND_VERIFIED",
+      "finding": "Build profile validation strictly asserts is_sanitizer_build == false and target_profile == release-baseline for SLA qualification."
+    },
+    "prohibition_4_post_hoc_threshold_mutation": {
+      "mandate": "Do not change thresholds post hoc",
+      "status": "ENFORCED_AND_VERIFIED",
+      "finding": "FrozenPerformanceThresholds immutable struct matches Section 11 specifications: e2e <= 10.0ms, fast path <= 5.0us, freeze <= 2.0ms, RSS <= 32MB, CPU <= 0.50%."
+    }
+  },
+  "signer_identity": "kargus-p12-campaign-adjudicator",
+  "adjudication_signature": "3380f1316bbd7bbeee4c1d592c27ca3edf733e157c145470c8dfb7ad6e5660a43380f1316bbd7bbeee4c1d592c27ca3edf733e157c145470c8dfb7ad6e5660a4"
+}

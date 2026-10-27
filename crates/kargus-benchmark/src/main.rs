@@ -195,10 +195,12 @@ async fn main() -> ExitCode {
             duration_secs,
             &output_dir,
             &trial_id,
-            mock,
-            enable_real_actuator,
-            expendable_cgroup.as_deref(),
-            pep_socket.as_deref(),
+            BenchmarkActuation {
+                mock,
+                enable_real_actuator,
+                expendable_cgroup: expendable_cgroup.as_deref(),
+                pep_socket: pep_socket.as_deref(),
+            },
         )
         .await
         {
@@ -449,6 +451,12 @@ fn measure_empirical_event_latency(
                                                 minter_clock_quality: None,
                                                 required_target_incarnation: 1,
                                                 challenge_coordinate: None,
+                                                authorized_undo_action:
+                                                    ContainmentActionType::ActionTypeSafeHold as i32,
+                                                fallback_action:
+                                                    ContainmentActionType::ActionTypeSafeHold as i32,
+                                                token_schema_version:
+                                                    kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION,
                                             };
                                             let envelope = CapabilityEnvelope {
                                                 payload_type:
@@ -541,17 +549,27 @@ fn measure_empirical_event_latency(
     }
 }
 
+struct BenchmarkActuation<'a> {
+    mock: bool,
+    enable_real_actuator: bool,
+    expendable_cgroup: Option<&'a Path>,
+    pep_socket: Option<&'a Path>,
+}
+
 async fn run_single_benchmark(
     sc: &BenchmarkScenario,
     rate_events_sec: u64,
     duration_secs: u64,
     output_dir: &Path,
     trial_id: &str,
-    mock: bool,
-    enable_real_actuator: bool,
-    expendable_cgroup: Option<&Path>,
-    pep_socket: Option<&Path>,
+    actuation: BenchmarkActuation<'_>,
 ) -> Result<BenchmarkCampaignManifest, String> {
+    let BenchmarkActuation {
+        mock,
+        enable_real_actuator,
+        expendable_cgroup,
+        pep_socket,
+    } = actuation;
     let trial_dir = output_dir.join(trial_id);
     fs::create_dir_all(&trial_dir).map_err(|e| e.to_string())?;
 
@@ -608,7 +626,7 @@ async fn run_single_benchmark(
                 "now_ns": now_ns,
                 "latency_ns": empirical_latency_ns,
             });
-            let _ = writeln!(results_file, "{}", line.to_string());
+            let _ = writeln!(results_file, "{}", line);
         }
 
         // Small yield to prevent CPU lock during high-rate loop in dev mode
