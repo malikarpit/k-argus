@@ -1,0 +1,19 @@
+{
+  "batch_id": "C12-B08",
+  "title": "Adjudicate the scoped release decision",
+  "phase": "C12 \u2014 Execute controlled campaigns and make a release decision",
+  "verdict": "GO",
+  "decision": "RELEASE_CANDIDATE_APPROVED",
+  "evaluated_at": "2026-10-22T05:21:56.459600+00:00",
+  "criteria": {
+    "all_20_claims_supported": true,
+    "all_10_master_gates_passed": true,
+    "all_13_phase_gates_passed": true,
+    "four_prohibitions_audited_and_compliant": true,
+    "operational_limitations_documented": true,
+    "independent_rerun_validated": true,
+    "clean_room_reproducibility_validated": true
+  },
+  "all_criteria_met": true,
+  "recommendation": "PROCEED_TO_CORE_COMPLETION"
+}
