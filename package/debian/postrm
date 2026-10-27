@@ -26,7 +26,7 @@ case "$1" in
         fi
 
         # Remove compatibility symlinks
-        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep kargus-mesh kargus-mesh-send; do
             rm -f "/usr/local/bin/$b"
         done
 

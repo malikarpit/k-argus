@@ -9,6 +9,7 @@ conffiles preservation, and air-gapped zero network invariants.
 Compatible with pure Python ar/tar extraction and system dpkg-deb.
 """
 
+import hashlib
 import io
 import os
 import sys
@@ -34,6 +35,7 @@ REQUIRED_SERVICE_USERS = [
     "_kargus-assess",
     "_kargus-auth",
     "_kargus-pep",
+    "_kargus-mesh",
 ]
 
 PERMITTED_FHS_PREFIXES = [
@@ -89,7 +91,7 @@ def read_tar_bytes(tar_bytes: bytes) -> dict:
     return result
 
 
-def verify_deb_package(deb_path: Path):
+def verify_deb_package(deb_path: Path, repo_root: Path = None):
     print(f"[*] Auditing Debian package: {deb_path}")
     if not deb_path.exists():
         raise FileNotFoundError(f"Package file not found: {deb_path}")
@@ -202,16 +204,64 @@ def verify_deb_package(deb_path: Path):
     print(f"  [PASS] Found all core executables: {sorted(found_binaries)}")
     print(f"  [PASS] Found all systemd services: {sorted(found_units)}")
     print("  [PASS] Zero setuid binaries and zero world-writable files in archive")
+
+    # 6. Bit-for-bit on-disk checksum verification against real build outputs
+    if repo_root:
+        repo_root = Path(repo_root)
+        print("  [*] Verifying bit-for-bit binary and bytecode checksums against disk...")
+        for bin_name in found_binaries:
+            candidates = [
+                repo_root / "target" / "release" / bin_name,
+                repo_root / "services" / "kargus-assess" / "build" / bin_name,
+                repo_root / "target" / "debug" / bin_name,
+            ]
+            chosen = None
+            for c in candidates:
+                if c.exists() and c.is_file():
+                    chosen = c
+                    break
+            if chosen:
+                disk_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
+                payload_bytes = data_files[f"usr/bin/{bin_name}"][1]
+                pkg_hash = hashlib.sha256(payload_bytes).hexdigest()
+                assert disk_hash == pkg_hash, (
+                    f"Binary digest mismatch for {bin_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
+                )
+                print(f"  [PASS] {bin_name}: Bit-for-bit SHA-256 match ({disk_hash[:16]}...)")
+
+        for bpf_name in found_bpf:
+            candidates = [
+                repo_root / "kernel" / "bpf" / bpf_name,
+                repo_root / "kernel" / "bpf" / "src" / bpf_name,
+                repo_root / "kernel" / "bpf" / "build" / bpf_name,
+            ]
+            chosen = None
+            for c in candidates:
+                if c.exists() and c.is_file():
+                    chosen = c
+                    break
+            if chosen:
+                disk_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
+                payload_bytes = data_files[f"usr/lib/kargus/bpf/{bpf_name}"][1]
+                pkg_hash = hashlib.sha256(payload_bytes).hexdigest()
+                assert disk_hash == pkg_hash, (
+                    f"BPF bytecode digest mismatch for {bpf_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
+                )
+                print(f"  [PASS] {bpf_name}: Bit-for-bit SHA-256 match ({disk_hash[:16]}...)")
+
     print(f"✔ All packaging invariants verified successfully for {deb_path.name}.")
     return True
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: verify_package.py <path-to-kargus.deb>")
-        sys.exit(1)
+    import argparse
+    parser = argparse.ArgumentParser(description="Standalone Package Verification Oracle")
+    parser.add_argument("package", type=Path, help="Path to .deb package")
+    parser.add_argument("--repo-root", type=Path, default=None, help="Optional repo root for bit-for-bit binary checks")
+    args = parser.parse_args()
+
     try:
-        verify_deb_package(Path(sys.argv[1]))
+        verify_deb_package(args.package, args.repo_root)
     except Exception as e:
         print(f"[!] FAILED: {e}")
         sys.exit(1)

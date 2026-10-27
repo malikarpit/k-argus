@@ -8,7 +8,7 @@ case "$1" in
     remove|upgrade|deconfigure)
         echo "[kargus:prerm] Stopping K-ARGUS service daemons..."
         if [ -d /run/systemd/system ]; then
-            systemctl stop kargus-pep.service kargus-auth.service kargus-assess.service kargus-obs.service 2>/dev/null || true
+            systemctl stop kargus-pep.service kargus-auth.service kargus-assess.service kargus-obs.service kargus-mesh.service kargus-loader.service 2>/dev/null || true
         fi
 
         # Clean ephemeral IPC sockets in /run/kargus/

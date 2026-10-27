@@ -135,6 +135,8 @@ def verify_subjects_on_disk(subjects, repo_root: str):
             os.path.join(repo_root, "target", "release", name),
             os.path.join(repo_root, "kernel", "bpf", name),
             os.path.join(repo_root, "kernel", "bpf", "build", name),
+            os.path.join(repo_root, "dist", name),
+            os.path.join(repo_root, "target", "package", name),
         ]
         actual_path = None
         for cp in candidate_paths:

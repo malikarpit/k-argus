@@ -52,7 +52,7 @@ case "$1" in
 
         # 4. Compatibility Symlinks (/usr/local/bin -> /usr/bin) (R-15)
         mkdir -p /usr/local/bin
-        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+        for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep kargus-mesh kargus-mesh-send; do
             if [ -f "/usr/bin/$b" ]; then
                 ln -sf "/usr/bin/$b" "/usr/local/bin/$b"
             fi

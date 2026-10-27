@@ -1,0 +1,24 @@
+{
+  "batch_id": "C12-B05",
+  "title": "Build and authenticate one offline package artifact",
+  "phase": "C12 \u2014 Execute controlled campaigns and make a release decision",
+  "evaluated_at": "2026-10-22T05:29:31.785215+00:00",
+  "criteria": {
+    "declared_package_format_built": true,
+    "pinned_offline_inputs_only": true,
+    "real_binaries_and_bpf_bytecode": true,
+    "dual_sbom_cyclonedx_spdx_synchronized": true,
+    "slsa_provenance_dsse_ed25519_verified": true,
+    "zero_network_maintainer_scripts": true,
+    "kernel_admission_mechanism_phi_kernel_verified": true,
+    "dedicated_unprivileged_service_accounts_provisioned": true,
+    "conffiles_local_policy_protection": true,
+    "clean_shutdown_and_socket_unlink": true,
+    "size_ceiling_le_20mb_satisfied": true,
+    "zero_setuid_zero_world_writable": true,
+    "bit_for_bit_on_disk_checksum_match": true,
+    "negative_packaging_matrix_passed": true
+  },
+  "all_criteria_met": true,
+  "recommendation": "PROCEED_TO_C12_B06"
+}

@@ -241,7 +241,15 @@ def generate_in_toto_slsa_attestation(repo_root: str, git_commit: str, dist_dir:
         f.write(pub_hex)
 
     # Calculate subject digests
-    binaries = ["kargus-obs", "kargus-assess", "kargus-auth", "kargus-pep"]
+    binaries = [
+        "kargus-loader",
+        "kargus-obs",
+        "kargus-assess",
+        "kargus-auth",
+        "kargus-pep",
+        "kargus-mesh",
+        "kargus-mesh-send",
+    ]
     subjects = []
 
     for name in binaries:
@@ -288,6 +296,18 @@ def generate_in_toto_slsa_attestation(repo_root: str, git_commit: str, dist_dir:
             "name": bpf_name,
             "digest": {"sha256": bh}
         })
+
+    # Add distribution packages
+    if os.path.exists(dist_dir):
+        for f in sorted(os.listdir(dist_dir)):
+            if f.endswith(".deb") or f.endswith(".rpm"):
+                fp = os.path.join(dist_dir, f)
+                with open(fp, "rb") as deb_f:
+                    dh = hashlib.sha256(deb_f.read()).hexdigest()
+                subjects.append({
+                    "name": f,
+                    "digest": {"sha256": dh}
+                })
 
     statement = {
         "_type": IN_TOTO_STATEMENT_TYPE,

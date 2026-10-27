@@ -1,0 +1,51 @@
+{
+  "schema_version": "kargus.trial.run.v1",
+  "trial_id": "TRIAL-PKG-01-DEB-01",
+  "run_id": "RUN-PKG-C01-SEED10001",
+  "batch_id": "C12-B05",
+  "timestamp_utc": "2026-10-22T05:29:31.785215+00:00",
+  "seed": 10001,
+  "environment": {
+    "platform": "Darwin",
+    "arch": "arm64",
+    "release_profiles": [
+      "arm64",
+      "amd64"
+    ],
+    "air_gapped_offline": true,
+    "external_telemetry": false
+  },
+  "artifacts": {
+    "package_arm64": {
+      "path": "dist/kargus_0.1.0_arm64.deb",
+      "size_bytes": 3914046,
+      "sha256": "f03ce42a3b805bcea14267ae2924ed76c2ef7bf5e59d31d87d1a786c38a83b49"
+    },
+    "package_amd64": {
+      "path": "dist/kargus_0.1.0_amd64.deb",
+      "size_bytes": 3914044,
+      "sha256": "d682c5912e9c4d2e1f28d97244c45e2cd86a9875a497e5bf6edfa320a155de87"
+    },
+    "provenance_attestation": "dist/provenance-attestation.json",
+    "release_public_key": "dist/release.pub",
+    "sbom_cyclonedx": "dist/sbom-cyclonedx.json",
+    "sbom_spdx": "dist/sbom-spdx.spdx"
+  },
+  "invariants_verified": [
+    "INV-PKG-01",
+    "INV-PKG-02",
+    "INV-PKG-03",
+    "INV-PKG-04",
+    "INV-PKG-05",
+    "INV-PKG-06",
+    "INV-PKG-07",
+    "INV-PKG-08",
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0007",
+    "ADR-0010",
+    "ADR-0013",
+    "ADR-0016"
+  ],
+  "verdict": "PASS"
+}

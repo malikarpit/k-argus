@@ -33,6 +33,7 @@ mkdir -p %{buildroot}%{_unitdir}
 mkdir -p %{buildroot}%{_sysconfdir}/kargus/keys
 mkdir -p %{buildroot}%{_sharedstatedir}/kargus/audit
 mkdir -p %{buildroot}%{_sharedstatedir}/kargus/state
+mkdir -p %{buildroot}%{_sharedstatedir}/kargus/kargus-mesh
 
 # Install Executables
 install -m 0755 bin/kargus-loader %{buildroot}%{_bindir}/kargus-loader
@@ -40,6 +41,8 @@ install -m 0755 bin/kargus-obs %{buildroot}%{_bindir}/kargus-obs
 install -m 0755 bin/kargus-assess %{buildroot}%{_bindir}/kargus-assess
 install -m 0755 bin/kargus-auth %{buildroot}%{_bindir}/kargus-auth
 install -m 0755 bin/kargus-pep %{buildroot}%{_bindir}/kargus-pep
+install -m 0755 bin/kargus-mesh %{buildroot}%{_bindir}/kargus-mesh
+install -m 0755 bin/kargus-mesh-send %{buildroot}%{_bindir}/kargus-mesh-send
 
 # Install BPF Bytecode
 install -m 0644 bpf/*.bpf.o %{buildroot}%{_prefix}/lib/kargus/bpf/
@@ -67,24 +70,24 @@ fi
 %post
 # Provision group and users
 getent group kargus >/dev/null || groupadd -r kargus
-for u in _kargus-obs _kargus-assess _kargus-auth _kargus-pep; do
+for u in _kargus-obs _kargus-assess _kargus-auth _kargus-pep _kargus-mesh; do
     id "$u" >/dev/null 2>&1 || useradd -r -g kargus -s /sbin/nologin -d / -c "K-ARGUS Service Account" "$u"
 done
 
 # Compatibility symlinks (/usr/local/bin -> %{_bindir}) (R-15)
 mkdir -p /usr/local/bin
-for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep; do
+for b in kargus-loader kargus-obs kargus-assess kargus-auth kargus-pep kargus-mesh kargus-mesh-send; do
     ln -sf %{_bindir}/$b /usr/local/bin/$b
 done
 
-%systemd_post kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+%systemd_post kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service kargus-mesh.service
 
 %preun
-%systemd_preun kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+%systemd_preun kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service kargus-mesh.service
 rm -f /run/kargus/*.sock 2>/dev/null || true
 
 %postun
-%systemd_postun_with_restart kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service
+%systemd_postun_with_restart kargus-loader.service kargus-obs.service kargus-assess.service kargus-auth.service kargus-pep.service kargus-mesh.service
 
 %files
 %{_bindir}/kargus-loader
@@ -92,6 +95,8 @@ rm -f /run/kargus/*.sock 2>/dev/null || true
 %{_bindir}/kargus-assess
 %{_bindir}/kargus-auth
 %{_bindir}/kargus-pep
+%{_bindir}/kargus-mesh
+%{_bindir}/kargus-mesh-send
 %{_prefix}/lib/kargus/bpf/*.bpf.o
 %{_unitdir}/kargus-*.service
 %dir %attr(0750, root, kargus) %{_sysconfdir}/kargus
@@ -101,6 +106,7 @@ rm -f /run/kargus/*.sock 2>/dev/null || true
 %dir %attr(0750, root, kargus) %{_sharedstatedir}/kargus
 %dir %attr(0750, _kargus-pep, kargus) %{_sharedstatedir}/kargus/audit
 %dir %attr(0750, _kargus-assess, kargus) %{_sharedstatedir}/kargus/state
+%dir %attr(0700, _kargus-mesh, kargus) %{_sharedstatedir}/kargus/kargus-mesh
 
 %changelog
 * Sun Oct 11 2026 Arpit <malikarpit40@gmail.com> - 0.1.0-1

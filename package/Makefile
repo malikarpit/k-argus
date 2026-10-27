@@ -26,6 +26,7 @@ pkg-deb:
 	@mkdir -p $(BUILD_DIR)/deb/etc/kargus/keys
 	@mkdir -p $(BUILD_DIR)/deb/var/lib/kargus/audit
 	@mkdir -p $(BUILD_DIR)/deb/var/lib/kargus/state
+	@mkdir -p $(BUILD_DIR)/deb/var/lib/kargus/kargus-mesh
 	
 	# Install package metadata and maintainer scripts
 	cp $(REPO_ROOT)/package/debian/control $(BUILD_DIR)/deb/DEBIAN/
@@ -38,7 +39,7 @@ pkg-deb:
 	chmod 0755 $(BUILD_DIR)/deb/DEBIAN/preinst $(BUILD_DIR)/deb/DEBIAN/postinst $(BUILD_DIR)/deb/DEBIAN/prerm $(BUILD_DIR)/deb/DEBIAN/postrm
 	
 	# Stage compiled executables (from target/release or target/debug)
-	@for bin in kargus-loader kargus-obs kargus-auth kargus-pep; do \
+	@for bin in kargus-loader kargus-obs kargus-auth kargus-pep kargus-mesh kargus-mesh-send; do \
 		if [ -f $(REPO_ROOT)/target/release/$$bin ]; then \
 			cp $(REPO_ROOT)/target/release/$$bin $(BUILD_DIR)/deb/usr/bin/; \
 		elif [ -f $(REPO_ROOT)/target/debug/$$bin ]; then \
@@ -53,6 +54,9 @@ pkg-deb:
 	# Stage C++ assess daemon
 	@if [ -f $(REPO_ROOT)/services/kargus-assess/build/kargus-assess ]; then \
 		cp $(REPO_ROOT)/services/kargus-assess/build/kargus-assess $(BUILD_DIR)/deb/usr/bin/; \
+		chmod 0755 $(BUILD_DIR)/deb/usr/bin/kargus-assess; \
+	elif [ -f $(REPO_ROOT)/target/release/kargus-assess ]; then \
+		cp $(REPO_ROOT)/target/release/kargus-assess $(BUILD_DIR)/deb/usr/bin/; \
 		chmod 0755 $(BUILD_DIR)/deb/usr/bin/kargus-assess; \
 	elif [ -f $(REPO_ROOT)/target/debug/kargus-assess ]; then \
 		cp $(REPO_ROOT)/target/debug/kargus-assess $(BUILD_DIR)/deb/usr/bin/; \
@@ -85,10 +89,15 @@ pkg-deb:
 	@echo '{"policy_epoch": 1, "default_action": "SAFE_HOLD"}' > $(BUILD_DIR)/deb/etc/kargus/policy.json
 	@chmod 0640 $(BUILD_DIR)/deb/etc/kargus/kargus.conf $(BUILD_DIR)/deb/etc/kargus/policy.json
 	
-	# Build Debian package archive
-	dpkg-deb --build --root-owner-group $(BUILD_DIR)/deb $(DIST_DIR)/kargus_$(VERSION)_$(ARCH).deb
+	# Build Debian package archive (system dpkg-deb or fallback to hermetic build_package.py)
+	@if command -v dpkg-deb >/dev/null 2>&1; then \
+		dpkg-deb --build --root-owner-group $(BUILD_DIR)/deb $(DIST_DIR)/kargus_$(VERSION)_$(ARCH).deb; \
+	else \
+		echo "==> dpkg-deb not found; using hermetic offline package builder (ADR-0016)..."; \
+		python3 $(REPO_ROOT)/tools/release/build_package.py --repo-root $(REPO_ROOT) --dist $(DIST_DIR) --arch $(ARCH) --version $(VERSION); \
+	fi
 	@echo "==> Successfully created $(DIST_DIR)/kargus_$(VERSION)_$(ARCH).deb"
 
 pkg-verify:
 	@echo "==> Verifying package FHS compliance and integrity..."
-	python3 $(REPO_ROOT)/tools/release/verify_package.py $(DIST_DIR)/kargus_$(VERSION)_$(ARCH).deb
+	python3 $(REPO_ROOT)/tools/release/verify_package.py $(DIST_DIR)/kargus_$(VERSION)_$(ARCH).deb --repo-root $(REPO_ROOT)
