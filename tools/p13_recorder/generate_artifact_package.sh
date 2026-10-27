@@ -160,6 +160,16 @@ package_bundle() {
     if [[ -d "${WORKSPACE}/testbed/netns" ]]; then
         cp -R "${WORKSPACE}/testbed/netns" "${target_root}/testbed/"
     fi
+    if [[ -d "${WORKSPACE}/testbed/manifests" ]]; then
+        cp -R "${WORKSPACE}/testbed/manifests" "${target_root}/testbed/"
+    fi
+    if [[ -d "${WORKSPACE}/testbed/configs" ]]; then
+        cp -R "${WORKSPACE}/testbed/configs" "${target_root}/testbed/"
+    fi
+    if [[ -d "${WORKSPACE}/testbed/results/runs" ]]; then
+        mkdir -p "${target_root}/testbed/results"
+        cp -R "${WORKSPACE}/testbed/results/runs" "${target_root}/testbed/results/"
+    fi
 
     # 4. Copy packaging manifests
     if [[ -d "${WORKSPACE}/package" ]]; then

@@ -114,8 +114,8 @@ class RawSummary:
         frame_context = {}
         for key, expected in self.context.items():
             values = [obj[key] for obj in (event, details) if key in obj]
-            if any(value != expected for value in values):
-                raise ValueError('raw run/experiment context mismatch')
+            if any(type(value) is not type(expected) or value != expected for value in values):
+                raise ValueError('raw run/experiment/mode context mismatch')
             if values: frame_context[key] = expected
         if frame_context == self.context: self.context_seen = True
         observer, stamp = event.get('observer_uuid'), event.get('timestamp_monotonic_ns')
@@ -135,7 +135,7 @@ class RawSummary:
     def finish(self):
         if self.pending: self.line(self.pending)
         if self.count == 0: raise ValueError('raw telemetry is empty')
-        if not self.context_seen: raise ValueError('raw capture lacks run/experiment binding')
+        if not self.context_seen: raise ValueError('raw capture lacks run/experiment/non-mock binding')
 
 
 def _read_artifact(root, item, *, capture=False, raw=False, context=None):
@@ -187,12 +187,14 @@ def qualify(root: Path, name: str, record: dict) -> QualifiedTrial:
             ('stimulus_confirmed','configuration_verified','instrumentation_healthy','oracle_healthy','reset_successful'))):
         raise ValueError('trial lacks required validation/reset observations')
     params = record['stimulus'].get('parameters', {})
-    if not isinstance(params, dict) or params.get('mock') is True or params.get('dry_run') is True:
-        raise ValueError('synthetic/rehearsal stimulus is not empirical evidence')
+    if not isinstance(params, dict) or any(params.get(key) is not False for key in ('mock', 'dry_run')):
+        raise ValueError('explicit non-mock/non-rehearsal declarations required')
     software, config = record['software'], record['configuration']
-    if not re.fullmatch(r'[0-9a-f]{40}', str(software.get('commit',''))) or not software.get('build_id'):
+    build_id = software.get('build_id')
+    if not re.fullmatch(r'[0-9a-f]{40}', str(software.get('commit',''))) or not isinstance(build_id, str) or not 1 <= len(build_id) <= 256:
         raise ValueError('software identity/build evidence missing')
-    if not config.get('configuration_id') or not HEX64.fullmatch(str(config.get('configuration_hash',''))):
+    config_id = config.get('configuration_id')
+    if not isinstance(config_id, str) or not 1 <= len(config_id) <= 128 or not HEX64.fullmatch(str(config.get('configuration_hash',''))):
         raise ValueError('configuration identity/hash missing')
     surface = record['stimulus'].get('component')
     if surface not in SURFACES: raise ValueError('unsupported component surface')
@@ -215,7 +217,7 @@ def qualify(root: Path, name: str, record: dict) -> QualifiedTrial:
         raise ValueError('unambiguous declared oracle/raw artifacts required')
     verdict_data = raw_summary = None
     for item in items:
-        data, summary = _read_artifact(root, item, capture=item is verdict_item, raw=item is raw_item, context={'run_id':record['run_id'],'experiment_id':record['experiment_id']})
+        data, summary = _read_artifact(root, item, capture=item is verdict_item, raw=item is raw_item, context={'run_id':record['run_id'],'experiment_id':record['experiment_id'],'mock':False})
         if item is verdict_item: verdict_data = parse_object(data)
         if item is raw_item: raw_summary = summary
     verdict = verdict_data

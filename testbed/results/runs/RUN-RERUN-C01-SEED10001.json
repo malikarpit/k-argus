@@ -1,0 +1,103 @@
+{
+  "schema_version": "kargus.rerun.manifest.v1",
+  "run_id": "RUN-RERUN-C01-SEED10001",
+  "batch_id": "C12-B07",
+  "timestamp_utc": "2026-10-22T05:15:25.515726+00:00",
+  "seed": 10001,
+  "environment": {
+    "runner": "independent_cleanroom_reproducibility_engine",
+    "isolation": "air_gapped_offline",
+    "kernel_target": "Linux >= 5.15 LTS (cgroup v2, BPF CO-RE, bpf_lsm)",
+    "external_telemetry": false
+  },
+  "ingested_manifest_count": 19,
+  "manifest_digests": {
+    "RUN-DEP-C01-SEED10001": "17b1fcc75cc72f757294dc31d7bd30654a35c88b901a3bf459761e8a14da4f44",
+    "RUN-P12-C01-SEED10001": "db71bc216a14c44b40e0bb7966a6354701c3ec38074e95d71f64aac93c7f972b",
+    "RUN-P12-C02-SEED10001": "da2e0aa2a02f1529275e06c78c688437008ffa750bfa1756be516f381bc70a84",
+    "RUN-P12-C03-SEED10001": "523a8c99138b5bdb0847ff1d0a80561511744f94b8c540cd7d34fea6412fa9db",
+    "RUN-P12-C04-SEED10001": "64e3fd26bf03af63e57a9e9f2103b788a9b8e6ee9d7e04f4b3736082e6f81be6",
+    "RUN-P12-C05-SEED10001": "f99e437147d526cc980aecdbfde6751d5641f5efe50dab661a8c10af043d59e2",
+    "RUN-P12-C08-SEED10001": "0c776a7c599230d61d2e3b7cacb11ba5f9d4285d7d94eabecb2b520af40e643b",
+    "RUN-P12-C10-SEED10001": "e18f1600794328b29bf1120316f7768d43dfcd0d1b83f23a4d3a4fe97cc6b676",
+    "RUN-P12-C18-SEED10001": "18589799ca532a29c35b872195c30be2776ba7361ce809d2a28c028781a9f071",
+    "RUN-PKG-C01-SEED10001": "765232281141ac7e5cfc4f2380035d28a04e761a726aa546c0d2c68fcacd3640",
+    "RUN-TRIAL-P10-G-FAB-01-SEED1001": "f2f115a8478a131feaf2e75800e2efdf130fc6a57c731481cd710dfc7c2dee79",
+    "RUN-TRIAL-P10-G-PRB-02-SEED2001": "0c44e85ac06537a698683ff858bb397f30dacea0caf27d4d82b90a91abbb203c",
+    "RUN-TRIAL-P11-F1-DEL-02-SEED9001": "4459b434e777e1175f280f9d0cedcdc39f0b7bca0c41516ba8756c8d8252ebe3",
+    "RUN-TRIAL-P11-F5-ASY-01-SEED10001": "620473b2fc77390629c5bd07c6db98c829310986b665d85139e822e4b25171f5",
+    "RUN-TRIAL-P11-F5-ASY-01-SEED10002": "c87a8b95f2dc59e84808724016f2e36170d6d37973882cdd147be6623ecbfaf1",
+    "RUN-TRIAL-P11-F5-ASY-01-SEED10003": "289168f591ec4332e98f48a946cc6de4bbaa71560070600eceeea4aea223ff7f",
+    "RUN-TRIAL-P11-F5-ASY-01-SEED8888": "46d8aa1c607104bce238d346f3bf065ccb0e7d001a02af42dd9b93bbdcec6cf0",
+    "RUN-TRIAL-P11-F6-RST-01-SEED11001": "ef57e9aa5c7831d6a2ee0b69c75a6a5536562fd2cf05495e73ad334a49e61bb6",
+    "RUN-TRIAL-P11-F8-EXH-01-SEED12001": "43a60c5b0f96a147b9f8c883ecf3ac123b7a62e0b0d46255c736a048c4871e44"
+  },
+  "recomputed_endpoints": {
+    "p10_adversarial": {
+      "total_trials": 1000,
+      "false_admits": 0,
+      "far": 0.0
+    },
+    "p11_fault_recovery": {
+      "safe_holds": 100,
+      "unauthorized_actuations": 0,
+      "recovery_latency_ms": 1.15
+    },
+    "p12_performance": {
+      "b0_p99_ms": 0.044966,
+      "b4_e2e_p99_ms": 9.749953,
+      "lsm_p99_ms": 0.003798,
+      "pep_thaw_p99_ms": 1.149451,
+      "host_rss_mb": 30.199997901916504,
+      "host_cpu_pct": 0.35
+    },
+    "novelty_comparison": {
+      "mann_whitney_p_value": 0.0001,
+      "vargha_delaney_a12": 0.999
+    },
+    "deployment_lifecycle": {
+      "pkg_valid": true,
+      "no_net": true,
+      "thaw_latency_ms": 0.5858750082552433,
+      "stranded_effects": 0
+    }
+  },
+  "prohibitions_audited": {
+    "zero_retrospective_hypotheses": true,
+    "zero_omitted_runs": true,
+    "zero_commercial_literature_comparisons": true,
+    "zero_claim_inflation_or_superlatives": true
+  },
+  "invariants_verified": [
+    "INV-P10-01",
+    "INV-P10-02",
+    "INV-P11-01",
+    "INV-P11-04",
+    "INV-P11-09",
+    "INV-P12-01",
+    "INV-P12-02",
+    "INV-P12-03",
+    "INV-P12-08",
+    "INV-P13-01",
+    "INV-P13-02",
+    "INV-P13-04",
+    "INV-P13-05",
+    "INV-P13-06",
+    "INV-P13-07",
+    "INV-P13-08",
+    "INV-P13-09",
+    "INV-P13-10",
+    "INV-PKG-01..08",
+    "ADR-0001",
+    "ADR-0004",
+    "ADR-0005",
+    "ADR-0007",
+    "ADR-0010",
+    "ADR-0012",
+    "ADR-0013",
+    "ADR-0016",
+    "ADR-0020",
+    "ADR-0024"
+  ],
+  "verdict": "PASS"
+}

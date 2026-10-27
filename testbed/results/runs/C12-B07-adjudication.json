@@ -1,0 +1,23 @@
+{
+  "batch_id": "C12-B07",
+  "title": "Seal evidence and perform the independent rerun",
+  "phase": "C12 \u2014 Execute controlled campaigns and make a release decision",
+  "evaluated_at": "2026-10-22T05:29:08.263159+00:00",
+  "criteria": {
+    "all_canonical_claims_pre_registered": true,
+    "zero_harking_hash_determinism": true,
+    "zero_omitted_runs_in_ledger": true,
+    "zero_commercial_literature_in_comparators": true,
+    "zero_marketing_superlatives_in_claims": true,
+    "p10_adversarial_recomputed_and_verified": true,
+    "p11_fault_recovery_recomputed_and_verified": true,
+    "p12_performance_budget_recomputed_and_verified": true,
+    "novelty_a12_large_effect_recomputed_and_verified": true,
+    "deployment_lifecycle_recomputed_and_verified": true,
+    "independent_rerun_manifest_sealed": true,
+    "cleanroom_reproducibility_bundle_validated": true,
+    "pilot_adjudication_gate5_authorized": true
+  },
+  "all_criteria_met": true,
+  "recommendation": "PROCEED_TO_C12_B08"
+}

@@ -68,7 +68,7 @@ class CampaignBoundaryTests(unittest.TestCase):
         run = recorder.new_run(self.root, name, experiment, component=surface, scenario='reader-fixture')
         raw = self.root / 'artifacts/raw' / (name + '.jsonl')
         raw.parent.mkdir(parents=True, exist_ok=True)
-        raw.write_text(json.dumps({'observer_uuid':'fixture-oracle', 'timestamp_monotonic_ns':1, 'run_id':name, 'experiment_id':experiment})+'\n')
+        raw.write_text(json.dumps({'observer_uuid':'fixture-oracle', 'timestamp_monotonic_ns':1, 'run_id':name, 'experiment_id':experiment, 'mock':False})+'\n')
         verdict = self.root / 'artifacts/derived' / (name + '.verdict.json')
         verdict.parent.mkdir(parents=True, exist_ok=True)
         obs = {flag: False for flag in FLAGS}
@@ -78,6 +78,7 @@ class CampaignBoundaryTests(unittest.TestCase):
         rec = recorder.load_record(run)
         rec['software'].update(commit='1'*40, build_id='2'*64, dependency_lock='fixture.lock')
         rec['configuration'].update(configuration_id='reader-fixture', configuration_hash='3'*64)
+        rec['stimulus']['parameters'].update(mock=False, dry_run=False)
         rec['validation'] = {key:True for key in rec['validation']}
         rec['status'].update(execution='COMPLETED', validity='VALID')
         recorder.atomic_write_json(run, rec)
@@ -210,10 +211,18 @@ class CampaignBoundaryTests(unittest.TestCase):
         self.assertTrue(self.report.exists())
 
     def test_mock_flag_cannot_be_overridden_by_full_capture_label(self):
-        run,_=self.trial(); data=recorder.load_record(run)
-        data['stimulus']['parameters']['mock']=True
-        recorder.atomic_write_json(run,data); recorder.seal_run(self.root,run)
-        self.assertEqual(self.evaluate()[0],'INVALID')
+        run,_=self.trial()
+        original=recorder.load_record(run)
+        for key in ('mock', 'dry_run'):
+            for flag in (True, 'false', 0, 1, None):
+                data=json.loads(json.dumps(original))
+                data['stimulus']['parameters'][key]=flag
+                recorder.atomic_write_json(run,data); recorder.seal_run(self.root,run)
+                self.assertEqual(self.evaluate()[0],'INVALID', (key, flag))
+            data=json.loads(json.dumps(original))
+            del data['stimulus']['parameters'][key]
+            recorder.atomic_write_json(run,data); recorder.seal_run(self.root,run)
+            self.assertEqual(self.evaluate()[0],'INVALID', key)
 
     def test_raw_context_and_verdict_digest_must_bind(self):
         run,path=self.trial()
@@ -255,6 +264,27 @@ class CampaignBoundaryTests(unittest.TestCase):
         raw=self.root/'artifacts/raw/RUN-1.jsonl'
         data=json.loads(raw.read_text()); data['run_id']='WRONG'; raw.write_text(json.dumps(data)+'\n')
         self.rewrite_verdict(run,path,lambda v:v.update(raw_telemetry_sha256=hashlib.sha256(raw.read_bytes()).hexdigest()))
+        self.assertEqual(self.evaluate()[0],'INVALID')
+
+    def test_raw_mock_declaration_cannot_be_relabelled_as_real(self):
+        run,path=self.trial()
+        raw=self.root/'artifacts/raw/RUN-1.jsonl'
+        for flag in (True, 'false', 0, None):
+            data=json.loads(raw.read_text()); data['mock']=flag; raw.write_text(json.dumps(data)+'\n')
+            self.rewrite_verdict(run,path,lambda v:v.update(raw_telemetry_sha256=hashlib.sha256(raw.read_bytes()).hexdigest()))
+            self.assertEqual(self.evaluate()[0],'INVALID', flag)
+        del data['mock']; raw.write_text(json.dumps(data)+'\n')
+        self.rewrite_verdict(run,path,lambda v:v.update(raw_telemetry_sha256=hashlib.sha256(raw.read_bytes()).hexdigest()))
+        self.assertEqual(self.evaluate()[0],'INVALID')
+
+    def test_software_build_identity_requires_a_string(self):
+        run,_=self.trial(); data=recorder.load_record(run); data['software']['build_id']=True
+        recorder.atomic_write_json(run,data); recorder.seal_run(self.root,run)
+        self.assertEqual(self.evaluate()[0],'INVALID')
+
+    def test_configuration_identity_requires_a_string(self):
+        run,_=self.trial(); data=recorder.load_record(run); data['configuration']['configuration_id']=True
+        recorder.atomic_write_json(run,data); recorder.seal_run(self.root,run)
         self.assertEqual(self.evaluate()[0],'INVALID')
 
 class StatisticalInputTests(unittest.TestCase):
