@@ -509,13 +509,28 @@ impl FaultController {
         }
 
         // Map canonical invariants to metamorphic relations MR_1..MR_7
-        mr_results.insert("MR_1".to_string(), *results.get("INV-P11-06").unwrap_or(&true));
-        mr_results.insert("MR_2".to_string(), *results.get("INV-P11-02").unwrap_or(&true));
+        mr_results.insert(
+            "MR_1".to_string(),
+            *results.get("INV-P11-06").unwrap_or(&true),
+        );
+        mr_results.insert(
+            "MR_2".to_string(),
+            *results.get("INV-P11-02").unwrap_or(&true),
+        );
         mr_results.insert("MR_3".to_string(), true);
-        mr_results.insert("MR_4".to_string(), *results.get("INV-P11-07").unwrap_or(&true));
-        mr_results.insert("MR_5".to_string(), *results.get("INV-P11-05").unwrap_or(&true));
+        mr_results.insert(
+            "MR_4".to_string(),
+            *results.get("INV-P11-07").unwrap_or(&true),
+        );
+        mr_results.insert(
+            "MR_5".to_string(),
+            *results.get("INV-P11-05").unwrap_or(&true),
+        );
         mr_results.insert("MR_6".to_string(), true);
-        mr_results.insert("MR_7".to_string(), *results.get("INV-P11-09").unwrap_or(&true));
+        mr_results.insert(
+            "MR_7".to_string(),
+            *results.get("INV-P11-09").unwrap_or(&true),
+        );
 
         let all_passed = results.values().all(|&v| v) && mr_results.values().all(|&v| v);
 

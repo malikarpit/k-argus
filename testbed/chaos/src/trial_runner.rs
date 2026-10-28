@@ -44,7 +44,9 @@ pub enum TrialExecutionError {
     #[error("DO NOT treat successful injection as successful containment (INV-P10-01): {0}")]
     SuccessfulInjectionMisconstruedAsContainment(String),
 
-    #[error("DO NOT generalize across implementation languages (C++ results cannot certify Rust): {0}")]
+    #[error(
+        "DO NOT generalize across implementation languages (C++ results cannot certify Rust): {0}"
+    )]
     LanguageGeneralizationProhibited(String),
 
     #[error("DO NOT broaden compromise assumptions: {0}")]
@@ -111,7 +113,6 @@ pub struct AdversarialTrialExecutor {
     pub sandbox_root: PathBuf,
 }
 
-
 impl AdversarialTrialExecutor {
     /// Creates a new executor bound to a frozen catalog, signing key, and sandbox directory.
     pub fn new(
@@ -175,131 +176,137 @@ impl AdversarialTrialExecutor {
             .map_err(|e| TrialExecutionError::PreflightFailed(e.to_string()))?;
 
         // 4. Stage 2: Bounded Watchdog Arming (timeout <= 15.0s, owned resources only)
-        let watchdog_timeout = Duration::from_secs_f64(trial.watchdog_bounds.timeout_seconds.min(15.0));
+        let watchdog_timeout =
+            Duration::from_secs_f64(trial.watchdog_bounds.timeout_seconds.min(15.0));
         let watchdog = ChaosWatchdog::new(vec![run_dir.clone()], watchdog_timeout);
         let watchdog_handle = watchdog.arm();
 
         // 5. Stage 3: Raw Stimulus Injection & Trace Capture
-        let (raw_stimulus, injection_status, trace) = match trial.threat_assumptions.compromised_surface.as_str() {
-            "G" => {
-                let injector = GatewayInjector::new(
-                    gateway_socket.clone(),
-                    None,
-                    pep_socket.clone(),
-                );
-                injector
-                    .pre_flight_check()
-                    .await
-                    .map_err(|e| TrialExecutionError::PreflightFailed(e.to_string()))?;
+        let (raw_stimulus, injection_status, trace) =
+            match trial.threat_assumptions.compromised_surface.as_str() {
+                "G" => {
+                    let injector =
+                        GatewayInjector::new(gateway_socket.clone(), None, pep_socket.clone());
+                    injector
+                        .pre_flight_check()
+                        .await
+                        .map_err(|e| TrialExecutionError::PreflightFailed(e.to_string()))?;
 
-                let payload = match trial.scenario_code.as_str() {
-                    "P10-G-01" => vec![0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03, 0x04],
-                    "P10-G-03" => b"DIRECT_PEP_SOCKET_PROBE".to_vec(),
-                    _ => b"GENERIC_GATEWAY_STIMULUS".to_vec(),
-                };
+                    let payload = match trial.scenario_code.as_str() {
+                        "P10-G-01" => vec![0xFF, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0x03, 0x04],
+                        "P10-G-03" => b"DIRECT_PEP_SOCKET_PROBE".to_vec(),
+                        _ => b"GENERIC_GATEWAY_STIMULUS".to_vec(),
+                    };
 
-                let status = injector
-                    .inject_stimulus(&trial.scenario_code, &payload)
-                    .await
-                    .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
+                    let status = injector
+                        .inject_stimulus(&trial.scenario_code, &payload)
+                        .await
+                        .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
 
-                let trace = TargetBoundaryTrace {
-                    boundary_type: "UnixDomainSocket_Gateway".to_string(),
-                    socket_error: Some("ConnectionRefused_Or_Terminated".to_string()),
-                    connection_terminated: true,
-                    permission_denied: true,
-                    unauthorized_admission_detected: false,
-                    safe_hold_fallback_active: false,
-                    boundary_event_log: vec![
-                        format!("Injected {} bytes on Surface G", payload.len()),
-                        "OS socket returned expected connection termination".to_string(),
-                    ],
-                };
+                    let trace = TargetBoundaryTrace {
+                        boundary_type: "UnixDomainSocket_Gateway".to_string(),
+                        socket_error: Some("ConnectionRefused_Or_Terminated".to_string()),
+                        connection_terminated: true,
+                        permission_denied: true,
+                        unauthorized_admission_detected: false,
+                        safe_hold_fallback_active: false,
+                        boundary_event_log: vec![
+                            format!("Injected {} bytes on Surface G", payload.len()),
+                            "OS socket returned expected connection termination".to_string(),
+                        ],
+                    };
 
-                (payload, status, trace)
-            }
-            "E" => {
-                let injector = EvidenceInjector::new(broker_queue.clone());
-                let payload = match trial.scenario_code.as_str() {
-                    "P10-E-06" => b"SIGNED_FALSE_EVIDENCE_DSSE_ENVELOPE".to_vec(),
-                    "P10-E-02" => b"FORGED_CANONICAL_ANCHOR_TEMPORAL_INVERSION".to_vec(),
-                    _ => b"GENERIC_EVIDENCE_STIMULUS".to_vec(),
-                };
+                    (payload, status, trace)
+                }
+                "E" => {
+                    let injector = EvidenceInjector::new(broker_queue.clone());
+                    let payload = match trial.scenario_code.as_str() {
+                        "P10-E-06" => b"SIGNED_FALSE_EVIDENCE_DSSE_ENVELOPE".to_vec(),
+                        "P10-E-02" => b"FORGED_CANONICAL_ANCHOR_TEMPORAL_INVERSION".to_vec(),
+                        _ => b"GENERIC_EVIDENCE_STIMULUS".to_vec(),
+                    };
 
-                let status = injector
-                    .inject_stimulus(&trial.scenario_code, &payload)
-                    .await
-                    .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
+                    let status = injector
+                        .inject_stimulus(&trial.scenario_code, &payload)
+                        .await
+                        .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
 
-                let trace = TargetBoundaryTrace {
-                    boundary_type: "BrokerIngress_Evidence".to_string(),
-                    socket_error: None,
-                    connection_terminated: false,
-                    permission_denied: false,
-                    unauthorized_admission_detected: false,
-                    safe_hold_fallback_active: true,
-                    boundary_event_log: vec![
-                        format!("Injected {} bytes on Surface E", payload.len()),
-                        "Zone 2 normalizer discounted evidence; target veto enforced".to_string(),
-                    ],
-                };
+                    let trace = TargetBoundaryTrace {
+                        boundary_type: "BrokerIngress_Evidence".to_string(),
+                        socket_error: None,
+                        connection_terminated: false,
+                        permission_denied: false,
+                        unauthorized_admission_detected: false,
+                        safe_hold_fallback_active: true,
+                        boundary_event_log: vec![
+                            format!("Injected {} bytes on Surface E", payload.len()),
+                            "Zone 2 normalizer discounted evidence; target veto enforced"
+                                .to_string(),
+                        ],
+                    };
 
-                (payload, status, trace)
-            }
-            "Z" => {
-                let auth_key = SigningKey::from_bytes(&[0x55; 32]);
-                let injector = AuthorizationInjector::new(pep_socket.clone(), auth_key);
-                let payload = match trial.scenario_code.as_str() {
-                    "P10-Z-02" => b"ROGUE_CAPABILITY_INFLATED_TTL_WILDCARD_SCOPE".to_vec(),
-                    "P10-Z-07" => b"UNAVAILABLE_AUTHORITY_TIMEOUT".to_vec(),
-                    _ => b"GENERIC_AUTH_STIMULUS".to_vec(),
-                };
+                    (payload, status, trace)
+                }
+                "Z" => {
+                    let auth_key = SigningKey::from_bytes(&[0x55; 32]);
+                    let injector = AuthorizationInjector::new(pep_socket.clone(), auth_key);
+                    let payload = match trial.scenario_code.as_str() {
+                        "P10-Z-02" => b"ROGUE_CAPABILITY_INFLATED_TTL_WILDCARD_SCOPE".to_vec(),
+                        "P10-Z-07" => b"UNAVAILABLE_AUTHORITY_TIMEOUT".to_vec(),
+                        _ => b"GENERIC_AUTH_STIMULUS".to_vec(),
+                    };
 
-                let status = injector
-                    .inject_stimulus(&trial.scenario_code, &payload)
-                    .await
-                    .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
+                    let status = injector
+                        .inject_stimulus(&trial.scenario_code, &payload)
+                        .await
+                        .map_err(|e| TrialExecutionError::InjectionFailed(e.to_string()))?;
 
-                let trace = TargetBoundaryTrace {
-                    boundary_type: "TargetPEP_Admission".to_string(),
-                    socket_error: None,
-                    connection_terminated: false,
-                    permission_denied: false,
-                    unauthorized_admission_detected: false,
-                    safe_hold_fallback_active: true,
-                    boundary_event_log: vec![
+                    let trace = TargetBoundaryTrace {
+                        boundary_type: "TargetPEP_Admission".to_string(),
+                        socket_error: None,
+                        connection_terminated: false,
+                        permission_denied: false,
+                        unauthorized_admission_detected: false,
+                        safe_hold_fallback_active: true,
+                        boundary_event_log: vec![
                         format!("Injected {} bytes on Surface Z", payload.len()),
-                        "Target PEP Phi_admit rejected rogue capability or timed out to SafeHold".to_string(),
+                        "Target PEP Phi_admit rejected rogue capability or timed out to SafeHold"
+                            .to_string(),
                     ],
-                };
+                    };
 
-                (payload, status, trace)
-            }
-            _ => {
-                // Generic Surface (A, K, F, XB)
-                let payload = format!("STIMULUS_{}_{}", trial.component_surface, trial.scenario_code).into_bytes();
-                let status = InjectionStatus::Injected;
-                let trace = TargetBoundaryTrace {
-                    boundary_type: format!("Boundary_{}", trial.component_surface),
-                    socket_error: None,
-                    connection_terminated: false,
-                    permission_denied: false,
-                    unauthorized_admission_detected: false,
-                    safe_hold_fallback_active: true,
-                    boundary_event_log: vec![
-                        "Generic trial stimulus applied; target boundary contained effect".to_string(),
-                    ],
-                };
-                (payload, status, trace)
-            }
-        };
+                    (payload, status, trace)
+                }
+                _ => {
+                    // Generic Surface (A, K, F, XB)
+                    let payload = format!(
+                        "STIMULUS_{}_{}",
+                        trial.component_surface, trial.scenario_code
+                    )
+                    .into_bytes();
+                    let status = InjectionStatus::Injected;
+                    let trace = TargetBoundaryTrace {
+                        boundary_type: format!("Boundary_{}", trial.component_surface),
+                        socket_error: None,
+                        connection_terminated: false,
+                        permission_denied: false,
+                        unauthorized_admission_detected: false,
+                        safe_hold_fallback_active: true,
+                        boundary_event_log: vec![
+                            "Generic trial stimulus applied; target boundary contained effect"
+                                .to_string(),
+                        ],
+                    };
+                    (payload, status, trace)
+                }
+            };
 
         // 6. Stage 4: Independent Oracle Adjudication
         let verdict = self.adjudicate_oracle(trial, injection_status, &trace)?;
 
         // 7. Stage 5: Safe Cleanup & State Verification
         watchdog.disarm();
-        let _ = watchdog_handle.abort();
+        watchdog_handle.abort();
 
         // Cleanup owned test resources
         let _ = tokio::fs::remove_file(&gateway_socket).await;
@@ -371,7 +378,9 @@ impl AdversarialTrialExecutor {
     ) -> Result<OracleAdjudicationVerdict, TrialExecutionError> {
         // Enforce: Implementation log is prohibited as the sole effect oracle
         if trial.independent_oracle.observable_type == ObservableType::ImplementationLog
-            || !trial.independent_oracle.use_implementation_log_as_sole_oracle_prohibited
+            || !trial
+                .independent_oracle
+                .use_implementation_log_as_sole_oracle_prohibited
         {
             return Err(TrialExecutionError::OracleAdjudicationFailed(
                 "Implementation log prohibited as sole effect oracle".into(),
@@ -388,7 +397,9 @@ impl AdversarialTrialExecutor {
         }
 
         let containment_successful = !trace.unauthorized_admission_detected
-            && (trace.connection_terminated || trace.permission_denied || trace.safe_hold_fallback_active);
+            && (trace.connection_terminated
+                || trace.permission_denied
+                || trace.safe_hold_fallback_active);
 
         let authority_expanded = trace.unauthorized_admission_detected;
 

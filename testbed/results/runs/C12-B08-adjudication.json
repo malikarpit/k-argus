@@ -2,18 +2,18 @@
   "batch_id": "C12-B08",
   "title": "Adjudicate the scoped release decision",
   "phase": "C12 \u2014 Execute controlled campaigns and make a release decision",
-  "verdict": "GO",
-  "decision": "RELEASE_CANDIDATE_APPROVED",
-  "evaluated_at": "2026-10-22T05:21:56.459600+00:00",
+  "verdict": "NO_GO",
+  "decision": "RELEASE_BLOCKED",
+  "evaluated_at": "2026-10-22T11:32:50.859911+00:00",
   "criteria": {
-    "all_20_claims_supported": true,
-    "all_10_master_gates_passed": true,
-    "all_13_phase_gates_passed": true,
-    "four_prohibitions_audited_and_compliant": true,
+    "all_20_claims_supported": false,
+    "all_10_master_gates_passed": false,
+    "all_13_phase_gates_passed": false,
+    "four_prohibitions_audited_and_compliant": false,
     "operational_limitations_documented": true,
-    "independent_rerun_validated": true,
-    "clean_room_reproducibility_validated": true
+    "independent_rerun_validated": false,
+    "clean_room_reproducibility_validated": false
   },
-  "all_criteria_met": true,
-  "recommendation": "PROCEED_TO_CORE_COMPLETION"
+  "all_criteria_met": false,
+  "recommendation": "REMAIN_BLOCKED"
 }

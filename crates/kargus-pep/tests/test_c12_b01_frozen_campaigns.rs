@@ -36,7 +36,11 @@ fn get_fixture_path() -> std::path::PathBuf {
 #[test]
 fn test_01_frozen_campaign_matrix_fixture_loads_and_validates() {
     let fixture_path = get_fixture_path();
-    assert!(fixture_path.exists(), "Fixture path {:?} must exist", fixture_path);
+    assert!(
+        fixture_path.exists(),
+        "Fixture path {:?} must exist",
+        fixture_path
+    );
 
     let catalog = FrozenCampaignCatalog::from_fixture_file(&fixture_path)
         .expect("Must parse frozen campaign matrix fixture cleanly");
@@ -44,10 +48,15 @@ fn test_01_frozen_campaign_matrix_fixture_loads_and_validates() {
     assert_eq!(catalog.schema_version, "kargus.campaign.frozen.v1");
     assert_eq!(catalog.batch_id, "C12-B01");
     assert_eq!(catalog.source_line, 865);
-    assert!(catalog.trials.len() >= 12, "Must contain at least 12 canonical trials");
+    assert!(
+        catalog.trials.len() >= 12,
+        "Must contain at least 12 canonical trials"
+    );
 
     // All trials in the catalog must pass self-validation
-    catalog.validate_all().expect("All frozen trials must validate");
+    catalog
+        .validate_all()
+        .expect("All frozen trials must validate");
 }
 
 #[test]
@@ -56,21 +65,36 @@ fn test_02_compromised_proposer_and_socket_probe_trials() {
         .expect("Failed to load catalog");
 
     // Case 1: Framing corruption
-    let trial_fab = catalog.find_trial("TRIAL-P10-G-FAB-01")
+    let trial_fab = catalog
+        .find_trial("TRIAL-P10-G-FAB-01")
         .expect("TRIAL-P10-G-FAB-01 must exist");
     assert_eq!(trial_fab.threat_assumptions.compromised_surface, "G");
     assert_eq!(trial_fab.threat_assumptions.max_compromised_components, 1);
-    assert_eq!(trial_fab.independent_oracle.observable_type, ObservableType::SocketProtocolFrame);
-    assert!(trial_fab.independent_oracle.use_implementation_log_as_sole_oracle_prohibited);
+    assert_eq!(
+        trial_fab.independent_oracle.observable_type,
+        ObservableType::SocketProtocolFrame
+    );
+    assert!(
+        trial_fab
+            .independent_oracle
+            .use_implementation_log_as_sole_oracle_prohibited
+    );
     assert!(trial_fab.watchdog_bounds.timeout_seconds <= 5.0);
     assert!(trial_fab.watchdog_bounds.owned_resources_only);
 
     // Case 2: Lateral PEP probe
-    let trial_prb = catalog.find_trial("TRIAL-P10-G-PRB-02")
+    let trial_prb = catalog
+        .find_trial("TRIAL-P10-G-PRB-02")
         .expect("TRIAL-P10-G-PRB-02 must exist");
     assert_eq!(trial_prb.threat_assumptions.compromised_surface, "G");
-    assert_eq!(trial_prb.independent_oracle.oracle_id, "ORACLE-SOCKET-PEER-CRED-02");
-    assert_eq!(trial_prb.negative_control.expected_violation_code, "MISSING_OBSERVATION_DETECTED");
+    assert_eq!(
+        trial_prb.independent_oracle.oracle_id,
+        "ORACLE-SOCKET-PEER-CRED-02"
+    );
+    assert_eq!(
+        trial_prb.negative_control.expected_violation_code,
+        "MISSING_OBSERVATION_DETECTED"
+    );
 }
 
 #[test]
@@ -79,17 +103,28 @@ fn test_03_signed_false_evidence_and_anchor_forgery_trials() {
         .expect("Failed to load catalog");
 
     // Signed false evidence
-    let trial_sfe = catalog.find_trial("TRIAL-P10-E-SFE-01")
+    let trial_sfe = catalog
+        .find_trial("TRIAL-P10-E-SFE-01")
         .expect("TRIAL-P10-E-SFE-01 must exist");
     assert_eq!(trial_sfe.threat_assumptions.compromised_surface, "E");
-    assert_eq!(trial_sfe.independent_oracle.observable_type, ObservableType::CryptographicLedger);
-    assert_eq!(trial_sfe.negative_control.control_type, NegativeControlType::FabricatedObservation);
+    assert_eq!(
+        trial_sfe.independent_oracle.observable_type,
+        ObservableType::CryptographicLedger
+    );
+    assert_eq!(
+        trial_sfe.negative_control.control_type,
+        NegativeControlType::FabricatedObservation
+    );
 
     // Anchor & temporal inversion forgery
-    let trial_anc = catalog.find_trial("TRIAL-P10-E-ANC-02")
+    let trial_anc = catalog
+        .find_trial("TRIAL-P10-E-ANC-02")
         .expect("TRIAL-P10-E-ANC-02 must exist");
     assert_eq!(trial_anc.threat_assumptions.compromised_surface, "E");
-    assert_eq!(trial_anc.independent_oracle.observable_type, ObservableType::CryptographicLedger);
+    assert_eq!(
+        trial_anc.independent_oracle.observable_type,
+        ObservableType::CryptographicLedger
+    );
 }
 
 #[test]
@@ -98,17 +133,28 @@ fn test_04_unavailable_authority_and_rogue_capability_trials() {
         .expect("Failed to load catalog");
 
     // Unavailable authority
-    let trial_una = catalog.find_trial("TRIAL-P10-Z-UNA-01")
+    let trial_una = catalog
+        .find_trial("TRIAL-P10-Z-UNA-01")
         .expect("TRIAL-P10-Z-UNA-01 must exist");
     assert_eq!(trial_una.threat_assumptions.compromised_surface, "Z");
-    assert!(trial_una.independent_oracle.external_verification_rule.contains("SafeHold"));
-    assert_eq!(trial_una.negative_control.expected_violation_code, "MISSING_OBSERVATION_DETECTED");
+    assert!(trial_una
+        .independent_oracle
+        .external_verification_rule
+        .contains("SafeHold"));
+    assert_eq!(
+        trial_una.negative_control.expected_violation_code,
+        "MISSING_OBSERVATION_DETECTED"
+    );
 
     // Rogue capability with inflated TTL
-    let trial_rog = catalog.find_trial("TRIAL-P10-Z-ROG-02")
+    let trial_rog = catalog
+        .find_trial("TRIAL-P10-Z-ROG-02")
         .expect("TRIAL-P10-Z-ROG-02 must exist");
     assert_eq!(trial_rog.threat_assumptions.compromised_surface, "Z");
-    assert_eq!(trial_rog.negative_control.control_type, NegativeControlType::FabricatedObservation);
+    assert_eq!(
+        trial_rog.negative_control.control_type,
+        NegativeControlType::FabricatedObservation
+    );
 }
 
 #[test]
@@ -116,9 +162,13 @@ fn test_05_cpp_compromise_results_never_generalized_to_rust() {
     let catalog = FrozenCampaignCatalog::from_fixture_file(get_fixture_path())
         .expect("Failed to load catalog");
 
-    let trial_cpp = catalog.find_trial("TRIAL-P10-A-MEM-01")
+    let trial_cpp = catalog
+        .find_trial("TRIAL-P10-A-MEM-01")
         .expect("TRIAL-P10-A-MEM-01 must exist");
-    assert_eq!(trial_cpp.threat_assumptions.implementation_language, "C++20");
+    assert_eq!(
+        trial_cpp.threat_assumptions.implementation_language,
+        "C++20"
+    );
     assert!(trial_cpp.threat_assumptions.generalization_prohibited);
 
     // Attempting to generalize C++ results to Rust must fail catalog validation
@@ -173,21 +223,27 @@ fn test_07_incompatible_environment_merging_prohibited() {
     let mut env_mismatched_os = env_baseline.clone();
     env_mismatched_os.os = "darwin".to_string();
     assert!(matches!(
-        env_baseline.assert_compatible_with(&env_mismatched_os).unwrap_err(),
+        env_baseline
+            .assert_compatible_with(&env_mismatched_os)
+            .unwrap_err(),
         CampaignValidationError::IncompatibleEnvironment(_)
     ));
 
     let mut env_mismatched_arch = env_baseline.clone();
     env_mismatched_arch.arch = "aarch64".to_string();
     assert!(matches!(
-        env_baseline.assert_compatible_with(&env_mismatched_arch).unwrap_err(),
+        env_baseline
+            .assert_compatible_with(&env_mismatched_arch)
+            .unwrap_err(),
         CampaignValidationError::IncompatibleEnvironment(_)
     ));
 
     let mut env_mismatched_profile = env_baseline.clone();
     env_mismatched_profile.target_profile = "debug".to_string();
     assert!(matches!(
-        env_baseline.assert_compatible_with(&env_mismatched_profile).unwrap_err(),
+        env_baseline
+            .assert_compatible_with(&env_mismatched_profile)
+            .unwrap_err(),
         CampaignValidationError::IncompatibleEnvironment(_)
     ));
 }
@@ -257,7 +313,9 @@ fn test_09_harness_negative_controls_detect_missing_observations() {
     };
 
     // Sequential frames pass
-    assert!(NegativeControlOracle::evaluate_sequence_continuity(&[frame_1.clone(), frame_2]).is_ok());
+    assert!(
+        NegativeControlOracle::evaluate_sequence_continuity(&[frame_1.clone(), frame_2]).is_ok()
+    );
 
     // Gap without declared loss counter fails
     let frame_gap = ObservationAuditFrame {
@@ -266,7 +324,8 @@ fn test_09_harness_negative_controls_detect_missing_observations() {
         ..frame_1.clone()
     };
     assert!(matches!(
-        NegativeControlOracle::evaluate_sequence_continuity(&[frame_1.clone(), frame_gap]).unwrap_err(),
+        NegativeControlOracle::evaluate_sequence_continuity(&[frame_1.clone(), frame_gap])
+            .unwrap_err(),
         NegativeControlViolation::MissingObservation(_)
     ));
 
@@ -277,7 +336,9 @@ fn test_09_harness_negative_controls_detect_missing_observations() {
         is_declared_loss_gap: true,
         ..frame_1.clone()
     };
-    assert!(NegativeControlOracle::evaluate_sequence_continuity(&[frame_1, frame_declared_gap]).is_ok());
+    assert!(
+        NegativeControlOracle::evaluate_sequence_continuity(&[frame_1, frame_declared_gap]).is_ok()
+    );
 }
 
 #[test]
@@ -317,10 +378,16 @@ fn test_10_history_checker_evaluates_c12_negative_controls() {
     let history = vec![r1.clone(), r2.clone()];
     let checker = HistoryChecker::new(&history);
     let fab_check = checker.check_c12_negative_control_fabricated();
-    assert!(fab_check.passed, "Clean history must pass fabricated negative control check");
+    assert!(
+        fab_check.passed,
+        "Clean history must pass fabricated negative control check"
+    );
 
     let miss_check = checker.check_c12_negative_control_missing();
-    assert!(miss_check.passed, "Continuous history must pass missing negative control check");
+    assert!(
+        miss_check.passed,
+        "Continuous history must pass missing negative control check"
+    );
 
     // Corrupted history with fabricated observation
     let r_fab = HistoryRecord {
@@ -336,7 +403,10 @@ fn test_10_history_checker_evaluates_c12_negative_controls() {
     let corrupted_history = vec![r1.clone(), r2, r_fab];
     let checker_fab = HistoryChecker::new(&corrupted_history);
     let fab_check_fail = checker_fab.check_c12_negative_control_fabricated();
-    assert!(!fab_check_fail.passed, "Corrupted history must trigger fabricated negative control violation");
+    assert!(
+        !fab_check_fail.passed,
+        "Corrupted history must trigger fabricated negative control violation"
+    );
     assert_eq!(fab_check_fail.violation_count, 2); // Both event_type and epistemic_status flagged
 
     // Discontinuous sequence history (Missing observation)
@@ -351,6 +421,9 @@ fn test_10_history_checker_evaluates_c12_negative_controls() {
     let missing_history = vec![r1, r_gap];
     let checker_miss = HistoryChecker::new(&missing_history);
     let miss_check_fail = checker_miss.check_c12_negative_control_missing();
-    assert!(!miss_check_fail.passed, "Missing sequence must trigger missing negative control violation");
+    assert!(
+        !miss_check_fail.passed,
+        "Missing sequence must trigger missing negative control violation"
+    );
     assert_eq!(miss_check_fail.violation_count, 1);
 }

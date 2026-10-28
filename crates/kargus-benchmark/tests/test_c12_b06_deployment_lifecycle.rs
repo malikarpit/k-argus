@@ -37,7 +37,9 @@ fn test_fixture_schema_and_scenario_count() {
     assert_eq!(fixture["schema_version"], "kargus.deployment.lifecycle.v1");
     assert_eq!(fixture["batch_id"], "C12-B06");
 
-    let scenarios = fixture["scenarios"].as_array().expect("Scenarios array missing");
+    let scenarios = fixture["scenarios"]
+        .as_array()
+        .expect("Scenarios array missing");
     assert_eq!(scenarios.len(), 8, "Expected exactly 8 lifecycle scenarios");
 
     let expected_scenario_ids = [
@@ -68,22 +70,29 @@ fn test_scenario_01_clean_install_prerequisites() {
     assert!(distro.validate_host((6, 8), true, true, "arm64").is_ok());
 
     // Invariant: Sub-5.15 kernel must abort fail-closed (ADR-0010)
-    let err_kernel = distro.validate_host((5, 4), true, true, "amd64").unwrap_err();
+    let err_kernel = distro
+        .validate_host((5, 4), true, true, "amd64")
+        .unwrap_err();
     assert!(matches!(err_kernel, LifecycleError::UnsupportedKernel(_)));
 
     // Invariant: Missing cgroups v2 must abort fail-closed (INV-PKG-04)
-    let err_cgroup = distro.validate_host((5, 15), false, true, "amd64").unwrap_err();
+    let err_cgroup = distro
+        .validate_host((5, 15), false, true, "amd64")
+        .unwrap_err();
     assert!(matches!(err_cgroup, LifecycleError::UnsupportedKernel(_)));
 
     // Invariant: Missing BPF LSM must abort fail-closed
-    let err_lsm = distro.validate_host((5, 15), true, false, "amd64").unwrap_err();
+    let err_lsm = distro
+        .validate_host((5, 15), true, false, "amd64")
+        .unwrap_err();
     assert!(matches!(err_lsm, LifecycleError::UnsupportedKernel(_)));
 }
 
 #[test]
 fn test_scenario_02_daemon_start_stop_and_isolation() {
     let mut sm = DeploymentLifecycleStateMachine::new("0.1.0");
-    sm.install((5, 15), true, true, "arm64").expect("Install failed");
+    sm.install((5, 15), true, true, "arm64")
+        .expect("Install failed");
 
     // Start daemons
     sm.start_services().expect("Start services failed");
@@ -120,7 +129,8 @@ fn test_scenario_04_upgrade_preserves_configuration_and_keys() {
     sm.trigger_containment_and_recovery().unwrap();
 
     let custom_policy = b"{\"policy_epoch\": 2, \"enforce_mode\": \"STRICT\"}";
-    sm.upgrade("0.1.1", custom_policy).expect("Upgrade must succeed");
+    sm.upgrade("0.1.1", custom_policy)
+        .expect("Upgrade must succeed");
 
     assert_eq!(sm.current_state, DeploymentState::Upgraded);
     assert_eq!(sm.installed_version, "0.1.1");
@@ -132,7 +142,10 @@ fn test_scenario_04_upgrade_preserves_configuration_and_keys() {
     bad_sm.trigger_containment_and_recovery().unwrap();
 
     let err = bad_sm.upgrade("0.1.1", b"").unwrap_err();
-    assert!(matches!(err, LifecycleError::ConfigurationOverwritten { .. }));
+    assert!(matches!(
+        err,
+        LifecycleError::ConfigurationOverwritten { .. }
+    ));
 }
 
 #[test]
@@ -153,11 +166,15 @@ fn test_scenario_05_rollback_enforces_epoch_monotonicity() {
     let rollback_err = sm.rollback("0.1.0", 1).unwrap_err();
     assert!(matches!(
         rollback_err,
-        LifecycleError::EpochMonotonicityViolation { current: 3, attempted: 1 }
+        LifecycleError::EpochMonotonicityViolation {
+            current: 3,
+            attempted: 1
+        }
     ));
 
     // Rollback retaining epoch 3 is valid and succeeds
-    sm.rollback("0.1.0", 3).expect("Valid rollback must succeed");
+    sm.rollback("0.1.0", 3)
+        .expect("Valid rollback must succeed");
     assert_eq!(sm.current_state, DeploymentState::RolledBack);
     assert_eq!(sm.installed_version, "0.1.0");
     assert_eq!(sm.epoch_guard.current_authority_epoch, 3);
@@ -197,13 +214,22 @@ fn test_scenario_08_anti_replay_admission_across_lifecycle() {
     assert!(guard.admit_token(2, "nonce-fresh-1").is_ok());
 
     // Replay of same nonce must be rejected
-    assert_eq!(guard.admit_token(2, "nonce-fresh-1").unwrap_err(), "REPLAYED_NONCE");
+    assert_eq!(
+        guard.admit_token(2, "nonce-fresh-1").unwrap_err(),
+        "REPLAYED_NONCE"
+    );
 
     // Token from stale epoch must be rejected
-    assert_eq!(guard.admit_token(1, "nonce-fresh-2").unwrap_err(), "STALE_OR_FUTURE_AUTHORITY_EPOCH");
+    assert_eq!(
+        guard.admit_token(1, "nonce-fresh-2").unwrap_err(),
+        "STALE_OR_FUTURE_AUTHORITY_EPOCH"
+    );
 
     // Token from future epoch must be rejected
-    assert_eq!(guard.admit_token(3, "nonce-fresh-3").unwrap_err(), "STALE_OR_FUTURE_AUTHORITY_EPOCH");
+    assert_eq!(
+        guard.admit_token(3, "nonce-fresh-3").unwrap_err(),
+        "STALE_OR_FUTURE_AUTHORITY_EPOCH"
+    );
 
     // Audit records are monotonically tracked
     assert_eq!(guard.audit_log_records, 1);

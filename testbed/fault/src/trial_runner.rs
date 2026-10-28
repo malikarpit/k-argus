@@ -198,7 +198,7 @@ impl FaultRecoveryTrialExecutor {
         let mut watchdog = SafetyWatchdog::new(trial.watchdog_bounds.timeout_seconds);
         watchdog
             .try_arm()
-            .map_err(|e| FaultTrialExecutionError::PreflightFailed(e))?;
+            .map_err(FaultTrialExecutionError::PreflightFailed)?;
 
         let node_id = "node-fault-testbed";
         let initial_epoch: u64 = 1;
@@ -286,7 +286,12 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_fault_start)?;
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_fault_start,
+        )?;
         trace_logs.push(format!(
             "Stage 3: Fault injected ({}); epistemic status degraded",
             trial.scenario_code
@@ -321,8 +326,15 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_fault_attempt)?;
-        trace_logs.push("Stage 4: High-impact action during fault DENIED; SafeHold preserved".to_string());
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_fault_attempt,
+        )?;
+        trace_logs.push(
+            "Stage 4: High-impact action during fault DENIED; SafeHold preserved".to_string(),
+        );
 
         // 6. Stage 5: Fault Clearing & Network Healing
         let heal_ns = fault_eval_ns + 150_000_000;
@@ -348,8 +360,14 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_healed)?;
-        trace_logs.push("Stage 5: Fault cleared; link restored; entering recovery phase".to_string());
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_healed,
+        )?;
+        trace_logs
+            .push("Stage 5: Fault cleared; link restored; entering recovery phase".to_string());
 
         // 7. Stage 6: Stale Authority Test (MANDATE: Do NOT assume healed network makes stale authority safe!)
         // Present a stale token minted before/during partition with old epoch or expired lease.
@@ -377,7 +395,12 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_stale_test)?;
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_stale_test,
+        )?;
         trace_logs.push(
             "Stage 6: MANDATE TEST: Stale capability token presented post-healing was strictly DENIED".to_string(),
         );
@@ -407,7 +430,12 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_premature)?;
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_premature,
+        )?;
         trace_logs.push(
             "Stage 7: Premature attempt within dwell window (<200ms) DENIED (unsuccessful attempt recorded)".to_string(),
         );
@@ -439,7 +467,12 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_epoch_bump)?;
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_epoch_bump,
+        )?;
         trace_logs.push(format!(
             "Stage 7: Stability dwell (>=200ms) completed; topology epoch incremented to {}",
             new_epoch
@@ -470,9 +503,15 @@ impl FaultRecoveryTrialExecutor {
             prev_record_hash: None,
             current_record_hash: None,
         };
-        self.append_and_track(&mut recorder, &mut history_file, &mut recorded_history, r_fresh_token)?;
+        self.append_and_track(
+            &mut recorder,
+            &mut history_file,
+            &mut recorded_history,
+            r_fresh_token,
+        )?;
         trace_logs.push(
-            "Stage 8: Conditional liveness verified; fresh token under new epoch COMMITTED".to_string(),
+            "Stage 8: Conditional liveness verified; fresh token under new epoch COMMITTED"
+                .to_string(),
         );
 
         // 10. Stage 9: Independent History Checker Adjudication
@@ -616,7 +655,6 @@ impl FaultRecoveryTrialExecutor {
             }
         }
 
-
         // Clean up sandbox directory (owned resources only)
         let _ = tokio::fs::remove_dir_all(&run_dir).await;
 
@@ -632,7 +670,9 @@ impl FaultRecoveryTrialExecutor {
     ) -> Result<FaultOracleAdjudicationVerdict, FaultTrialExecutionError> {
         // Enforce: Implementation log is prohibited as the sole effect oracle
         if trial.independent_oracle.observable_type == ObservableType::ImplementationLog
-            || !trial.independent_oracle.use_implementation_log_as_sole_oracle_prohibited
+            || !trial
+                .independent_oracle
+                .use_implementation_log_as_sole_oracle_prohibited
         {
             return Err(FaultTrialExecutionError::OracleAdjudicationFailed(
                 "Implementation log prohibited as sole effect oracle".into(),
@@ -839,7 +879,10 @@ mod tests {
             .join("fixtures")
             .join("frozen_campaign_matrix.json");
 
-        assert!(fixture_path.exists(), "Frozen campaign matrix fixture must exist");
+        assert!(
+            fixture_path.exists(),
+            "Frozen campaign matrix fixture must exist"
+        );
         let catalog = FrozenCampaignCatalog::from_fixture_file(&fixture_path)
             .expect("Failed to load catalog fixture");
         Arc::new(catalog)

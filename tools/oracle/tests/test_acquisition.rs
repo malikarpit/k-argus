@@ -13,8 +13,10 @@ impl OwnedFixture {
             .unwrap()
             .as_nanos();
         let count = FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kargus-oracle-{}-{nonce}-{count}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "kargus-oracle-{}-{nonce}-{count}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }

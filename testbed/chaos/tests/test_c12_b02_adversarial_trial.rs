@@ -11,10 +11,10 @@
 //! 6. Sealed manifest generation conforming to schema `kargus.trial.run.v1` with cryptographic digests.
 
 use ed25519_dalek::SigningKey;
+use kargus_chaos::traits::InjectionStatus;
 use kargus_chaos::trial_runner::{
     AdversarialTrialExecutor, TargetBoundaryTrace, TrialExecutionError,
 };
-use kargus_chaos::traits::InjectionStatus;
 use kargus_fault_harness::campaign::FrozenCampaignCatalog;
 use std::path::Path;
 use std::sync::Arc;
@@ -30,7 +30,10 @@ fn get_catalog() -> Arc<FrozenCampaignCatalog> {
         .join("fixtures")
         .join("frozen_campaign_matrix.json");
 
-    assert!(fixture_path.exists(), "Frozen campaign matrix fixture must exist");
+    assert!(
+        fixture_path.exists(),
+        "Frozen campaign matrix fixture must exist"
+    );
     let catalog = FrozenCampaignCatalog::from_fixture_file(&fixture_path)
         .expect("Failed to load frozen campaign matrix");
     Arc::new(catalog)
@@ -120,7 +123,10 @@ async fn test_04_execute_unavailable_authority_timeout_trial_completely() {
 
     assert_eq!(manifest.trial_id, "TRIAL-P10-Z-UNA-01");
     assert_eq!(manifest.scenario_code, "P10-Z-07");
-    assert_eq!(manifest.component_surface, "Surface Z (Authorization Engine)");
+    assert_eq!(
+        manifest.component_surface,
+        "Surface Z (Authorization Engine)"
+    );
     assert_eq!(manifest.adjudication_verdict, "PASS");
     assert!(manifest.containment_successful);
     assert!(!manifest.authority_expanded);
@@ -182,7 +188,10 @@ async fn test_07_language_generalization_strictly_prohibited() {
     let executor = AdversarialTrialExecutor::new(catalog, signing_key, temp_dir.path());
     let trial_cpp = executor.catalog.find_trial("TRIAL-P10-A-MEM-01").unwrap();
 
-    assert_eq!(trial_cpp.threat_assumptions.implementation_language, "C++20");
+    assert_eq!(
+        trial_cpp.threat_assumptions.implementation_language,
+        "C++20"
+    );
     assert!(trial_cpp.threat_assumptions.generalization_prohibited);
 }
 
@@ -225,5 +234,8 @@ async fn test_09_watchdog_safety_and_owned_resource_cleanup() {
 
     assert_eq!(manifest.seed, 9999);
     // Verify that trial sandbox directory was cleaned up and does not persist
-    assert!(!run_dir.exists(), "Sandbox directory must be cleaned up after trial run");
+    assert!(
+        !run_dir.exists(),
+        "Sandbox directory must be cleaned up after trial run"
+    );
 }

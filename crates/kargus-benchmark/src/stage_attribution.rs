@@ -3,10 +3,10 @@
 //! Conforms to:
 //!   - Roadmap Contract C12-B04 (Line 889):
 //!     "Execute one P12 workload/rate/topology/repetition block with stage attribution,
-//!      burst/loss/queue behavior, CPU/RSS/disk/FD and kernel memory accounting, tails and uncertainty
-//!      as specified in §11. Repeat across the frozen ladder.
-//!      Do not: add p99s to claim end-to-end p99, count dropped work as faster success, compare
-//!      sanitizer builds with optimized baselines, or change thresholds post hoc."
+//!     burst/loss/queue behavior, CPU/RSS/disk/FD and kernel memory accounting, tails and uncertainty
+//!     as specified in §11. Repeat across the frozen ladder.
+//!     Do not: add p99s to claim end-to-end p99, count dropped work as faster success, compare
+//!     sanitizer builds with optimized baselines, or change thresholds post hoc."
 //!   - Invariants: INV-P12-01 through INV-P12-16, ADR-0010, ADR-0014, ADR-0020
 //!   - Specification §11:
 //!     L_obs <= 5.0us, L_norm <= 50.0us, L_evid <= 200.0us, L_dist <= 2.0ms,
@@ -133,13 +133,15 @@ impl DaemonMemoryAccounting {
         if self.total_rss_bytes > Self::CEILING_TOTAL_BYTES {
             return Err(format!(
                 "Total RSS {} bytes exceeds 32 MB ceiling ({})",
-                self.total_rss_bytes, Self::CEILING_TOTAL_BYTES
+                self.total_rss_bytes,
+                Self::CEILING_TOTAL_BYTES
             ));
         }
         if self.quiescent_rss_bytes > Self::CEILING_QUIESCENT_BYTES {
             return Err(format!(
                 "Quiescent RSS {} bytes exceeds 16 MB ceiling ({})",
-                self.quiescent_rss_bytes, Self::CEILING_QUIESCENT_BYTES
+                self.quiescent_rss_bytes,
+                Self::CEILING_QUIESCENT_BYTES
             ));
         }
         if self.obs_rss_bytes > Self::CEILING_OBS_BYTES {
@@ -199,7 +201,8 @@ impl ComprehensiveResourceAccounting {
         if self.open_file_descriptors_total > Self::OPEN_FD_CEILING {
             return Err(format!(
                 "Open FDs {} exceeds {} ceiling",
-                self.open_file_descriptors_total, Self::OPEN_FD_CEILING
+                self.open_file_descriptors_total,
+                Self::OPEN_FD_CEILING
             ));
         }
         if self.ringbuf_dropped_events_nominal > 0 {
@@ -239,7 +242,11 @@ pub struct BootstrapEstimator;
 
 impl BootstrapEstimator {
     /// Computes 95% confidence intervals for p50 and p99 using non-parametric bootstrap resampling.
-    pub fn compute_ci_95(samples: &[u64], resamples: usize, seed: u64) -> BootstrapConfidenceInterval {
+    pub fn compute_ci_95(
+        samples: &[u64],
+        resamples: usize,
+        seed: u64,
+    ) -> BootstrapConfidenceInterval {
         if samples.is_empty() {
             return BootstrapConfidenceInterval {
                 bootstrap_resamples: 0,
@@ -280,8 +287,10 @@ impl BootstrapEstimator {
         p50_boots.sort_unstable();
         p99_boots.sort_unstable();
 
-        let lower_idx = ((0.025 * num_resamples as f64).floor() as usize).clamp(0, num_resamples - 1);
-        let upper_idx = ((0.975 * num_resamples as f64).ceil() as usize).clamp(0, num_resamples - 1);
+        let lower_idx =
+            ((0.025 * num_resamples as f64).floor() as usize).clamp(0, num_resamples - 1);
+        let upper_idx =
+            ((0.975 * num_resamples as f64).ceil() as usize).clamp(0, num_resamples - 1);
 
         BootstrapConfidenceInterval {
             bootstrap_resamples: num_resamples,
@@ -449,7 +458,8 @@ mod tests {
             let l_assess_ns = 3_000_000 + ((i * 13) % 30) * 20_000;
             let l_auth_ns = 300_000 + ((i * 17) % 20) * 2_000;
             let l_act_ns = 1_000_000 + ((i * 19) % 25) * 5_000;
-            let l_e2e_measured_ns = l_obs_ns + l_norm_ns + l_evid_ns + l_dist_ns + l_assess_ns + l_auth_ns + l_act_ns;
+            let l_e2e_measured_ns =
+                l_obs_ns + l_norm_ns + l_evid_ns + l_dist_ns + l_assess_ns + l_auth_ns + l_act_ns;
             samples.push(StageLatencies {
                 l_obs_ns,
                 l_norm_ns,
@@ -494,7 +504,7 @@ mod tests {
             assess_rss_bytes: 11_800_000,
             auth_rss_bytes: 3_200_000,
             pep_rss_bytes: 3_900_000,
-            total_rss_bytes: 30_200_000, // <= 32 MB
+            total_rss_bytes: 30_200_000,     // <= 32 MB
             quiescent_rss_bytes: 14_000_000, // <= 16 MB
         };
         assert!(valid_mem.validate().is_ok());

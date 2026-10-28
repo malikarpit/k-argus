@@ -30,7 +30,9 @@ pub enum LifecycleError {
         to: DeploymentState,
         reason: String,
     },
-    #[error("Epoch monotonicity violation: attempted to regress epoch from {current} to {attempted}")]
+    #[error(
+        "Epoch monotonicity violation: attempted to regress epoch from {current} to {attempted}"
+    )]
     EpochMonotonicityViolation { current: u64, attempted: u64 },
     #[error("Recovery SLA violated: elapsed {elapsed_ms:.2} ms exceeds SLA of {sla_ms:.2} ms")]
     RecoverySlaViolated { elapsed_ms: f64, sla_ms: f64 },
@@ -77,7 +79,10 @@ impl SupportedDistroRow {
         if kernel_version < self.kernel_min_version {
             return Err(LifecycleError::UnsupportedKernel(format!(
                 "Kernel {}.{} is below minimum required {}.{}",
-                kernel_version.0, kernel_version.1, self.kernel_min_version.0, self.kernel_min_version.1
+                kernel_version.0,
+                kernel_version.1,
+                self.kernel_min_version.0,
+                self.kernel_min_version.1
             )));
         }
         if self.cgroup_v2_required && !has_cgroup_v2 {
@@ -260,8 +265,10 @@ impl DeploymentLifecycleStateMachine {
             .validate_host(kernel_version, has_cgroup_v2, has_bpf_lsm, arch)?;
 
         // Register initial conffiles
-        self.preserved_configs.insert(PathBuf::from("/etc/kargus/kargus.conf"));
-        self.preserved_configs.insert(PathBuf::from("/etc/kargus/policy.json"));
+        self.preserved_configs
+            .insert(PathBuf::from("/etc/kargus/kargus.conf"));
+        self.preserved_configs
+            .insert(PathBuf::from("/etc/kargus/policy.json"));
 
         self.current_state = DeploymentState::Installed;
         Ok(())
@@ -269,7 +276,9 @@ impl DeploymentLifecycleStateMachine {
 
     /// Step 2: Start Service Daemons
     pub fn start_services(&mut self) -> Result<(), LifecycleError> {
-        if self.current_state != DeploymentState::Installed && self.current_state != DeploymentState::RolledBack {
+        if self.current_state != DeploymentState::Installed
+            && self.current_state != DeploymentState::RolledBack
+        {
             return Err(LifecycleError::InvalidTransition {
                 from: self.current_state,
                 to: DeploymentState::ServicesRunning,
@@ -306,7 +315,9 @@ impl DeploymentLifecycleStateMachine {
         new_version: &str,
         custom_policy_content: &[u8],
     ) -> Result<(), LifecycleError> {
-        if self.current_state != DeploymentState::Recovered && self.current_state != DeploymentState::ServicesRunning {
+        if self.current_state != DeploymentState::Recovered
+            && self.current_state != DeploymentState::ServicesRunning
+        {
             return Err(LifecycleError::InvalidTransition {
                 from: self.current_state,
                 to: DeploymentState::Upgraded,
@@ -395,10 +406,16 @@ mod tests {
         assert!(guard.admit_token(1, "nonce-001").is_ok());
 
         // Replay rejection
-        assert_eq!(guard.admit_token(1, "nonce-001").unwrap_err(), "REPLAYED_NONCE");
+        assert_eq!(
+            guard.admit_token(1, "nonce-001").unwrap_err(),
+            "REPLAYED_NONCE"
+        );
 
         // Stale epoch rejection
-        assert_eq!(guard.admit_token(0, "nonce-002").unwrap_err(), "STALE_OR_FUTURE_AUTHORITY_EPOCH");
+        assert_eq!(
+            guard.admit_token(0, "nonce-002").unwrap_err(),
+            "STALE_OR_FUTURE_AUTHORITY_EPOCH"
+        );
 
         // Advance epoch
         assert!(guard.advance_epoch(2).is_ok());
@@ -434,7 +451,8 @@ mod tests {
         assert_eq!(sm.current_state, DeploymentState::Uninstalled);
 
         // Clean Install
-        sm.install((5, 15), true, true, "arm64").expect("Install must succeed");
+        sm.install((5, 15), true, true, "arm64")
+            .expect("Install must succeed");
         assert_eq!(sm.current_state, DeploymentState::Installed);
 
         // Start Services
@@ -442,13 +460,16 @@ mod tests {
         assert_eq!(sm.current_state, DeploymentState::ServicesRunning);
 
         // Active Reversible Containment Drill
-        let recovery_time = sm.trigger_containment_and_recovery().expect("Containment drill must succeed");
+        let recovery_time = sm
+            .trigger_containment_and_recovery()
+            .expect("Containment drill must succeed");
         assert_eq!(sm.current_state, DeploymentState::Recovered);
         assert!(recovery_time.as_millis() < 5);
 
         // Upgrade
         let custom_policy = b"{\"enforce_mode\": \"STRICT\"}";
-        sm.upgrade("0.1.1", custom_policy).expect("Upgrade must succeed");
+        sm.upgrade("0.1.1", custom_policy)
+            .expect("Upgrade must succeed");
         assert_eq!(sm.current_state, DeploymentState::Upgraded);
         assert_eq!(sm.installed_version, "0.1.1");
 
@@ -477,6 +498,9 @@ mod tests {
 
         // Attempting to regress epoch to 1 during rollback MUST fail closed
         let err = sm.rollback("0.1.0", 1).unwrap_err();
-        assert!(matches!(err, LifecycleError::EpochMonotonicityViolation { .. }));
+        assert!(matches!(
+            err,
+            LifecycleError::EpochMonotonicityViolation { .. }
+        ));
     }
 }

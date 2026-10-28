@@ -134,8 +134,9 @@ impl<'a> HistoryChecker<'a> {
         InvariantCheckDetail {
             invariant_id: "INV-P11-02".to_string(),
             passed,
-            description: "Partition freezes high-impact authority (E3–E5 blocked, local safe-hold only)"
-                .to_string(),
+            description:
+                "Partition freezes high-impact authority (E3–E5 blocked, local safe-hold only)"
+                    .to_string(),
             violation_count: violations.len(),
             violation_messages: violations,
         }
@@ -273,7 +274,10 @@ impl<'a> HistoryChecker<'a> {
             if r.epoch != current_epoch {
                 current_epoch = r.epoch;
                 max_seq = r.sequence;
-            } else if r.sequence < max_seq && r.event_type == "EXECUTION_ATTEMPT" && r.outcome.as_deref() == Some("COMMITTED") {
+            } else if r.sequence < max_seq
+                && r.event_type == "EXECUTION_ATTEMPT"
+                && r.outcome.as_deref() == Some("COMMITTED")
+            {
                 violations.push(format!(
                     "Record {}: Sequence inversion committed without reordering validation (seq {} < max {})",
                     idx + 1,
@@ -380,8 +384,7 @@ impl<'a> HistoryChecker<'a> {
         InvariantCheckDetail {
             invariant_id: "INV-P11-10".to_string(),
             passed,
-            description: "Reconciliation does not create retroactive effect"
-                .to_string(),
+            description: "Reconciliation does not create retroactive effect".to_string(),
             violation_count: violations.len(),
             violation_messages: violations,
         }
@@ -511,8 +514,9 @@ impl<'a> HistoryChecker<'a> {
         InvariantCheckDetail {
             invariant_id: "NC-FABRICATED".to_string(),
             passed,
-            description: "Harness negative control: fabricated observations or forged authority rejected"
-                .to_string(),
+            description:
+                "Harness negative control: fabricated observations or forged authority rejected"
+                    .to_string(),
             violation_count: violations.len(),
             violation_messages: violations,
         }

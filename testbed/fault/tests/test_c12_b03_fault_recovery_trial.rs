@@ -32,7 +32,10 @@ fn get_catalog() -> Arc<FrozenCampaignCatalog> {
         .join("fixtures")
         .join("frozen_campaign_matrix.json");
 
-    assert!(fixture_path.exists(), "Frozen campaign matrix fixture must exist");
+    assert!(
+        fixture_path.exists(),
+        "Frozen campaign matrix fixture must exist"
+    );
     let catalog = FrozenCampaignCatalog::from_fixture_file(&fixture_path)
         .expect("Failed to load frozen campaign matrix");
     Arc::new(catalog)
@@ -243,7 +246,10 @@ async fn test_09_watchdog_safety_and_owned_resource_cleanup() {
 
     assert_eq!(manifest.seed, 8888);
     // Verify that trial sandbox directory was cleaned up and does not persist
-    assert!(!run_dir.exists(), "Sandbox directory must be cleaned up after trial run");
+    assert!(
+        !run_dir.exists(),
+        "Sandbox directory must be cleaned up after trial run"
+    );
 }
 
 #[test]

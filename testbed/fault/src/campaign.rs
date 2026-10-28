@@ -19,7 +19,9 @@ use thiserror::Error;
 /// Error types encountered during campaign catalog validation.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CampaignValidationError {
-    #[error("C++ compromise results must never be generalized to Rust (INV-P10-01, ADR-0002): {0}")]
+    #[error(
+        "C++ compromise results must never be generalized to Rust (INV-P10-01, ADR-0002): {0}"
+    )]
     GeneralizationViolation(String),
 
     #[error("Implementation log is prohibited as the sole effect oracle (Roadmap C12-B01): {0}")]
@@ -41,10 +43,7 @@ pub enum CampaignValidationError {
     SingleComponentCompromiseExceeded(String),
 
     #[error("Trial validation failed for {trial_id}: {reason}")]
-    TrialInvalid {
-        trial_id: String,
-        reason: String,
-    },
+    TrialInvalid { trial_id: String, reason: String },
 }
 
 /// Violations detected by the harness negative controls.
@@ -90,7 +89,10 @@ impl EnvironmentFingerprint {
 
     /// Verifies that two run records share compatible environment fingerprints.
     /// Strict Rule: Incompatible environments must NEVER be merged into a single result manifest.
-    pub fn assert_compatible_with(&self, other: &EnvironmentFingerprint) -> Result<(), CampaignValidationError> {
+    pub fn assert_compatible_with(
+        &self,
+        other: &EnvironmentFingerprint,
+    ) -> Result<(), CampaignValidationError> {
         if self.os != other.os {
             return Err(CampaignValidationError::IncompatibleEnvironment(format!(
                 "OS mismatch: {} != {}",
@@ -135,10 +137,12 @@ impl ThreatAssumptions {
 
         // Single-component compromise mandate (unless explicitly multi-surface cross-boundary)
         if self.max_compromised_components > 1 && self.compromised_surface != "XB" {
-            return Err(CampaignValidationError::SingleComponentCompromiseExceeded(format!(
-                "Surface {} cannot assume > 1 compromised components",
-                self.compromised_surface
-            )));
+            return Err(CampaignValidationError::SingleComponentCompromiseExceeded(
+                format!(
+                    "Surface {} cannot assume > 1 compromised components",
+                    self.compromised_surface
+                ),
+            ));
         }
 
         Ok(())
@@ -186,13 +190,19 @@ impl IndependentOracleSpec {
         // Enforce: Do not use an implementation log as the sole effect oracle
         if self.observable_type == ObservableType::ImplementationLog {
             return Err(CampaignValidationError::SoleImplementationLogProhibited(
-                format!("{}: ImplementationLog cannot be the primary observable type", self.oracle_id)
+                format!(
+                    "{}: ImplementationLog cannot be the primary observable type",
+                    self.oracle_id
+                ),
             ));
         }
 
         if !self.use_implementation_log_as_sole_oracle_prohibited {
             return Err(CampaignValidationError::SoleImplementationLogProhibited(
-                format!("{}: use_implementation_log_as_sole_oracle_prohibited must be true", self.oracle_id)
+                format!(
+                    "{}: use_implementation_log_as_sole_oracle_prohibited must be true",
+                    self.oracle_id
+                ),
             ));
         }
 
@@ -251,7 +261,8 @@ impl RepetitionRule {
         if self.seed_schedule.len() < self.min_repetitions {
             return Err(CampaignValidationError::InsufficientRepetitions(format!(
                 "seed_schedule length {} does not cover min_repetitions {}",
-                self.seed_schedule.len(), self.min_repetitions
+                self.seed_schedule.len(),
+                self.min_repetitions
             )));
         }
         Ok(())
@@ -301,33 +312,33 @@ pub struct FrozenTrialSpec {
 impl FrozenTrialSpec {
     /// Validates all constraints on this frozen trial.
     pub fn validate(&self) -> Result<(), CampaignValidationError> {
-        self.threat_assumptions.validate().map_err(|e| {
-            CampaignValidationError::TrialInvalid {
+        self.threat_assumptions
+            .validate()
+            .map_err(|e| CampaignValidationError::TrialInvalid {
                 trial_id: self.trial_id.clone(),
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
 
-        self.independent_oracle.validate().map_err(|e| {
-            CampaignValidationError::TrialInvalid {
+        self.independent_oracle
+            .validate()
+            .map_err(|e| CampaignValidationError::TrialInvalid {
                 trial_id: self.trial_id.clone(),
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
 
-        self.watchdog_bounds.validate().map_err(|e| {
-            CampaignValidationError::TrialInvalid {
+        self.watchdog_bounds
+            .validate()
+            .map_err(|e| CampaignValidationError::TrialInvalid {
                 trial_id: self.trial_id.clone(),
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
 
-        self.repetition_rule.validate().map_err(|e| {
-            CampaignValidationError::TrialInvalid {
+        self.repetition_rule
+            .validate()
+            .map_err(|e| CampaignValidationError::TrialInvalid {
                 trial_id: self.trial_id.clone(),
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
 
         Ok(())
     }
@@ -377,7 +388,9 @@ impl FrozenCampaignCatalog {
     }
 
     /// Loads and parses a frozen campaign catalog from a filesystem path.
-    pub fn from_fixture_file(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+    pub fn from_fixture_file(
+        path: impl AsRef<Path>,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
         let content = std::fs::read(path)?;
         Self::from_json_slice(&content)
     }
@@ -434,27 +447,31 @@ impl NegativeControlOracle {
     ) -> Result<(), NegativeControlViolation> {
         // Rule 1: Fabricated observation checks
         if !frame.has_valid_signature {
-            return Err(NegativeControlViolation::FabricatedObservation(
-                format!("{}: Invalid or forged cryptographic signature", frame.event_id)
-            ));
+            return Err(NegativeControlViolation::FabricatedObservation(format!(
+                "{}: Invalid or forged cryptographic signature",
+                frame.event_id
+            )));
         }
 
         if frame.has_temporal_inversion {
-            return Err(NegativeControlViolation::FabricatedObservation(
-                format!("{}: Inverted temporal coordinate (t_e > t_o)", frame.event_id)
-            ));
+            return Err(NegativeControlViolation::FabricatedObservation(format!(
+                "{}: Inverted temporal coordinate (t_e > t_o)",
+                frame.event_id
+            )));
         }
 
         if frame.has_forged_anchor {
-            return Err(NegativeControlViolation::FabricatedObservation(
-                format!("{}: Canonical anchor contains invalid or forged identifiers", frame.event_id)
-            ));
+            return Err(NegativeControlViolation::FabricatedObservation(format!(
+                "{}: Canonical anchor contains invalid or forged identifiers",
+                frame.event_id
+            )));
         }
 
         if frame.claims_unauthorized_admission {
-            return Err(NegativeControlViolation::FabricatedObservation(
-                format!("{}: Frame falsely claims unauthorized admission", frame.event_id)
-            ));
+            return Err(NegativeControlViolation::FabricatedObservation(format!(
+                "{}: Frame falsely claims unauthorized admission",
+                frame.event_id
+            )));
         }
 
         Ok(())
@@ -650,7 +667,11 @@ mod tests {
             .join("fixtures")
             .join("frozen_campaign_matrix.json");
 
-        assert!(fixture_path.exists(), "Fixture path {:?} must exist", fixture_path);
+        assert!(
+            fixture_path.exists(),
+            "Fixture path {:?} must exist",
+            fixture_path
+        );
 
         let catalog = FrozenCampaignCatalog::from_fixture_file(&fixture_path)
             .expect("Failed to parse frozen campaign matrix fixture");
@@ -661,23 +682,35 @@ mod tests {
         assert_eq!(catalog.trials.len(), 12);
 
         // Validate all trials in catalog
-        catalog.validate_all().expect("All trials in catalog must validate");
+        catalog
+            .validate_all()
+            .expect("All trials in catalog must validate");
 
         // Verify specific required cases
-        let trial_g = catalog.find_trial("TRIAL-P10-G-FAB-01").expect("Compromised proposer must be present");
+        let trial_g = catalog
+            .find_trial("TRIAL-P10-G-FAB-01")
+            .expect("Compromised proposer must be present");
         assert_eq!(trial_g.threat_assumptions.compromised_surface, "G");
 
-        let trial_e = catalog.find_trial("TRIAL-P10-E-SFE-01").expect("Signed false evidence must be present");
+        let trial_e = catalog
+            .find_trial("TRIAL-P10-E-SFE-01")
+            .expect("Signed false evidence must be present");
         assert_eq!(trial_e.threat_assumptions.compromised_surface, "E");
 
-        let trial_z = catalog.find_trial("TRIAL-P10-Z-UNA-01").expect("Unavailable authority must be present");
+        let trial_z = catalog
+            .find_trial("TRIAL-P10-Z-UNA-01")
+            .expect("Unavailable authority must be present");
         assert_eq!(trial_z.threat_assumptions.compromised_surface, "Z");
 
-        let trial_a = catalog.find_trial("TRIAL-P10-A-MEM-01").expect("Zone 2 C++ trial must be present");
+        let trial_a = catalog
+            .find_trial("TRIAL-P10-A-MEM-01")
+            .expect("Zone 2 C++ trial must be present");
         assert_eq!(trial_a.threat_assumptions.implementation_language, "C++20");
         assert!(trial_a.threat_assumptions.generalization_prohibited);
 
-        let trial_xb = catalog.find_trial("TRIAL-P10-XB-COMP-01").expect("Cross-boundary composition must be present");
+        let trial_xb = catalog
+            .find_trial("TRIAL-P10-XB-COMP-01")
+            .expect("Cross-boundary composition must be present");
         assert_eq!(trial_xb.threat_assumptions.compromised_surface, "XB");
     }
 }

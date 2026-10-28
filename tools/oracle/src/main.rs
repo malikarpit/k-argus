@@ -67,10 +67,19 @@ async fn main() -> Result<()> {
                 }
             }
             "--duration-ms" => {
-                if i + 1 < args.len() {
-                    duration_ms = args[i + 1].parse().unwrap_or(100);
-                    i += 1;
-                }
+                let operand = args.get(i + 1).ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "--duration-ms requires a u64 millisecond operand",
+                    )
+                })?;
+                duration_ms = operand.parse::<u64>().map_err(|error| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("invalid --duration-ms operand: {error}"),
+                    )
+                })?;
+                i += 1;
             }
             "--mock" => {
                 mock_mode = true;

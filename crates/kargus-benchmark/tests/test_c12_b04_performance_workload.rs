@@ -21,11 +21,26 @@ use kargus_benchmark::stage_attribution::*;
 #[test]
 fn test_01_baseline_ladder_b0_to_b4_sla_compliance() {
     let catalog = get_canonical_catalog();
-    let b0 = catalog.iter().find(|s| s.code == "P12-C01").expect("P12-C01 exists");
-    let b1 = catalog.iter().find(|s| s.code == "P12-C02").expect("P12-C02 exists");
-    let b2 = catalog.iter().find(|s| s.code == "P12-C03").expect("P12-C03 exists");
-    let b3 = catalog.iter().find(|s| s.code == "P12-C04").expect("P12-C04 exists");
-    let b4 = catalog.iter().find(|s| s.code == "P12-C05").expect("P12-C05 exists");
+    let b0 = catalog
+        .iter()
+        .find(|s| s.code == "P12-C01")
+        .expect("P12-C01 exists");
+    let b1 = catalog
+        .iter()
+        .find(|s| s.code == "P12-C02")
+        .expect("P12-C02 exists");
+    let b2 = catalog
+        .iter()
+        .find(|s| s.code == "P12-C03")
+        .expect("P12-C03 exists");
+    let b3 = catalog
+        .iter()
+        .find(|s| s.code == "P12-C04")
+        .expect("P12-C04 exists");
+    let b4 = catalog
+        .iter()
+        .find(|s| s.code == "P12-C05")
+        .expect("P12-C05 exists");
 
     // All baseline ladder scenarios must have explicit SLA ceilings
     assert!(b0.sla_e2e_max_ms <= 0.1);
@@ -93,7 +108,8 @@ fn test_03_sum_of_p99s_anti_pattern_prohibited() {
         let l_assess_ns = 2_500_000 + ((i * 13) % 30) * 35_000;
         let l_auth_ns = 250_000 + ((i * 17) % 20) * 5_000;
         let l_act_ns = 900_000 + ((i * 19) % 25) * 8_000;
-        let l_e2e_measured_ns = l_obs_ns + l_norm_ns + l_evid_ns + l_dist_ns + l_assess_ns + l_auth_ns + l_act_ns;
+        let l_e2e_measured_ns =
+            l_obs_ns + l_norm_ns + l_evid_ns + l_dist_ns + l_assess_ns + l_auth_ns + l_act_ns;
 
         samples.push(StageLatencies {
             l_obs_ns,
@@ -161,7 +177,10 @@ fn test_04_dropped_work_accounted_as_loss_never_faster_success() {
     }
 
     assert_eq!(total_scheduled, completed_success + dropped_events);
-    assert!(dropped_events > 0, "Backpressure must register dropped events");
+    assert!(
+        dropped_events > 0,
+        "Backpressure must register dropped events"
+    );
 
     let summary = hist.summarize();
     // Verify that histogram sample count strictly equals completed_success, not total_scheduled
@@ -231,12 +250,12 @@ fn test_07_daemon_resident_memory_budget_breakdown() {
     // Quiescent baseline: 14.00 MB <= 16.00 MB
 
     let measured = DaemonMemoryAccounting {
-        obs_rss_bytes: 6_081_740,    // 5.80 MB
-        mesh_rss_bytes: 7_969_177,   // 7.60 MB
-        assess_rss_bytes: 12_373_196,// 11.80 MB
-        auth_rss_bytes: 3_355_443,   // 3.20 MB
-        pep_rss_bytes: 4_089_446,    // 3.90 MB
-        total_rss_bytes: 31_666_995, // 30.20 MB <= 32.0 MB
+        obs_rss_bytes: 6_081_740,        // 5.80 MB
+        mesh_rss_bytes: 7_969_177,       // 7.60 MB
+        assess_rss_bytes: 12_373_196,    // 11.80 MB
+        auth_rss_bytes: 3_355_443,       // 3.20 MB
+        pep_rss_bytes: 4_089_446,        // 3.90 MB
+        total_rss_bytes: 31_666_995,     // 30.20 MB <= 32.0 MB
         quiescent_rss_bytes: 14_680_064, // 14.0 MB <= 16.0 MB
     };
 
