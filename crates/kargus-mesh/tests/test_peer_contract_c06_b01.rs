@@ -95,12 +95,12 @@ fn build_forwarded_peer_frame(
     transport_sender_id: &str,
     original_observer_id: &str,
     recipient_id: &str,
-    dot: u64,
-    incarnation: u64,
+    causal_position: (u64, u64),
     observer_signing_key: &SigningKey,
     payload_content: &str,
     send_time_ns: u64,
 ) -> Vec<u8> {
+    let (dot, incarnation) = causal_position;
     let payload_type = "application/vnd.kargus.observation.v1+json";
     let to = send_time_ns.saturating_sub(20_000);
     let te = to.saturating_sub(10_000);
@@ -226,8 +226,7 @@ fn test_c06_b01_forwarded_peer_admitted_preserving_original_provenance() {
         forwarder_b_id,
         original_observer_a_id,
         node_c_local_id,
-        1,
-        2,
+        (1, 2),
         &signing_a,
         "relayed_socket_connect_evidence",
         sender_time_ns,
@@ -298,10 +297,7 @@ fn test_c06_b01_unenrolled_peer_rejected() {
     // Trust bundle only has node-b, not unenrolled peer
     let (_, verifying_b) = create_deterministic_key(11);
     let mut enrolled_keys = HashMap::new();
-    enrolled_keys.insert(
-        "spiffe://kargus.mesh/node/node-b".to_string(),
-        verifying_b,
-    );
+    enrolled_keys.insert("spiffe://kargus.mesh/node/node-b".to_string(), verifying_b);
 
     let validator = ReceiverValidator::new(node_a_id.to_string(), enrolled_keys, 5_000_000_000);
 
@@ -345,8 +341,7 @@ fn test_c06_b01_re_signed_forwarded_tampering_rejected() {
         forwarder_b_id,
         observer_a_id,
         node_c_id,
-        1,
-        1,
+        (1, 1),
         &signing_b, // SIGNED BY B INSTEAD OF A!
         "tampered_signature",
         50_000_000_000,
@@ -478,7 +473,10 @@ fn test_c06_b01_ack_message_contract() {
     ack.encode(&mut buf).unwrap();
 
     let decoded = MeshAckMessage::decode(&buf[..]).unwrap();
-    assert_eq!(decoded.ack_message_id, "550e8400-e29b-41d4-a716-446655440001");
+    assert_eq!(
+        decoded.ack_message_id,
+        "550e8400-e29b-41d4-a716-446655440001"
+    );
     assert_eq!(decoded.sequence_dot, 42);
     assert_eq!(decoded.status, MeshStatus::Accepted as i32);
     assert_eq!(decoded.receive_timestamp_ns, 1_234_567_890);

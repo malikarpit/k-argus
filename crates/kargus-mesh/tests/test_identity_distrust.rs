@@ -150,27 +150,17 @@ fn test_sender_svid_mismatch_rejected() {
     ));
 }
 
-fn ensure_test_certs() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let cert_dir = "/tmp/kargus-certs";
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let script_path =
-            std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
-        let path = std::env::var("PATH").unwrap_or_default();
-        let status = std::process::Command::new("python3")
-            .env("PATH", format!("/opt/homebrew/bin:{}", path))
-            .args([script_path.to_str().unwrap(), "--output-dir", cert_dir])
-            .status()
-            .expect("Failed to run cert generator");
-        assert!(status.success(), "Certificate generator script failed");
-    });
+#[path = "support/certificates.rs"]
+mod certificates;
+
+fn ensure_test_certs() -> tempfile::TempDir {
+    certificates::generate_test_certs()
 }
 
 #[test]
 fn test_valid_node_a_svid_signature_and_identity_accepted() {
-    ensure_test_certs();
-    let cert_dir = "/tmp/kargus-certs";
+    let certs = ensure_test_certs();
+    let cert_dir = certs.path().join("certs").display().to_string();
 
     let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
     let node_a_der = std::fs::read(format!("{}/node-a.der", cert_dir)).expect("Read node-a DER");
@@ -195,8 +185,8 @@ fn test_valid_node_a_svid_signature_and_identity_accepted() {
 
 #[test]
 fn test_rogue_self_signed_certificate_rejected_vulnerability_1() {
-    ensure_test_certs();
-    let cert_dir = "/tmp/kargus-certs";
+    let certs = ensure_test_certs();
+    let cert_dir = certs.path().join("certs").display().to_string();
 
     let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
     let rogue_der =
@@ -220,8 +210,8 @@ fn test_rogue_self_signed_certificate_rejected_vulnerability_1() {
 
 #[test]
 fn test_multi_san_injection_rejected_vulnerability_2() {
-    ensure_test_certs();
-    let cert_dir = "/tmp/kargus-certs";
+    let certs = ensure_test_certs();
+    let cert_dir = certs.path().join("certs").display().to_string();
 
     let ca_der = std::fs::read(format!("{}/mesh-ca.der", cert_dir)).expect("Read CA DER");
     let multi_san_der =

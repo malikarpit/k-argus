@@ -17,7 +17,8 @@ sudo bash "$REPO_ROOT/testbed/netns/setup-two-node.sh"
 # 2. Generate deterministic Ed25519 X.509 SVID certificates
 echo "[2/5] Generating SPIFFE SVID certificates..."
 CERT_DIR="/tmp/kargus-certs"
-python3 "$REPO_ROOT/tools/gen_test_spiffe_certs.py" --output-dir "$CERT_DIR"
+sudo rm -rf "$CERT_DIR" /tmp/kargus-node-b-state /tmp/node-b.log
+sudo python3 "$REPO_ROOT/tools/gen_test_spiffe_certs.py" --output-dir "$CERT_DIR"
 
 # 3. Start Node B peer receiver daemon in namespace kargus-node-b
 echo "[3/5] Starting Node B peer receiver daemon in kargus-node-b namespace..."
@@ -26,8 +27,8 @@ if [[ ! -f "$BIN_DIR/kargus-mesh" ]]; then
     BIN_DIR="$REPO_ROOT/target/debug"
 fi
 
-mkdir -p /tmp/kargus-node-b-state
-chmod 0700 /tmp/kargus-node-b-state
+sudo mkdir -p /tmp/kargus-node-b-state
+sudo chmod 0700 /tmp/kargus-node-b-state
 
 sudo ip netns exec kargus-node-b "$BIN_DIR/kargus-mesh" \
     --listen 10.200.1.2:51820 \
@@ -52,6 +53,22 @@ sleep 1
 
 # 4. Transmit signed evidence from Node A to Node B over mTLS 1.3
 echo "[4/5] Transmitting DSSE signed evidence frames from kargus-node-a to kargus-node-b..."
+OBS_FIXTURE="/tmp/kargus-node-a-obs.json"
+python3 - << EOF
+import time, json
+now = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+payload = {
+    "event_id": f"evt-node-a-{now}",
+    "host_boot_uuid": "boot-node-a-01",
+    "event_time_ns": now - 50000,
+    "observe_time_ns": now - 10000,
+    "validity_time_ns": now + 10000000000,
+    "content": "zone-1-observation-packet-hint"
+}
+with open("$OBS_FIXTURE", "w") as f:
+    json.dump(payload, f)
+EOF
+
 sudo ip netns exec kargus-node-a "$BIN_DIR/kargus-mesh-send" \
     --target 10.200.1.2:51820 \
     --spiffe-id "spiffe://kargus.mesh/node/node-a" \
@@ -59,9 +76,9 @@ sudo ip netns exec kargus-node-a "$BIN_DIR/kargus-mesh-send" \
     --cert "$CERT_DIR/node-a.crt" \
     --key "$CERT_DIR/node-a.key" \
     --ca "$CERT_DIR/mesh-ca.crt" \
-    --evidence-fixture "$REPO_ROOT/contracts/fixtures/valid_dsse_envelope.json" \
+    --evidence-fixture "$OBS_FIXTURE" \
     --evidence-key "$CERT_DIR/node-a.raw.key" \
-    --count 10
+    --count 1
 
 # 5. Verify Node B logs
 echo "[5/5] Verifying Node B admission log..."

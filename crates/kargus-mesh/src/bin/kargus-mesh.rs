@@ -252,7 +252,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
         )?,
     ));
-    eprintln!("  Inbound Assessor Outbox:  ready ({})", inbound_outbox_path.display());
+    eprintln!(
+        "  Inbound Assessor Outbox:  ready ({})",
+        inbound_outbox_path.display()
+    );
 
     let outbound_outbox_path = std::path::PathBuf::from(&state_dir).join("outbound_peer.spool");
     let outbound_outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -261,7 +264,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
         )?,
     ));
-    eprintln!("  Outbound Peer Outbox:     ready ({})", outbound_outbox_path.display());
+    eprintln!(
+        "  Outbound Peer Outbox:     ready ({})",
+        outbound_outbox_path.display()
+    );
 
     let _local_ingress = if let Some(ref sock_path) = ingress_socket {
         let (ingress, mut ingress_rx) = kargus_mesh::LocalObserverIngress::bind(

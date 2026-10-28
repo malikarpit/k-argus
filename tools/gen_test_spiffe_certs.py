@@ -30,8 +30,10 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 from cryptography.x509.oid import ExtendedKeyUsageOID
 
-def gen_cert_bundle(output_dir: str):
-    os.makedirs(output_dir, exist_ok=True)
+def _gen_cert_bundle_impl(output_dir: str, node_count: int = 0):
+    # Claim a new private directory atomically. Existing paths (including
+    # symlinks) are never authorization to overwrite another fixture's keys.
+    os.mkdir(output_dir, mode=0o700)
     now = datetime.now(timezone.utc)
 
     # 1. Root CA
@@ -118,7 +120,7 @@ def gen_cert_bundle(output_dir: str):
             f.write(node_key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()))
         os.chmod(raw_key_path, 0o600)
 
-    # 2. Node A & Node B SVIDs
+    # 2. Node A & Node B SVIDs (legacy two-node support)
     sign_node_svid("node-a", ["spiffe://kargus.mesh/node/node-a"], 101)
     sign_node_svid("node-b", ["spiffe://kargus.mesh/node/node-b"], 102)
 
@@ -153,10 +155,29 @@ def gen_cert_bundle(output_dir: str):
     os.chmod(raw_rogue_key_path, 0o600)
     os.chmod(f"{output_dir}/rogue-attacker.key", 0o600)
 
+    # 5. Numbered node SVIDs (for N-node mesh testing, e.g. --node-count 10)
+    if node_count and node_count > 0:
+        for i in range(1, node_count + 1):
+            name = f"node-{i}"
+            uri = f"spiffe://kargus.mesh/node/{name}"
+            sign_node_svid(name, [uri], 300 + i)
+        print(f"Generated {node_count} numbered node certificates in {output_dir}")
+
     print(f"Generated test certificates in {output_dir}")
+
+def gen_cert_bundle(output_dir: str, node_count: int = 0):
+    """Wrapper that creates the output directory and generates certificates.
+    
+    Args:
+        output_dir: Path to create and populate with certificates.
+        node_count: If > 0, also generate node-1..node-N numbered SVIDs.
+    """
+    _gen_cert_bundle_impl(output_dir, node_count)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output-dir", default="/tmp/kargus-certs")
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--node-count", type=int, default=0,
+                        help="Generate numbered node SVIDs (node-1..node-N) for N-node mesh testing")
     args = parser.parse_args()
-    gen_cert_bundle(args.output_dir)
+    gen_cert_bundle(args.output_dir, args.node_count)

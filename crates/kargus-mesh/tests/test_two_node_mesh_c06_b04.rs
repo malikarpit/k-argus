@@ -35,21 +35,11 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_util::codec::Framed;
 
-fn ensure_certs() {
-    static INIT: std::sync::Once = std::sync::Once::new();
-    INIT.call_once(|| {
-        let cert_dir = "/tmp/kargus-certs";
-        let manifest_dir = env!("CARGO_MANIFEST_DIR");
-        let script_path =
-            std::path::Path::new(manifest_dir).join("../../tools/gen_test_spiffe_certs.py");
-        let path = std::env::var("PATH").unwrap_or_default();
-        let status = std::process::Command::new("python3")
-            .env("PATH", format!("/opt/homebrew/bin:{}", path))
-            .args([script_path.to_str().unwrap(), "--output-dir", cert_dir])
-            .status()
-            .expect("Failed to run cert generator");
-        assert!(status.success(), "Certificate generator script failed");
-    });
+#[path = "support/certificates.rs"]
+mod certificates;
+
+fn ensure_certs() -> tempfile::TempDir {
+    certificates::generate_test_certs()
 }
 
 fn build_signed_mesh_msg(
@@ -107,8 +97,8 @@ fn build_signed_mesh_msg(
 
 #[tokio::test]
 async fn test_c06_b04_two_node_mtls_exchange_zero_action_authority() {
-    ensure_certs();
-    let cert_dir = "/tmp/kargus-certs";
+    let certs = ensure_certs();
+    let cert_dir = certs.path().join("certs").display().to_string();
 
     let node_a_id = "spiffe://kargus.mesh/node/node-a";
     let node_b_id = "spiffe://kargus.mesh/node/node-b";
@@ -167,7 +157,8 @@ async fn test_c06_b04_two_node_mtls_exchange_zero_action_authority() {
     });
 
     // Prepare Client TLS configuration for Node A
-    let node_a_cert_der = parse_certificate(&std::fs::read(format!("{}/node-a.crt", cert_dir)).unwrap()).unwrap();
+    let node_a_cert_der =
+        parse_certificate(&std::fs::read(format!("{}/node-a.crt", cert_dir)).unwrap()).unwrap();
     let node_a_key_bytes = std::fs::read(format!("{}/node-a.key", cert_dir)).unwrap();
     let node_a_key_der = parse_private_key(&node_a_key_bytes).unwrap();
 
@@ -177,12 +168,8 @@ async fn test_c06_b04_two_node_mtls_exchange_zero_action_authority() {
         ca_der,
     ));
 
-    let client_tls_config = create_client_config(
-        node_a_cert_der,
-        node_a_key_der,
-        client_spiffe_verifier,
-    )
-    .unwrap();
+    let client_tls_config =
+        create_client_config(node_a_cert_der, node_a_key_der, client_spiffe_verifier).unwrap();
 
     let connector = TlsConnector::from(Arc::new(client_tls_config));
     let tcp = TcpStream::connect(server_addr).await.unwrap();
@@ -220,8 +207,8 @@ async fn test_c06_b04_two_node_mtls_exchange_zero_action_authority() {
         assert_eq!(admitted.sender_spiffe_id, node_a_id);
         assert_eq!(admitted.transport_sender_spiffe_id, node_a_id);
         // CRITICAL INVARIANT: Peer evidence NEVER grants local action authority!
-        assert_eq!(
-            admitted.grants_local_action_authority, false,
+        assert!(
+            !admitted.grants_local_action_authority,
             "Peer evidence must have ZERO action authority (REQ-ID-001)"
         );
     }
@@ -234,8 +221,8 @@ async fn test_c06_b04_two_node_mtls_exchange_zero_action_authority() {
 
 #[tokio::test]
 async fn test_c06_b04_spoofed_peer_rejected_without_admission() {
-    ensure_certs();
-    let cert_dir = "/tmp/kargus-certs";
+    let certs = ensure_certs();
+    let cert_dir = certs.path().join("certs").display().to_string();
 
     let node_b_id = "spiffe://kargus.mesh/node/node-b";
     let node_a_id = "spiffe://kargus.mesh/node/node-a";
@@ -284,7 +271,9 @@ async fn test_c06_b04_spoofed_peer_rejected_without_admission() {
     });
 
     // Attacker uses rogue self-signed certificate
-    let rogue_cert_der = parse_certificate(&std::fs::read(format!("{}/rogue-attacker.crt", cert_dir)).unwrap()).unwrap();
+    let rogue_cert_der =
+        parse_certificate(&std::fs::read(format!("{}/rogue-attacker.crt", cert_dir)).unwrap())
+            .unwrap();
     let rogue_key_bytes = std::fs::read(format!("{}/rogue-attacker.key", cert_dir)).unwrap();
     let rogue_key_der = parse_private_key(&rogue_key_bytes).unwrap();
 
@@ -294,12 +283,8 @@ async fn test_c06_b04_spoofed_peer_rejected_without_admission() {
         ca_der,
     ));
 
-    let attacker_tls_config = create_client_config(
-        rogue_cert_der,
-        rogue_key_der,
-        attacker_verifier,
-    )
-    .unwrap();
+    let attacker_tls_config =
+        create_client_config(rogue_cert_der, rogue_key_der, attacker_verifier).unwrap();
 
     let connector = TlsConnector::from(Arc::new(attacker_tls_config));
     let tcp = TcpStream::connect(server_addr).await.unwrap();
@@ -320,7 +305,9 @@ async fn test_c06_b04_spoofed_peer_rejected_without_admission() {
         );
         let mut raw = Vec::new();
         msg.encode(&mut raw).unwrap();
-        framed.send(raw).await.is_err() || framed.next().await.is_none() || framed.next().await.map_or(true, |r| r.is_err())
+        framed.send(raw).await.is_err()
+            || framed.next().await.is_none()
+            || framed.next().await.is_none_or(|r| r.is_err())
     } else {
         true
     };
@@ -330,7 +317,8 @@ async fn test_c06_b04_spoofed_peer_rejected_without_admission() {
     );
 
     // Assert zero evidence admitted to server queue
-    let queue_item = tokio::time::timeout(tokio::time::Duration::from_millis(50), queue_rx.recv()).await;
+    let queue_item =
+        tokio::time::timeout(tokio::time::Duration::from_millis(50), queue_rx.recv()).await;
     assert!(queue_item.is_err() || queue_item.unwrap().is_none());
 
     shutdown_tx.send(true).ok();
@@ -343,7 +331,8 @@ async fn test_c06_b04_peer_key_rotation_and_revocation() {
     let node_a_id = "spiffe://kargus.mesh/node/node-a";
     let node_b_id = "spiffe://kargus.mesh/node/node-b";
 
-    let temp_dir = std::env::temp_dir().join(format!("kargus_rotation_test_{}", std::process::id()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("kargus_rotation_test_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     std::fs::create_dir_all(&temp_dir).unwrap();
     std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -375,14 +364,18 @@ async fn test_c06_b04_peer_key_rotation_and_revocation() {
     let frame1 = msg1.encode_to_vec();
     let outcome1 = validator_v1.validate_frame(&frame1, node_a_id, 100_000_000_000);
     assert!(outcome1.is_ok(), "Dot 1 signed with Key 1 must be admitted");
-    assert_eq!(outcome1.unwrap().grants_local_action_authority, false);
+    assert!(!outcome1.unwrap().grants_local_action_authority);
 
     // 2. Node A signs dot 2 with rotated Key 2, but Node B hasn't updated its directory yet
-    let msg2_key2 = build_signed_mesh_msg(node_a_id, node_b_id, 2, 1, &key2, "rot-02", 50_001_000_000);
+    let msg2_key2 =
+        build_signed_mesh_msg(node_a_id, node_b_id, 2, 1, &key2, "rot-02", 50_001_000_000);
     let frame2 = msg2_key2.encode_to_vec();
     let outcome2_fail = validator_v1.validate_frame(&frame2, node_a_id, 100_001_000_000);
     assert!(
-        matches!(outcome2_fail.into_result(), Err(ValidationError::InvalidSignature(_))),
+        matches!(
+            outcome2_fail.into_result(),
+            Err(ValidationError::InvalidSignature(_))
+        ),
         "Frame signed with un-enrolled rotated key must be rejected"
     );
 
@@ -401,15 +394,22 @@ async fn test_c06_b04_peer_key_rotation_and_revocation() {
 
     // 4. Dot 2 signed with Key 2 is now presented -> ADMITTED
     let outcome2_ok = validator_v2.validate_frame(&frame2, node_a_id, 100_002_000_000);
-    assert!(outcome2_ok.is_ok(), "Dot 2 signed with rotated Key 2 must be admitted cleanly after rotation");
-    assert_eq!(outcome2_ok.unwrap().grants_local_action_authority, false);
+    assert!(
+        outcome2_ok.is_ok(),
+        "Dot 2 signed with rotated Key 2 must be admitted cleanly after rotation"
+    );
+    assert!(!outcome2_ok.unwrap().grants_local_action_authority);
 
     // 5. Old Key 1 is now revoked! Any subsequent dot signed with Key 1 is rejected
-    let msg3_key1 = build_signed_mesh_msg(node_a_id, node_b_id, 3, 1, &key1, "rot-03", 50_002_000_000);
+    let msg3_key1 =
+        build_signed_mesh_msg(node_a_id, node_b_id, 3, 1, &key1, "rot-03", 50_002_000_000);
     let frame3 = msg3_key1.encode_to_vec();
     let outcome3_revoked = validator_v2.validate_frame(&frame3, node_a_id, 100_003_000_000);
     assert!(
-        matches!(outcome3_revoked.into_result(), Err(ValidationError::InvalidSignature(_))),
+        matches!(
+            outcome3_revoked.into_result(),
+            Err(ValidationError::InvalidSignature(_))
+        ),
         "Frame signed with revoked Key 1 must be rejected"
     );
 

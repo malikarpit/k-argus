@@ -277,6 +277,8 @@ class TestLiveDistributedMesh(unittest.TestCase):
         print("=" * 78)
 
         cls.tmp_dir = tempfile.mkdtemp(prefix="kargus_live_mesh_")
+        # Registered before generation so setup failure also removes owned keys.
+        cls.addClassCleanup(shutil.rmtree, cls.tmp_dir, ignore_errors=True)
         cls.cert_dir = os.path.join(cls.tmp_dir, "certs")
 
         # Generate SPIFFE certificates

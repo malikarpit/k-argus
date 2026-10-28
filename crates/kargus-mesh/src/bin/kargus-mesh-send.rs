@@ -34,6 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut evidence_key_path: Option<String> = None;
     let mut custom_payload_type: Option<String> = None;
     let mut message_count: usize = 1;
+    let mut start_dot: u64 = 1;
 
     let mut i = 1;
     while i < args.len() {
@@ -44,6 +45,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     .map_err(|_| "--count must be an integer between 1 and 65536")?;
                 if !(1..=MAX_MESSAGE_COUNT).contains(&message_count) {
                     return Err("--count must be an integer between 1 and 65536".into());
+                }
+                i += 2;
+            }
+            "--sequence-dot" | "--start-dot" if i + 1 < args.len() => {
+                start_dot = args[i + 1]
+                    .parse::<u64>()
+                    .map_err(|_| "--sequence-dot must be an integer between 1 and 18446744073709551615")?;
+                if start_dot == 0 {
+                    return Err("--sequence-dot must be nonzero".into());
                 }
                 i += 2;
             }
@@ -88,7 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--help" | "-h" => {
-                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--payload-type TYPE] [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536]");
+                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--payload-type TYPE] [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536] [--sequence-dot DOT]");
                 return Ok(());
             }
             _ => {
@@ -258,20 +268,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     for m_idx in 1..=message_count {
         let now_ns = kargus_common::try_monotonic_now_ns()?;
+        let current_dot = start_dot
+            .checked_add((m_idx - 1) as u64)
+            .ok_or("sequence dot overflow")?;
 
-        let msg_id = format!("550e8400-e29b-41d4-a716-{:012x}", m_idx);
+        let msg_id = format!("550e8400-e29b-41d4-a716-{:012x}", current_dot);
         let message = MeshEvidenceMessage {
             header: Some(MeshHeader {
                 message_id: msg_id.clone(),
                 sender_spiffe_id: sender_spiffe_id.clone(),
                 recipient_spiffe_id: recipient_spiffe_id.clone(),
-                sequence_dot: m_idx as u64,
+                sequence_dot: current_dot,
                 sender_incarnation: 1,
                 send_timestamp_ns: now_ns,
             }),
             evidence: Some(evidence.clone()),
             payload_digest: payload_digest.clone(),
-            trace_id: format!("trace-mesh-send-{:04}", m_idx),
+            trace_id: format!("trace-mesh-send-{:04}", current_dot),
         };
 
         let mut frame_bytes = Vec::new();

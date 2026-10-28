@@ -96,7 +96,8 @@ fn build_test_mesh_frame(
 
 #[tokio::test]
 async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_c06_b03_sep_{}", std::process::id()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("kargus_test_c06_b03_sep_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -107,7 +108,9 @@ async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
     let mut outbound_spool = OutboundPeerOutbox::open(&outbound_path, 4096).unwrap();
 
     // Enqueue to inbound spool
-    inbound_spool.enqueue(b"inbound-evidence-to-assessor").unwrap();
+    inbound_spool
+        .enqueue(b"inbound-evidence-to-assessor")
+        .unwrap();
     assert_eq!(
         inbound_spool.pending_bytes().unwrap(),
         (SPOOL_HEADER_LEN + b"inbound-evidence-to-assessor".len()) as u64
@@ -115,7 +118,9 @@ async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
     assert_eq!(outbound_spool.pending_bytes().unwrap(), 0);
 
     // Enqueue to outbound spool
-    outbound_spool.enqueue(b"outbound-evidence-to-peer-node").unwrap();
+    outbound_spool
+        .enqueue(b"outbound-evidence-to-peer-node")
+        .unwrap();
     assert_eq!(
         outbound_spool.pending_bytes().unwrap(),
         (SPOOL_HEADER_LEN + b"outbound-evidence-to-peer-node".len()) as u64
@@ -129,7 +134,8 @@ async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
 
 #[tokio::test]
 async fn test_c06_b03_persist_before_ack_and_crash_safety() {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_c06_b03_crash_{}", std::process::id()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("kargus_test_c06_b03_crash_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
     let spool_path = temp_dir.join("persist_ack.spool");
@@ -146,13 +152,14 @@ async fn test_c06_b03_persist_before_ack_and_crash_safety() {
         assert_eq!(on_disk_len, expected_len);
     }
 
-    // 2. Simulate torn write / process kill mid-append: append corrupted trailing bytes
+    // 2. Simulate torn write / process kill mid-append: append corrupted trailing bytes of an in-progress append
     {
-        let mut file = OpenOptions::new()
-            .append(true)
-            .open(&spool_path)
-            .unwrap();
-        file.write_all(b"KGSP_TORN_WRITE_CORRUPTION_DATA").unwrap();
+        let mut file = OpenOptions::new().append(true).open(&spool_path).unwrap();
+        let mut torn_bytes = Vec::with_capacity(31);
+        torn_bytes.extend_from_slice(b"KGSP");
+        torn_bytes.extend_from_slice(&1u16.to_be_bytes());
+        torn_bytes.extend_from_slice(b"ORN_WRITE_CORRUPTION_DATA");
+        file.write_all(&torn_bytes).unwrap();
         file.sync_data().unwrap();
     }
 
@@ -165,7 +172,10 @@ async fn test_c06_b03_persist_before_ack_and_crash_safety() {
         let spool = DurableSpool::open(&spool_path, 8192).unwrap();
         assert_eq!(spool.pending_bytes().unwrap(), expected_len);
         assert_eq!(
-            spool.metrics().records_corrupted_truncated.load(Ordering::Relaxed),
+            spool
+                .metrics()
+                .records_corrupted_truncated
+                .load(Ordering::Relaxed),
             1
         );
     }
@@ -175,7 +185,8 @@ async fn test_c06_b03_persist_before_ack_and_crash_safety() {
 
 #[tokio::test]
 async fn test_c06_b03_queue_expiry_dropped_while_queued() {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_c06_b03_expiry_{}", std::process::id()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("kargus_test_c06_b03_expiry_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
     let spool_path = temp_dir.join("expiry.spool");
@@ -184,9 +195,13 @@ async fn test_c06_b03_queue_expiry_dropped_while_queued() {
     let mut spool = DurableSpool::open(&spool_path, 8192).unwrap();
 
     // Record 1: expired authority (expires at t = 100_000 ns)
-    spool.enqueue_with_expiry(b"stale-expired-authority", 100_000).unwrap();
+    spool
+        .enqueue_with_expiry(b"stale-expired-authority", 100_000)
+        .unwrap();
     // Record 2: valid fresh authority (expires at t = 500_000 ns)
-    spool.enqueue_with_expiry(b"valid-fresh-authority", 500_000).unwrap();
+    spool
+        .enqueue_with_expiry(b"valid-fresh-authority", 500_000)
+        .unwrap();
 
     let listener = tokio::net::UnixListener::bind(&sock_path).unwrap();
     let sock_path_str = sock_path.to_str().unwrap().to_string();
@@ -222,7 +237,10 @@ async fn test_c06_b03_queue_expiry_dropped_while_queued() {
 
 #[tokio::test]
 async fn test_c06_b03_crash_restart_idempotent_admission_history() {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_c06_b03_history_{}", std::process::id()));
+    let temp_dir = std::env::temp_dir().join(format!(
+        "kargus_test_c06_b03_history_{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -257,15 +275,22 @@ async fn test_c06_b03_crash_restart_idempotent_admission_history() {
 
     // 1. Initial Admission: dot 1 admitted successfully
     let outcome1 = validator.validate_frame(&frame_dot1, sender_id, 100_000_000_000);
-    assert!(outcome1.is_ok(), "Dot 1 must be admitted on first presentation: {:?}", outcome1);
+    assert!(
+        outcome1.is_ok(),
+        "Dot 1 must be admitted on first presentation: {:?}",
+        outcome1
+    );
     let admitted1 = outcome1.unwrap();
     assert_eq!(admitted1.sequence_dot, 1);
-    assert_eq!(admitted1.grants_local_action_authority, false);
+    assert!(!admitted1.grants_local_action_authority);
 
     // 2. Immediate Replay Rejection (in-memory)
     let replay_outcome = validator.validate_frame(&frame_dot1, sender_id, 100_005_000_000);
     assert!(
-        matches!(replay_outcome.into_result(), Err(ValidationError::ReplayDetected { .. })),
+        matches!(
+            replay_outcome.into_result(),
+            Err(ValidationError::ReplayDetected { .. })
+        ),
         "Replayed frame must be rejected"
     );
 
@@ -283,7 +308,8 @@ async fn test_c06_b03_crash_restart_idempotent_admission_history() {
 
     // 4. Post-Crash Replay Rejection:
     // Replaying dot 1 after crash MUST still be rejected by recovered persistent state!
-    let post_crash_replay = recovered_validator.validate_frame(&frame_dot1, sender_id, 100_010_000_000);
+    let post_crash_replay =
+        recovered_validator.validate_frame(&frame_dot1, sender_id, 100_010_000_000);
     assert!(
         matches!(post_crash_replay.into_result(), Err(ValidationError::ReplayDetected { .. })),
         "Persistent history must survive restart and reject replayed dot 1 without forging fresh authority"
@@ -300,7 +326,11 @@ async fn test_c06_b03_crash_restart_idempotent_admission_history() {
         50_001_000_000,
     );
     let outcome2 = recovered_validator.validate_frame(&frame_dot2, sender_id, 100_015_000_000);
-    assert!(outcome2.is_ok(), "Dot 2 must be admitted cleanly after crash recovery: {:?}", outcome2);
+    assert!(
+        outcome2.is_ok(),
+        "Dot 2 must be admitted cleanly after crash recovery: {:?}",
+        outcome2
+    );
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }

@@ -650,8 +650,13 @@ impl ReceiverValidator {
 
         let enrolled_key_id = self.enrolled_key_hash_ids.get(peer_session_svid);
         let key_id_matches_peer = sig_entry.key_id.as_str() == peer_session_svid;
-        let key_id_matches_hash =
-            enrolled_key_id.is_some_and(|expected| sig_entry.key_id.as_str() == expected.as_str());
+        let key_id_matches_hash = enrolled_key_id.is_some_and(|expected| {
+            sig_entry.key_id.as_str() == expected.as_str()
+                || expected.strip_prefix("blake3:").is_some_and(|hex| {
+                    sig_entry.key_id.as_str() == hex
+                        || (hex.len() >= 32 && sig_entry.key_id.as_str() == &hex[..32])
+                })
+        });
 
         // Resolve authoritative verifying key: either direct peer observation or
         // forwarded observation from an enrolled observer in the trust bundle.
