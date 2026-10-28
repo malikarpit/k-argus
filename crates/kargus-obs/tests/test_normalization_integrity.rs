@@ -4,10 +4,9 @@
 
 use kargus_common::{
     CanonicalProcessAnchor, KargusConnectPayloadRaw, KargusEventRecord, KargusFilePayloadRaw,
-    KargusLifecyclePayloadRaw, KARGUS_CONNECT_FLAG_NON_IP, KARGUS_EVENT_CONNECT,
-    KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC,
-    KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_EXIT,
-    KARGUS_LIFECYCLE_FORK,
+    KargusLifecyclePayloadRaw, KARGUS_CONNECT_FLAG_NON_IP, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
+    KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_FILE_FLAG_DELETED,
+    KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK,
 };
 use kargus_obs::normalizer::proto::*;
 use kargus_obs::normalizer::ReusableNormalizer;
@@ -116,7 +115,8 @@ fn test_zero_temporal_points_rejected() {
 fn test_nil_and_empty_boot_uuid_rejected() {
     let mut event = make_base_event();
     if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
-        exec.anchor.as_mut().unwrap().host_boot_uuid = "00000000-0000-0000-0000-000000000000".to_string();
+        exec.anchor.as_mut().unwrap().host_boot_uuid =
+            "00000000-0000-0000-0000-000000000000".to_string();
     }
     assert!(matches!(
         ObservationValidator::validate(&event, 50_000),
@@ -266,7 +266,10 @@ fn test_normalizer_preserves_temporal_inversion_without_clamping() {
     let obs = normalizer.normalize(&record, 55_000_000).unwrap();
     let temporal = obs.temporal.as_ref().unwrap();
     assert_eq!(temporal.event_time_ns, 50_000_000);
-    assert_eq!(temporal.observe_time_ns, 40_000_000, "Must NOT clamp inverted observe_time_ns");
+    assert_eq!(
+        temporal.observe_time_ns, 40_000_000,
+        "Must NOT clamp inverted observe_time_ns"
+    );
 
     // Subsequent validation MUST reject this event fail-closed
     let res = ObservationValidator::validate(&obs, 55_000_000);
@@ -304,12 +307,17 @@ fn test_normalizer_unpopulated_boot_uuid_remains_empty_not_nil() {
     record.payload[..test_path.len()].copy_from_slice(test_path);
     record.payload_len = test_path.len() as u32;
 
-    let obs = normalizer.normalize(&record, now.saturating_sub(2_000_000)).unwrap();
+    let obs = normalizer
+        .normalize(&record, now.saturating_sub(2_000_000))
+        .unwrap();
     if let Some(ObservationPayload::Exec(ref exec)) = obs.payload {
         let anchor = exec.anchor.as_ref().unwrap();
         // If system boot id is not cached (e.g. non-Linux host), it must remain empty, NEVER nil UUID
         if anchor.host_boot_uuid.is_empty() {
-            assert_ne!(anchor.host_boot_uuid, "00000000-0000-0000-0000-000000000000");
+            assert_ne!(
+                anchor.host_boot_uuid,
+                "00000000-0000-0000-0000-000000000000"
+            );
             assert!(matches!(
                 ObservationValidator::validate(&obs, now),
                 Err(ValidationError::InvalidBootUuid(_))
@@ -324,21 +332,25 @@ fn test_socket_connect_modality_normalization_and_validation() {
     let now = kargus_common::clock::try_boottime_now_ns().unwrap();
 
     // 1. Raw IPv4 connect record
-    let mut record = KargusEventRecord::default();
-    record.magic = KARGUS_EVENT_MAGIC;
-    record.event_type = KARGUS_EVENT_CONNECT;
-    record.timestamp_ns = now.saturating_sub(20_000_000);
-    record.observe_time_ns = now.saturating_sub(10_000_000);
+    let mut record = KargusEventRecord {
+        magic: KARGUS_EVENT_MAGIC,
+        event_type: KARGUS_EVENT_CONNECT,
+        timestamp_ns: now.saturating_sub(20_000_000),
+        observe_time_ns: now.saturating_sub(10_000_000),
+        ..Default::default()
+    };
     record.anchor.host_pid = 4321;
     record.anchor.pidfd_birth_nsec = 500_000;
     record.anchor.mnt_ns_id = 4026531840;
     record.anchor.cgroup_uuid[0..8].copy_from_slice(&24576u64.to_le_bytes());
 
-    let mut connect_raw = KargusConnectPayloadRaw::default();
-    connect_raw.family = 2; // AF_INET
-    connect_raw.dport = 443;
-    connect_raw.addrlen = 16;
-    connect_raw.protocol = 6; // IPPROTO_TCP
+    let mut connect_raw = KargusConnectPayloadRaw {
+        family: 2, // AF_INET
+        dport: 443,
+        addrlen: 16,
+        protocol: 6, // IPPROTO_TCP
+        ..Default::default()
+    };
     connect_raw.dst_ip[0..4].copy_from_slice(&[192, 168, 1, 50]);
     let raw_bytes = unsafe {
         std::slice::from_raw_parts(
@@ -373,10 +385,12 @@ fn test_socket_connect_modality_normalization_and_validation() {
     assert!(ObservationValidator::validate(&event, now).is_ok());
 
     // 2. Raw AF_UNIX connect record
-    let mut unix_raw = KargusConnectPayloadRaw::default();
-    unix_raw.family = 1; // AF_UNIX
-    unix_raw.addrlen = 110;
-    unix_raw.connect_flags = KARGUS_CONNECT_FLAG_NON_IP;
+    let mut unix_raw = KargusConnectPayloadRaw {
+        family: 1, // AF_UNIX
+        addrlen: 110,
+        connect_flags: KARGUS_CONNECT_FLAG_NON_IP,
+        ..Default::default()
+    };
     let path = b"/var/run/kargus.sock";
     unix_raw.unix_path[..path.len()].copy_from_slice(path);
     let unix_bytes = unsafe {
@@ -407,22 +421,26 @@ fn test_file_open_modality_normalization_and_validation() {
     let now = kargus_common::clock::try_boottime_now_ns().unwrap();
 
     // 1. Raw Read-Only File Record (/etc/hosts)
-    let mut record = KargusEventRecord::default();
-    record.magic = KARGUS_EVENT_MAGIC;
-    record.event_type = KARGUS_EVENT_FILE;
-    record.timestamp_ns = now.saturating_sub(20_000_000);
-    record.observe_time_ns = now.saturating_sub(10_000_000);
+    let mut record = KargusEventRecord {
+        magic: KARGUS_EVENT_MAGIC,
+        event_type: KARGUS_EVENT_FILE,
+        timestamp_ns: now.saturating_sub(20_000_000),
+        observe_time_ns: now.saturating_sub(10_000_000),
+        ..Default::default()
+    };
     record.anchor.host_pid = 5678;
     record.anchor.pidfd_birth_nsec = 800_000;
     record.anchor.mnt_ns_id = 4026531840;
     record.anchor.cgroup_uuid[0..8].copy_from_slice(&24576u64.to_le_bytes());
 
-    let mut file_raw = KargusFilePayloadRaw::default();
-    file_raw.open_flags = 0; // O_RDONLY
-    file_raw.mode = 0o644;
-    file_raw.inode = 12345;
-    file_raw.dev = 2049;
-    file_raw.file_flags = 0;
+    let mut file_raw = KargusFilePayloadRaw {
+        open_flags: 0, // O_RDONLY
+        mode: 0o644,
+        inode: 12345,
+        dev: 2049,
+        file_flags: 0,
+        ..Default::default()
+    };
     let path = b"/etc/hosts\0";
     file_raw.path[..path.len()].copy_from_slice(path);
     file_raw.path_len = path.len() as u32;
@@ -461,12 +479,14 @@ fn test_file_open_modality_normalization_and_validation() {
     assert!(ObservationValidator::validate(&event, now).is_ok());
 
     // 2. Raw Write-Intent & Deleted File Record
-    let mut file_wr = KargusFilePayloadRaw::default();
-    file_wr.open_flags = 0o102; // O_CREAT | O_RDWR
-    file_wr.mode = 0o755;
-    file_wr.inode = 99999;
-    file_wr.dev = 2049;
-    file_wr.file_flags = KARGUS_FILE_FLAG_WRITE_INTENT | KARGUS_FILE_FLAG_DELETED;
+    let mut file_wr = KargusFilePayloadRaw {
+        open_flags: 0o102, // O_CREAT | O_RDWR
+        mode: 0o755,
+        inode: 99999,
+        dev: 2049,
+        file_flags: KARGUS_FILE_FLAG_WRITE_INTENT | KARGUS_FILE_FLAG_DELETED,
+        ..Default::default()
+    };
     let del_path = b"/tmp/payload (deleted)\0";
     file_wr.path[..del_path.len()].copy_from_slice(del_path);
     file_wr.path_len = del_path.len() as u32;
@@ -479,7 +499,9 @@ fn test_file_open_modality_normalization_and_validation() {
     };
     record.payload[..wr_bytes.len()].copy_from_slice(wr_bytes);
 
-    let norm_wr = normalizer.normalize(&record, now.saturating_sub(2_000_000)).unwrap();
+    let norm_wr = normalizer
+        .normalize(&record, now.saturating_sub(2_000_000))
+        .unwrap();
     if let Some(ObservationPayload::File(ref file)) = norm_wr.payload {
         assert_eq!(file.file_path, "/tmp/payload (deleted)");
         assert_eq!(
@@ -501,22 +523,26 @@ fn test_lifecycle_modality_normalization_and_validation() {
     let now = kargus_common::clock::try_boottime_now_ns().unwrap();
 
     // 1. Raw FORK Event with Child Anchor
-    let mut record = KargusEventRecord::default();
-    record.magic = KARGUS_EVENT_MAGIC;
-    record.event_type = KARGUS_EVENT_LIFECYCLE;
-    record.timestamp_ns = now.saturating_sub(20_000_000);
-    record.observe_time_ns = now.saturating_sub(10_000_000);
+    let mut record = KargusEventRecord {
+        magic: KARGUS_EVENT_MAGIC,
+        event_type: KARGUS_EVENT_LIFECYCLE,
+        timestamp_ns: now.saturating_sub(20_000_000),
+        observe_time_ns: now.saturating_sub(10_000_000),
+        ..Default::default()
+    };
     record.anchor.host_pid = 5678;
     record.anchor.pidfd_birth_nsec = 800_000;
     record.anchor.mnt_ns_id = 4026531840;
     record.anchor.cgroup_uuid[0..8].copy_from_slice(&24576u64.to_le_bytes());
 
-    let mut lc_fork = KargusLifecyclePayloadRaw::default();
-    lc_fork.lifecycle_subtype = KARGUS_LIFECYCLE_FORK;
-    lc_fork.child_pid = 7890;
-    lc_fork.exit_code = 0;
-    lc_fork.new_uid = 1000;
-    lc_fork.new_gid = 1000;
+    let mut lc_fork = KargusLifecyclePayloadRaw {
+        lifecycle_subtype: KARGUS_LIFECYCLE_FORK,
+        child_pid: 7890,
+        exit_code: 0,
+        new_uid: 1000,
+        new_gid: 1000,
+        ..Default::default()
+    };
     lc_fork.child_anchor.host_pid = 7890;
     lc_fork.child_anchor.pidfd_birth_nsec = 900_000;
     lc_fork.child_anchor.mnt_ns_id = 4026531840;
@@ -567,12 +593,14 @@ fn test_lifecycle_modality_normalization_and_validation() {
     assert!(ObservationValidator::validate(&event, now).is_ok());
 
     // 2. Raw EXIT Event
-    let mut lc_exit = KargusLifecyclePayloadRaw::default();
-    lc_exit.lifecycle_subtype = KARGUS_LIFECYCLE_EXIT;
-    lc_exit.child_pid = 7890;
-    lc_exit.exit_code = 137; // SIGKILL (128 + 9)
-    lc_exit.new_uid = 1000;
-    lc_exit.new_gid = 1000;
+    let lc_exit = KargusLifecyclePayloadRaw {
+        lifecycle_subtype: KARGUS_LIFECYCLE_EXIT,
+        child_pid: 7890,
+        exit_code: 137, // SIGKILL (128 + 9)
+        new_uid: 1000,
+        new_gid: 1000,
+        ..Default::default()
+    };
 
     let exit_bytes = unsafe {
         std::slice::from_raw_parts(
@@ -582,7 +610,9 @@ fn test_lifecycle_modality_normalization_and_validation() {
     };
     record.payload[..exit_bytes.len()].copy_from_slice(exit_bytes);
 
-    let norm_exit = normalizer.normalize(&record, now.saturating_sub(2_000_000)).unwrap();
+    let norm_exit = normalizer
+        .normalize(&record, now.saturating_sub(2_000_000))
+        .unwrap();
     if let Some(ObservationPayload::Lifecycle(ref lc)) = norm_exit.payload {
         assert_eq!(lc.lifecycle_subtype, KARGUS_LIFECYCLE_EXIT);
         assert_eq!(lc.child_pid, 7890);
@@ -591,5 +621,3 @@ fn test_lifecycle_modality_normalization_and_validation() {
         panic!("Expected ObservationPayload::Lifecycle");
     }
 }
-
-

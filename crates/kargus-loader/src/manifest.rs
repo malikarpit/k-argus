@@ -113,7 +113,11 @@ impl BpfProbeManifest {
     }
 
     /// Validates whether a release version string meets minimum LTS version.
-    pub fn check_kernel_version_str(release: &str, min_major: u32, min_minor: u32) -> io::Result<()> {
+    pub fn check_kernel_version_str(
+        release: &str,
+        min_major: u32,
+        min_minor: u32,
+    ) -> io::Result<()> {
         let mut parts = release.split('.');
         let major = parts
             .next()

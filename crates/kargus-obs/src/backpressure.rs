@@ -182,14 +182,27 @@ impl RecoveryRateLimiter {
 /// Asserts the invariant: Total Inputs = Admitted + Dropped + Rejected.
 #[derive(Debug, Default)]
 pub struct LossAccountingLedger {
+    pub payload_encoding_rejected: AtomicU64,
+    pub signed_events: AtomicU64,
+    pub egress_attempted: AtomicU64,
+    pub egress_enqueued: AtomicU64,
+    pub egress_encoding_rejected: AtomicU64,
+    pub mesh_egress_attempted: AtomicU64,
+    pub mesh_egress_enqueued: AtomicU64,
+    pub mesh_egress_encoding_rejected: AtomicU64,
     pub kernel_received: AtomicU64,
     pub kernel_drops: AtomicU64,
     pub broker_validated: AtomicU64,
     pub broker_rejected: AtomicU64,
     pub broker_queue_drops: AtomicU64,
     pub dedup_duplicates: AtomicU64,
+    pub egress_rejected: AtomicU64,
     pub egress_sent: AtomicU64,
     pub egress_drops: AtomicU64,
+    pub egress_abandoned: AtomicU64,
+    pub egress_unknown: AtomicU64,
+    pub mesh_egress_abandoned: AtomicU64,
+    pub mesh_egress_unknown: AtomicU64,
     pub mesh_egress_sent: AtomicU64,
     pub mesh_egress_drops: AtomicU64,
 }
@@ -200,7 +213,8 @@ impl LossAccountingLedger {
     }
 
     pub fn record_kernel_batch(&self, count: usize, drops_delta: u64) {
-        self.kernel_received.fetch_add(count as u64, Ordering::Relaxed);
+        self.kernel_received
+            .fetch_add(count as u64, Ordering::Relaxed);
         if drops_delta > 0 {
             self.kernel_drops.fetch_add(drops_delta, Ordering::Relaxed);
         }
@@ -230,12 +244,65 @@ impl LossAccountingLedger {
         self.egress_drops.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub fn record_egress_abandoned(&self) {
+        self.egress_abandoned.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_egress_unknown(&self) {
+        self.egress_unknown.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_mesh_egress_abandoned(&self) {
+        self.mesh_egress_abandoned.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn record_mesh_egress_unknown(&self) {
+        self.mesh_egress_unknown.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn record_mesh_egress_success(&self) {
         self.mesh_egress_sent.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn record_mesh_egress_drop(&self) {
         self.mesh_egress_drops.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Validation and downstream drops are separate stages: an already validated
+    /// frame dropped by egress must not be counted as a second kernel input.
+    pub fn is_broker_stage_accounting_closed(&self) -> bool {
+        let n = |v: &AtomicU64| v.load(Ordering::Relaxed);
+        n(&self.kernel_received) == n(&self.broker_validated) + n(&self.broker_rejected)
+            && n(&self.broker_validated)
+                == n(&self.payload_encoding_rejected)
+                    + n(&self.dedup_duplicates)
+                    + n(&self.signed_events)
+    }
+
+    pub fn is_local_egress_accounting_closed(&self) -> bool {
+        let n = |v: &AtomicU64| v.load(Ordering::Relaxed);
+        n(&self.egress_attempted)
+            == n(&self.egress_enqueued)
+                + n(&self.egress_encoding_rejected)
+                + n(&self.broker_queue_drops)
+            && n(&self.egress_enqueued)
+                == n(&self.egress_sent)
+                    + n(&self.egress_rejected)
+                    + n(&self.egress_drops)
+                    + n(&self.egress_abandoned)
+                    + n(&self.egress_unknown)
+    }
+
+    pub fn is_mesh_egress_accounting_closed(&self) -> bool {
+        let n = |v: &AtomicU64| v.load(Ordering::Relaxed);
+        n(&self.mesh_egress_attempted)
+            == n(&self.mesh_egress_enqueued)
+                + n(&self.mesh_egress_encoding_rejected)
+                + n(&self.mesh_egress_drops)
+            && n(&self.mesh_egress_enqueued)
+                == n(&self.mesh_egress_sent)
+                    + n(&self.mesh_egress_abandoned)
+                    + n(&self.mesh_egress_unknown)
     }
 
     /// Computes total telemetry lost across kernel and broker pipelines.
@@ -365,4 +432,3 @@ mod tests {
         assert_eq!(ledger.total_loss(), 30); // 20 + 5 + 5
     }
 }
-

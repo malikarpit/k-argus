@@ -21,6 +21,11 @@ UdsStreamListener::Channel::Channel(Channel&& other) noexcept
       client_fd(other.client_fd),
       rx_buffer(std::move(other.rx_buffer)),
       rx_offset(other.rx_offset),
+      protocol_version(other.protocol_version),
+      negotiated_window(other.negotiated_window),
+      negotiated(other.negotiated),close_after_tx(other.close_after_tx),
+      tx_buffer(other.tx_buffer),
+      tx_size(other.tx_size),tx_offset(other.tx_offset),
       allowed_uid(other.allowed_uid),
       last_client_activity(other.last_client_activity),
       current_frame_started(other.current_frame_started) {
@@ -40,6 +45,10 @@ UdsStreamListener::Channel& UdsStreamListener::Channel::operator=(Channel&& othe
         client_fd = other.client_fd;
         rx_buffer = std::move(other.rx_buffer);
         rx_offset = other.rx_offset;
+        protocol_version=other.protocol_version;
+        negotiated_window=other.negotiated_window;
+        negotiated=other.negotiated;close_after_tx=other.close_after_tx;
+        tx_buffer=other.tx_buffer;tx_size=other.tx_size;tx_offset=other.tx_offset;
         allowed_uid = other.allowed_uid;
         last_client_activity = other.last_client_activity;
         current_frame_started = other.current_frame_started;
@@ -60,6 +69,7 @@ void UdsStreamListener::Channel::reset_client() {
     }
     rx_buffer.clear();
     rx_offset = 0;
+    tx_size=tx_offset=0;negotiated=false;negotiated_window=1;close_after_tx=false;
     last_client_activity = {};
     current_frame_started = {};
 }
@@ -236,8 +246,23 @@ void UdsStreamListener::stop() {
     peer_channel_.stop();
 }
 
-int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ChannelFrameCallback& callback) {
+int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback) {
     if (ch.client_fd < 0) return 0;
+    auto flush = [&]() {
+        while(ch.tx_offset<ch.tx_size) {
+            const auto count=::send(ch.client_fd,ch.tx_buffer.data()+ch.tx_offset,ch.tx_size-ch.tx_offset,MSG_NOSIGNAL);
+            if(count>0) {ch.tx_offset+=static_cast<size_t>(count);continue;}
+            if(count<0&&errno==EINTR) continue;
+            if(count<0&&(errno==EAGAIN||errno==EWOULDBLOCK)) return true;
+            return false;
+        }
+        ch.tx_size=ch.tx_offset=0;
+        return true;
+    };
+    if(!flush()) {ch.reset_client();return 0;}
+    if(ch.tx_size!=0) return 0;
+    if(ch.close_after_tx) {ch.reset_client();return 0;}
+    if(ch.protocol_version==1) ch.negotiated=true;
 
     bool close_after_dispatch = (revents & (POLLERR | POLLNVAL)) != 0;
     const bool peer_hung_up = (revents & POLLHUP) != 0;
@@ -245,9 +270,23 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressCh
 
     if ((revents & POLLIN) != 0 || peer_hung_up) {
         constexpr int kMaxFramesPerPoll = 64;
-        while (!close_after_dispatch && frames_dispatched < kMaxFramesPerPoll) {
+        while (!close_after_dispatch && frames_dispatched < std::min(kMaxFramesPerPoll,static_cast<int>(ch.protocol_version==2?ch.negotiated_window:64))) {
             size_t bytes_needed = 0;
-            if (ch.rx_buffer.size() < 4) {
+            if(!ch.negotiated) {
+                if(ch.rx_buffer.size()==8) {
+                    std::array<uint8_t,8> hello{};
+                    std::copy_n(ch.rx_buffer.begin(),8,hello.begin());
+                    const auto window=local_v2_window(hello);
+                    if(!window) {close_after_dispatch=true;break;}
+                    ch.negotiated_window=*window;ch.negotiated=true;
+                    std::copy(hello.begin(),hello.end(),ch.tx_buffer.begin());ch.tx_size=8;
+                    ch.rx_buffer.clear();
+                    if(!flush()) {close_after_dispatch=true;break;}
+                    if(ch.tx_size!=0) break;
+                    continue;
+                }
+                bytes_needed=8-ch.rx_buffer.size();
+            } else if (ch.rx_buffer.size() < 4) {
                 bytes_needed = 4 - ch.rx_buffer.size();
             } else {
                 const uint8_t* header = ch.rx_buffer.data();
@@ -261,10 +300,15 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressCh
                 }
                 const size_t frame_size = 4 + static_cast<size_t>(frame_len);
                 if (ch.rx_buffer.size() == frame_size) {
-                    callback(channel_type, ch.rx_buffer.data() + 4, frame_len);
-                    // Send 4-byte receiver receipt ACK_OK (0x00000000) for end-to-end delivery proof (R-05)
-                    uint8_t ack_payload[4] = {0, 0, 0, 0};
-                    ::send(ch.client_fd, ack_payload, sizeof(ack_payload), MSG_NOSIGNAL);
+                    const auto receipt=callback(channel_type, ch.rx_buffer.data() + 4, frame_len);
+                    // Legacy ACK_OK remains a transport receipt, not admission.
+                    // V2 encodes the application's actual typed admission result.
+                    const auto encoded=receipt.encode();
+                    const size_t count=ch.protocol_version==2?encoded.size():4;
+                    if(ch.tx_size+count>ch.tx_buffer.size()) {close_after_dispatch=true;break;}
+                    if(ch.protocol_version==2) std::copy(encoded.begin(),encoded.end(),ch.tx_buffer.begin()+ch.tx_size);
+                    else std::fill_n(ch.tx_buffer.begin()+ch.tx_size,4,0);
+                    ch.tx_size+=count;
                     ch.rx_buffer.clear();
                     ch.current_frame_started = std::chrono::steady_clock::now();
                     frames_dispatched++;
@@ -303,8 +347,11 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressCh
         }
     }
 
-    if (close_after_dispatch) {
+    if(!flush()) {
         ch.reset_client();
+    } else if(close_after_dispatch) {
+        if(ch.tx_size==0) ch.reset_client();
+        else ch.close_after_tx=true;
     }
     return frames_dispatched;
 }
@@ -315,7 +362,19 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const FrameCallback& ca
     });
 }
 
+bool UdsStreamListener::set_local_protocol_version(uint16_t version) noexcept {
+    if(local_channel_.server_fd>=0||(version!=1&&version!=2))return false;
+    local_channel_.protocol_version=version;return true;
+}
+
 int UdsStreamListener::poll_and_dispatch(int timeout_ms, const ChannelFrameCallback& callback) {
+    return poll_and_dispatch_receipts(timeout_ms,[&](IngressChannel channel,const uint8_t* data,size_t len) {
+        callback(channel,data,len);
+        return LocalReceipt{};
+    });
+}
+
+int UdsStreamListener::poll_and_dispatch_receipts(int timeout_ms, const ReceiptFrameCallback& callback) {
     if (local_channel_.server_fd < 0 && peer_channel_.server_fd < 0) return -1;
 
     constexpr auto kClientIdleTimeout = std::chrono::seconds(2);
@@ -352,7 +411,7 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const ChannelFrameCallb
     if (local_channel_.client_fd >= 0) {
         local_cli_idx = static_cast<int>(nfds);
         pfds[nfds].fd = local_channel_.client_fd;
-        pfds[nfds].events = static_cast<short>(POLLIN | POLLHUP | POLLERR);
+        pfds[nfds].events = static_cast<short>(POLLIN | POLLHUP | POLLERR | (local_channel_.tx_size?POLLOUT:0));
         pfds[nfds].revents = 0;
         nfds++;
     }
@@ -366,7 +425,7 @@ int UdsStreamListener::poll_and_dispatch(int timeout_ms, const ChannelFrameCallb
     if (peer_channel_.client_fd >= 0) {
         peer_cli_idx = static_cast<int>(nfds);
         pfds[nfds].fd = peer_channel_.client_fd;
-        pfds[nfds].events = static_cast<short>(POLLIN | POLLHUP | POLLERR);
+        pfds[nfds].events = static_cast<short>(POLLIN | POLLHUP | POLLERR | (peer_channel_.tx_size?POLLOUT:0));
         pfds[nfds].revents = 0;
         nfds++;
     }

@@ -68,6 +68,12 @@ struct ParsedSignature {
  * Holds exactly one typed payload (exec_payload, connect_payload, file_payload, or lifecycle_payload).
  */
 struct ParsedEvidence {
+    // Selected by successful enrolled-key verification, never by signature order.
+    std::string verified_signer_key_id;
+    uint64_t producer_epoch{0};
+    uint64_t producer_sequence{0};
+    uint32_t clock_domain{0};
+    uint32_t entry_kind{0};
     std::string payload_type;
     std::vector<uint8_t> raw_payload;
     std::vector<ParsedSignature> signatures;
@@ -96,6 +102,8 @@ private:
  * Uses OpenSSL EVP for Ed25519 verification; no cryptographic primitive is
  * implemented here. Parsing is bounded to the 64 KB envelope ceiling.
  */
+enum class EvidenceVerificationFailure { None, Invalid, Unauthenticated };
+
 class ProtoDecoder {
 public:
     static constexpr size_t MAX_FRAME_SIZE = 65536; // 64 KB (INV-E07)
@@ -108,6 +116,11 @@ public:
      */
     static std::optional<VerifiedEvidence> parse_and_verify_evidence_object(
         const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys);
+    // Retain the original overload; typed diagnostics do not expose unverified
+    // observations or turn an authentication failure into an admission binding.
+    static std::optional<VerifiedEvidence> parse_and_verify_evidence_object(
+        const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys,
+        EvidenceVerificationFailure& failure);
 
     /**
      * Converts a ParsedProcessExec into a CausalDagEngine DagNode.
@@ -131,7 +144,7 @@ public:
 
 private:
     static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
-    static bool verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
+    static bool verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
     template <typename T>
     static bool parse_temporal(const uint8_t* data, size_t len, T& out);
     template <typename T>

@@ -40,15 +40,15 @@ if name=='uname':
  print('Linux' if '-s' in args else 'aarch64');sys.exit(0)
 if name=='clang':
  target=Path(args[args.index('-o')+1]);target.write_bytes(b'NEW_OBJECT')
- sys.exit(1 if os.environ.get('FAIL_COMPILE') else 0)
+ sys.exit(1 if os.environ.get('FAIL_COMPILE') or (os.environ.get('FAIL_SECOND_COMPILE') and target.name=='xdp.o') else 0)
 if name=='llvm-strip':
- if os.environ.get('FAIL_STRIP'):
+ if os.environ.get('FAIL_STRIP') or (os.environ.get('FAIL_SECOND_STRIP') and Path(args[-1]).name=='xdp.o'):
   Path(args[-1]).write_bytes(b'CORRUPTED_STRIP_OUTPUT');sys.exit(1)
  sys.exit(0)
 if name=='bpftool':
  if args[:2]==['btf','dump']:
   print('NEW_HEADER');sys.exit(1 if os.environ.get('FAIL_BTF') else 0)
- print('NEW_SKELETON');sys.exit(1 if os.environ.get('FAIL_SKELETON') else 0)
+ print('NEW_SKELETON');sys.exit(1 if os.environ.get('FAIL_SKELETON') or (os.environ.get('FAIL_SECOND_SKELETON') and 'xdp' in args[-1]) else 0)
 sys.exit(3)
 ''')
         self.tool.chmod(0o755)
@@ -100,6 +100,14 @@ sys.exit(3)
         self.assertNotEqual(result.returncode, 0)
         self.assert_old_objects()
 
+    def test_second_object_failures_do_not_publish_the_first_object(self):
+        for failure in ("FAIL_SECOND_COMPILE", "FAIL_SECOND_STRIP"):
+            with self.subTest(failure=failure):
+                result = self.run_make(flags={failure: "1"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_old_objects()
+                self.assertEqual(list(self.source.glob(".objects.*")), [])
+
     def test_failed_btf_generation_preserves_previous_header(self):
         result = self.run_make("vmlinux", flags={"FAIL_BTF": "1"})
         self.assertNotEqual(result.returncode, 0)
@@ -117,9 +125,17 @@ sys.exit(3)
         for name in ["kargus_lsm_exec", "kargus_xdp_filter"]:
             self.assertEqual((self.source / "include" / (name + ".skel.h")).read_bytes(), b"OLD_SKELETON")
 
+    def test_second_skeleton_failure_does_not_publish_the_first_header(self):
+        result = self.run_make("skeleton", flags={"FAIL_SECOND_SKELETON": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        for name in ["kargus_lsm_exec", "kargus_xdp_filter"]:
+            self.assertEqual((self.source / "include" / (name + ".skel.h")).read_bytes(), b"OLD_SKELETON")
+        self.assertEqual(list((self.source / "include").glob(".skeletons.*")), [])
+
     def test_clean_does_not_remove_unrelated_object_files(self):
         unrelated = self.source / "user-object.o"
         unrelated.write_bytes(b"UNRELATED_WORK")
         result = self.run_make("clean")
         self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(unrelated.is_file(), "clean removed unrelated user work")
         self.assertEqual(unrelated.read_bytes(), b"UNRELATED_WORK")

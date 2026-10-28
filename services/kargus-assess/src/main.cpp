@@ -26,6 +26,10 @@
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/baseline_b0.hpp"
 #include "kargus/assess/ipc_server.hpp"
+#include "kargus/assess/local_replay.hpp"
+#include "kargus/assess/local_v2_replay.hpp"
+#include <sstream>
+#include "kargus/assess/observation_clock.hpp"
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/reconciler.hpp"
 #include "kargus/assess/evidence_graph.hpp"
@@ -39,6 +43,16 @@
 namespace {
 constexpr int kUsageError = 2;
 constexpr int kRuntimeUnavailable = 78;
+
+const char* observation_failure_code(kargus::assess::ObservationAdmissionFailure failure) {
+    switch (failure) {
+        case kargus::assess::ObservationAdmissionFailure::ResourceLimit: return "RESOURCE_LIMIT";
+        case kargus::assess::ObservationAdmissionFailure::InvalidCausality: return "INVALID_CAUSALITY";
+        case kargus::assess::ObservationAdmissionFailure::None: return "INTERNAL_ERROR";
+    }
+    return "INTERNAL_ERROR";
+}
+
 
 std::atomic<bool> g_running{true};
 const kargus::assess::CausalDagEngine* g_active_dag_ptr = nullptr;
@@ -64,6 +78,7 @@ void print_usage(const char* prog) {
               << "  --proposal-socket <PATH>        Path to Zone 3A authority proposal emission UDS\n"
               << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
               << "  --reconcile-interval-ms <MS>    Drift reconciliation scan interval in milliseconds (default: 500)\n"
+              << "  --local-ipc-version <1|2>       Explicit local protocol; legacy v1 default, no downgrade\n"
               << "  --daemon                        Run in persistent daemon mode\n"
               << "  --help, -h                      Show this help message\n"
               << "\nProduction ingestion requires an observation socket, explicit peer identity, and enrolled evidence key.\n"
@@ -161,17 +176,8 @@ bool load_evidence_key_file(const std::string& path,
 
 template <typename T>
 bool evidence_is_fresh(const T& obs) {
-    struct timespec now{};
-    if (::clock_gettime(CLOCK_MONOTONIC, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L) {
-        return false;
-    }
-    const uint64_t seconds = static_cast<uint64_t>(now.tv_sec);
-    if (seconds > std::numeric_limits<uint64_t>::max() / 1000000000ULL) return false;
-    const uint64_t now_ns = seconds * 1000000000ULL + static_cast<uint64_t>(now.tv_nsec);
-    return obs.event_time_ns <= obs.observed_time_ns &&
-           obs.observed_time_ns <= obs.receive_time_ns &&
-           obs.receive_time_ns <= obs.process_time_ns &&
-           obs.process_time_ns <= now_ns && now_ns < obs.validity_time_ns;
+    const auto now = kargus::assess::observation_boottime_ns();
+    return now.has_value() && kargus::assess::observation_fresh_at(obs, *now);
 }
 void encode_varint(uint64_t val, std::vector<uint8_t>& buf) {
     while (val >= 0x80) {
@@ -770,6 +776,7 @@ int main(int argc, char* argv[]) {
     std::string proposal_socket;
     std::string desired_state_file;
     uint32_t reconcile_interval_ms = 500;
+    uint16_t local_ipc_version=1;
     std::optional<uint32_t> allowed_uid;
     std::string allowed_user;
     std::optional<uint32_t> allowed_mesh_uid;
@@ -788,6 +795,10 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--ipc-socket" && i + 1 < argc) {
             ipc_socket = argv[++i];
             daemon_mode = true;
+        } else if (arg == "--local-ipc-version" && i+1<argc) {
+            const std::string version=argv[++i];
+            if(version!="1"&&version!="2") return kUsageError;
+            local_ipc_version=version=="2"?2:1;
         } else if (arg == "--peer-socket" && i + 1 < argc) {
             peer_socket = argv[++i];
             daemon_mode = true;
@@ -918,6 +929,7 @@ int main(int argc, char* argv[]) {
         std::signal(SIGINT, signal_handler);
         std::signal(SIGTERM, signal_handler);
 
+        bool runtime_failed = false;
         kargus::assess::CausalDagEngine dag;
         kargus::assess::BaselineB0Evaluator b0_evaluator;
         kargus::assess::CounterfactualEvaluator cf_evaluator;
@@ -933,6 +945,44 @@ int main(int argc, char* argv[]) {
         g_active_dag_ptr = &dag;
         g_active_last_node_for_pid_ptr = &last_node_for_host_and_pid;
 
+        // ENG-04-B04 / REQ-EVID-002: graph memory alone cannot suppress a
+        // still-fresh local observation after this process restarts. Preserve
+        // this private per-boot journal alongside the socket across restarts.
+        std::string local_boot_id;
+        std::string replay_error;
+        kargus::assess::LocalReplayGuard local_replay;
+        kargus::assess::LocalV2Replay local_v2_replay;
+        if (!kargus::assess::LocalReplayGuard::host_boot_id(local_boot_id)) {
+            std::cerr << "[FATAL] Local boot identity unavailable\n";
+            return kRuntimeUnavailable;
+        }
+        const auto replay_now=kargus::assess::observation_boottime_ns().value_or(0);
+        const bool replay_ready=local_ipc_version==2 ?
+            local_v2_replay.open(ipc_socket+".replay.v2",local_boot_id,replay_now,replay_error) :
+            local_replay.open(ipc_socket+".replay",local_boot_id,replay_now,replay_error);
+        if(!replay_ready) {
+            std::cerr << "[FATAL] Local replay state unavailable: " << replay_error << "\n";
+            return kRuntimeUnavailable;
+        }
+        auto admit_local_once = [&](const auto& observation, kargus::assess::IngressChannel channel) {
+            // Remote monotonic coordinates/boot identities require their own
+            // mesh receiving contract; never compare them to this host boot.
+            if (channel != kargus::assess::IngressChannel::LOCAL_OBSERVATION) return true;
+            const kargus::assess::LocalReplayIdentity identity{
+                observation.host_boot_uuid, observation.cgroup_uuid, observation.event_id,
+                observation.birth_time_ns, observation.host_pid, observation.mnt_ns_id,
+                observation.kernel_sequence, observation.syscall_type};
+            const auto result = local_replay.admit(identity, observation.validity_time_ns, kargus::assess::observation_boottime_ns().value_or(0));
+            if (result == kargus::assess::LocalReplayResult::ADMITTED) return true;
+            const char* code = "DEPENDENCY_UNAVAILABLE";
+            if (result == kargus::assess::LocalReplayResult::REPLAYED) code = "REPLAYED";
+            else if (result == kargus::assess::LocalReplayResult::EXPIRED) code = "EXPIRED";
+            else if (result == kargus::assess::LocalReplayResult::WRONG_BOOT) code = "UNAUTHENTICATED";
+            else if (result == kargus::assess::LocalReplayResult::RESOURCE_LIMIT) code = "RESOURCE_LIMIT";
+            std::cerr << "[INGEST] error_code=" << code << " outcome=rejected component=local_replay\n";
+            return false;
+        };
+
         auto desired_state = init_desired_state(desired_state_file, ipc_socket, proposal_socket);
         reconciler.set_desired_state(desired_state);
         reconciler.set_scan_interval_ms(reconcile_interval_ms);
@@ -941,6 +991,7 @@ int main(int argc, char* argv[]) {
         {
             kargus::assess::UdsStreamListener listener(ipc_socket, peer_socket);
             listener.set_allowed_peer_uid(allowed_uid.value());
+            if(!listener.set_local_protocol_version(local_ipc_version)) return kRuntimeUnavailable;
             if (allowed_mesh_uid.has_value()) {
                 listener.set_allowed_peer_mesh_uid(allowed_mesh_uid.value());
             }
@@ -962,55 +1013,139 @@ int main(int argc, char* argv[]) {
             std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A), Model T1 N_eff)\n";
 
             while (g_running.load(std::memory_order_relaxed)) {
-                const int dispatched = listener.poll_and_dispatch(100, [&](kargus::assess::IngressChannel channel, const uint8_t* data, size_t len) {
+                const int dispatched = listener.poll_and_dispatch_receipts(100, [&](kargus::assess::IngressChannel channel, const uint8_t* data, size_t len) {
+                    using kargus::assess::LocalOutcome;
+                    using kargus::assess::LocalReason;
+                    using kargus::assess::LocalV2Replay;
+                    kargus::assess::LocalReceipt receipt;
+                    std::optional<LocalV2Replay::Ticket> transaction;
+                    bool admitted=false;
+                    const bool v2=channel==kargus::assess::IngressChannel::LOCAL_OBSERVATION&&local_ipc_version==2;
+                    std::ostringstream admission_log;
+                    auto process=[&]() {
                         if (data == nullptr || len == 0) {
                             return;
                         }
-                        auto verified_opt = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(data, len, trusted_keys);
+                        kargus::assess::EvidenceVerificationFailure verification_failure;
+                        auto verified_opt = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+                            data, len, trusted_keys, verification_failure);
                         if (!verified_opt.has_value()) {
+                            receipt.reason = verification_failure == kargus::assess::EvidenceVerificationFailure::Unauthenticated
+                                ? LocalReason::Unauthenticated : LocalReason::Invalid;
                             std::cerr << "[SECURITY_WARN] Malformed, unsupported, or unauthenticated evidence rejected\n";
                             return;
                         }
                         const auto& evidence = verified_opt->get();
+                        if(v2!=(evidence.payload_type=="application/vnd.kargus.local-observation.v2+proto")) {
+                            std::cerr << "[INGEST] UNSUPPORTED_VERSION local protocol/payload mismatch\n";
+                            return;
+                        }
+                        if(v2) {
+                            receipt.epoch=evidence.producer_epoch;receipt.sequence=evidence.producer_sequence;
+                            blake3_hasher hash;blake3_hasher_init(&hash);
+                            blake3_hasher_update(&hash,evidence.verified_signer_key_id.data(),evidence.verified_signer_key_id.size());
+                            blake3_hasher_finalize(&hash,receipt.signer.data(),receipt.signer.size());
+                            blake3_hasher_init(&hash);blake3_hasher_update(&hash,evidence.raw_payload.data(),evidence.raw_payload.size());
+                            blake3_hasher_finalize(&hash,receipt.payload.data(),receipt.payload.size());
+                        }
+                        auto begin_receiving=[&](const auto& observation, bool graph_capacity_available) {
+                            if(!v2) return admit_local_once(observation,channel);
+                            if(observation.birth_time_ns==0||observation.birth_time_ns>observation.event_time_ns) {
+                                receipt.reason=LocalReason::InvalidCausality;return false;
+                            }
+                            // Previous preflight reserved a conservative maximum
+                            // of three entities. Count only absent entities before
+                            // PENDING; this serial callback cannot lose its slots.
+                            // Byte/edge/history/proof reservation remains separate.
+                            if(!graph_capacity_available ||
+                               (evidence.exec_payload&&evidence_graph.active_node_count()>=10000)) {
+                                receipt.reason=LocalReason::ResourceLimit;return false;
+                            }
+                            if(evidence.lifecycle_payload&&evidence.lifecycle_payload->is_exit()&&
+                               evidence.lifecycle_payload->event_time_ns<evidence.lifecycle_payload->birth_time_ns) {
+                                receipt.reason=LocalReason::InvalidCausality;return false;
+                            }
+                            auto prepared=local_v2_replay.prepare(receipt.signer,observation.host_boot_uuid,
+                                receipt.epoch,receipt.sequence,receipt.payload,
+                                kargus::assess::observation_boottime_ns().value_or(0));
+                            switch(prepared.status) {
+                                case LocalV2Replay::Status::Prepared:
+                                    transaction=prepared.ticket;
+                                    if(prepared.gap) {
+                                        local_v2_replay.mark_history_uncertain();
+                                        std::cerr << "[INGEST] sequence_gap=true producer_epoch=" << receipt.epoch << "\n";
+                                    }
+                                    return true;
+                                case LocalV2Replay::Status::AlreadyCommitted:
+                                    receipt.outcome=LocalOutcome::AlreadyCommitted;receipt.reason=LocalReason::None;return false;
+                                case LocalV2Replay::Status::Unknown:
+                                    receipt.outcome=LocalOutcome::Unknown;receipt.reason=LocalReason::Unavailable;return false;
+                                case LocalV2Replay::Status::Replayed: receipt.reason=LocalReason::Replayed;break;
+                                case LocalV2Replay::Status::Conflict: receipt.reason=LocalReason::Conflict;break;
+                                case LocalV2Replay::Status::ResourceLimit: receipt.reason=LocalReason::ResourceLimit;break;
+                                case LocalV2Replay::Status::WrongBoot: receipt.reason=LocalReason::Unauthenticated;break;
+                                case LocalV2Replay::Status::Invalid: receipt.reason=LocalReason::Invalid;break;
+                                case LocalV2Replay::Status::Unavailable: receipt.reason=LocalReason::Unavailable;break;
+                            }
+                            return false;
+                        };
                         if (evidence.connect_payload.has_value()) {
                             const auto& conn = evidence.connect_payload.value();
                             if (!evidence_is_fresh(conn)) {
+                                receipt.reason=LocalReason::Expired;
                                 std::cerr << "[SECURITY_WARN] Expired or causally inconsistent connect observation rejected\n";
                                 return;
                             }
-                            dag.record_socket_connect(conn);
-                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated socket connect event for PID "
+                            if (!begin_receiving(conn, dag.has_node_capacity_for(conn))) return;
+                            if (!dag.record_socket_connect(conn)) {
+                                std::cerr << "[INGEST] error_code=" << observation_failure_code(dag.last_observation_failure()) << " outcome=rejected modality=socket\n";
+                                return;
+                            }
+                            admission_log << "[VERIFIED_INGEST] Accepted DSSE-authenticated socket connect event for PID "
                                       << conn.host_pid << " ("
                                       << (conn.unix_path.empty() ? (conn.remote_ip + ":" + std::to_string(conn.remote_port)) : conn.unix_path)
                                       << ")\n";
+                            admitted=true;
                             return;
                         }
                         if (evidence.file_payload.has_value()) {
                             const auto& file = evidence.file_payload.value();
                             if (!evidence_is_fresh(file)) {
+                                receipt.reason=LocalReason::Expired;
                                 std::cerr << "[SECURITY_WARN] Expired or causally inconsistent file observation rejected\n";
                                 return;
                             }
-                            dag.record_file_open(file);
-                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated file open event for PID "
+                            if (!begin_receiving(file, dag.has_node_capacity_for(file))) return;
+                            if (!dag.record_file_open(file)) {
+                                std::cerr << "[INGEST] error_code=" << observation_failure_code(dag.last_observation_failure()) << " outcome=rejected modality=file\n";
+                                return;
+                            }
+                            admission_log << "[VERIFIED_INGEST] Accepted DSSE-authenticated file open event for PID "
                                       << file.host_pid << " ("
                                       << (file.file_path.empty() ? ("inode:" + std::to_string(file.inode)) : file.file_path)
                                       << (file.is_write_intent ? " [WRITE]" : " [READ]")
                                       << ")\n";
+                            admitted=true;
                             return;
                         }
                         if (evidence.lifecycle_payload.has_value()) {
                             const auto& lc = evidence.lifecycle_payload.value();
                             if (!evidence_is_fresh(lc)) {
+                                receipt.reason=LocalReason::Expired;
                                 std::cerr << "[SECURITY_WARN] Expired or causally inconsistent lifecycle observation rejected\n";
                                 return;
                             }
-                            dag.record_lifecycle(lc);
-                            std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated lifecycle event ("
+                            if (!begin_receiving(lc, dag.has_node_capacity_for(lc))) return;
+                            if (!dag.record_lifecycle(lc)) {
+                                std::cerr << "[INGEST] error_code=" << observation_failure_code(dag.last_observation_failure()) << " outcome=rejected modality=lifecycle\n";
+                                return;
+                            }
+                            admission_log << "[VERIFIED_INGEST] Accepted DSSE-authenticated lifecycle event ("
                                       << (lc.is_fork() ? "FORK" : (lc.is_exit() ? "EXIT" : "CRED"))
                                       << ") for PID " << lc.host_pid
                                       << (lc.is_fork() ? (" -> Child " + std::to_string(lc.child_pid)) : "")
                                       << "\n";
+                            admitted=true;
                             return;
                         }
                         if (!evidence.exec_payload.has_value()) {
@@ -1020,9 +1155,11 @@ int main(int argc, char* argv[]) {
                         }
                         const auto& exec = evidence.exec_payload.value();
                         if (!evidence_is_fresh(exec)) {
-                            std::cerr << "[SECURITY_WARN] Expired or causally inconsistent observation rejected\n";
+                            receipt.reason=LocalReason::Expired;
+                                std::cerr << "[SECURITY_WARN] Expired or causally inconsistent observation rejected\n";
                             return;
                         }
+                        if (!begin_receiving(exec, dag.node_count() < kargus::assess::CausalDagEngine::MAX_NODE_CAPACITY)) return;
                         auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
                         std::string anchor_base = "proc:v1:" + exec.host_boot_uuid + ":" + exec.cgroup_uuid + ":";
                         anchor_base += std::to_string(exec.birth_time_ns) + ":" + std::to_string(exec.host_pid) + ":" + std::to_string(exec.mnt_ns_id);
@@ -1072,7 +1209,8 @@ int main(int argc, char* argv[]) {
                         node.parent_node_id = os_parent_node_id;
 
                         if (!dag.add_node(node)) {
-                            std::cerr << "[INGEST] Duplicate process execution event or graph capacity reached; PID " << pid << "\n";
+                            std::cerr << "[INGEST] error_code=" << (dag.has_node(node.id) ? "DUPLICATE" : "RESOURCE_LIMIT")
+                                      << " outcome=rejected modality=exec pid=" << pid << "\n";
                             return;
                         }
 
@@ -1121,7 +1259,7 @@ int main(int argc, char* argv[]) {
                             }
                         }
 
-                        std::cout << "[VERIFIED_INGEST] Accepted DSSE-authenticated, fresh process event for PID " << pid
+                        admission_log << "[VERIFIED_INGEST] Accepted DSSE-authenticated, fresh process event for PID " << pid
                                   << " (" << label << ") as unassessed state (node=" << unique_exec_id << ")\n";
 
                         if (exec.traversal_uncertainty) {
@@ -1148,13 +1286,35 @@ int main(int argc, char* argv[]) {
                         temporal.clock_dispersion_ns = exec.clock_dispersion_ns;
 
                         kargus::assess::ProcessAnchor anchor{};
+                        // The verified decoder requires canonical UUID text and a
+                        // nonzero decimal u64 cgroup ID. Preserve those identity
+                        // parts in the evidence arena as well as the causal DAG.
+                        // UUID bytes use textual order; cgroup bytes match the
+                        // kernel contract: little-endian u64, zero upper bytes.
+                        auto hex_nibble = [](char c) -> uint8_t {
+                            return static_cast<uint8_t>(c <= '9' ? c - '0' : c - 'a' + 10);
+                        };
+                        size_t boot_byte = 0;
+                        for (size_t i = 0; i < exec.host_boot_uuid.size();) {
+                            if (exec.host_boot_uuid[i] == '-') { ++i; continue; }
+                            anchor.host_boot_uuid[boot_byte++] = static_cast<uint8_t>(
+                                (hex_nibble(exec.host_boot_uuid[i]) << 4) |
+                                hex_nibble(exec.host_boot_uuid[i + 1]));
+                            i += 2;
+                        }
+                        uint64_t cgroup_id = 0;
+                        std::from_chars(exec.cgroup_uuid.data(),
+                            exec.cgroup_uuid.data() + exec.cgroup_uuid.size(), cgroup_id, 10);
+                        for (size_t i = 0; i < sizeof(cgroup_id); ++i) {
+                            anchor.cgroup_uuid[i] = static_cast<uint8_t>(cgroup_id >> (i * 8));
+                        }
                         anchor.host_pid = exec.host_pid;
                         anchor.pidfd_birth_nsec = exec.birth_time_ns;
                         anchor.mnt_ns_id = exec.mnt_ns_id;
 
                         std::string target_entity = !exec.cgroup_uuid.empty() ? ("cgroup:" + exec.cgroup_uuid) : ("pid:" + std::to_string(exec.host_pid));
                         std::string issuer = exec.host_boot_uuid.empty() ? "local-node" : exec.host_boot_uuid;
-                        std::string origin_key = (!evidence.signatures.empty() && !evidence.signatures[0].key_id.empty()) ? evidence.signatures[0].key_id : "local-key";
+                        std::string origin_key = evidence.verified_signer_key_id;
                         bool is_peer = (channel == kargus::assess::IngressChannel::PEER_MESH);
                         std::string forwarded_by = is_peer ? "peer-mesh" : "";
 
@@ -1174,6 +1334,10 @@ int main(int argc, char* argv[]) {
                             p_digest,
                             is_peer);
 
+                        if (!node_h_opt.has_value()) {
+                            receipt.reason=LocalReason::ResourceLimit;
+                            return;
+                        }
                         if (node_h_opt.has_value()) {
                             kargus::assess::NodeHandle nh = *node_h_opt;
                             if (dup_h.has_value() && *dup_h != nh) {
@@ -1196,8 +1360,9 @@ int main(int argc, char* argv[]) {
                         ev_view.upstream_input_id = "ebpf-lsm";
                         ev_view.host_identity = exec.host_boot_uuid.empty() ? "local-host" : exec.host_boot_uuid;
                         ev_view.administrative_domain_id = "default-mesh";
-                        ev_view.signing_key_id = (!evidence.signatures.empty() && !evidence.signatures[0].key_id.empty())
-                            ? evidence.signatures[0].key_id : "default-key";
+                        // Signature order is not authentication: only the key
+                        // actually verified by the decoder can identify origin.
+                        ev_view.signing_key_id = evidence.verified_signer_key_id;
                         ev_view.occurred_at_ns = now_ns;
                         ev_view.confidence = 1.0;
                         ev_view.trust_rating = 1.0;
@@ -1230,6 +1395,7 @@ int main(int argc, char* argv[]) {
                             reg.update(node.id, "BENIGN", 1.0, now_ns, replica_id, seq);
                         } else {
                             for (auto& proposal : proposals) {
+                                if(v2&&local_v2_replay.history_uncertain()) proposal.require_human_override=true;
                                 // Record threat assertion in Plane 3 CRDT registers
                                 std::string assertion = (proposal.estimated_security_benefit >= 0.90) ? "MALICIOUS" : "SUSPICIOUS";
                                 auto& reg = crdt_registers[proposal.target_entity_id];
@@ -1274,15 +1440,45 @@ int main(int argc, char* argv[]) {
                                 }
                             }
                         }
+                        admitted=true;
+                    };
+                    try { process(); }
+                    catch(const std::exception&) {
+                        receipt.reason=LocalReason::Unavailable;
+                        runtime_failed=true;
+                    }
+                    if(admitted) {
+                        if(!v2||(transaction&&local_v2_replay.commit(*transaction))) {
+                            receipt.outcome=LocalOutcome::Admitted;receipt.reason=LocalReason::None;
+                            std::cout << admission_log.str();
+                            if(v2) std::cout << "[ASSESSMENT_COMPLETE] producer_epoch=" << receipt.epoch << " sequence=" << receipt.sequence << "\n";
+                        } else {
+                            receipt.outcome=LocalOutcome::Unknown;receipt.reason=LocalReason::Unavailable;
+                            local_v2_replay.mark_history_uncertain();
+                        }
+                    } else if(transaction) {
+                        receipt.outcome=LocalOutcome::Unknown;
+                        local_v2_replay.mark_history_uncertain();
+                    }
+                    return receipt;
                     });
                 if (dispatched < 0) {
                     std::cerr << "[FATAL] Observation listener failed; stopping fail-closed.\n";
+                    runtime_failed = true;
                     break;
                 }
 
+                if(runtime_failed) break;
+
                 // Continuous state drift reconciliation tick (ADR-0014, ADR-0024, ADR-0026)
                 uint64_t loop_now_ns = get_monotonic_time_ns();
-                query_window.evict_expired(loop_now_ns);
+                const auto observation_now = kargus::assess::observation_boottime_ns();
+                if (!observation_now) {
+                    std::cerr << "[FATAL] DEPENDENCY_UNAVAILABLE observation clock failed\n";
+                    runtime_failed = true;
+                    break;
+                }
+                query_window.evict_expired(*observation_now);
                 if (loop_now_ns - last_reconcile_tick_ns >= static_cast<uint64_t>(reconciler.scan_interval_ms()) * 1'000'000ULL) {
                     run_continuous_reconciliation_cycle(reconciler, proposal_socket, loop_now_ns);
                     last_reconcile_tick_ns = loop_now_ns;
@@ -1294,6 +1490,10 @@ int main(int argc, char* argv[]) {
         g_active_dag_ptr = nullptr;
         g_active_last_node_for_pid_ptr = nullptr;
 
+        if (runtime_failed) {
+            std::cerr << "[DAEMON] Stopped with incomplete ingestion.\n";
+            return kRuntimeUnavailable;
+        }
         std::cout << "[DAEMON] Clean shutdown complete.\n";
         return 0;
     }

@@ -14,8 +14,8 @@ use kargus_obs::evidence::pae::PaeEncoder;
 use kargus_obs::evidence::signer::{EvidenceSigner, EvidenceVerifier};
 use kargus_obs::evidence::{EvidenceObject, DSSE_PAYLOAD_TYPE_PROTO};
 use kargus_obs::normalizer::proto::{
-    ObservationEvent, ObservationPayload, ProcessAnchor, ProcessExecutionEvent,
-    SocketConnectEvent, SyscallType, TemporalCoordinate,
+    ObservationEvent, ObservationPayload, ProcessAnchor, ProcessExecutionEvent, SocketConnectEvent,
+    SyscallType, TemporalCoordinate,
 };
 use kargus_obs::normalizer::ReusableNormalizer;
 use prost::Message;
@@ -42,7 +42,11 @@ fn make_golden_observation() -> ObservationEvent {
                 mnt_ns_id: 4026531840,
             }),
             binary_path: "/usr/bin/curl".to_string(),
-            argv: vec!["curl".to_string(), "-s".to_string(), "https://example.com".to_string()],
+            argv: vec![
+                "curl".to_string(),
+                "-s".to_string(),
+                "https://example.com".to_string(),
+            ],
             uid: 1000,
             gid: 1000,
             sha256_binary: vec![0xba; 32],
@@ -70,7 +74,10 @@ fn test_golden_observation_roundtrip_bytes() {
     assert!(buf.len() <= 65536, "Payload must satisfy INV-E07 <= 64KB");
 
     let decoded = ObservationEvent::decode(&buf[..]).expect("Decode must succeed");
-    assert_eq!(obs, decoded, "Decoded event must match original bit-for-bit");
+    assert_eq!(
+        obs, decoded,
+        "Decoded event must match original bit-for-bit"
+    );
 
     // Verify tag 1 (event_id): (1 << 3) | 2 = 0x0A
     assert_eq!(buf[0], 0x0A, "First byte must be tag 1 length-delimited");
@@ -129,7 +136,8 @@ fn test_unknown_field_forward_compatibility() {
     buf.extend_from_slice(b"TEST");
 
     // Prost must decode gracefully, ignoring unknown extensions without corruption
-    let decoded = ObservationEvent::decode(&buf[..]).expect("Decode with unknown fields must succeed");
+    let decoded =
+        ObservationEvent::decode(&buf[..]).expect("Decode with unknown fields must succeed");
     assert_eq!(decoded.event_id, obs.event_id);
     assert_eq!(decoded.kernel_sequence, obs.kernel_sequence);
     assert_eq!(decoded.syscall_type, obs.syscall_type);
@@ -151,7 +159,9 @@ fn test_framing_bounds_rejection() {
     let obs = make_golden_observation();
 
     // Standard event frames cleanly under 64KB ceiling
-    let framed = normalizer.serialize_framed(&obs).expect("Framing must succeed");
+    let framed = normalizer
+        .serialize_framed(&obs)
+        .expect("Framing must succeed");
     let frame_len = u32::from_be_bytes([framed[0], framed[1], framed[2], framed[3]]) as usize;
     assert_eq!(frame_len + 4, framed.len());
     assert!(frame_len < 65536);
@@ -162,7 +172,10 @@ fn test_framing_bounds_rejection() {
         exec.argv = vec!["A".repeat(1000); 70]; // 70 KB
     }
     let err = normalizer.serialize_framed(&oversized_obs);
-    assert!(err.is_err(), "Frames > 64KB must be rejected with FrameTooLarge (INV-E07)");
+    assert!(
+        err.is_err(),
+        "Frames > 64KB must be rejected with FrameTooLarge (INV-E07)"
+    );
 }
 
 #[test]
@@ -188,10 +201,16 @@ fn test_ev_f31_action_translation_wire_values() {
 
     // Verify ActionTypeUnspecified is rejected by try_from
     let wire_val_safe_hold = ContainmentActionType::try_from(6);
-    assert_eq!(wire_val_safe_hold, Ok(ContainmentActionType::ActionTypeSafeHold));
+    assert_eq!(
+        wire_val_safe_hold,
+        Ok(ContainmentActionType::ActionTypeSafeHold)
+    );
 
     let wire_val_invalid = ContainmentActionType::try_from(99);
-    assert!(wire_val_invalid.is_err(), "Invalid wire numbers must fail conversion");
+    assert!(
+        wire_val_invalid.is_err(),
+        "Invalid wire numbers must fail conversion"
+    );
 }
 
 #[test]
@@ -218,8 +237,14 @@ fn test_oneof_discriminator_exclusivity() {
     connect_obs.encode(&mut buf_conn).unwrap();
 
     let dec_exec = ObservationEvent::decode(&buf_exec[..]).unwrap();
-    assert!(matches!(dec_exec.payload, Some(ObservationPayload::Exec(_))));
+    assert!(matches!(
+        dec_exec.payload,
+        Some(ObservationPayload::Exec(_))
+    ));
 
     let dec_conn = ObservationEvent::decode(&buf_conn[..]).unwrap();
-    assert!(matches!(dec_conn.payload, Some(ObservationPayload::Connect(_))));
+    assert!(matches!(
+        dec_conn.payload,
+        Some(ObservationPayload::Connect(_))
+    ));
 }

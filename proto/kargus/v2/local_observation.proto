@@ -1,0 +1,13 @@
+syntax = "proto3";
+package kargus.v2;
+import "proto/kargus/v1/observation.proto";
+
+// Signed local IPC v2 context. DSSE payload type is distinct from v1 so an old
+// reader cannot ignore mandatory producer/clock context and admit the inner event.
+message LocalObservation {
+  kargus.v1.ObservationEvent observation = 1;
+  uint64 producer_epoch = 2;
+  uint64 producer_sequence = 3;
+  uint32 clock_domain = 4; // 1 = Linux BOOTTIME; 0/unknown rejected.
+  uint32 entry_kind = 5; // 1 = LSM hook; 2 = scheduler tracepoint.
+}

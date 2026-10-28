@@ -3,8 +3,7 @@
 //! Verifies EV-F10, SEC-KERN-03, SEC-TOCTOU-03, and INV-TOCTOU-03.
 
 use kargus_obs::normalizer::{
-    hash_executable_from_pinned_handle, open_executable_file, AsyncHashEnricher, HashJob,
-    HashStore,
+    hash_executable_from_pinned_handle, open_executable_file, AsyncHashEnricher, HashJob, HashStore,
 };
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
@@ -61,7 +60,8 @@ fn test_rename_race_pinned_handle_immunity() {
 
 #[test]
 fn test_same_inode_equal_length_overwrite_detected() {
-    let temp_bin = std::env::temp_dir().join(format!("kargus_test_overwrite_{}", std::process::id()));
+    let temp_bin =
+        std::env::temp_dir().join(format!("kargus_test_overwrite_{}", std::process::id()));
     let payload1 = vec![0x11u8; 16384]; // 16 KiB
     fs::write(&temp_bin, &payload1).unwrap();
 
@@ -134,10 +134,7 @@ fn test_truncation_detected_and_rejected() {
 
     let (hash, _) =
         hash_executable_from_pinned_handle(file, expected_size, expected_mtime, expected_inode);
-    assert!(
-        hash.is_empty(),
-        "Truncation must cause hash rejection"
-    );
+    assert!(hash.is_empty(), "Truncation must cause hash rejection");
 
     let _ = fs::remove_file(&temp_bin);
 }
@@ -201,11 +198,13 @@ fn test_enricher_clean_shutdown() {
     let store = Arc::new(HashStore::new());
     let enricher = AsyncHashEnricher::with_config_store_callback(16, 2, store, None);
 
-    let temp_bin = std::env::temp_dir().join(format!("kargus_test_shutdown_{}", std::process::id()));
+    let temp_bin =
+        std::env::temp_dir().join(format!("kargus_test_shutdown_{}", std::process::id()));
     fs::write(&temp_bin, b"shutdown test").unwrap();
 
     for i in 0..5 {
-        let job = HashJob::from_exec_event(format!("ev-sd-{}", i), temp_bin.to_str().unwrap(), 0, 0);
+        let job =
+            HashJob::from_exec_event(format!("ev-sd-{}", i), temp_bin.to_str().unwrap(), 0, 0);
         let _ = enricher.try_submit(job);
     }
 

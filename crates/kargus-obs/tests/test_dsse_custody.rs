@@ -91,10 +91,7 @@ fn test_exact_received_bytes_verification() {
         "application/vnd.kargus.capability.v1+json",
         1_000_000_000,
     );
-    assert!(
-        res_type.is_err(),
-        "Payload type confusion must be rejected"
-    );
+    assert!(res_type.is_err(), "Payload type confusion must be rejected");
 }
 
 #[test]
@@ -134,11 +131,8 @@ fn test_key_rotation_overlap_lifecycle() {
         .is_ok());
 
     // 2. Unenrolled key is rejected immediately
-    let res_unenrolled = env_unenrolled.verify_against_registry(
-        &registry,
-        DSSE_PAYLOAD_TYPE_PROTO,
-        t_during_grace,
-    );
+    let res_unenrolled =
+        env_unenrolled.verify_against_registry(&registry, DSSE_PAYLOAD_TYPE_PROTO, t_during_grace);
     assert!(
         matches!(
             res_unenrolled,
@@ -176,11 +170,8 @@ fn test_key_rotation_overlap_lifecycle() {
         )
         .expect("update status");
 
-    let res_revoked = env_new.verify_against_registry(
-        &registry,
-        DSSE_PAYLOAD_TYPE_PROTO,
-        2_700_000_000,
-    );
+    let res_revoked =
+        env_new.verify_against_registry(&registry, DSSE_PAYLOAD_TYPE_PROTO, 2_700_000_000);
     assert!(
         matches!(
             res_revoked,
@@ -303,9 +294,7 @@ fn test_signed_false_evidence_treated_as_assertion_not_truth() {
     }
 
     let mut encoded = Vec::new();
-    invalid_event
-        .encode(&mut encoded)
-        .expect("encode protobuf");
+    invalid_event.encode(&mut encoded).expect("encode protobuf");
 
     // Producer signs this assertion
     let envelope = EvidenceObject::create_signed(&signer, DSSE_PAYLOAD_TYPE_PROTO, encoded);

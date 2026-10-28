@@ -211,7 +211,7 @@ fn test_boot_uuid_change_differentiation() {
 fn test_fork_and_exec_temporal_lineage() {
     let boot_uuid = [0x55u8; 16];
     let parent_birth_ns = 20_000_000_000; // 20s
-    let child_birth_ns = 35_000_000_000;  // 35s
+    let child_birth_ns = 35_000_000_000; // 35s
     let exec_event_time_ns = 35_500_000_000; // 35.5s (exec happens after birth)
     let ringbuf_commit_time_ns = 35_500_005_000; // 35.500005s (+5us L_obs)
 

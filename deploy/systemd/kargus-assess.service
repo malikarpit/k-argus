@@ -48,6 +48,9 @@ CPUQuota=50%
 LimitNOFILE=65536
 RuntimeDirectory=kargus-assess
 RuntimeDirectoryMode=0750
+# Replay state is per host boot, not per daemon process. Removing this runtime
+# directory on stop/restart would reopen a still-fresh local replay window.
+RuntimeDirectoryPreserve=yes
 
 [Install]
 WantedBy=multi-user.target

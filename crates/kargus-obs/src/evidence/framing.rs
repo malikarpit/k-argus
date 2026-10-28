@@ -81,7 +81,8 @@ impl FrameDecoder {
         &self,
         reader: &mut R,
     ) -> Result<crate::evidence::EvidenceObject, DecoderError> {
-        let payload = self.read_frame(reader)?;
+        let evidence_decoder = Self::new(self.max_frame_size.min(DEFAULT_MAX_FRAME_SIZE));
+        let payload = evidence_decoder.read_frame(reader)?;
         let evidence = crate::evidence::EvidenceObject::decode(&payload[..])?;
         Ok(evidence)
     }

@@ -5,16 +5,16 @@
 
 use kargus_common::{
     CanonicalProcessAnchor, KargusConnectPayloadRaw, KargusEventRecord, KargusFilePayloadRaw,
-    KargusLifecyclePayloadRaw, RecordParseError, KARGUS_BPF_ABI_VERSION, KARGUS_CONNECT_FLAG_NON_IP,
-    KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_CONNECT_FLAG_UNSPEC, KARGUS_CONNECT_FLAG_ZERO_ENDPOINT,
-    KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE,
-    KARGUS_EVENT_MAGIC, KARGUS_EVENT_RECORD_SIZE, KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN,
-    KARGUS_EXEC_FLAG_ATTEMPT, KARGUS_EXEC_FLAG_COMMITTED, KARGUS_EXEC_FLAG_FAILED,
-    KARGUS_EXEC_FLAG_FILELESS, KARGUS_EXEC_FLAG_INTERPRETER, KARGUS_EXEC_FLAG_NONTERMINATED,
-    KARGUS_EXEC_FLAG_PATH_TRUNCATED, KARGUS_FILE_FLAG_ANONYMOUS, KARGUS_FILE_FLAG_DELETED,
-    KARGUS_FILE_FLAG_DIRECTORY, KARGUS_FILE_FLAG_PATH_TRUNCATED, KARGUS_FILE_FLAG_WRITE_INTENT,
-    KARGUS_LIFECYCLE_CRED, KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK, KARGUS_MAX_PATH_LEN,
-    KARGUS_PROCESS_ANCHOR_SIZE,
+    KargusLifecyclePayloadRaw, RecordParseError, KARGUS_BPF_ABI_VERSION,
+    KARGUS_CONNECT_FLAG_NON_IP, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_CONNECT_FLAG_UNSPEC,
+    KARGUS_CONNECT_FLAG_ZERO_ENDPOINT, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE,
+    KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_EVENT_RECORD_SIZE,
+    KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN, KARGUS_EXEC_FLAG_ATTEMPT, KARGUS_EXEC_FLAG_COMMITTED,
+    KARGUS_EXEC_FLAG_FAILED, KARGUS_EXEC_FLAG_FILELESS, KARGUS_EXEC_FLAG_INTERPRETER,
+    KARGUS_EXEC_FLAG_NONTERMINATED, KARGUS_EXEC_FLAG_PATH_TRUNCATED, KARGUS_FILE_FLAG_ANONYMOUS,
+    KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_DIRECTORY, KARGUS_FILE_FLAG_PATH_TRUNCATED,
+    KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_CRED, KARGUS_LIFECYCLE_EXIT,
+    KARGUS_LIFECYCLE_FORK, KARGUS_MAX_PATH_LEN, KARGUS_PROCESS_ANCHOR_SIZE,
 };
 
 #[test]
@@ -42,9 +42,18 @@ fn test_c_rust_abi_sizes_and_alignments() {
 #[test]
 fn test_canonical_process_anchor_field_offsets() {
     // Matches test_anchor_layout.c offsetof assertions
-    assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, host_boot_uuid), 0);
-    assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, cgroup_uuid), 16);
-    assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, pidfd_birth_nsec), 32);
+    assert_eq!(
+        std::mem::offset_of!(CanonicalProcessAnchor, host_boot_uuid),
+        0
+    );
+    assert_eq!(
+        std::mem::offset_of!(CanonicalProcessAnchor, cgroup_uuid),
+        16
+    );
+    assert_eq!(
+        std::mem::offset_of!(CanonicalProcessAnchor, pidfd_birth_nsec),
+        32
+    );
     assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, host_pid), 40);
     assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, reserved0), 44);
     assert_eq!(std::mem::offset_of!(CanonicalProcessAnchor, mnt_ns_id), 48);
@@ -65,7 +74,10 @@ fn test_kargus_event_record_field_offsets() {
     assert_eq!(std::mem::offset_of!(KargusEventRecord, flags), 44);
     assert_eq!(std::mem::offset_of!(KargusEventRecord, comm), 48);
     assert_eq!(std::mem::offset_of!(KargusEventRecord, anchor), 64);
-    assert_eq!(std::mem::offset_of!(KargusEventRecord, observe_time_ns), 120);
+    assert_eq!(
+        std::mem::offset_of!(KargusEventRecord, observe_time_ns),
+        120
+    );
     assert_eq!(std::mem::offset_of!(KargusEventRecord, payload), 128);
 
     // Cache line boundaries (64-byte aligned offsets)
@@ -257,11 +269,16 @@ fn test_nonterminated_and_truncated_path_semantics() {
 
     // 1. Without KARGUS_EXEC_FLAG_PATH_TRUNCATED, non-terminated payload must be rejected
     record.flags = 0;
-    assert_eq!(record.path_str(), Err(RecordParseError::NonTerminatedPayload));
+    assert_eq!(
+        record.path_str(),
+        Err(RecordParseError::NonTerminatedPayload)
+    );
 
     // 2. With KARGUS_EXEC_FLAG_PATH_TRUNCATED, full length is permitted
     record.flags = KARGUS_EXEC_FLAG_PATH_TRUNCATED;
-    let path = record.path_str().expect("Truncated path allowed to consume full length");
+    let path = record
+        .path_str()
+        .expect("Truncated path allowed to consume full length");
     assert_eq!(path.len(), 512);
 
     // 3. Normal null-terminated path
@@ -315,12 +332,12 @@ fn test_bitwise_golden_record_serialization() {
         comm: [0u8; 16],
         anchor: CanonicalProcessAnchor {
             host_boot_uuid: [
-                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
-                0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD,
+                0xEE, 0xFF,
             ],
             cgroup_uuid: [
-                0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-                0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
+                0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
+                0x0F, 0x10,
             ],
             pidfd_birth_nsec: 0x0A0B0C0D0E0F1011,
             host_pid: 4200,
@@ -386,7 +403,9 @@ fn test_connect_payload_parsing_and_zero_endpoint() {
         );
     }
 
-    let parsed_connect = record.connect_payload().expect("connect payload parse succeeds");
+    let parsed_connect = record
+        .connect_payload()
+        .expect("connect payload parse succeeds");
     assert_eq!(parsed_connect.family, 2);
     assert_eq!(parsed_connect.dport, 8080);
     assert_eq!(parsed_connect.protocol, 6);
@@ -475,7 +494,9 @@ fn test_lifecycle_payload_parsing() {
         );
     }
 
-    let parsed_lifecycle = record.lifecycle_payload().expect("lifecycle payload parse succeeds");
+    let parsed_lifecycle = record
+        .lifecycle_payload()
+        .expect("lifecycle payload parse succeeds");
     assert_eq!(parsed_lifecycle.lifecycle_subtype, KARGUS_LIFECYCLE_FORK);
     assert_eq!(parsed_lifecycle.child_pid, 9999);
     assert_eq!(parsed_lifecycle.child_anchor.host_pid, 9999);

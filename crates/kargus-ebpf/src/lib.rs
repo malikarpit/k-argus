@@ -16,6 +16,10 @@ pub enum BpfObserverError {
     #[error("Ring buffer polling failure: {0}")]
     PollFailed(String),
 
+    /// Only a wait interrupted by a signal; consume/callback failures remain errors.
+    #[error("Ring buffer wait interrupted by a signal")]
+    PollInterrupted,
+
     #[error("Malformed record received from ring buffer: {0}")]
     InvalidRecord(#[from] RecordParseError),
 
@@ -26,6 +30,9 @@ pub enum BpfObserverError {
 // C ABI extern declarations
 #[cfg(target_os = "linux")]
 extern "C" {
+    fn kargus_bpf_init_exec_only_no_pins(
+        obj_path: *const std::os::raw::c_char,
+    ) -> *mut std::ffi::c_void;
     fn kargus_bpf_init(obj_path: *const std::os::raw::c_char) -> *mut std::ffi::c_void;
     fn kargus_bpf_init_with_pins(
         obj_path: *const std::os::raw::c_char,
@@ -45,7 +52,10 @@ extern "C" {
         timeout_ms: std::os::raw::c_int,
     ) -> std::os::raw::c_int;
     fn kargus_bpf_consume(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
-    fn kargus_bpf_get_drops(ctx: *mut std::ffi::c_void) -> u64;
+    fn kargus_bpf_get_drops_checked(
+        ctx: *mut std::ffi::c_void,
+        out: *mut u64,
+    ) -> std::os::raw::c_int;
     fn kargus_bpf_get_denied_map_fd(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_close(ctx: *mut std::ffi::c_void);
 }
@@ -106,6 +116,46 @@ pub struct BpfObserver {
 unsafe impl Send for BpfObserver {}
 
 impl BpfObserver {
+    /// Loads only the exact exec LSM program without pinning or reusing pinned maps.
+    ///
+    /// This opt-in diagnostic profile requires Linux privileges and observes the
+    /// guest-wide exec hook. The observer owns its single link until dropped and
+    /// does not expose a denial-map descriptor. Other platforms return an explicit
+    /// unsupported I/O error rather than constructing a mock observer. Native SDK,
+    /// verifier, runtime and ingestion-error qualification remain separate gates.
+    pub fn load_exec_only_no_pins<P: AsRef<Path>>(
+        bpf_obj_path: P,
+    ) -> Result<Self, BpfObserverError> {
+        #[cfg(target_os = "linux")]
+        {
+            let path = bpf_obj_path
+                .as_ref()
+                .to_str()
+                .ok_or_else(|| BpfObserverError::InitFailed("Invalid path UTF-8".to_string()))?;
+            let c_path =
+                CString::new(path).map_err(|e| BpfObserverError::InitFailed(e.to_string()))?;
+            let raw = unsafe { kargus_bpf_init_exec_only_no_pins(c_path.as_ptr()) };
+            if raw.is_null() {
+                return Err(BpfObserverError::InitFailed(
+                    "Exec-only no-pin BPF initialization failed".to_string(),
+                ));
+            }
+            Ok(Self {
+                raw_ctx: raw,
+                mock_events: Vec::new(),
+                mock_drops: 0,
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = bpf_obj_path;
+            Err(BpfObserverError::Io(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "Exec-only no-pin BPF initialization requires Linux",
+            )))
+        }
+    }
+
     /// Loads the compiled BPF object and attaches the LSM execution hook.
     pub fn load_and_attach<P: AsRef<Path>>(bpf_obj_path: P) -> Result<Self, BpfObserverError> {
         #[cfg(target_os = "linux")]
@@ -259,13 +309,19 @@ impl BpfObserver {
 
                 // Hybrid drain step 1: Busy drain user-mapped pages (0 syscalls)
                 let consumed = unsafe { kargus_bpf_consume(self.raw_ctx) };
-                if consumed > 0 {
+                if consumed != 0 {
                     unsafe {
                         kargus_bpf_set_callback(
                             self.raw_ctx,
                             ringbuf_sample_trampoline::<F>,
                             std::ptr::null_mut(),
                         );
+                    }
+                    if consumed < 0 {
+                        return Err(BpfObserverError::PollFailed(format!(
+                            "libbpf consume error: {}",
+                            consumed
+                        )));
                     }
                     return Ok(tramp_ctx.processed_count);
                 }
@@ -281,6 +337,12 @@ impl BpfObserver {
                 }
 
                 if poll_res < 0 {
+                    if poll_res.checked_neg().is_some_and(|errno| {
+                        std::io::Error::from_raw_os_error(errno).kind()
+                            == std::io::ErrorKind::Interrupted
+                    }) {
+                        return Err(BpfObserverError::PollInterrupted);
+                    }
                     return Err(BpfObserverError::PollFailed(format!(
                         "libbpf poll error: {}",
                         poll_res
@@ -315,18 +377,26 @@ impl BpfObserver {
                     processed_count: 0,
                 };
 
-                unsafe {
+                let consumed = unsafe {
                     kargus_bpf_set_callback(
                         self.raw_ctx,
                         ringbuf_sample_trampoline::<F>,
                         &mut tramp_ctx as *mut _ as *mut std::ffi::c_void,
                     );
-                    let _consumed = kargus_bpf_consume(self.raw_ctx);
+                    let consumed = kargus_bpf_consume(self.raw_ctx);
                     kargus_bpf_set_callback(
                         self.raw_ctx,
                         ringbuf_sample_trampoline::<F>,
                         std::ptr::null_mut(),
                     );
+                    consumed
+                };
+
+                if consumed < 0 {
+                    return Err(BpfObserverError::PollFailed(format!(
+                        "libbpf consume error: {}",
+                        consumed
+                    )));
                 }
 
                 return Ok(tramp_ctx.processed_count);
@@ -347,7 +417,15 @@ impl BpfObserver {
         #[cfg(target_os = "linux")]
         {
             if !self.raw_ctx.is_null() {
-                return Ok(unsafe { kargus_bpf_get_drops(self.raw_ctx) });
+                let mut drops = 0;
+                let status = unsafe { kargus_bpf_get_drops_checked(self.raw_ctx, &mut drops) };
+                if status != 0 {
+                    return Err(BpfObserverError::Io(std::io::Error::other(format!(
+                        "Drop counter unavailable (shim status {})",
+                        status
+                    ))));
+                }
+                return Ok(drops);
             }
         }
 
@@ -424,5 +502,29 @@ mod tests {
         let mut observer = BpfObserver::new_mock();
         observer.set_mock_drops(42);
         assert_eq!(observer.query_drop_count().unwrap(), 42);
+    }
+
+    #[test]
+    fn test_observer_mock_consume_drains_once() {
+        let mut observer = BpfObserver::new_mock();
+        observer.inject_mock_event(KargusEventRecord::default());
+        let mut delivered = 0;
+        assert_eq!(
+            observer
+                .consume_events(|_| {
+                    delivered += 1;
+                    Ok(())
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(delivered, 1);
+        assert_eq!(
+            observer
+                .consume_events(|_| panic!("queue drained"))
+                .unwrap(),
+            0
+        );
+        assert_eq!(observer.query_drop_count().unwrap(), 0);
     }
 }

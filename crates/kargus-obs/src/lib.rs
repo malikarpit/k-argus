@@ -2,7 +2,11 @@
 //! Zone 1: Ingress Observation Broker Library and Modules.
 
 pub mod backpressure;
+pub mod diagnostic;
+pub mod egress;
 pub mod evidence;
+pub mod frame_pool;
+pub mod local_v2;
 pub mod normalizer;
 pub mod timing;
 pub mod validator;
@@ -14,8 +18,8 @@ pub use backpressure::{
 pub use evidence::{
     verify_socket_peer_uid, AdmitError, DecoderError, EnrolledKey, EnrolledSignerRegistry,
     EvidenceAssertion, EvidenceObject, EvidenceSigner, EvidenceVerifier, FrameDecoder, KeyStatus,
-    PaeEncoder, PersistentSequenceStore, ShardedReplayCache, SignatureEntry, DEFAULT_MAX_FRAME_SIZE,
-    HARD_MAX_FRAME_CEILING,
+    PaeEncoder, PersistentSequenceStore, ShardedReplayCache, SignatureEntry,
+    DEFAULT_MAX_FRAME_SIZE, HARD_MAX_FRAME_CEILING,
 };
 pub use normalizer::{
     AsyncHashEnricher, FramingError, HashJob, HashStore, ObservationEvent, ReusableNormalizer,

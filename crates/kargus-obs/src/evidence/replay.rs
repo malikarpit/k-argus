@@ -32,7 +32,8 @@ impl PersistentSequenceStore {
                 // Format: sensor_id=epoch:seq
                 if let Some((sensor, rest)) = line.split_once('=') {
                     if let Some((epoch_s, seq_s)) = rest.split_once(':') {
-                        if let (Ok(epoch), Ok(seq)) = (epoch_s.parse::<u64>(), seq_s.parse::<u64>()) {
+                        if let (Ok(epoch), Ok(seq)) = (epoch_s.parse::<u64>(), seq_s.parse::<u64>())
+                        {
                             map.insert(sensor.to_string(), (epoch, seq));
                         }
                     }
@@ -64,7 +65,10 @@ impl PersistentSequenceStore {
         }
         map.insert(sensor_id.to_string(), (epoch, seq));
         if let Err(e) = self.flush_locked(&map) {
-            return Err(format!("Failed to persist monotonic sequence to disk: {}", e));
+            return Err(format!(
+                "Failed to persist monotonic sequence to disk: {}",
+                e
+            ));
         }
         Ok(())
     }
@@ -86,7 +90,9 @@ impl PersistentSequenceStore {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let tmp_path = self.path.with_extension(format!("tmp.{}", std::process::id()));
+        let tmp_path = self
+            .path
+            .with_extension(format!("tmp.{}", std::process::id()));
         std::fs::write(&tmp_path, content.as_bytes())?;
         std::fs::rename(&tmp_path, &self.path)?;
         Ok(())

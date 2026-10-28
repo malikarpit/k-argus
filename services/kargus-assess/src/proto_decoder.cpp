@@ -15,6 +15,10 @@ namespace kargus::assess {
 
 namespace {
 
+constexpr std::string_view v1_payload_type="application/vnd.kargus.observation.v1+proto";
+constexpr std::string_view v2_payload_type="application/vnd.kargus.local-observation.v2+proto";
+bool supported_payload_type(std::string_view type) { return type==v1_payload_type||type==v2_payload_type; }
+
 constexpr uint64_t kMaxSaneMonotonicTimestampNs = 10'000'000'000'000'000'000ULL; // ~317 years ceiling (SEC-FLOW-DATA-01)
 
 bool read_varint(const uint8_t*& ptr, const uint8_t* end, uint64_t& val) {
@@ -802,15 +806,15 @@ std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, 
     }
 
     if (!payload_type_seen || !payload_seen || evidence.raw_payload.empty() || evidence.signatures.empty() ||
-        evidence.payload_type != "application/vnd.kargus.observation.v1+proto") {
+        !supported_payload_type(evidence.payload_type)) {
         return std::nullopt;
     }
 
     return evidence;
 }
 
-bool ProtoDecoder::verify_dsse(const ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys) {
-    if (evidence.payload_type != "application/vnd.kargus.observation.v1+proto" ||
+bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys) {
+    if (!supported_payload_type(evidence.payload_type) ||
         evidence.raw_payload.empty() || evidence.raw_payload.size() > MAX_FRAME_SIZE ||
         evidence.signatures.empty() || evidence.signatures.size() > 8 || trusted_keys.empty()) {
         return false;
@@ -840,21 +844,74 @@ bool ProtoDecoder::verify_dsse(const ParsedEvidence& evidence, const TrustedEvid
         if (EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, public_key.get()) != 1) return false;
         const int verify_result = EVP_DigestVerify(context.get(), signature.sig.data(), signature.sig.size(),
                                                    reinterpret_cast<const unsigned char*>(pae.data()), pae.size());
-        if (verify_result == 1) return true;
+        if (verify_result == 1) {
+            evidence.verified_signer_key_id=signature.key_id;
+            return true;
+        }
     }
     return false;
 }
 
 std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
     const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys) {
-    auto envelope = parse_envelope(data, len);
-    if (!envelope.has_value() || !verify_dsse(envelope.value(), trusted_keys)) return std::nullopt;
+    EvidenceVerificationFailure failure;
+    return parse_and_verify_evidence_object(data, len, trusted_keys, failure);
+}
 
-    auto& verified_envelope = envelope.value();
-    if (!parse_observation_event(verified_envelope.raw_payload.data(),
-                                 verified_envelope.raw_payload.size(), verified_envelope)) {
+std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
+    const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys,
+    EvidenceVerificationFailure& failure) {
+    failure = EvidenceVerificationFailure::Invalid;
+    auto envelope = parse_envelope(data, len);
+    if (!envelope.has_value()) return std::nullopt;
+    if (!verify_dsse(envelope.value(), trusted_keys)) {
+        failure = EvidenceVerificationFailure::Unauthenticated;
         return std::nullopt;
     }
+
+    auto& verified_envelope = envelope.value();
+    const uint8_t* observation=verified_envelope.raw_payload.data();
+    size_t observation_len=verified_envelope.raw_payload.size();
+    if(verified_envelope.payload_type==v2_payload_type) {
+        const uint8_t* ptr=observation;
+        const uint8_t* end=ptr+observation_len;
+        uint8_t seen=0;
+        observation=nullptr;
+        observation_len=0;
+        while(ptr<end) {
+            uint32_t tag=0,wire=0;
+            if(!read_tag(ptr,end,tag,wire)) return std::nullopt;
+            if(tag>=1&&tag<=5) {
+                const auto bit=static_cast<uint8_t>(1u<<(tag-1));
+                if(seen&bit) return std::nullopt;
+                seen|=bit;
+                if(tag==1) {
+                    if(wire!=2||!read_length_delimited(ptr,end,observation,observation_len)||!observation_len) return std::nullopt;
+                } else {
+                    uint64_t value=0;
+                    if(wire!=0||!read_varint(ptr,end,value)) return std::nullopt;
+                    if(tag==2) verified_envelope.producer_epoch=value;
+                    else if(tag==3) verified_envelope.producer_sequence=value;
+                    else if(tag==4) {
+                        if(value!=1) return std::nullopt;
+                        verified_envelope.clock_domain=1;
+                    } else {
+                        if(value!=1&&value!=2) return std::nullopt;
+                        verified_envelope.entry_kind=static_cast<uint32_t>(value);
+                    }
+                }
+            } else if(!skip_field(wire,ptr,end)) return std::nullopt;
+        }
+        if(seen!=31||!verified_envelope.producer_epoch||!verified_envelope.producer_sequence) return std::nullopt;
+    }
+    if(!parse_observation_event(observation,observation_len,verified_envelope)) return std::nullopt;
+    if(verified_envelope.payload_type==v2_payload_type) {
+        const uint64_t sequence=verified_envelope.exec_payload ? verified_envelope.exec_payload->kernel_sequence :
+            verified_envelope.file_payload ? verified_envelope.file_payload->kernel_sequence :
+            verified_envelope.connect_payload ? verified_envelope.connect_payload->kernel_sequence : verified_envelope.lifecycle_payload->kernel_sequence;
+        if(sequence!=verified_envelope.producer_sequence||verified_envelope.entry_kind!=(verified_envelope.lifecycle_payload ? 2u:1u)) return std::nullopt;
+    }
+    failure = EvidenceVerificationFailure::None;
     return VerifiedEvidence(std::move(verified_envelope));
 }
 

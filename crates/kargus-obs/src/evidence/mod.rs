@@ -58,10 +58,10 @@ pub enum AdmitError {
 }
 
 /// An unadmitted, signed assertion received across a trust boundary (INV-E01, ADR-0020).
-/// 
+///
 /// Core Doctrine:
 /// Authentication != Trust  &&  Evidence != Authority  &&  Assessment != Execution.
-/// 
+///
 /// A cryptographically valid signature over an EvidenceObject proves only that an enrolled
 /// sensor produced the claim; it does NOT prove that the claimed state is true or that
 /// the event is admitted into Zone 2 authoritative state. The receiving assessor must
@@ -151,16 +151,30 @@ impl EvidenceObject {
         &self,
         out: &mut Vec<u8>,
     ) -> Result<(), crate::normalizer::FramingError> {
-        let mut encoded = Vec::new();
-        self.encode(&mut encoded)?;
-        let len = encoded.len();
+        let len = self.encoded_len();
         if len > 65536 {
             return Err(crate::normalizer::FramingError::FrameTooLarge(len));
         }
         out.clear();
+        out.reserve(len + 4);
         out.extend_from_slice(&(len as u32).to_be_bytes());
-        out.extend_from_slice(&encoded);
+        self.encode(out)?;
         Ok(())
+    }
+
+    /// Encode into an exclusively borrowed preallocated frame slot. No temporary
+    /// materialization, buffer resize or payload allocation (REQ-EVID-003).
+    pub fn serialize_framed_into(
+        &self,
+        out: &mut [u8],
+    ) -> Result<usize, crate::normalizer::FramingError> {
+        let len = self.encoded_len();
+        if len > 65536 || out.len() < len + 4 {
+            return Err(crate::normalizer::FramingError::FrameTooLarge(len));
+        }
+        out[..4].copy_from_slice(&(len as u32).to_be_bytes());
+        self.encode(&mut &mut out[4..len + 4])?;
+        Ok(len + 4)
     }
 }
 
@@ -198,27 +212,55 @@ pub mod serde_bytes_base64 {
     }
 
     pub fn decode_b64(input: &str) -> Result<Vec<u8>, String> {
+        // DSSE accepts RFC 4648 standard and URL-safe alphabets. Require complete
+        // quartets, terminal padding and zero unused bits; no MIME whitespace.
         let bytes = input.as_bytes();
-        let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+        if !bytes.len().is_multiple_of(4) {
+            return Err("invalid base64 length".to_string());
+        }
+        let padding = if bytes.ends_with(b"==") {
+            2
+        } else if bytes.ends_with(b"=") {
+            1
+        } else {
+            0
+        };
+        let data = &bytes[..bytes.len() - padding];
+        let value = |b: u8| -> Result<u32, String> {
+            match b {
+                b'A'..=b'Z' => Ok((b - b'A') as u32),
+                b'a'..=b'z' => Ok((b - b'a' + 26) as u32),
+                b'0'..=b'9' => Ok((b - b'0' + 52) as u32),
+                b'+' | b'-' => Ok(62),
+                b'/' | b'_' => Ok(63),
+                _ => Err("invalid base64 alphabet or padding".to_string()),
+            }
+        };
+        // Validate the entire string before allocating decoded storage. '=' in
+        // data (including middle/extra padding) is rejected by the alphabet check.
+        let mut alphabet = 0;
+        let mut last = 0;
+        for &b in data {
+            last = value(b)?;
+            alphabet |= match b {
+                b'+' | b'/' => 1,
+                b'-' | b'_' => 2,
+                _ => 0,
+            };
+        }
+        if alphabet == 3 {
+            return Err("mixed base64 alphabets".to_string());
+        }
+        if (padding == 2 && last & 0x0f != 0) || (padding == 1 && last & 0x03 != 0) {
+            return Err("nonzero base64 unused bits".to_string());
+        }
+        // Divide first: even a representable input near usize::MAX cannot
+        // overflow this capacity calculation. This is not an ingress size cap.
+        let mut out = Vec::with_capacity(bytes.len() / 4 * 3 - padding);
         let mut buf = 0u32;
         let mut bits = 0;
-
-        for &b in bytes {
-            if b.is_ascii_whitespace() {
-                continue;
-            }
-            if b == b'=' {
-                break;
-            }
-            let val = match b {
-                b'A'..=b'Z' => (b - b'A') as u32,
-                b'a'..=b'z' => (b - b'a' + 26) as u32,
-                b'0'..=b'9' => (b - b'0' + 52) as u32,
-                b'+' => 62,
-                b'/' => 63,
-                _ => return Err(format!("invalid base64 char: {}", b as char)),
-            };
-            buf = (buf << 6) | val;
+        for &b in data {
+            buf = (buf << 6) | value(b)?;
             bits += 6;
             if bits >= 8 {
                 bits -= 8;

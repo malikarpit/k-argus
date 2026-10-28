@@ -1,118 +1,52 @@
-# K-ARGUS Isolated Linux Development VM (Lima)
+# K-ARGUS project-local Linux development VM
 
-**Classification:** Development Testbed & Kernel Emulation Environment  
-**Storage Location:** `/Users/arpit/projects/k-mesh/.lima/`  
-**Guest Workspace Mount:** `/workspace/k-mesh` (pointing exclusively to `/Users/arpit/projects/k-mesh`)
+The existing Lima state lives in `.lima/`, excluded from Git. The current instance was inspected on 2026-10-22 with Lima2.2.1: `kargus-vm Stopped aarch64 vz`, configured for 4 CPUs, 4GiB memory and a 20GiB sparse disk. It was not started, deleted, resized, recreated or reprovisioned during prerequisite review. A sandboxed status query reported Broken because host boot-session queries were denied; a permitted read-only host query reported Stopped. Do not interpret that sandbox result as disk corruption.
 
----
+ADR-0010's acceptance platform is Linux x86_64 >=5.15. ARM64 diagnostic results cannot satisfy that acceptance or representative performance measurements. An architecture entry in the template is not a qualified x86_64 guest. The owner deferred required x86_64 acceptance to the final completion gate and prohibited downloading another VM. Continue useful ARM Linux diagnostics with their architecture scope explicit; C01-B01 still lacks pinned/offline native closure and no ARM result closes the final x86_64 gate.
 
-## 1. Storage Location & Zero-Interference Isolation Architecture
+## Scope of the existing configuration
 
-To ensure that the Linux development VM never monitors, accesses, or interferes with other tasks or personal data on your Mac, this environment is strictly sandboxed.
+The template mounts `/Users/arpit/projects/k-mesh` at `/workspace/k-mesh` with `writable: true`. It does not request a whole-home mount, but this is not a guarantee that all host data is inaccessible. The mounted project includes ignored state and may contain sensitive files; guest writes can alter current source and unrelated user work. Do not run destructive/fault campaigns against this writable checkout. A disposable test copy with explicitly scoped mounts/state and cleanup is a prerequisite for those campaigns.
 
-### 1.1 Where the VM Lives
-- **All VM files, disk images, sockets, and logs are stored in:**
-  ```text
-  /Users/arpit/projects/k-mesh/.lima/
-  ```
-- This directory is completely local to the `k-mesh` repository and is excluded from git tracking via `.gitignore`.
-- Deleting or resetting the VM requires only `rm -rf /Users/arpit/projects/k-mesh/.lima` without leaving any residual files elsewhere on macOS.
+Guest kernel BPF executes against the guest kernel; that fact does not establish every filesystem/network/credential boundary. NAT is not an air gap. The current template has network provisioning (unpinned apt packages and rustup stable) and no image digest, so startup/provisioning is not an offline reproducibility result. Template edits do not update an already-created instance's stored configuration. Inspect both before choosing a migration; preserve the current VM and user work.
 
-### 1.2 Zero-Interference & Isolation Guarantees
-1. **No Host Home Access (`~` Unmounted):**
-   - Standard Lima templates mount the user's entire home directory (`~`), which exposes Mac Desktop, Documents, Downloads, SSH keys (`~/.ssh`), and other projects.
-   - **K-ARGUS Stripped Mount:** In [`kargus-vm.yaml`](file:///Users/arpit/projects/k-mesh/testbed/lima/kargus-vm.yaml), the home directory mount is removed entirely. The VM is granted access **strictly and exclusively** to `/Users/arpit/projects/k-mesh`, mounted inside the VM at `/workspace/k-mesh`.
-   - The VM cannot read, search, or alter any files outside of the `k-mesh` repository.
+## Read-only inspection and prerequisite report
 
-2. **In-Kernel eBPF LSM Sandbox:**
-   - The eBPF LSM programs, ring buffers, and tracepoints developed in K-ARGUS run strictly inside the **guest Linux kernel** (Ubuntu 24.04 LTS, Apple Virtualization Framework `vz`).
-   - The macOS XNU kernel and native Mac processes are never probed, hooked, or monitored.
+From the host, list state only:
 
-3. **Isolated Networking:**
-   - The VM communicates via isolated user-mode NAT (`vzNAT`).
-   - It cannot sniff, intercept, or promiscuously monitor your Mac's physical Wi-Fi or Ethernet interfaces.
-
-4. **Resource Bounds:**
-   - **CPUs:** 4 virtual cores
-   - **Memory:** 4 GiB RAM ceiling
-   - **Disk:** 20 GiB sparse virtual disk (expands on demand inside `.lima/`)
-
----
-
-## 2. Quick Start & Operational Commands
-
-All commands automatically use the project-local `.lima` directory via the root [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile).
-
-### 2.1 Starting the VM
 ```bash
-make vm-start
-```
-*Or via CLI:*
-```bash
-LIMA_HOME="/Users/arpit/projects/k-mesh/.lima" /opt/homebrew/bin/limactl start --name=kargus-vm --tty=false testbed/lima/kargus-vm.yaml
+env LIMA_HOME=/Users/arpit/projects/k-mesh/.lima /opt/homebrew/bin/limactl list kargus-vm --format '{{.Name}} {{.Status}} {{.Arch}} {{.VMType}}'
 ```
 
-### 2.2 Opening a Shell in the VM
+If an independently prepared, supported disposable Linux testbed is running, execute from its copied project root:
+
 ```bash
-make vm-shell
-```
-Once inside:
-```bash
-cd /workspace/k-mesh
-cat /sys/kernel/security/lsm # confirms 'bpf' is active
+python3 tools/deployment/linux_observation_preflight.py
 ```
 
-### 2.3 Running Builds & Verification Tests Inside the VM
-```bash
-# Check VM running status
-make vm-status
+The JSON report returns `BLOCKED` with exit2 for an unsupported/missing prerequisite, or `PREREQUISITES_PRESENT` with exit0. It checks Linux, x86_64, kernel >=5.15, exact active bpf LSM token, a bounded BTF header prefix, cgroup-v2 pids availability and executable PATH presence for native build tools. It never executes those tools, invokes BPF, starts Lima, provisions packages, changes sysctls, mounts or pins anything, or performs network access. Tool versions/link closure are NOT_VERIFIED; actual BPF build/load/attach, event effects, cleanup, fault and performance acceptance are NOT_RUN. Exit0 means only these limited prerequisites were observed.
 
-# Compile BPF CO-RE program and auto-generate vmlinux.h inside the VM
-make vm-bpf
+`make linux-observation-preflight` runs the report locally. `make vm-preflight` delegates it to an already-running named guest; this is not a command to start the current stopped VM. The native report deliberately blocks ARM64 acceptance. The template's readiness script separately checks that `bpf` is an exact active LSM entry, without accepting compiled kernel support or an unconditional success fallback.
 
-# Run in-kernel memory layout verification
-make vm-smoke
+## Existing facade targets and evidence limits
 
-# Run repository test suite inside the VM
-make vm-test
-```
+| Target | Actual operation | What it does not prove |
+|---|---|---|
+| `vm-status` | Lima inventory | Kernel/runtime health |
+| `vm-shell` | Guest shell | Testbed qualification |
+| `vm-start` | Existing start/template path; may provision | Pinned or offline environment; do not run as a validation shortcut |
+| `vm-stop` | Stop named guest | Artifact durability or fault recovery |
+| `vm-bpf` | Native object build | Program load, attach or observed effects |
+| `vm-layout` | Compile/run structure layout check | Any BPF kernel execution |
+| `vm-smoke` | Compatibility alias for `vm-layout` | A real BPF observation smoke test |
+| `vm-preflight` | Read-only limited prerequisite report | Runtime acceptance |
+| `vm-test` | Repository test facade | Complete native/runtime coverage; inspect skips and failures |
+| `vm-obs` / `vm-oracle` | Existing privileged execution paths | Safety qualification or authorization to run unreviewed probes |
 
-### 2.4 Stopping the VM
-```bash
-make vm-stop
-```
+Before first real observation acceptance, pin and record the image/kernel/toolchain inputs, prove offline native builds, review the actual loader/hooks and independent stimulus/oracle, restrict all state to disposable ownership, capture verifier/load/attach evidence, verify real records and loss counters, detach cleanly and independently check recovery. Record missing prerequisites as BLOCKED/NOT_RUN. Do not run broader privileged suites merely because a layout or prerequisite check passes.
 
-### 2.5 Sourcing VM Environment Variables (Optional)
-If you wish to use `limactl` directly in your host terminal shell:
-```bash
-source testbed/lima/vm-env.sh
-limactl list
-limactl shell kargus-vm
-```
+## Configuration and recovery
 
----
+`testbed/lima/kargus-vm.yaml` is a development template, not proof of installed packages or active boot parameters. `.lima/kargus-vm/lima.yaml` describes the existing instance and differs from the current template. `testbed/lima/vm-env.sh` sets convenience variables; its printed isolation claims are not measured boundaries. No automatic deletion/recreation is part of this workflow. Preserve evidence and select a reviewed migration instead of erasing VM state.
 
-## 3. Kernel & System Tunings Configured for K-ARGUS
-
-The VM is pre-configured with critical kernel and subsystem parameters required by K-ARGUS ADRs:
-
-1. **eBPF Program Runtime Metrics (`kernel.bpf_stats_enabled = 1`):**
-   - Automatically records execution count and runtime nanoseconds for all attached BPF programs, enabling verification of the $\le 5\ \mu\text{s}$ observation datapath budget ($L_{\text{obs}}$, ADR-0015).
-2. **Mesh Network Forwarding (`net.ipv4.ip_forward = 1`):**
-   - Enables IP routing between isolated network namespaces (`testbed/netns/setup-two-node.sh`) for two-node mesh peer testing (ENG-06).
-3. **Zero-Trust Hardened eBPF (`kernel.unprivileged_bpf_disabled = 2`):**
-   - Restricts BPF syscall operations strictly to privileged callers (`CAP_BPF`/`CAP_SYS_ADMIN`), conforming to ADR-0007.
-4. **Cgroups v2 Subtree Delegation (`cpuset cpu io memory pids`):**
-   - Enables hierarchical cgroup v2 control for canonical 5-tuple process anchoring (`cgroup_uuid`, ADR-0017) and reversible containment via `cgroup.freeze` (ADR-0024).
-5. **Toolchains Installed & Ready:**
-   - C / eBPF: `clang`, `llvm-strip`, `bpftool`, `libbpf-dev`, `libelf-dev`, `zlib1g-dev`
-   - Rust: `cargo`, `rustc` (Stable)
-   - C++20: `g++`, `cmake`, `ninja-build`
-
----
-
-## 4. Configuration Files Summary
-- [`testbed/lima/kargus-vm.yaml`](file:///Users/arpit/projects/k-mesh/testbed/lima/kargus-vm.yaml): Declarative VM definition (VZ engine, kernel packages, eBPF LSM GRUB boot flags, sysctl parameters, cgroup delegation, isolated mount).
-- [`testbed/lima/vm-env.sh`](file:///Users/arpit/projects/k-mesh/testbed/lima/vm-env.sh): Environment script binding `LIMA_HOME` to `/Users/arpit/projects/k-mesh/.lima`.
-- [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile): Automated developer facade targets (`vm-start`, `vm-shell`, `vm-stop`, `vm-status`, `vm-bpf`, `vm-smoke`, `vm-test`).
-
+Sources: [Linux LSM BPF documentation](https://docs.kernel.org/bpf/prog_lsm.html) separates object loading, hook attachment and link destruction; [BTF documentation](https://docs.kernel.org/bpf/btf.html) defines its header and metadata role. [Lima mounts](https://lima-vm.io/docs/config/mount/) describes filesystem sharing; [network configuration](https://lima-vm.io/docs/config/network/) does not establish an air gap. Local Lima2.2.1 CLI help and the actual configs govern this inspection; web documentation is not evidence of this guest's runtime state.

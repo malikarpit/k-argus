@@ -34,8 +34,8 @@ BPF_OBJ = "kernel/bpf/kargus_lsm_exec.bpf.o"
 
 class TestBoundedIngestionAndLossAccounting(unittest.TestCase):
     def setUp(self):
-        if not sys.platform.startswith("linux"):
-            self.skipTest("Live BPF and loss accounting integration requires Linux")
+        if not sys.platform.startswith("linux") or os.geteuid() != 0 or os.environ.get("KARGUS_RUN_LIVE_LOSS_TESTS") != "1":
+            self.skipTest("Live BPF and loss accounting integration requires Linux root and KARGUS_RUN_LIVE_LOSS_TESTS=1")
         if not os.path.exists(OBS_BIN):
             self.skipTest(f"{OBS_BIN} not found; run cargo build first")
 

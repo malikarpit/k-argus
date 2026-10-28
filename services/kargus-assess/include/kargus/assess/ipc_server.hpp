@@ -1,4 +1,5 @@
 #pragma once
+#include "kargus/assess/local_ipc_v2.hpp"
 
 #include <cstdint>
 #include <cstddef>
@@ -17,6 +18,7 @@ enum class IngressChannel : uint8_t {
 
 using FrameCallback = std::function<void(const uint8_t* data, size_t length)>;
 using ChannelFrameCallback = std::function<void(IngressChannel channel, const uint8_t* data, size_t length)>;
+using ReceiptFrameCallback = std::function<LocalReceipt(IngressChannel channel, const uint8_t* data, size_t length)>;
 
 /**
  * High-performance Unix Domain Socket (SOCK_STREAM) multi-channel listener.
@@ -67,6 +69,8 @@ public:
      * Shuts down connected clients and server sockets, and unlinks socket files.
      */
     void stop();
+    bool set_local_protocol_version(uint16_t version) noexcept;
+    int poll_and_dispatch_receipts(int timeout_ms, const ReceiptFrameCallback& callback);
 
     [[nodiscard]] bool is_listening() const noexcept;
     [[nodiscard]] bool has_client() const noexcept;
@@ -97,6 +101,12 @@ private:
         int client_fd{-1};
         std::vector<uint8_t> rx_buffer;
         size_t rx_offset{0};
+        uint16_t protocol_version{1};
+        uint16_t negotiated_window{1};
+        bool negotiated{false};
+        bool close_after_tx{false};
+        std::array<uint8_t,8+64*local_receipt_bytes> tx_buffer{};
+        size_t tx_size{0},tx_offset{0};
         std::optional<uint32_t> allowed_uid{std::nullopt};
         std::chrono::steady_clock::time_point last_client_activity{};
         std::chrono::steady_clock::time_point current_frame_started{};
@@ -114,7 +124,7 @@ private:
 
     [[nodiscard]] static bool bind_channel(Channel& ch);
     [[nodiscard]] static bool authenticate_peer(int fd, uint32_t expected_uid);
-    int poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ChannelFrameCallback& callback);
+    int poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback);
 
     Channel local_channel_;
     Channel peer_channel_;

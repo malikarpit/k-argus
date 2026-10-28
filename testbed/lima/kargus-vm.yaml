@@ -103,5 +103,7 @@ probes:
   - description: "eBPF LSM availability check"
     script: |
       #!/usr/bin/env bash
-      grep -q "bpf" /sys/kernel/security/lsm 2>/dev/null || grep -q "CONFIG_BPF_LSM=y" /boot/config-* 2>/dev/null || true
-    hint: "Verify that Linux kernel supports eBPF LSM (CONFIG_BPF_LSM=y)."
+      set -euo pipefail
+      test -r /sys/kernel/security/lsm
+      tr ',' '\n' < /sys/kernel/security/lsm | grep -Fxq bpf
+    hint: "Verify bpf is an exact entry in the running kernel active LSM list; compiled support alone is insufficient."

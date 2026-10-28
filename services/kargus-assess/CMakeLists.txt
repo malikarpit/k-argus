@@ -66,6 +66,7 @@ add_library(kargus_assess_core STATIC
     src/dag_engine.cpp
     src/independence.cpp
     src/ipc_server.cpp
+    src/local_replay.cpp
     src/baseline_b0.cpp
     src/scm_engine.cpp
     src/fluid_queue.cpp
@@ -96,6 +97,9 @@ target_link_libraries(kargus-assess PRIVATE
 
 # Unit & Invariant Test Executables
 enable_testing()
+add_executable(kargus_local_replay_tests tests/test_local_replay.cpp)
+target_link_libraries(kargus_local_replay_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_local_replay_tests COMMAND kargus_local_replay_tests)
 add_executable(kargus_assess_tests
     tests/test_dag.cpp
 )
@@ -355,3 +359,26 @@ foreach(test_target IN LISTS KARGUS_BUILD_TARGETS)
     endif()
 endforeach()
 
+
+# SN observation capacity/retention regressions use explicit checks in Release.
+add_executable(kargus_observation_capacity_tests tests/test_observation_capacity.cpp)
+target_link_libraries(kargus_observation_capacity_tests PRIVATE kargus_assess_core)
+foreach(case file socket lifecycle history overflow lifetime invalid-exit preflight)
+    add_test(NAME kargus_observation_capacity_${case} COMMAND kargus_observation_capacity_tests ${case})
+endforeach()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME kargus_observation_clock_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_observation_clock.py)
+
+# Ordered local v2 transaction state is separate from the retained legacy guard.
+target_sources(kargus_assess_core PRIVATE src/local_v2_replay.cpp)
+add_executable(kargus_local_v2_replay_tests tests/test_local_v2_replay.cpp)
+target_link_libraries(kargus_local_v2_replay_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_local_v2_replay_tests COMMAND kargus_local_v2_replay_tests)
+add_executable(kargus_local_ipc_v2_tests tests/test_local_ipc_v2.cpp)
+target_link_libraries(kargus_local_ipc_v2_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_local_ipc_v2_tests COMMAND kargus_local_ipc_v2_tests)
+
+add_test(NAME kargus_evidence_anchor_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_evidence_anchor.py)
+
+add_test(NAME kargus_receiving_capacity_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_receiving_capacity.py)

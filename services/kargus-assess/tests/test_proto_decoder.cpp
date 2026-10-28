@@ -40,7 +40,8 @@ void encode_varint_field(uint32_t tag, uint64_t val, std::vector<uint8_t>& buf) 
 
 std::vector<uint8_t> sign_observation_envelope(
     const std::vector<uint8_t>& payload,
-    kargus::assess::ProtoDecoder::TrustedEvidenceKeys& trusted_keys) {
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys& trusted_keys,
+    const std::string& payload_type = "application/vnd.kargus.observation.v1+proto") {
     const std::array<uint8_t, 32> seed{}; // deterministic test-only seed
     using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
     using MdCtxPtr = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
@@ -65,7 +66,6 @@ std::vector<uint8_t> sign_observation_envelope(
     }
     trusted_keys.emplace(key_id, public_key);
 
-    const std::string payload_type = "application/vnd.kargus.observation.v1+proto";
     const std::string pae = "DSSEv1 " + std::to_string(payload_type.size()) + " " + payload_type + " " +
                             std::to_string(payload.size()) + " " +
                             std::string(reinterpret_cast<const char*>(payload.data()), payload.size());
@@ -176,6 +176,64 @@ void test_parse_observation_event_payload() {
 
     kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
     const auto evidence_bytes = sign_observation_envelope(obs_bytes, trusted_keys);
+    // Local v2 signs mandatory producer/clock context in a distinct payload type.
+    std::vector<uint8_t> local_v2;
+    encode_tag(1,2,local_v2);encode_varint(obs_bytes.size(),local_v2);
+    local_v2.insert(local_v2.end(),obs_bytes.begin(),obs_bytes.end());
+    encode_varint_field(2,7,local_v2);encode_varint_field(3,1,local_v2);
+    encode_varint_field(4,1,local_v2);encode_varint_field(5,1,local_v2);
+    const std::string v2_type="application/vnd.kargus.local-observation.v2+proto";
+    auto v2_frame=sign_observation_envelope(local_v2,trusted_keys,v2_type);
+    auto v2_result=kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(v2_frame.data(),v2_frame.size(),trusted_keys);
+    assert(v2_result.has_value());
+    assert(v2_result->get().producer_epoch==7&&v2_result->get().producer_sequence==1);
+    assert(v2_result->get().clock_domain==1&&v2_result->get().entry_kind==1);
+    assert(!v2_result->get().verified_signer_key_id.empty());
+    // An unenrolled signature may precede the actual verified signature. Neither
+    // replay nor analytical attribution may treat that first entry as origin.
+    std::vector<uint8_t> unknown_signature;
+    const std::string unknown_key(32, 'f');
+    assert(trusted_keys.find(unknown_key) == trusted_keys.end());
+    encode_string_field(1, unknown_key, unknown_signature);
+    encode_tag(2, 2, unknown_signature);
+    encode_varint(64, unknown_signature);
+    unknown_signature.insert(unknown_signature.end(), 64, 0xaa);
+    std::vector<uint8_t> multiple_signatures;
+    encode_tag(3, 2, multiple_signatures);
+    encode_varint(unknown_signature.size(), multiple_signatures);
+    multiple_signatures.insert(multiple_signatures.end(), unknown_signature.begin(), unknown_signature.end());
+    multiple_signatures.insert(multiple_signatures.end(), v2_frame.begin(), v2_frame.end());
+    auto multiple = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        multiple_signatures.data(), multiple_signatures.size(), trusted_keys);
+    assert(multiple.has_value());
+    assert(multiple->get().signatures.front().key_id == unknown_key);
+    assert(multiple->get().verified_signer_key_id == v2_result->get().verified_signer_key_id);
+    assert(multiple->get().verified_signer_key_id != unknown_key);
+    using Failure = kargus::assess::EvidenceVerificationFailure;
+    Failure failure = Failure::Invalid;
+    assert(kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        v2_frame.data(), v2_frame.size(), trusted_keys, failure));
+    assert(failure == Failure::None);
+    const kargus::assess::ProtoDecoder::TrustedEvidenceKeys removed_keys;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        v2_frame.data(), v2_frame.size(), removed_keys, failure));
+    assert(failure == Failure::Unauthenticated);
+    auto forged = v2_frame;
+    forged.back() ^= 1;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        forged.data(), forged.size(), trusted_keys, failure));
+    assert(failure == Failure::Unauthenticated);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        nullptr, 0, trusted_keys, failure));
+    assert(failure == Failure::Invalid);
+    auto wrong_type=sign_observation_envelope(local_v2,trusted_keys);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(wrong_type.data(),wrong_type.size(),trusted_keys));
+    auto missing_context=sign_observation_envelope(obs_bytes,trusted_keys,v2_type);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(missing_context.data(),missing_context.size(),trusted_keys));
+    auto duplicate_context=local_v2;encode_varint_field(2,8,duplicate_context);
+    auto invalid=sign_observation_envelope(duplicate_context,trusted_keys,v2_type);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(invalid.data(),invalid.size(),trusted_keys));
+
     auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
         evidence_bytes.data(), evidence_bytes.size(), trusted_keys);
     assert(result.has_value());
@@ -1054,11 +1112,11 @@ void test_parse_lifecycle_payload() {
 
     // Common temporal coordinates
     std::vector<uint8_t> temporal_bytes;
-    encode_varint_field(1, 1000000000ULL, temporal_bytes); // t_e
-    encode_varint_field(2, 1000000010ULL, temporal_bytes); // t_o
-    encode_varint_field(3, 1000000020ULL, temporal_bytes); // t_r
-    encode_varint_field(4, 1000000030ULL, temporal_bytes); // t_p
-    encode_varint_field(5, 1000000050ULL, temporal_bytes); // t_v
+    encode_varint_field(1, 1000000100ULL, temporal_bytes); // t_e
+    encode_varint_field(2, 1000000110ULL, temporal_bytes); // t_o
+    encode_varint_field(3, 1000000120ULL, temporal_bytes); // t_r
+    encode_varint_field(4, 1000000130ULL, temporal_bytes); // t_p
+    encode_varint_field(5, 1000000150ULL, temporal_bytes); // t_v
     encode_varint_field(6, 100ULL, temporal_bytes);
 
     // Parent process anchor
@@ -1178,6 +1236,11 @@ void test_parse_lifecycle_payload() {
         kargus::assess::DagNode child_node;
         child_node.id = child_id;
         child_node.host_pid = 3001;
+        // Match the complete lifetime, not merely a PID-shaped placeholder.
+        child_node.birth_boottime_ns = lc.birth_time_ns;
+        child_node.host_boot_uuid = lc.host_boot_uuid;
+        child_node.cgroup_uuid = lc.cgroup_uuid;
+        child_node.mnt_ns_id = lc.mnt_ns_id;
         dag.add_node(child_node);
 
         assert(dag.record_lifecycle(lc));

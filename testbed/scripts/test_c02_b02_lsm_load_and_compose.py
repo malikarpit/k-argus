@@ -30,8 +30,8 @@ KERNEL_BPF_DIR = REPO_ROOT / "kernel" / "bpf"
 class TestC02B02LsmLoadAndCompose(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if platform.system() != "Linux":
-            raise unittest.SkipTest("C02-B02 requires native Linux kernel with BPF LSM support")
+        if platform.system() != "Linux" or os.environ.get("KARGUS_RUN_LIVE_BPF_TESTS") != "1":
+            raise unittest.SkipTest("Live BPF test requires Linux and KARGUS_RUN_LIVE_BPF_TESTS=1")
 
         cls.bpftool = shutil.which("bpftool")
         if not cls.bpftool:

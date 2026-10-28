@@ -249,7 +249,10 @@ impl std::fmt::Display for RecordParseError {
             }
             Self::UnsupportedEventType(t) => write!(f, "unsupported event type: {t}"),
             Self::MismatchedEventType { expected, actual } => {
-                write!(f, "mismatched event type: expected {expected}, got {actual}")
+                write!(
+                    f,
+                    "mismatched event type: expected {expected}, got {actual}"
+                )
             }
             Self::PayloadLengthExceeded(len) => {
                 write!(f, "payload_len {len} exceeds limit of 512 bytes")
@@ -750,14 +753,19 @@ pub fn birth_nsec_to_procfs_ticks(birth_nsec: u64, clk_tck: u64) -> Result<u64, 
 ///
 /// For tick `k` and rate `H` (ticks/sec), true birth time `t` in nanoseconds satisfies:
 /// `k * (10^9 / H) <= t < (k + 1) * (10^9 / H)`.
-pub fn procfs_ticks_to_birth_nsec_interval(ticks: u64, clk_tck: u64) -> Result<(u64, u64), &'static str> {
+pub fn procfs_ticks_to_birth_nsec_interval(
+    ticks: u64,
+    clk_tck: u64,
+) -> Result<(u64, u64), &'static str> {
     if clk_tck == 0 {
         return Err("Invalid zero clock-tick rate (clk_tck = 0)");
     }
 
     if 1_000_000_000u64.is_multiple_of(clk_tck) {
         let tick_ns = 1_000_000_000u64 / clk_tck;
-        let start_ns = ticks.checked_mul(tick_ns).ok_or("Tick start timestamp overflow")?;
+        let start_ns = ticks
+            .checked_mul(tick_ns)
+            .ok_or("Tick start timestamp overflow")?;
         let end_ns = start_ns.saturating_add(tick_ns.saturating_sub(1));
         Ok((start_ns, end_ns))
     } else {
@@ -779,8 +787,8 @@ pub fn verify_procfs_birth_consistency(
         .map_err(|e| format!("Invalid anchor birth timestamp: {e}"))?;
 
     if starttime_ticks != expected_ticks {
-        let (lower_ns, upper_ns) = procfs_ticks_to_birth_nsec_interval(starttime_ticks, clk_tck)
-            .unwrap_or((0, 0));
+        let (lower_ns, upper_ns) =
+            procfs_ticks_to_birth_nsec_interval(starttime_ticks, clk_tck).unwrap_or((0, 0));
         return Err(format!(
             "PID birth-time bucket mismatch: anchor {anchor_birth_nsec} ns maps to USER_HZ tick {expected_ticks}, but procfs observed tick {starttime_ticks} (valid range [{lower_ns}..={upper_ns}] ns)"
         ));
@@ -791,7 +799,10 @@ pub fn verify_procfs_birth_consistency(
 /// Authenticates the peer connecting over a Unix domain stream socket by inspecting OS peer credentials.
 /// Uses `SO_PEERCRED` on Linux, and `getpeereid` on macOS / BSD.
 #[cfg(target_os = "linux")]
-pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected_uid: u32) -> std::io::Result<()> {
+pub fn verify_socket_peer_credentials(
+    raw_fd: std::os::unix::io::RawFd,
+    expected_uid: u32,
+) -> std::io::Result<()> {
     let mut credentials = libc::ucred {
         pid: 0,
         uid: 0,
@@ -813,14 +824,20 @@ pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected
     if length as usize != std::mem::size_of::<libc::ucred>() || credentials.uid != expected_uid {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            format!("socket peer UID mismatch: expected {expected_uid}, got {}", credentials.uid),
+            format!(
+                "socket peer UID mismatch: expected {expected_uid}, got {}",
+                credentials.uid
+            ),
         ));
     }
     Ok(())
 }
 
 #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
-pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected_uid: u32) -> std::io::Result<()> {
+pub fn verify_socket_peer_credentials(
+    raw_fd: std::os::unix::io::RawFd,
+    expected_uid: u32,
+) -> std::io::Result<()> {
     let mut euid: libc::uid_t = 0;
     let mut egid: libc::gid_t = 0;
     let result = unsafe { libc::getpeereid(raw_fd, &mut euid, &mut egid) };
@@ -842,7 +859,10 @@ pub fn verify_socket_peer_credentials(raw_fd: std::os::unix::io::RawFd, expected
     target_os = "freebsd",
     target_os = "openbsd"
 )))]
-pub fn verify_socket_peer_credentials(_raw_fd: std::os::unix::io::RawFd, _expected_uid: u32) -> std::io::Result<()> {
+pub fn verify_socket_peer_credentials(
+    _raw_fd: std::os::unix::io::RawFd,
+    _expected_uid: u32,
+) -> std::io::Result<()> {
     Err(std::io::Error::new(
         std::io::ErrorKind::Unsupported,
         "secure socket peer UID verification is unsupported on this platform",

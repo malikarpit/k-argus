@@ -2,7 +2,7 @@
 # Unified developer facade for verification, formatting, testing, and builds.
 
 SHELL := /bin/bash
-.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint lint-rust fmt-check test-cpp-asan test-cpp-tsan fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle
+.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint lint-rust fmt-check test-cpp-asan test-cpp-tsan fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle vm-preflight vm-layout linux-observation-preflight
 
 all: verify test test-bpf-layout test-cpp
 
@@ -22,7 +22,7 @@ help:
 	@echo "make clean     - Clean temporary test artifacts and build directories"
 	@echo "make vm-start  - Start local Linux kernel development VM via Lima"
 	@echo "make vm-shell  - Open shell in local Linux development VM"
-	@echo "make vm-smoke  - Run eBPF LSM smoke test inside local Linux VM"
+	@echo "make vm-smoke  - Legacy alias: structure layout check only; no BPF load/attach"
 	@echo "make vm-test   - Run test suite inside local Linux VM"
 	@echo "make vm-obs    - Run kargus-obs broker daemon with BPF in Linux VM"
 	@echo "make vm-oracle - Run Phase ENG-02-B04 automated verification oracle"
@@ -59,8 +59,17 @@ vm-status:
 vm-bpf:
 	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf build-linux"
 
-vm-smoke:
+linux-observation-preflight:
+	python3 tools/deployment/linux_observation_preflight.py
+
+vm-preflight:
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && python3 tools/deployment/linux_observation_preflight.py"
+
+vm-layout:
 	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf test-layout"
+
+# Preserve the old target as a layout-only alias; it does not load/attach BPF.
+vm-smoke: vm-layout
 
 vm-test:
 	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make test"

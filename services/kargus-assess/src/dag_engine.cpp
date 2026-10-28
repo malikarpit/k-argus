@@ -7,6 +7,60 @@
 
 namespace kargus::assess {
 
+namespace {
+template <typename Observation>
+NodeId observation_process_key(const Observation& observation) {
+    return "proc:v1:" + observation.host_boot_uuid + ":" + observation.cgroup_uuid + ":" +
+        std::to_string(observation.birth_time_ns) + ":" + std::to_string(observation.host_pid) + ":" +
+        std::to_string(observation.mnt_ns_id);
+}
+
+NodeId socket_endpoint_key(const ParsedSocketConnect& conn) {
+    if (conn.is_zero_endpoint) return {};
+    if (!conn.unix_path.empty()) return "endpoint:unix:" + conn.unix_path;
+    if (!conn.remote_ip.empty()) return "endpoint:net:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
+    return "endpoint:family:" + std::to_string(conn.family);
+}
+
+NodeId file_resource_key(const ParsedFileOpen& file) {
+    if (file.inode != 0) return "file:v1:" + std::to_string(file.device_id) + ":" + std::to_string(file.inode);
+    if (!file.file_path.empty()) return "file:path:" + file.file_path;
+    return "file:dev:" + std::to_string(file.device_id);
+}
+
+NodeId lifecycle_child_key(const ParsedLifecycle& lifecycle) {
+    if (!lifecycle.is_fork() || !lifecycle.has_child_anchor) return {};
+    return "proc:v1:" + lifecycle.child_host_boot_uuid + ":" + lifecycle.child_cgroup_uuid + ":" +
+        std::to_string(lifecycle.child_birth_time_ns) + ":" + std::to_string(lifecycle.child_host_pid) + ":" +
+        std::to_string(lifecycle.child_mnt_ns_id);
+}
+
+NodeId process_key(const DagNode& node) {
+    if (node.host_boot_uuid.empty() || node.cgroup_uuid.empty() || !node.host_pid ||
+        !node.birth_boottime_ns || !node.mnt_ns_id) return {};
+    return "proc:v1:" + node.host_boot_uuid + ":" + node.cgroup_uuid + ":" +
+        std::to_string(node.birth_boottime_ns) + ":" + std::to_string(node.host_pid) + ":" + std::to_string(node.mnt_ns_id);
+}
+}
+
+bool CausalDagEngine::has_capacity_for_entities(const NodeId& process, const NodeId& resource) const {
+    const size_t required = static_cast<size_t>(!has_node(process)) +
+        static_cast<size_t>(!resource.empty() && resource != process && !has_node(resource));
+    return nodes_.size() <= MAX_NODE_CAPACITY && required <= MAX_NODE_CAPACITY - nodes_.size();
+}
+
+bool CausalDagEngine::has_node_capacity_for(const ParsedSocketConnect& conn) const {
+    return has_capacity_for_entities(observation_process_key(conn), socket_endpoint_key(conn));
+}
+
+bool CausalDagEngine::has_node_capacity_for(const ParsedFileOpen& file) const {
+    return has_capacity_for_entities(observation_process_key(file), file_resource_key(file));
+}
+
+bool CausalDagEngine::has_node_capacity_for(const ParsedLifecycle& lifecycle) const {
+    return has_capacity_for_entities(observation_process_key(lifecycle), lifecycle_child_key(lifecycle));
+}
+
 bool CausalDagEngine::add_node(const DagNode& node) {
     if (nodes_.find(node.id) != nodes_.end()) {
         return false;
@@ -14,7 +68,7 @@ bool CausalDagEngine::add_node(const DagNode& node) {
 
     // Emergency bounded capacity check (Fork-bomb / DoS defense):
     if (nodes_.size() >= MAX_NODE_CAPACITY) {
-        uint64_t now_estimate = node.birth_boottime_ns;
+        uint64_t now_estimate = 0;
         if (now_estimate == 0) {
             struct timespec ts;
             #if defined(CLOCK_BOOTTIME)
@@ -34,6 +88,8 @@ bool CausalDagEngine::add_node(const DagNode& node) {
     }
 
     nodes_[node.id] = node;
+    const auto key = process_key(node);
+    if (!key.empty()) process_revision_ids_[key].push_back(node.id);
     in_degree_[node.id] = 0;
     adj_[node.id] = {};
     rev_adj_[node.id] = {};
@@ -171,7 +227,7 @@ bool CausalDagEngine::contains_critical_service(const std::vector<NodeId>& blast
 size_t CausalDagEngine::prune_expired_nodes(uint64_t now_ns, uint64_t retention_ns) {
     std::vector<NodeId> to_prune;
     for (const auto& [id, node] : nodes_) {
-        if (node.exit_time_ns > 0 && now_ns > node.exit_time_ns + retention_ns) {
+        if (node.exit_time_ns > 0 && now_ns > node.exit_time_ns && now_ns - node.exit_time_ns > retention_ns) {
             // Only prune leaf nodes with no active children
             if (adj_[id].empty()) {
                 to_prune.push_back(id);
@@ -184,10 +240,25 @@ size_t CausalDagEngine::prune_expired_nodes(uint64_t now_ns, uint64_t retention_
             auto& out = adj_[parent];
             out.erase(std::remove(out.begin(), out.end(), id), out.end());
         }
+        const auto node_it = nodes_.find(id);
+        if (node_it != nodes_.end()) {
+            const auto key = process_key(node_it->second);
+            auto revisions = process_revision_ids_.find(key);
+            if (revisions != process_revision_ids_.end()) {
+                auto& ids = revisions->second;
+                ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+                if (ids.empty()) process_revision_ids_.erase(revisions);
+            }
+        }
         nodes_.erase(id);
         adj_.erase(id);
         rev_adj_.erase(id);
         in_degree_.erase(id);
+        // Reclaim associated observations with the expired entity. Leaving these
+        // indexes behind defeats bounded retention and exposes orphaned history.
+        socket_connects_.erase(id);
+        file_opens_.erase(id);
+        lifecycles_.erase(id);
     }
 
     if (!to_prune.empty()) {
@@ -286,9 +357,14 @@ std::optional<DagNode> CausalDagEngine::get_node(const NodeId& id) const {
 }
 
 bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
-    NodeId proc_id = "proc:v1:" + conn.host_boot_uuid + ":" + conn.cgroup_uuid + ":" +
-                     std::to_string(conn.birth_time_ns) + ":" + std::to_string(conn.host_pid) + ":" +
-                     std::to_string(conn.mnt_ns_id);
+    last_observation_failure_ = ObservationAdmissionFailure::None;
+    NodeId proc_id = observation_process_key(conn);
+
+    const NodeId required_endpoint = socket_endpoint_key(conn);
+    if (!has_capacity_for_entities(proc_id, required_endpoint)) {
+        last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+        return false;
+    }
 
     // If the calling process node does not yet exist in the DAG, insert it as unassessed/clean
     if (!has_node(proc_id)) {
@@ -301,21 +377,21 @@ bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
         proc_node.host_boot_uuid = conn.host_boot_uuid;
         proc_node.cgroup_uuid = conn.cgroup_uuid;
         proc_node.mnt_ns_id = conn.mnt_ns_id;
-        add_node(proc_node);
+        if (!add_node(proc_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
     }
 
     // Do NOT invent zero endpoints as actual destinations (C05-B02 requirement)
     if (!conn.is_zero_endpoint) {
-        NodeId endpoint_id;
+        const NodeId endpoint_id = required_endpoint;
         std::string endpoint_label;
         if (!conn.unix_path.empty()) {
-            endpoint_id = "endpoint:unix:" + conn.unix_path;
             endpoint_label = conn.unix_path;
         } else if (!conn.remote_ip.empty()) {
-            endpoint_id = "endpoint:net:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
             endpoint_label = conn.remote_ip + ":" + std::to_string(conn.remote_port);
         } else {
-            endpoint_id = "endpoint:family:" + std::to_string(conn.family);
             endpoint_label = "family_" + std::to_string(conn.family);
         }
 
@@ -324,11 +400,18 @@ bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
             endpoint_node.id = endpoint_id;
             endpoint_node.label = endpoint_label;
             endpoint_node.risk_state = StateRisk::Clean;
-            add_node(endpoint_node);
+            if (!add_node(endpoint_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
         }
 
         // Add explicit ServiceDependence edge (G_svc view, client -> endpoint)
-        add_edge(proc_id, endpoint_id, 1.0, EdgeType::ServiceDependence);
+        if (!has_service_dependency(proc_id, endpoint_id) &&
+            !add_edge(proc_id, endpoint_id, 1.0, EdgeType::ServiceDependence)) {
+            last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+            return false;
+        }
     }
 
     // Record the verified observation
@@ -367,9 +450,24 @@ std::vector<ParsedSocketConnect> CausalDagEngine::query_socket_connects(
 }
 
 bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
-    NodeId proc_id = "proc:v1:" + file.host_boot_uuid + ":" + file.cgroup_uuid + ":" +
-                     std::to_string(file.birth_time_ns) + ":" + std::to_string(file.host_pid) + ":" +
-                     std::to_string(file.mnt_ns_id);
+    last_observation_failure_ = ObservationAdmissionFailure::None;
+    NodeId proc_id = observation_process_key(file);
+
+    // Canonical file resource node identifier: "file:v1:<dev>:<inode>" or "file:path:<path>"
+    const NodeId file_id = file_resource_key(file);
+    std::string file_label;
+    if (file.inode != 0) {
+        file_label = file.file_path.empty() ? ("inode:" + std::to_string(file.inode)) : file.file_path;
+    } else if (!file.file_path.empty()) {
+        file_label = file.file_path;
+    } else {
+        file_label = "dev_" + std::to_string(file.device_id);
+    }
+
+    if (!has_capacity_for_entities(proc_id, file_id)) {
+        last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+        return false;
+    }
 
     // If the calling process node does not yet exist in the DAG, insert it as unassessed/clean
     if (!has_node(proc_id)) {
@@ -382,21 +480,10 @@ bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
         proc_node.host_boot_uuid = file.host_boot_uuid;
         proc_node.cgroup_uuid = file.cgroup_uuid;
         proc_node.mnt_ns_id = file.mnt_ns_id;
-        add_node(proc_node);
-    }
-
-    // Canonical file resource node identifier: "file:v1:<dev>:<inode>" or "file:path:<path>"
-    NodeId file_id;
-    std::string file_label;
-    if (file.inode != 0) {
-        file_id = "file:v1:" + std::to_string(file.device_id) + ":" + std::to_string(file.inode);
-        file_label = file.file_path.empty() ? ("inode:" + std::to_string(file.inode)) : file.file_path;
-    } else if (!file.file_path.empty()) {
-        file_id = "file:path:" + file.file_path;
-        file_label = file.file_path;
-    } else {
-        file_id = "file:dev:" + std::to_string(file.device_id);
-        file_label = "dev_" + std::to_string(file.device_id);
+        if (!add_node(proc_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
     }
 
     if (!has_node(file_id)) {
@@ -404,11 +491,18 @@ bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
         file_node.id = file_id;
         file_node.label = file_label;
         file_node.risk_state = StateRisk::Clean;
-        add_node(file_node);
+        if (!add_node(file_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
     }
 
     // Add ServiceDependence / Resource edge from process to file resource (G_svc view)
-    add_edge(proc_id, file_id, 1.0, EdgeType::ServiceDependence);
+    if (!has_service_dependency(proc_id, file_id) &&
+        !add_edge(proc_id, file_id, 1.0, EdgeType::ServiceDependence)) {
+            last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+            return false;
+        }
 
     // Record verified file open observation
     file_opens_[proc_id].push_back(file);
@@ -442,9 +536,24 @@ std::vector<ParsedFileOpen> CausalDagEngine::query_file_opens(
 }
 
 bool CausalDagEngine::record_lifecycle(const ParsedLifecycle& lifecycle) {
-    NodeId proc_id = "proc:v1:" + lifecycle.host_boot_uuid + ":" + lifecycle.cgroup_uuid + ":" +
-                     std::to_string(lifecycle.birth_time_ns) + ":" + std::to_string(lifecycle.host_pid) + ":" +
-                     std::to_string(lifecycle.mnt_ns_id);
+    last_observation_failure_ = ObservationAdmissionFailure::None;
+    NodeId proc_id = observation_process_key(lifecycle);
+
+    if (lifecycle.is_exit() && lifecycle.event_time_ns < lifecycle.birth_time_ns) {
+        last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+        return false;
+    }
+    const NodeId required_child = lifecycle_child_key(lifecycle);
+    if (!required_child.empty()) {
+        if (required_child == proc_id || is_ancestor(required_child, proc_id)) {
+            last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+            return false;
+        }
+    }
+    if (!has_capacity_for_entities(proc_id, required_child)) {
+        last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+        return false;
+    }
 
     // If the process node does not yet exist in the DAG, insert it
     if (!has_node(proc_id)) {
@@ -457,13 +566,14 @@ bool CausalDagEngine::record_lifecycle(const ParsedLifecycle& lifecycle) {
         proc_node.host_boot_uuid = lifecycle.host_boot_uuid;
         proc_node.cgroup_uuid = lifecycle.cgroup_uuid;
         proc_node.mnt_ns_id = lifecycle.mnt_ns_id;
-        add_node(proc_node);
+        if (!add_node(proc_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
     }
 
     if (lifecycle.is_fork() && lifecycle.has_child_anchor) {
-        NodeId child_id = "proc:v1:" + lifecycle.child_host_boot_uuid + ":" + lifecycle.child_cgroup_uuid + ":" +
-                          std::to_string(lifecycle.child_birth_time_ns) + ":" + std::to_string(lifecycle.child_host_pid) + ":" +
-                          std::to_string(lifecycle.child_mnt_ns_id);
+        const NodeId child_id = required_child;
 
         if (!has_node(child_id)) {
             DagNode child_node;
@@ -477,15 +587,29 @@ bool CausalDagEngine::record_lifecycle(const ParsedLifecycle& lifecycle) {
             child_node.host_boot_uuid = lifecycle.child_host_boot_uuid;
             child_node.cgroup_uuid = lifecycle.child_cgroup_uuid;
             child_node.mnt_ns_id = lifecycle.child_mnt_ns_id;
-            add_node(child_node);
+            if (!add_node(child_node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
         }
 
         // Add explicit Lineage edge (G_lin view, parent -> child)
-        add_edge(proc_id, child_id, 1.0, EdgeType::Lineage);
+        const auto children = get_lineage_children(proc_id);
+        if (std::find(children.begin(), children.end(), child_id) == children.end() &&
+            !add_edge(proc_id, child_id, 1.0, EdgeType::Lineage)) {
+            last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+            return false;
+        }
     } else if (lifecycle.is_exit()) {
-        auto it = nodes_.find(proc_id);
-        if (it != nodes_.end()) {
-            it->second.exit_time_ns = lifecycle.event_time_ns;
+        // An execution revision and its process entity share the exact lifetime
+        // anchor. Retire every revision of that lifetime, never a reused PID.
+        const auto revisions = process_revision_ids_.find(proc_id);
+        if (revisions != process_revision_ids_.end()) {
+            for (const auto& id : revisions->second) {
+                auto node = nodes_.find(id);
+                if (node != nodes_.end() && node->second.exit_time_ns == 0)
+                    node->second.exit_time_ns = lifecycle.event_time_ns;
+            }
         }
     }
 
@@ -515,6 +639,8 @@ std::vector<ParsedLifecycle> CausalDagEngine::query_lifecycles(std::optional<uin
 }
 
 void CausalDagEngine::clear() noexcept {
+    process_revision_ids_.clear();
+    last_observation_failure_=ObservationAdmissionFailure::None;
     nodes_.clear();
     edges_.clear();
     adj_.clear();

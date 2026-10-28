@@ -146,7 +146,8 @@ impl ObservationValidator {
                     .as_ref()
                     .ok_or(ValidationError::MissingPayload)?;
                 Self::validate_anchor(anchor)?;
-                if !conn.remote_ip.is_empty() && conn.remote_ip.parse::<std::net::IpAddr>().is_err() {
+                if !conn.remote_ip.is_empty() && conn.remote_ip.parse::<std::net::IpAddr>().is_err()
+                {
                     return Err(ValidationError::InvalidRemoteIp(conn.remote_ip.clone()));
                 }
             }

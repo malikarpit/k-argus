@@ -104,10 +104,21 @@ struct DagEdge {
  * Kahn's algorithm for batch cycle elimination, counterfactual consequence
  * simulation do(A), and bounded memory retention pruning.
  */
+enum class ObservationAdmissionFailure { None, ResourceLimit, InvalidCausality };
+
 class CausalDagEngine {
 public:
+    [[nodiscard]] ObservationAdmissionFailure last_observation_failure() const noexcept { return last_observation_failure_; }
+
     static constexpr size_t MAX_NODE_CAPACITY = 10000;
     static constexpr uint64_t RETENTION_WINDOW_NS = 60000000000ULL; // 60 seconds
+
+    // Read-only node preflight shared with recording. The receiver is serial:
+    // no other callback can consume these slots before recording. This is not
+    // byte/edge/history/proof reservation; those have separate acceptance gates.
+    [[nodiscard]] bool has_node_capacity_for(const ParsedSocketConnect& conn) const;
+    [[nodiscard]] bool has_node_capacity_for(const ParsedFileOpen& file) const;
+    [[nodiscard]] bool has_node_capacity_for(const ParsedLifecycle& lifecycle) const;
 
     CausalDagEngine() = default;
     ~CausalDagEngine() = default;
@@ -285,6 +296,11 @@ public:
     void clear() noexcept;
 
 private:
+    [[nodiscard]] bool has_capacity_for_entities(const NodeId& process, const NodeId& resource) const;
+    ObservationAdmissionFailure last_observation_failure_{ObservationAdmissionFailure::None};
+    // Bounded by MAX_NODE_CAPACITY. Exact anchors isolate PID reuse; historical
+    // revisions remain distinct nodes and are never redirected to a newer exec.
+    std::unordered_map<NodeId, std::vector<NodeId>> process_revision_ids_;
     std::unordered_map<NodeId, DagNode> nodes_;
     std::vector<DagEdge> edges_;
     std::unordered_map<NodeId, std::vector<NodeId>> adj_;     // from -> [to]

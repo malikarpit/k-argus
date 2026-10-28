@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
+#include <string.h>
+#include <stdint.h>
+#include <limits.h>
 
 #if defined(__linux__)
 #include <bpf/libbpf.h>
@@ -41,14 +44,80 @@ static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va
 static const char *const g_hook_names[KARGUS_HOOK_COUNT] = {
     "kargus_bprm_check_security",
     "kargus_socket_connect",
-    "kargus_file_open"
+    "kargus_file_open",
+    "kargus_sched_process_fork",
+    "kargus_sched_process_exit"
 };
 
 static const char *const g_link_pin_subpaths[KARGUS_HOOK_COUNT] = {
     "kargus_lsm_link",
     "kargus_lsm_socket_link",
-    "kargus_lsm_file_link"
+    "kargus_lsm_file_link",
+    "kargus_sched_fork_link",
+    "kargus_sched_exit_link"
 };
+
+struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *obj_path) {
+    if (!obj_path || !obj_path[0]) {
+        errno = EINVAL;
+        return NULL;
+    }
+
+    struct kargus_bpf_context *kctx = calloc(1, sizeof(*kctx));
+    if (!kctx) return NULL;
+    kctx->events_map_fd = -1;
+    kctx->denied_cgroups_map_fd = -1;
+    kctx->drops_map_fd = -1;
+    kctx->obj = bpf_object__open_file(obj_path, NULL);
+    if (!kctx->obj) {
+        free(kctx);
+        return NULL;
+    }
+
+    struct bpf_program *prog;
+    struct bpf_program *exec_prog = NULL;
+    bpf_object__for_each_program(prog, kctx->obj) {
+        const char *name = bpf_program__name(prog);
+        bool is_exec = name && strcmp(name, "kargus_bprm_check_security") == 0;
+        if (bpf_program__set_autoload(prog, is_exec) < 0) goto rollback;
+        if (is_exec) {
+            const char *section = bpf_program__section_name(prog);
+            if (exec_prog || !section || strcmp(section, "lsm/bprm_check_security") != 0 ||
+                bpf_program__type(prog) != BPF_PROG_TYPE_LSM) {
+                errno = EINVAL;
+                goto rollback;
+            }
+            exec_prog = prog;
+        }
+    }
+    if (!exec_prog) {
+        errno = EINVAL;
+        goto rollback;
+    }
+
+    /* ELF map pin paths can cause automatic reuse/pinning during object load. */
+    struct bpf_map *map;
+    bpf_object__for_each_map(map, kctx->obj) {
+        if (bpf_map__set_pin_path(map, NULL) < 0 || bpf_map__pin_path(map)) goto rollback;
+    }
+    if (bpf_object__load(kctx->obj) < 0) goto rollback;
+
+    kctx->events_map_fd = bpf_object__find_map_fd_by_name(kctx->obj, "kargus_events");
+    kctx->drops_map_fd = bpf_object__find_map_fd_by_name(kctx->obj, "kargus_drops");
+    if (kctx->events_map_fd < 0 || kctx->drops_map_fd < 0) goto rollback;
+
+    kctx->links[KARGUS_HOOK_BPRM_EXEC] = bpf_program__attach(exec_prog);
+    if (!kctx->links[KARGUS_HOOK_BPRM_EXEC]) goto rollback;
+    kctx->rb = ring_buffer__new(kctx->events_map_fd, internal_sample_fn, kctx, NULL);
+    if (!kctx->rb) goto rollback;
+    return kctx;
+
+rollback:
+    if (kctx->links[KARGUS_HOOK_BPRM_EXEC]) bpf_link__destroy(kctx->links[KARGUS_HOOK_BPRM_EXEC]);
+    bpf_object__close(kctx->obj);
+    free(kctx);
+    return NULL;
+}
 
 struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const char *pin_dir) {
     libbpf_set_print(libbpf_print_fn);
@@ -62,6 +131,19 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
         return NULL;
     }
 
+    /* Legacy task LSM programs remain source-compatible but do not provide
+     * initialized child identity or process-group exit observation. */
+    struct bpf_program *legacy;
+    bpf_object__for_each_program(legacy, kctx->obj) {
+        const char *name = bpf_program__name(legacy);
+        if (name && (!strcmp(name, "kargus_task_alloc") || !strcmp(name, "kargus_task_free"))) {
+            if (bpf_program__set_autoload(legacy, false) < 0) {
+                bpf_object__close(kctx->obj);
+                free(kctx);
+                return NULL;
+            }
+        }
+    }
     if (bpf_object__load(kctx->obj) < 0) {
         bpf_object__close(kctx->obj);
         free(kctx);
@@ -161,22 +243,41 @@ int kargus_bpf_consume(struct kargus_bpf_context *ctx) {
     return ring_buffer__consume(ctx->rb);
 }
 
-unsigned long long kargus_bpf_get_drops(struct kargus_bpf_context *ctx) {
-    if (!ctx || ctx->drops_map_fd < 0) return 0;
+int kargus_bpf_get_drops_checked(struct kargus_bpf_context *ctx, unsigned long long *out) {
+    if (!ctx || !out) return -EINVAL;
+    if (ctx->drops_map_fd < 0) return -ENOENT;
     int num_cpus = libbpf_num_possible_cpus();
-    if (num_cpus <= 0) return 0;
+    if (num_cpus < 0) return num_cpus;
+    if (num_cpus == 0) return -EINVAL;
+    size_t cpu_count = (size_t)num_cpus;
+    if (cpu_count > SIZE_MAX / sizeof(struct kargus_drop_stats)) return -EOVERFLOW;
 
-    struct kargus_drop_stats *stats = (struct kargus_drop_stats *)calloc(num_cpus, sizeof(*stats));
-    if (!stats) return 0;
+    struct kargus_drop_stats *stats = (struct kargus_drop_stats *)calloc(cpu_count, sizeof(*stats));
+    if (!stats) return -ENOMEM;
 
     unsigned int key = 0;
     unsigned long long sum = 0;
-    if (bpf_map_lookup_elem(ctx->drops_map_fd, &key, stats) == 0) {
-        for (int i = 0; i < num_cpus; i++) {
-            sum += stats[i].total_drops;
+    if (bpf_map_lookup_elem(ctx->drops_map_fd, &key, stats) != 0) {
+        int error = errno > 0 ? errno : EIO;
+        free(stats);
+        return -error;
+    }
+    for (int i = 0; i < num_cpus; i++) {
+        if (stats[i].total_drops > ULLONG_MAX - sum) {
+            free(stats);
+            return -EOVERFLOW;
         }
+        sum += stats[i].total_drops;
     }
     free(stats);
+    *out = sum;
+    return 0;
+}
+
+unsigned long long kargus_bpf_get_drops(struct kargus_bpf_context *ctx) {
+    unsigned long long sum = 0;
+    /* Compatibility only: callers needing a measurement must use checked API. */
+    if (kargus_bpf_get_drops_checked(ctx, &sum) != 0) return 0;
     return sum;
 }
 
@@ -196,12 +297,14 @@ void kargus_bpf_close(struct kargus_bpf_context *ctx) {
 }
 #else
 struct kargus_bpf_context { int stub; };
+struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *obj_path) { (void)obj_path; errno = ENOTSUP; return NULL; }
 struct kargus_bpf_context *kargus_bpf_init(const char *obj_path) { (void)obj_path; return NULL; }
 struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const char *pin_dir) { (void)obj_path; (void)pin_dir; return NULL; }
 void kargus_bpf_set_callback(struct kargus_bpf_context *ctx, kargus_sample_cb cb, void *cb_ctx) { (void)ctx; (void)cb; (void)cb_ctx; }
 int kargus_bpf_poll(struct kargus_bpf_context *ctx, int timeout_ms) { (void)ctx; (void)timeout_ms; return 0; }
 int kargus_bpf_consume(struct kargus_bpf_context *ctx) { (void)ctx; return 0; }
 unsigned long long kargus_bpf_get_drops(struct kargus_bpf_context *ctx) { (void)ctx; return 0; }
+int kargus_bpf_get_drops_checked(struct kargus_bpf_context *ctx, unsigned long long *out) { (void)ctx; (void)out; return -ENOTSUP; }
 int kargus_bpf_get_denied_map_fd(struct kargus_bpf_context *ctx) { (void)ctx; return -1; }
 void kargus_bpf_close(struct kargus_bpf_context *ctx) { (void)ctx; }
 #endif
