@@ -88,6 +88,13 @@ class TestAssessorDeploymentIsolation(unittest.TestCase):
 
     def test_06_linux_runtime_probes(self):
         """Executes effective security probes on Linux (native or via Lima VM)."""
+        # C01-B04-R01: quarantine the legacy probe before target discovery.
+        # It overwrites a system service and targets PID 1 without an owned
+        # fixture. Its missing-file/invalid-syscall failures cannot prove
+        # isolation. Retain the C04-B01 live obligation as BLOCKED until an
+        # owned service, child process and valid syscall oracle replace it.
+        self.skipTest("BLOCKED: live isolation requires owned fixtures and valid denial oracles")
+
         is_linux = platform.system() == "Linux"
         lima_home = os.environ.get("LIMA_HOME", str(REPO_ROOT / ".lima"))
         has_lima = not is_linux and shutil.which("limactl") and os.path.isdir(lima_home)

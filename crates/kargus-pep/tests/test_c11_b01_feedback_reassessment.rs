@@ -8,13 +8,13 @@
 //! Conforms to:
 //! - Roadmap Contract C11-B01:
 //!   "Deliver authenticated receipt events, preserve commit/postcondition/objective distinctions,
-//!    and trigger reassessment on lifecycle, state, evidence, topology and lease changes.
-//!    Targets: PEP receipt channel, assessor input/reconciler, audit schema and controller trace.
-//!    Do not: let receipt delivery mint new authority, equate PMU silence with benignness,
-//!    or lose original conflicting observations.
-//!    Done/oracle: dropped/reordered/duplicate receipts, stale target restart and failed postcondition
-//!    cause correct scoped re-evaluation; missed feedback cannot extend effect leases.
-//!    Dependency/rollback: C10; fall back to bounded independent reconciliation while explicit feedback is degraded."
+//!   and trigger reassessment on lifecycle, state, evidence, topology and lease changes.
+//!   Targets: PEP receipt channel, assessor input/reconciler, audit schema and controller trace.
+//!   Do not: let receipt delivery mint new authority, equate PMU silence with benignness,
+//!   or lose original conflicting observations.
+//!   Done/oracle: dropped/reordered/duplicate receipts, stale target restart and failed postcondition
+//!   cause correct scoped re-evaluation; missed feedback cannot extend effect leases.
+//!   Dependency/rollback: C10; fall back to bounded independent reconciliation while explicit feedback is degraded."
 //! - ADR-0014, ADR-0017, ADR-0019, ADR-0020, ADR-0024, ADR-0026
 //! - Invariants INV-AUTH-01..05, INV-AUTH-07, INV-ACT-10, INV-P11-01..04, P5.7-04, P5.7-06, SEC-PRIV-02, SEC-TOCTOU-04
 
@@ -142,12 +142,8 @@ fn test_fb_01_authenticated_receipt_delivery() {
 
     let seq = 1;
     let sender = "pep-node-01";
-    let auth_tag = AuthenticatedReceiptEvent::compute_auth_tag(
-        &receipt.receipt_id,
-        sender,
-        seq,
-        TEST_SECRET,
-    );
+    let auth_tag =
+        AuthenticatedReceiptEvent::compute_auth_tag(&receipt.receipt_id, sender, seq, TEST_SECRET);
 
     let event = AuthenticatedReceiptEvent {
         receipt,
@@ -157,7 +153,10 @@ fn test_fb_01_authenticated_receipt_delivery() {
     };
 
     let action = processor.ingest_receipt(&event);
-    assert!(action.is_ok(), "Authenticated receipt must be ingested cleanly");
+    assert!(
+        action.is_ok(),
+        "Authenticated receipt must be ingested cleanly"
+    );
     assert_eq!(
         action.unwrap(),
         ReassessmentAction::StateUpdated {
@@ -185,8 +184,14 @@ fn test_fb_01_authenticated_receipt_delivery() {
 fn test_fb_02_tri_tier_distinction() {
     // Stage 1: Commit succeeded, Postcondition verified, Objective unresolved
     let status_in_progress = TriTierStatus::new(true, true, false);
-    assert!(status_in_progress.is_verified(), "Level 1 commit + Level 2 postcondition == verified");
-    assert!(!status_in_progress.is_objective_achieved(), "Level 3 objective remains open");
+    assert!(
+        status_in_progress.is_verified(),
+        "Level 1 commit + Level 2 postcondition == verified"
+    );
+    assert!(
+        !status_in_progress.is_objective_achieved(),
+        "Level 3 objective remains open"
+    );
 
     // Stage 2: Commit succeeded, but Postcondition failed (e.g. D-state stall)
     let status_failed_postcondition = TriTierStatus::new(true, false, false);
@@ -209,7 +214,10 @@ fn test_fb_02_tri_tier_distinction() {
 fn test_fb_03_pmu_silence_not_equated_with_benignness() {
     let pmu = PmuActivityAssessment::new(0, 0, "TASK_UNINTERRUPTIBLE");
 
-    assert!(pmu.is_silent(), "Zero instructions and cycles constitutes PMU silence");
+    assert!(
+        pmu.is_silent(),
+        "Zero instructions and cycles constitutes PMU silence"
+    );
 
     // Invariant: "Do not equate PMU silence with benignness"
     assert!(
@@ -234,7 +242,11 @@ fn test_fb_04_conflicting_observations_preserved() {
     processor.record_conflicting_observation(target, oracle_a, oracle_b, timestamp_ns);
 
     let conflicts = processor.conflicting_observations();
-    assert_eq!(conflicts.len(), 1, "Conflicting observation must be preserved");
+    assert_eq!(
+        conflicts.len(),
+        1,
+        "Conflicting observation must be preserved"
+    );
     assert_eq!(conflicts[0].target_resource, target);
     assert_eq!(conflicts[0].oracle_a_observation, oracle_a);
     assert_eq!(conflicts[0].oracle_b_observation, oracle_b);
@@ -411,12 +423,8 @@ fn test_fb_09_failed_postcondition_triggers_corrective_reevaluation() {
 
     let seq = 1;
     let sender = "pep-node-postcond";
-    let auth_tag = AuthenticatedReceiptEvent::compute_auth_tag(
-        &receipt.receipt_id,
-        sender,
-        seq,
-        TEST_SECRET,
-    );
+    let auth_tag =
+        AuthenticatedReceiptEvent::compute_auth_tag(&receipt.receipt_id, sender, seq, TEST_SECRET);
 
     let event = AuthenticatedReceiptEvent {
         receipt,

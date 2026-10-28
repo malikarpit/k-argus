@@ -8,9 +8,9 @@
 //! Conforms to:
 //! - Roadmap Contract C11-B02:
 //!   "Make desired-state reconciliation capability-bounded.
-//!    Do not let a previous desired state authorize indefinite re-freeze,
-//!    do not have Zone 2 read/write arbitrary privileged maps,
-//!    and do not allow controllers to fight without ownership/epoch rules."
+//!   Do not let a previous desired state authorize indefinite re-freeze,
+//!   do not have Zone 2 read/write arbitrary privileged maps,
+//!   and do not allow controllers to fight without ownership/epoch rules."
 //! - ADR-0014, ADR-0017, ADR-0020, ADR-0023, ADR-0024, ADR-0026
 //! - Invariants INV-AUTH-01, INV-AUTH-03, INV-AUTH-05, INV-AUTH-07, INV-ACT-10,
 //!   INV-P11-01, INV-P11-02, P5.7-04, P5.7-06, SEC-PRIV-02, SEC-TOCTOU-04
@@ -24,9 +24,7 @@ use std::sync::Arc;
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::policy::{compute_consequence_certificate_hash, PolicyEngine, PolicyRuleSet};
 use kargus_auth::CapabilityMinter;
-use kargus_common::{
-    ActionProposalObject, ContainmentActionType, ExecutionOutcome, ProcessAnchor,
-};
+use kargus_common::{ActionProposalObject, ContainmentActionType, ExecutionOutcome, ProcessAnchor};
 use kargus_pep::actuator::xdp::{IpPrefix, XdpActuator, XdpAttachmentMode};
 use kargus_pep::actuator::{
     plan_reconciliation_diff, refuse_resurrect_expired_lease, BpfLsmActuator, CallerZone,
@@ -204,7 +202,10 @@ fn test_rec_01_declarative_diff_fresh_proposal() {
     // 1. Plan diff detects drift
     let plan = plan_reconciliation_diff(&desired, &observed);
     assert_eq!(plan.len(), 1);
-    assert_eq!(plan[0], ReconciliationAction::ReassertBpfDrop(prefix.clone()));
+    assert_eq!(
+        plan[0],
+        ReconciliationAction::ReassertBpfDrop(prefix.clone())
+    );
 
     // 2. Fresh CorrectiveDriftProposal must be generated
     let proposal = CorrectiveDriftProposal::from_action(
@@ -302,21 +303,18 @@ fn test_rec_01_declarative_diff_fresh_proposal() {
     );
 
     assert_eq!(results.len(), 1);
-    #[cfg(target_os = "linux")]
-    {
+    if xdp.is_attached() {
         assert_eq!(
             results[0].1.as_ref().unwrap(),
             &ReconciliationStatus::AppliedAndVerified
         );
         assert!(xdp.is_blocked(prefix.addr, now_ns));
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        // On non-Linux (macOS test environment), pipeline recheck fails closed without kernel /proc
-        assert!(matches!(
+    } else {
+        // Without verified kernel XDP attachment, target PEP pipeline fails closed with actuator unavailable
+        assert_eq!(
             results[0].1.as_ref().unwrap(),
-            ReconciliationStatus::AdmissionVetoed(_) | ReconciliationStatus::AppliedAndVerified
-        ));
+            &ReconciliationStatus::AdmissionVetoed("PEP_ACTUATOR_UNAVAILABLE")
+        );
     }
 
     let _ = fs::remove_dir_all(&cgroup_root);
@@ -443,8 +441,7 @@ fn test_rec_04_controller_epoch_superseded_veto() {
     // Wiring into PepReconciliationActuator
     let xdp =
         Arc::new(XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 1024).unwrap());
-    let reconciler =
-        PepReconciliationActuator::new(xdp).with_controller_registry(registry);
+    let reconciler = PepReconciliationActuator::new(xdp).with_controller_registry(registry);
 
     let check = reconciler
         .controller_registry()
@@ -467,8 +464,7 @@ fn test_rec_05_overlapping_repair_conflict_veto() {
         .is_ok());
 
     // Competing Controller Beta submits overlapping repair at epoch 1 without epoch bump
-    let conflict_check =
-        registry.validate_controller_authority(resource, "controller-beta", 1);
+    let conflict_check = registry.validate_controller_authority(resource, "controller-beta", 1);
     assert_eq!(conflict_check, Err("CONFLICTING_CONTROLLER_OWNERSHIP"));
 
     // Controller Beta advancing to epoch 2 succeeds
@@ -476,7 +472,10 @@ fn test_rec_05_overlapping_repair_conflict_veto() {
         registry.claim_or_advance_ownership(resource, "controller-beta", 2, 2_000_000_000);
     assert!(advance_check.is_ok());
     assert_eq!(
-        registry.get_ownership(resource).unwrap().owner_controller_id,
+        registry
+            .get_ownership(resource)
+            .unwrap()
+            .owner_controller_id,
         "controller-beta"
     );
 }
@@ -577,8 +576,10 @@ fn test_rec_08_policy_revocation_rejects_stale_desired() {
     proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
 
     // Minter configured at policy epoch 4 (revoked by desired epoch 5)
-    let mut rules = PolicyRuleSet::default();
-    rules.min_policy_epoch = 4;
+    let rules = PolicyRuleSet {
+        min_policy_epoch: 4,
+        ..Default::default()
+    };
     let minter = CapabilityMinter::new(
         "auth-authority-primary".to_string(),
         &auth_key.to_bytes(),
@@ -613,7 +614,10 @@ fn test_rec_08_policy_revocation_rejects_stale_desired() {
     );
 
     let mut authorizations = HashMap::new();
-    authorizations.insert(format!("{}/{}", prefix.addr, prefix.prefixlen), auth_context);
+    authorizations.insert(
+        format!("{}/{}", prefix.addr, prefix.prefixlen),
+        auth_context,
+    );
 
     let conflict_table = ConflictDomainLockTable::new();
     let dedup_store = DeduplicationStore::new(1024);
@@ -702,7 +706,10 @@ fn test_rec_10_converged_state_zero_proposals() {
 
     // Physical reality perfectly matches desired safe posture
     let plan = plan_reconciliation_diff(&desired, &observed);
-    assert!(plan.is_empty(), "Converged state must yield 0 repair actions");
+    assert!(
+        plan.is_empty(),
+        "Converged state must yield 0 repair actions"
+    );
 
     let results = reconciler.reconcile_state(&desired, &observed, 1_000_000_000, 5_000_000_000);
     assert!(

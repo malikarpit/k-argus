@@ -530,12 +530,7 @@ impl<'a> TargetPepPipeline<'a> {
                 ConfirmationLevel::Unspecified,
                 fencing_token,
             );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
         }
         if admission_ctx.dry_run_mode {
             let latency_ns = t_start.elapsed().as_nanos() as u64;
@@ -587,44 +582,27 @@ impl<'a> TargetPepPipeline<'a> {
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
         }
 
         // Stage 3: TOCTOU State Recheck & Atomic Handle Pinning (P5.6-01, P5.6-02, P5.6-13)
-        let Some(target) = &token.target_process else {
-            self.conflict_table.release(&domain_id);
-            let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let (outcome, confirmation_level, audit) = self.record_audit(
-                AuditIdentity {
-                    audit_id,
-                    capability_id: token.capability_id.clone(),
-                    proposal_id,
-                },
-                ExecutionOutcome::RejectedTargetMismatch,
-                admission_time_ns,
-                latency_ns,
-                ConfirmationLevel::Accepted,
-                fencing_token,
-            );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
-        };
+        // Network-scoped containment actions (XDP CIDR drops/releases per ADR-0020) target
+        // network packets at the interface layer and do not mutate local host process cgroups.
+        let is_network_xdp_action = matches!(
+            token.action_type(),
+            ContainmentActionType::ActionTypeNetworkIsolate
+                | ContainmentActionType::ActionTypeNetworkRelease
+        ) && !token.target_resource.is_empty();
 
-        let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
-            Ok(RecheckResult::Verified {
-                pinned_pidfd,
-                pinned_cgroup,
-            }) => (pinned_pidfd, pinned_cgroup),
-            Ok(RecheckResult::TargetExited) => {
+        let (pinned_pidfd, pinned_cgroup, target_cgroup_id) = if is_network_xdp_action {
+            let cid = token
+                .target_process
+                .as_ref()
+                .and_then(|t| kargus_common::parse_cgroup_id(&t.cgroup_uuid))
+                .unwrap_or(0);
+            (None, None, cid)
+        } else {
+            let Some(target) = &token.target_process else {
                 self.conflict_table.release(&domain_id);
                 let latency_ns = t_start.elapsed().as_nanos() as u64;
                 let (outcome, confirmation_level, audit) = self.record_audit(
@@ -639,40 +617,64 @@ impl<'a> TargetPepPipeline<'a> {
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult::failed(
-                    outcome,
-                    confirmation_level,
-                    audit,
-                    latency_ns,
-                );
-            }
-            Ok(RecheckResult::StateDiverged(_)) | Err(_) => {
-                self.conflict_table.release(&domain_id);
-                let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let (outcome, confirmation_level, audit) = self.record_audit(
-                    AuditIdentity {
-                        audit_id,
-                        capability_id: token.capability_id.clone(),
-                        proposal_id,
-                    },
-                    ExecutionOutcome::RejectedTargetMismatch,
-                    admission_time_ns,
-                    latency_ns,
-                    ConfirmationLevel::Accepted,
-                    fencing_token,
-                );
-                return PipelineExecutionResult::failed(
-                    outcome,
-                    confirmation_level,
-                    audit,
-                    latency_ns,
-                );
-            }
-        };
+                return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
+            };
 
-        // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
-        let target_cgroup_id =
-            if let Some(numeric_id) = kargus_common::parse_cgroup_id(&target.cgroup_uuid) {
+            let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
+                Ok(RecheckResult::Verified {
+                    pinned_pidfd,
+                    pinned_cgroup,
+                }) => (pinned_pidfd, pinned_cgroup),
+                Ok(RecheckResult::TargetExited) => {
+                    self.conflict_table.release(&domain_id);
+                    let latency_ns = t_start.elapsed().as_nanos() as u64;
+                    let (outcome, confirmation_level, audit) = self.record_audit(
+                        AuditIdentity {
+                            audit_id,
+                            capability_id: token.capability_id.clone(),
+                            proposal_id,
+                        },
+                        ExecutionOutcome::RejectedTargetMismatch,
+                        admission_time_ns,
+                        latency_ns,
+                        ConfirmationLevel::Accepted,
+                        fencing_token,
+                    );
+                    return PipelineExecutionResult::failed(
+                        outcome,
+                        confirmation_level,
+                        audit,
+                        latency_ns,
+                    );
+                }
+                Ok(RecheckResult::StateDiverged(_)) | Err(_) => {
+                    self.conflict_table.release(&domain_id);
+                    let latency_ns = t_start.elapsed().as_nanos() as u64;
+                    let (outcome, confirmation_level, audit) = self.record_audit(
+                        AuditIdentity {
+                            audit_id,
+                            capability_id: token.capability_id.clone(),
+                            proposal_id,
+                        },
+                        ExecutionOutcome::RejectedTargetMismatch,
+                        admission_time_ns,
+                        latency_ns,
+                        ConfirmationLevel::Accepted,
+                        fencing_token,
+                    );
+                    return PipelineExecutionResult::failed(
+                        outcome,
+                        confirmation_level,
+                        audit,
+                        latency_ns,
+                    );
+                }
+            };
+
+            // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
+            let target_cgroup_id = if let Some(numeric_id) =
+                kargus_common::parse_cgroup_id(&target.cgroup_uuid)
+            {
                 numeric_id
             } else {
                 // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
@@ -691,13 +693,11 @@ impl<'a> TargetPepPipeline<'a> {
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult::failed(
-                    outcome,
-                    confirmation_level,
-                    audit,
-                    latency_ns,
-                );
+                return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
             };
+
+            (Some(pinned_pidfd), pinned_cgroup, target_cgroup_id)
+        };
 
         // A numeric cgroup ID identifies a kernel object; it is not a filesystem
         // path. When freeze/thaw is requested, a descriptor-pinned cgroup resolver (openat2 +
@@ -724,12 +724,7 @@ impl<'a> TargetPepPipeline<'a> {
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
         }
 
         // Prepare action-specific receipts before the durable replay commit.
@@ -799,12 +794,7 @@ impl<'a> TargetPepPipeline<'a> {
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
         }
 
         // Deduplication follows the full live admission and target checks; a
@@ -889,15 +879,22 @@ impl<'a> TargetPepPipeline<'a> {
                         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
                             // D-State Freeze Stall Detected (SEC-PRIV-02, ADR-0024 & C10-B04)!
                             // 1. Check whether underlying mutation committed before reporting error (PreCommitInspector)
-                            let cgroup_freeze_committed = PreCommitInspector::is_cgroup_freeze_committed(handle);
+                            let cgroup_freeze_committed =
+                                PreCommitInspector::is_cgroup_freeze_committed(handle);
 
                             // 2. Validate authorized fallback discipline:
                             // "Do not: broaden to network isolation on any timeout"
                             // "every fallback independently passes admission."
-                            let fallback_res = AuthorizedFallbackValidator::validate_and_admit_fallback(token, admission_ctx);
+                            let fallback_res =
+                                AuthorizedFallbackValidator::validate_and_admit_fallback(
+                                    token,
+                                    admission_ctx,
+                                );
                             let mut fallback_success = false;
 
-                            if let Ok(ContainmentActionType::ActionTypeNetworkIsolate) = fallback_res {
+                            if let Ok(ContainmentActionType::ActionTypeNetworkIsolate) =
+                                fallback_res
+                            {
                                 // 1. Try In-Kernel eBPF LSM socket denial
                                 if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
                                     if self.bpf_actuator.verify_attachment()
@@ -1075,12 +1072,7 @@ impl<'a> TargetPepPipeline<'a> {
                 ConfirmationLevel::Accepted,
                 fencing_token,
             );
-            return PipelineExecutionResult::failed(
-                outcome,
-                confirmation_level,
-                audit,
-                latency_ns,
-            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
         }
 
         // Stage 6: Independent Observation Oracle (Level 2 OBSERVED)
@@ -1118,9 +1110,10 @@ impl<'a> TargetPepPipeline<'a> {
                         Ok(OracleObservation::TimeoutOrUnknown)
                     }
                 } else if let Some(ref handle) = pinned_cgroup {
+                    let host_pid = token.target_process.as_ref().map_or(0, |t| t.host_pid);
                     ObservationOracle::verify_frozen_target_postcondition(
                         handle,
-                        target.host_pid,
+                        host_pid,
                         oracle_timeout,
                     )
                 } else {
@@ -1135,10 +1128,14 @@ impl<'a> TargetPepPipeline<'a> {
                 }
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
-                ObservationOracle::verify_process_terminated(
-                    pinned_pidfd.as_raw_fd(),
-                    oracle_timeout,
-                )
+                if let Some(ref pidfd) = pinned_pidfd {
+                    ObservationOracle::verify_process_terminated(
+                        pidfd.as_raw_fd(),
+                        oracle_timeout,
+                    )
+                } else {
+                    Ok(OracleObservation::TimeoutOrUnknown)
+                }
             }
             ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
                 self.bpf_actuator
@@ -1334,7 +1331,8 @@ impl<'a> TargetPepPipeline<'a> {
             }
         }
 
-        let tx_state = TransactionalExecutionState::from_outcome_and_level(final_outcome, final_level);
+        let tx_state =
+            TransactionalExecutionState::from_outcome_and_level(final_outcome, final_level);
         let feedback_receipt = Some(TransactionalFeedbackReceipt {
             receipt_id: format!("rcpt-{}", audit.audit_id),
             saga_id: token.undo_saga_id.clone(),

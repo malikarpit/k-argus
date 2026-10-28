@@ -15,15 +15,15 @@ pub mod replay;
 pub mod actuator;
 pub mod conflict;
 pub mod dedup;
+pub mod exhaustion;
+pub mod feedback;
 pub mod oracle;
+pub mod partition;
 pub mod pipeline;
 pub mod recheck;
 pub mod saga;
 pub mod timing;
 pub mod transaction;
-pub mod feedback;
-pub mod partition;
-pub mod exhaustion;
 
 pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
@@ -55,14 +55,22 @@ pub use actuator::{
 
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
 pub use dedup::{DedupCheckResult, DeduplicationStore, ExecutionReceipt};
+pub use exhaustion::{
+    AuditRetentionGuard, BackpressureController, BackpressureRejection, HysteresisState,
+    LifecycleManager, LifecyclePhase, ResourceExhaustionState, ResourcePressureLevel,
+    TelemetryDecision, TelemetryGapPolicy, WatermarkHysteresis,
+};
 pub use feedback::{
-    AuthenticatedReceiptEvent, ConflictingObservationRecord, FeedbackError,
-    PmuActivityAssessment, ReassessmentAction, ReassessmentFeedbackProcessor,
-    ReassessmentTriggerReason, TriTierStatus,
+    AuthenticatedReceiptEvent, ConflictingObservationRecord, FeedbackError, PmuActivityAssessment,
+    ReassessmentAction, ReassessmentFeedbackProcessor, ReassessmentTriggerReason, TriTierStatus,
 };
 pub use kargus_auth::presenter;
 pub use kargus_auth::presenter::{build_execution_request, present_capability_to_pep, sign_dpop};
 pub use oracle::{ObservationOracle, OracleObservation};
+pub use partition::{
+    ActionImpactTier, MergedHistorySummary, ParaconsistentObservation, PartitionPolicyGuard,
+    PartitionTopologyState, ReconnectDwellSuppressed, MIN_STABILITY_DWELL_NS,
+};
 pub use pipeline::{AdmittedCgroupMutation, PipelineExecutionResult, TargetPepPipeline};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
@@ -71,13 +79,4 @@ pub use transaction::{
     AuthorizedFallbackValidator, FallbackVetoError, PreCommitInspector,
     TransactionalExecutionState, TransactionalFeedbackReceipt, TransactionalLogRecord,
     TransactionalWalJournal,
-};
-pub use partition::{
-    ActionImpactTier, MergedHistorySummary, ParaconsistentObservation, PartitionPolicyGuard,
-    PartitionTopologyState, ReconnectDwellSuppressed, MIN_STABILITY_DWELL_NS,
-};
-pub use exhaustion::{
-    AuditRetentionGuard, BackpressureController, BackpressureRejection, HysteresisState,
-    LifecycleManager, LifecyclePhase, ResourceExhaustionState, ResourcePressureLevel,
-    TelemetryDecision, TelemetryGapPolicy, WatermarkHysteresis,
 };

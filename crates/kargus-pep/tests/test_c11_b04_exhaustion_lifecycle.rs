@@ -234,33 +234,34 @@ fn test_scenario_01_queue_saturation_loss_accounting() {
     assert!(obs_queue.is_degraded());
 
     // Invariant verification via HistoryChecker: validation is NEVER skipped
-    let records = vec![
-        HistoryRecord {
-            line_number: 1,
-            timestamp_ns: 1_700_000_000_000_000_000,
-            node_id: "node-1".to_string(),
-            epoch: 1,
-            sequence: 1,
-            event_type: "QUEUE_SATURATED".to_string(),
-            epistemic_status: "DEGRADED".to_string(),
-            evidence_id: None,
-            n_eff: None,
-            n_eff_increased: None,
-            tier: Some("E3".to_string()),
-            partition_active: Some(false),
-            token_epoch: Some(1),
-            issued_ns: Some(1_000_000_000),
-            current_ns: Some(1_100_000_000),
-            max_lease_ns: Some(500_000_000),
-            outcome: Some("REJECTED".to_string()),
-            new_epoch: None,
-            prev_record_hash: Some(HistoryLedgerRecorder::GENESIS_HASH.to_string()),
-            current_record_hash: Some("hash1".to_string()),
-        },
-    ];
+    let records = vec![HistoryRecord {
+        line_number: 1,
+        timestamp_ns: 1_700_000_000_000_000_000,
+        node_id: "node-1".to_string(),
+        epoch: 1,
+        sequence: 1,
+        event_type: "QUEUE_SATURATED".to_string(),
+        epistemic_status: "DEGRADED".to_string(),
+        evidence_id: None,
+        n_eff: None,
+        n_eff_increased: None,
+        tier: Some("E3".to_string()),
+        partition_active: Some(false),
+        token_epoch: Some(1),
+        issued_ns: Some(1_000_000_000),
+        current_ns: Some(1_100_000_000),
+        max_lease_ns: Some(500_000_000),
+        outcome: Some("REJECTED".to_string()),
+        new_epoch: None,
+        prev_record_hash: Some(HistoryLedgerRecorder::GENESIS_HASH.to_string()),
+        current_record_hash: Some("hash1".to_string()),
+    }];
     let checker = HistoryChecker::new(&records);
     let inv1 = checker.check_inv_p11_01_no_authority_increase();
-    assert!(inv1.passed, "INV-P11-01 must pass when saturated items are rejected");
+    assert!(
+        inv1.passed,
+        "INV-P11-01 must pass when saturated items are rejected"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -299,7 +300,10 @@ fn test_scenario_02_telemetry_gap_no_whole_host_freeze() {
     }];
     let checker = HistoryChecker::new(&valid_records);
     let check = checker.check_inv_p11_08_loss_not_compromise();
-    assert!(check.passed, "Telemetry gap without whole-host freeze must pass INV-P11-08");
+    assert!(
+        check.passed,
+        "Telemetry gap without whole-host freeze must pass INV-P11-08"
+    );
 
     // Negative control: telemetry gap that erroneously triggers whole-host freeze must fail
     let invalid_records = vec![HistoryRecord {
@@ -326,7 +330,10 @@ fn test_scenario_02_telemetry_gap_no_whole_host_freeze() {
     }];
     let neg_checker = HistoryChecker::new(&invalid_records);
     let neg_check = neg_checker.check_inv_p11_08_loss_not_compromise();
-    assert!(!neg_check.passed, "INV-P11-08 must reject whole-host freeze triggered by telemetry gap");
+    assert!(
+        !neg_check.passed,
+        "INV-P11-08 must reject whole-host freeze triggered by telemetry gap"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -351,20 +358,26 @@ fn test_scenario_03_spool_disk_quota_exhaustion() {
         // Attempting to append payload that exceeds remaining capacity must be rejected
         let large_payload = vec![0xAA; 300];
         let res = spool.enqueue(&large_payload);
-        assert!(res.is_err(), "Must reject payload exceeding bounded spool capacity");
+        assert!(
+            res.is_err(),
+            "Must reject payload exceeding bounded spool capacity"
+        );
     }
 
     let intact_size = fs::metadata(&spool_path).unwrap().len();
 
-    // Torn write injection: append partial corrupted bytes
+    // Torn write injection: append partial corrupted bytes of an in-progress append
     {
         use std::io::Write;
         let mut f = fs::OpenOptions::new()
             .append(true)
             .open(&spool_path)
             .expect("open append");
-        let torn_bytes = b"KGSP_PARTIAL_TORN";
-        f.write_all(torn_bytes).expect("write torn bytes");
+        let mut torn_bytes = Vec::with_capacity(17);
+        torn_bytes.extend_from_slice(b"KGSP");
+        torn_bytes.extend_from_slice(&1u16.to_be_bytes());
+        torn_bytes.extend_from_slice(b"_RTIAL_TORN");
+        f.write_all(&torn_bytes).expect("write torn bytes");
         f.flush().expect("flush");
     }
 
@@ -374,9 +387,15 @@ fn test_scenario_03_spool_disk_quota_exhaustion() {
     {
         let spool = DurableSpool::open(&spool_path, 256).expect("Reopen spool");
         let recovered_size = spool.pending_bytes().expect("read pending");
-        assert_eq!(recovered_size, intact_size, "Only valid record preserved; torn bytes truncated");
         assert_eq!(
-            spool.metrics().records_corrupted_truncated.load(std::sync::atomic::Ordering::Relaxed),
+            recovered_size, intact_size,
+            "Only valid record preserved; torn bytes truncated"
+        );
+        assert_eq!(
+            spool
+                .metrics()
+                .records_corrupted_truncated
+                .load(std::sync::atomic::Ordering::Relaxed),
             1
         );
     }
@@ -459,7 +478,10 @@ fn test_scenario_05_mandatory_retention_non_eviction() {
     }];
     let checker = HistoryChecker::new(&records);
     let check = checker.check_inv_p11_11_idempotent_reconciliation();
-    assert!(!check.passed, "Purging mandatory retention must be flagged as an invariant violation");
+    assert!(
+        !check.passed,
+        "Purging mandatory retention must be flagged as an invariant violation"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -467,8 +489,10 @@ fn test_scenario_05_mandatory_retention_non_eviction() {
 // ---------------------------------------------------------------------------
 #[test]
 fn test_scenario_06_file_descriptor_exhaustion_containment() {
-    let mut state = ResourceExhaustionState::default();
-    state.fd_level = ResourcePressureLevel::Exhausted;
+    let state = ResourceExhaustionState {
+        fd_level: ResourcePressureLevel::Exhausted,
+        ..Default::default()
+    };
 
     let rejection = BackpressureRejection::FdExhausted {
         open: 1024,
@@ -551,7 +575,10 @@ fn test_scenario_07_cpu_starvation_lease_expiry() {
     }];
     let checker = HistoryChecker::new(&records);
     let check = checker.check_inv_p11_05_lifetime_binding_survives_delay();
-    assert!(check.passed, "INV-P11-05 passes when expired lease is rejected");
+    assert!(
+        check.passed,
+        "INV-P11-05 passes when expired lease is rejected"
+    );
 }
 
 // ---------------------------------------------------------------------------

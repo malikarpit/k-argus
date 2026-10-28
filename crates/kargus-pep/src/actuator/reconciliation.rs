@@ -552,11 +552,7 @@ impl PepReconciliationActuator {
         lease_state: &str,
         fresh_threat_evidence: bool,
     ) -> bool {
-        if lease_state == "ReleasedNormally" && !fresh_threat_evidence {
-            false
-        } else {
-            true
-        }
+        lease_state != "ReleasedNormally" || fresh_threat_evidence
     }
 
     pub fn xdp(&self) -> &Arc<XdpActuator> {

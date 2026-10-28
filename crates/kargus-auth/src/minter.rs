@@ -11,8 +11,8 @@ use crate::sequences::PersistentTargetSequenceStore;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use kargus_common::{
     parse_cgroup_id, parse_uuid_to_bytes, process_anchor_replay_key, ActionProposalObject,
-    CapabilityEnvelope, CapabilityToken, ContainmentActionType, FreshnessEpochs, ParameterBounds, SignatureEntry,
-    ValidityWindow,
+    CapabilityEnvelope, CapabilityToken, ContainmentActionType, FreshnessEpochs, ParameterBounds,
+    SignatureEntry, ValidityWindow,
 };
 use prost::Message;
 use thiserror::Error;
@@ -171,7 +171,9 @@ impl CapabilityMinter {
 
         let action = proposal.action_type();
         if action == ContainmentActionType::ActionTypeUnspecified {
-            return Err(MintingError::CanonicalFailed(CanonicalError::UnsupportedActionType));
+            return Err(MintingError::CanonicalFailed(
+                CanonicalError::UnsupportedActionType,
+            ));
         }
 
         // Scope validation: disallow wildcard release or invalid resource formats (C09-B02)

@@ -7,10 +7,10 @@
 //! Conforms to:
 //! - Roadmap Contract C10-B02:
 //!   "Write 0 through the admitted recovery scope, handle ancestor freeze/migration,
-//!    and define which independently supervised component releases expired containment if the PEP crashes.
-//!    Do not: assume cgroup.freeze auto-expires, thaw another actor's restriction or grant a generic unfreeze-all escape hatch.
-//!    Done/oracle: crash/kill/reboot/ancestor-freeze tests restore only authorized owned state, never resurrect expired authority;
-//!    failed recovery remains visible and bounded operational escalation is documented."
+//!   and define which independently supervised component releases expired containment if the PEP crashes.
+//!   Do not: assume cgroup.freeze auto-expires, thaw another actor's restriction or grant a generic unfreeze-all escape hatch.
+//!   Done/oracle: crash/kill/reboot/ancestor-freeze tests restore only authorized owned state, never resurrect expired authority;
+//!   failed recovery remains visible and bounded operational escalation is documented."
 //! - ADR-0017 (Canonical 5-Tuple Process Anchor)
 //! - ADR-0020 (Target PEP Sovereignty & Independent Revalidation)
 //! - ADR-0024 (Autonomous Action Ceilings & Anti-Wildcard Discipline)
@@ -86,7 +86,10 @@ impl DurableContainmentJournal {
                 continue;
             }
             if let Ok(record) = serde_json::from_str::<ContainmentLeaseRecord>(trimmed) {
-                if let Some(existing) = leases.iter_mut().find(|l: &&mut ContainmentLeaseRecord| l.lease_id == record.lease_id) {
+                if let Some(existing) = leases
+                    .iter_mut()
+                    .find(|l: &&mut ContainmentLeaseRecord| l.lease_id == record.lease_id)
+                {
                     *existing = record;
                 } else {
                     leases.push(record);
@@ -100,14 +103,21 @@ impl DurableContainmentJournal {
     /// Appends a new active containment lease and fsyncs immediately.
     pub fn commit_lease(&mut self, record: ContainmentLeaseRecord) -> io::Result<()> {
         let serialized = serde_json::to_string(&record).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("serialize lease: {}", e))
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("serialize lease: {}", e),
+            )
         })?;
 
         writeln!(self.file, "{}", serialized)?;
         self.file.flush()?;
         self.file.sync_all()?;
 
-        if let Some(existing) = self.leases.iter_mut().find(|l| l.lease_id == record.lease_id) {
+        if let Some(existing) = self
+            .leases
+            .iter_mut()
+            .find(|l| l.lease_id == record.lease_id)
+        {
             *existing = record;
         } else {
             self.leases.push(record);
@@ -270,7 +280,9 @@ impl CgroupRecoverySupervisor {
         let expired_ids: Vec<(String, String, u64)> = journal
             .leases
             .iter()
-            .filter(|l| l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns)
+            .filter(|l| {
+                l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns
+            })
             .map(|l| (l.lease_id.clone(), l.cgroup_path.clone(), l.cgroup_id))
             .collect();
 
@@ -293,10 +305,7 @@ impl CgroupRecoverySupervisor {
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
                         );
-                        results.push((
-                            lease_id,
-                            ThawOutcome::LeafThawedAncestorFrozen { reason },
-                        ));
+                        results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason }));
                     }
                     Ok(ThawOutcome::TimedOut) => {
                         let _ = journal.update_lease_state(
@@ -375,10 +384,7 @@ impl CgroupRecoverySupervisor {
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
                         );
-                        results.push((
-                            lease_id,
-                            ThawOutcome::LeafThawedAncestorFrozen { reason },
-                        ));
+                        results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason }));
                     }
                     Ok(ThawOutcome::TimedOut) => {
                         let _ = journal.update_lease_state(
@@ -480,14 +486,21 @@ impl DurableNetworkLeaseJournal {
     /// Appends a new active network containment lease and fsyncs immediately.
     pub fn commit_lease(&mut self, record: NetworkContainmentLeaseRecord) -> io::Result<()> {
         let serialized = serde_json::to_string(&record).map_err(|e| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("serialize lease: {}", e))
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("serialize lease: {}", e),
+            )
         })?;
 
         writeln!(self.file, "{}", serialized)?;
         self.file.flush()?;
         self.file.sync_all()?;
 
-        if let Some(existing) = self.leases.iter_mut().find(|l| l.lease_id == record.lease_id) {
+        if let Some(existing) = self
+            .leases
+            .iter_mut()
+            .find(|l| l.lease_id == record.lease_id)
+        {
             *existing = record;
         } else {
             self.leases.push(record);
@@ -578,7 +591,9 @@ impl NetworkRecoverySupervisor {
         let expired_ids: Vec<(String, String)> = journal
             .leases
             .iter()
-            .filter(|l| l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns)
+            .filter(|l| {
+                l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns
+            })
             .map(|l| (l.lease_id.clone(), l.target_cidr.clone()))
             .collect();
 
@@ -587,11 +602,8 @@ impl NetworkRecoverySupervisor {
         for (lease_id, cidr) in expired_ids {
             match unblock_exact(&cidr) {
                 Ok(_) => {
-                    let _ = journal.update_lease_state(
-                        &lease_id,
-                        LeaseState::RecoveredOnExpiry,
-                        None,
-                    );
+                    let _ =
+                        journal.update_lease_state(&lease_id, LeaseState::RecoveredOnExpiry, None);
                     results.push((lease_id, Ok(())));
                 }
                 Err(e) => {
@@ -650,4 +662,3 @@ impl NetworkRecoverySupervisor {
         results
     }
 }
-

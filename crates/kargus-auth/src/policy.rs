@@ -64,9 +64,13 @@ pub enum PolicyEvaluationError {
     UnenrolledCertificate(String),
     #[error("consequence certificate validity lease has expired")]
     CertificateExpired,
-    #[error("consequence certificate indicates infeasible empty safe set; action is non-executable")]
+    #[error(
+        "consequence certificate indicates infeasible empty safe set; action is non-executable"
+    )]
     InfeasibleSafeSet,
-    #[error("epistemic assurance class {0:?} is unproved; cannot authorize autonomous containment")]
+    #[error(
+        "epistemic assurance class {0:?} is unproved; cannot authorize autonomous containment"
+    )]
     UnsupportedConsequenceClass(EpistemicAssuranceClass),
     #[error("target process {0} is not enrolled in local authority registry")]
     TargetNotEnrolled(String),
@@ -184,7 +188,11 @@ pub struct EnrolledTargetRecord {
 }
 
 pub trait TargetEnrollmentRegistry: Send + Sync + std::fmt::Debug {
-    fn lookup_target(&self, host_boot_uuid: &str, cgroup_uuid: &str) -> Option<EnrolledTargetRecord>;
+    fn lookup_target(
+        &self,
+        host_boot_uuid: &str,
+        cgroup_uuid: &str,
+    ) -> Option<EnrolledTargetRecord>;
     fn is_critical_target(&self, host_boot_uuid: &str, cgroup_uuid: &str, host_pid: u32) -> bool;
 }
 
@@ -218,8 +226,14 @@ impl InMemoryTargetRegistry {
 }
 
 impl TargetEnrollmentRegistry for InMemoryTargetRegistry {
-    fn lookup_target(&self, host_boot_uuid: &str, cgroup_uuid: &str) -> Option<EnrolledTargetRecord> {
-        self.targets.get(&(host_boot_uuid.to_string(), cgroup_uuid.to_string())).cloned()
+    fn lookup_target(
+        &self,
+        host_boot_uuid: &str,
+        cgroup_uuid: &str,
+    ) -> Option<EnrolledTargetRecord> {
+        self.targets
+            .get(&(host_boot_uuid.to_string(), cgroup_uuid.to_string()))
+            .cloned()
     }
 
     fn is_critical_target(&self, host_boot_uuid: &str, cgroup_uuid: &str, host_pid: u32) -> bool {
@@ -573,16 +587,23 @@ impl PolicyEngine {
                     .ok_or_else(|| PolicyEvaluationError::UnenrolledEvidence(ev_id.clone()))?;
 
                 if store.is_signer_revoked(&record.signer_key_id) {
-                    return Err(PolicyEvaluationError::RevokedSignerKey(record.signer_key_id.clone()));
+                    return Err(PolicyEvaluationError::RevokedSignerKey(
+                        record.signer_key_id.clone(),
+                    ));
                 }
                 if !store.is_signer_enrolled(&record.signer_key_id) {
-                    return Err(PolicyEvaluationError::UnenrolledSigner(record.signer_key_id.clone()));
+                    return Err(PolicyEvaluationError::UnenrolledSigner(
+                        record.signer_key_id.clone(),
+                    ));
                 }
 
-                if current_wall_time_unix_ns > 0 {
-                    if current_wall_time_unix_ns > record.observation_time_ns + self.rules.max_evidence_age_ns {
-                        return Err(PolicyEvaluationError::StaleEvidence(ev_id.clone()));
-                    }
+                if current_wall_time_unix_ns > 0
+                    && record
+                        .observation_time_ns
+                        .checked_add(self.rules.max_evidence_age_ns)
+                        .is_none_or(|expiry| current_wall_time_unix_ns > expiry)
+                {
+                    return Err(PolicyEvaluationError::StaleEvidence(ev_id.clone()));
                 }
 
                 failure_domains.insert(record.failure_domain.clone());
@@ -595,7 +616,9 @@ impl PolicyEngine {
                     let e1 = &resolved_evidence[i];
                     let e2 = &resolved_evidence[j];
 
-                    if let (Some(cg1), Some(cg2)) = (&e1.observed_target_cgroup, &e2.observed_target_cgroup) {
+                    if let (Some(cg1), Some(cg2)) =
+                        (&e1.observed_target_cgroup, &e2.observed_target_cgroup)
+                    {
                         if cg1 != cg2 {
                             return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
                                 "evidence {} and {} assert different target cgroups: {} vs {}",
@@ -604,7 +627,9 @@ impl PolicyEngine {
                         }
                     }
 
-                    if let (Some(pid1), Some(pid2)) = (&e1.observed_target_pid, &e2.observed_target_pid) {
+                    if let (Some(pid1), Some(pid2)) =
+                        (&e1.observed_target_pid, &e2.observed_target_pid)
+                    {
                         if pid1 != pid2 {
                             return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
                                 "evidence {} and {} assert different target PIDs: {} vs {}",
@@ -615,7 +640,8 @@ impl PolicyEngine {
 
                     if e1.modality == e2.modality
                         && e1.observed_target_cgroup == e2.observed_target_cgroup
-                        && (e1.is_anomalous != e2.is_anomalous || e1.claims_active_threat != e2.claims_active_threat)
+                        && (e1.is_anomalous != e2.is_anomalous
+                            || e1.claims_active_threat != e2.claims_active_threat)
                     {
                         return Err(PolicyEvaluationError::ContradictoryEvidence(format!(
                             "evidence {} and {} assert contradictory anomaly/threat status for modality {}",
@@ -687,12 +713,11 @@ impl PolicyEngine {
                     )
                 })?;
 
-            if current_wall_time_unix_ns > 0 {
-                if current_wall_time_unix_ns < cert.valid_from_ns
-                    || current_wall_time_unix_ns > cert.valid_until_ns
-                {
-                    return Err(PolicyEvaluationError::CertificateExpired);
-                }
+            if current_wall_time_unix_ns > 0
+                && (current_wall_time_unix_ns < cert.valid_from_ns
+                    || current_wall_time_unix_ns > cert.valid_until_ns)
+            {
+                return Err(PolicyEvaluationError::CertificateExpired);
             }
 
             if cert.safe_set_empty || !cert.is_executable {
@@ -706,12 +731,13 @@ impl PolicyEngine {
                     | ContainmentActionType::ActionTypeNetworkIsolate
             );
 
-            if is_autonomous_containment && self.rules.require_proved_guarantee_for_autonomous {
-                if !cert.is_proved || !cert.assurance_class.is_proved_guarantee() {
-                    return Err(PolicyEvaluationError::UnsupportedConsequenceClass(
-                        cert.assurance_class,
-                    ));
-                }
+            if is_autonomous_containment
+                && self.rules.require_proved_guarantee_for_autonomous
+                && (!cert.is_proved || !cert.assurance_class.is_proved_guarantee())
+            {
+                return Err(PolicyEvaluationError::UnsupportedConsequenceClass(
+                    cert.assurance_class,
+                ));
             }
 
             if cert.require_human_override {
@@ -1234,7 +1260,8 @@ mod tests {
             0.05,
             0.95,
         );
-        proposal.supporting_evidence_ids = vec!["ev-exec-001".to_string(), "ev-net-002".to_string()];
+        proposal.supporting_evidence_ids =
+            vec!["ev-exec-001".to_string(), "ev-net-002".to_string()];
 
         bind_valid_consequence_cert(
             &mut proposal,
@@ -1251,8 +1278,10 @@ mod tests {
     #[test]
     fn test_basis_valid_admission_01() {
         let (ev_store, target_reg, cert_store, proposal) = setup_test_basis_fixtures();
-        let mut rules = PolicyRuleSet::default();
-        rules.min_effective_failure_domains = 2;
+        let rules = PolicyRuleSet {
+            min_effective_failure_domains: 2,
+            ..Default::default()
+        };
         let engine = PolicyEngine::new(rules).with_stores(
             Some(Arc::new(ev_store)),
             Some(Arc::new(target_reg)),
@@ -1264,9 +1293,65 @@ mod tests {
     }
 
     #[test]
+    fn test_basis_unrepresentable_evidence_expiry_is_rejected() {
+        let age = PolicyRuleSet::default().max_evidence_age_ns;
+        for observation_time_ns in [u64::MAX, u64::MAX - 1, u64::MAX - age + 1] {
+            // Wider arithmetic is an independent oracle for an expiry that
+            // cannot be represented by the receiving boundary's wire type.
+            assert!(u128::from(observation_time_ns) + u128::from(age) > u128::from(u64::MAX));
+            let (mut store, targets, certificates, proposal) = setup_test_basis_fixtures();
+            let mut record = store.lookup_evidence("ev-exec-001").unwrap();
+            record.observation_time_ns = observation_time_ns;
+            store.insert_evidence(record);
+            let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+                Some(Arc::new(store)),
+                Some(Arc::new(targets)),
+                Some(Arc::new(certificates)),
+            );
+            assert_eq!(
+                engine.evaluate_at(&proposal, 1_700_000_000_050),
+                Err(PolicyEvaluationError::StaleEvidence(
+                    "ev-exec-001".to_string()
+                )),
+                "unrepresentable expiry must reject without a panic"
+            );
+        }
+    }
+
+    #[test]
+    fn test_basis_representable_evidence_expiry_boundary_is_inclusive() {
+        let now = 1_700_000_000_050;
+        let age = PolicyRuleSet::default().max_evidence_age_ns;
+        let (mut store, targets, certificates, proposal) = setup_test_basis_fixtures();
+        for evidence_id in &proposal.supporting_evidence_ids {
+            let mut record = store.lookup_evidence(evidence_id).unwrap();
+            record.observation_time_ns = now - age;
+            assert_eq!(
+                u128::from(record.observation_time_ns) + u128::from(age),
+                u128::from(now)
+            );
+            store.insert_evidence(record);
+        }
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(store)),
+            Some(Arc::new(targets)),
+            Some(Arc::new(certificates)),
+        );
+        assert!(engine.evaluate_at(&proposal, now).is_ok());
+        assert_eq!(
+            engine.evaluate_at(&proposal, now + 1),
+            Err(PolicyEvaluationError::StaleEvidence(
+                "ev-exec-001".to_string()
+            ))
+        );
+    }
+
+    #[test]
     fn test_basis_unenrolled_evidence_rejected_02() {
         let (ev_store, target_reg, mut cert_store, mut proposal) = setup_test_basis_fixtures();
-        proposal.supporting_evidence_ids.push("ev-fabricated-bogus-999".to_string());
+        proposal
+            .supporting_evidence_ids
+            .push("ev-fabricated-bogus-999".to_string());
         bind_valid_consequence_cert(
             &mut proposal,
             &mut cert_store,
@@ -1401,7 +1486,8 @@ mod tests {
             claims_active_threat: false,
         });
         let mut p = proposal;
-        p.supporting_evidence_ids.push("ev-exec-contradictory".to_string());
+        p.supporting_evidence_ids
+            .push("ev-exec-contradictory".to_string());
         bind_valid_consequence_cert(
             &mut p,
             &mut cert_store,
@@ -1439,7 +1525,8 @@ mod tests {
             claims_active_threat: true,
         });
         let mut p = proposal;
-        p.supporting_evidence_ids = vec!["ev-exec-001".to_string(), "ev-single-domain-2".to_string()];
+        p.supporting_evidence_ids =
+            vec!["ev-exec-001".to_string(), "ev-single-domain-2".to_string()];
         bind_valid_consequence_cert(
             &mut p,
             &mut cert_store,
@@ -1449,8 +1536,10 @@ mod tests {
             false,
         );
 
-        let mut rules = PolicyRuleSet::default();
-        rules.min_effective_failure_domains = 2; // Requires at least 2 distinct domains
+        let rules = PolicyRuleSet {
+            min_effective_failure_domains: 2, // Requires at least 2 distinct domains
+            ..Default::default()
+        };
         let engine = PolicyEngine::new(rules).with_stores(
             Some(Arc::new(ev_store)),
             Some(Arc::new(target_reg)),

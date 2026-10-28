@@ -21,9 +21,8 @@ use std::path::Path;
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
 use kargus_common::{
-    parse_action_string, parse_action_type, ActionProposalObject,
-    ContainmentActionType, ExecutionOutcome, ProcessAnchor,
-    CAPABILITY_TOKEN_SCHEMA_VERSION,
+    parse_action_string, parse_action_type, ActionProposalObject, ContainmentActionType,
+    ExecutionOutcome, ProcessAnchor, CAPABILITY_TOKEN_SCHEMA_VERSION,
 };
 use kargus_pep::{evaluate_admission, AdmissionContext, SlidingBitmaskReplayTracker};
 use prost::Message;
@@ -112,8 +111,11 @@ fn test_golden_matrix_fixture_loads() {
         .expect("capability_scope_matrix.json fixture must exist");
 
     let content = fs::read_to_string(&fixture_path).expect("failed to read fixture");
-    let json: serde_json::Value = serde_json::from_str(&content).expect("malformed json in fixture");
-    let scenarios = json["scenarios"].as_array().expect("scenarios array expected");
+    let json: serde_json::Value =
+        serde_json::from_str(&content).expect("malformed json in fixture");
+    let scenarios = json["scenarios"]
+        .as_array()
+        .expect("scenarios array expected");
     assert_eq!(scenarios.len(), 22, "must contain exactly 22 scenarios");
 }
 
@@ -155,7 +157,8 @@ fn test_positive_action_undo_pairs() {
         ),
     ];
 
-    for (idx, (action, resource, expected_undo, expected_outcome)) in test_cases.iter().enumerate() {
+    for (idx, (action, resource, expected_undo, expected_outcome)) in test_cases.iter().enumerate()
+    {
         let proposal = create_valid_proposal(*action, resource);
         let nonce = format!("00000000-0000-0000-0000-{:012x}", idx + 1);
         let (token, envelope) = minter
@@ -339,11 +342,16 @@ fn test_unconstrained_wildcard_release_rejected() {
         1_000_000_500,
         5000,
     );
-    assert!(mint_err.is_err(), "minter must reject 0.0.0.0/0 wildcard release");
+    assert!(
+        mint_err.is_err(),
+        "minter must reject 0.0.0.0/0 wildcard release"
+    );
 
     // Also verify PEP admission directly rejects if a wildcard token is presented
-    let valid_prop =
-        create_valid_proposal(ContainmentActionType::ActionTypeNetworkRelease, "198.51.100.42/32");
+    let valid_prop = create_valid_proposal(
+        ContainmentActionType::ActionTypeNetworkRelease,
+        "198.51.100.42/32",
+    );
     let (mut token, mut envelope) = minter
         .mint_capability(
             &valid_prop,

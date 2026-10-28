@@ -7,12 +7,12 @@
 //! Conforms to ADR-0003, ADR-0010, ADR-0015, ADR-0020, ADR-0024,
 //! and Problem 5 §7 (Capability-Bounded In-Kernel Enforcement).
 
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[cfg(unix)]
@@ -892,7 +892,10 @@ impl XdpActuator {
     /// Rejects any attempt to isolate an IP prefix or shared host based only on an
     /// ambient threat label without an admitted capability token.
     /// Conforms to Roadmap C10-B03: "Do not: isolate a shared host/IP prefix based only on a threat label."
-    pub fn refuse_unanchored_threat_isolation(&self, _reason: ThreatReason) -> Result<(), XdpError> {
+    pub fn refuse_unanchored_threat_isolation(
+        &self,
+        _reason: ThreatReason,
+    ) -> Result<(), XdpError> {
         Err(XdpError::AdmissionRequired(
             "ambient threat label cannot isolate shared host without capability token (C10-B03, ADR-0024)",
         ))

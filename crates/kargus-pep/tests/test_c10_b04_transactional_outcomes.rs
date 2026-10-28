@@ -8,11 +8,11 @@
 //! Conforms to:
 //! - Roadmap Contract C10-B04:
 //!   "Complete the loop: outcome confirmation, state reassessment, audit and authorized fallback.
-//!    Targets: PEP transaction manager, reassessment event emitter, fallback state machine, audit log.
-//!    Do not: broaden to network isolation on any timeout, report an error before checking if an effect committed,
-//!    or suppress independent-oracle disagreement.
-//!    Done/oracle: each effect proves exactly one of {verified, committed, failed, partial, recovered};
-//!    fallback occurs only when explicitly authorized; audit records preserve truthful operational history."
+//!   Targets: PEP transaction manager, reassessment event emitter, fallback state machine, audit log.
+//!   Do not: broaden to network isolation on any timeout, report an error before checking if an effect committed,
+//!   or suppress independent-oracle disagreement.
+//!   Done/oracle: each effect proves exactly one of {verified, committed, failed, partial, recovered};
+//!   fallback occurs only when explicitly authorized; audit records preserve truthful operational history."
 //! - ADR-0015, ADR-0017, ADR-0020, ADR-0024
 //! - Invariants INV-AUTH-01..05, INV-AUTH-07, INV-ACT-10, P5.7-01..16, SEC-PRIV-02, SEC-TOCTOU-04
 
@@ -222,12 +222,8 @@ fn test_tx_01_full_lifecycle_prepared_to_verified() {
     let mock = MockCgroupGuard::new("lifecycle_full");
     let handle = mock.open_pinned_handle(12345);
 
-    let admission = AdmittedCgroupMutation::new_test_receipt(
-        12345,
-        true,
-        TEST_PID,
-        Duration::from_secs(5),
-    );
+    let admission =
+        AdmittedCgroupMutation::new_test_receipt(12345, true, TEST_PID, Duration::from_secs(5));
 
     // Simulate kernel asynchronous cgroup.events transition
     let mock_path = mock.path().to_path_buf();
@@ -305,13 +301,14 @@ fn test_tx_02_recovered_saga_lifecycle() {
     );
 
     // Phase 2: Recovery thaw executed via CgroupRecoverySupervisor
-    let thaw_res = CgroupRecoverySupervisor::thaw_owned_scope(
-        &handle,
-        Duration::from_millis(50),
-    );
+    let thaw_res = CgroupRecoverySupervisor::thaw_owned_scope(&handle, Duration::from_millis(50));
 
     assert!(thaw_res.is_ok(), "thaw must succeed: {:?}", thaw_res.err());
-    assert_eq!(mock.read_freeze().trim(), "0", "leaf cgroup.freeze must be 0");
+    assert_eq!(
+        mock.read_freeze().trim(),
+        "0",
+        "leaf cgroup.freeze must be 0"
+    );
 
     let final_state = TransactionalExecutionState::Recovered;
     assert_eq!(final_state.as_str(), "RECOVERED");
@@ -328,9 +325,11 @@ fn test_tx_03_fallback_authorized_independent_admission() {
     let dummy_pubkey = [0x11u8; 32];
     let ctx = create_test_context(&dummy_pubkey);
 
-    let mut token = CapabilityToken::default();
-    token.capability_id = "cap-tx-fallback-03".to_string();
-    token.target_resource = "cgroup:12345".to_string();
+    let mut token = CapabilityToken {
+        capability_id: "cap-tx-fallback-03".to_string(),
+        target_resource: "cgroup:12345".to_string(),
+        ..Default::default()
+    };
     // Explicitly authorize network isolation fallback
     token.fallback_action = ContainmentActionType::ActionTypeNetworkIsolate as i32;
 
@@ -377,9 +376,11 @@ fn test_tx_04_veto_unauthorized_fallback_broadening() {
     let ctx = create_test_context(&dummy_pubkey);
 
     // Case A: token has fallback_action = 0 (unspecified)
-    let mut token_unspecified = CapabilityToken::default();
-    token_unspecified.capability_id = "cap-tx-veto-04a".to_string();
-    token_unspecified.fallback_action = 0;
+    let token_unspecified = CapabilityToken {
+        capability_id: "cap-tx-veto-04a".to_string(),
+        fallback_action: 0,
+        ..Default::default()
+    };
 
     let res_a = AuthorizedFallbackValidator::validate_and_admit_fallback(&token_unspecified, &ctx);
     assert_eq!(
@@ -389,14 +390,17 @@ fn test_tx_04_veto_unauthorized_fallback_broadening() {
     );
 
     // Case B: token specifies network isolation, but target is an ESSENTIAL SERVICE
-    let mut token_essential = CapabilityToken::default();
-    token_essential.capability_id = "cap-tx-veto-04b".to_string();
-    token_essential.fallback_action = ContainmentActionType::ActionTypeNetworkIsolate as i32;
+    let token_essential = CapabilityToken {
+        capability_id: "cap-tx-veto-04b".to_string(),
+        fallback_action: ContainmentActionType::ActionTypeNetworkIsolate as i32,
+        ..Default::default()
+    };
 
     let mut ctx_essential = create_test_context(&dummy_pubkey);
     ctx_essential.is_essential_service = true;
 
-    let res_b = AuthorizedFallbackValidator::validate_and_admit_fallback(&token_essential, &ctx_essential);
+    let res_b =
+        AuthorizedFallbackValidator::validate_and_admit_fallback(&token_essential, &ctx_essential);
     assert_eq!(
         res_b,
         Err(FallbackVetoError::AdmissionRejected(

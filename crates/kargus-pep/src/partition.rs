@@ -301,8 +301,9 @@ impl PartitionPolicyGuard {
 
             let payload_hash = HistoryLedgerRecorder::compute_payload_hash(&r);
             let combined = format!("{}:{}", prev_hash, payload_hash);
-            let current_hash =
-                kargus_common::history::bytes_to_hex(&kargus_common::history::sha256_bytes(combined.as_bytes()));
+            let current_hash = kargus_common::history::bytes_to_hex(
+                &kargus_common::history::sha256_bytes(combined.as_bytes()),
+            );
             r.current_record_hash = Some(current_hash);
 
             self.history_records.push(r);

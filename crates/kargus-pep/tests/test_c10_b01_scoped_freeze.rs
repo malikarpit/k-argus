@@ -13,13 +13,13 @@
 //! - Problem 5 §6, §7 (P5.6-01, P5.6-02, P5.6-13, P5.7-03, SEC-PRIV-02)
 //! - Roadmap Contract C10-B01:
 //!   "Resolve target resource through approved descriptor-relative access,
-//!    recheck identity/membership/criticality immediately before a bounded write,
-//!    then observe cgroup.events and target activity independently.
-//!    Do not: freeze host root, PID1 or unowned sibling workloads, equate writing 1 with completion,
-//!    or assume O_NOFOLLOW secures ancestor traversal."
+//!   recheck identity/membership/criticality immediately before a bounded write,
+//!   then observe cgroup.events and target activity independently.
+//!   Do not: freeze host root, PID1 or unowned sibling workloads, equate writing 1 with completion,
+//!   or assume O_NOFOLLOW secures ancestor traversal."
 
 use std::fs::{self, File};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,9 +35,7 @@ use kargus_common::{
     ActionProposalObject, ContainmentActionType, ExecutionOutcome, PinnedCgroupHandle,
     ProcessAnchor,
 };
-use kargus_pep::actuator::cgroup::{
-    CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator,
-};
+use kargus_pep::actuator::cgroup::{CgroupFreezeError, CgroupFreezePoller, CgroupFreezerActuator};
 use kargus_pep::admission::{evaluate_admission, AdmissionContext};
 use kargus_pep::pipeline::AdmittedCgroupMutation;
 use kargus_pep::recheck::{RecheckResult, StateRechecker};
@@ -224,7 +222,11 @@ fn test_golden_scoped_freeze_matrix_fixture_loads() {
     assert_eq!(json["batch_id"], "C10-B01", "Batch ID must be C10-B01");
 
     let scenarios = json["scenarios"].as_array().expect("scenarios array");
-    assert_eq!(scenarios.len(), 10, "Expected exactly 10 scenarios in fixture");
+    assert_eq!(
+        scenarios.len(),
+        10,
+        "Expected exactly 10 scenarios in fixture"
+    );
 
     let expected_ids = [
         "SCENARIO-FREEZE-VALID-ADMITTED-COMMITTED-01",
@@ -258,12 +260,8 @@ fn test_scoped_freeze_admitted_write_and_cgroup_events_observation() {
     let handle = mock.open_pinned_handle(12345);
 
     // Admitted mutation receipt with target_pid 42 and 5s duration
-    let admission = AdmittedCgroupMutation::new_test_receipt(
-        12345,
-        true,
-        TEST_PID,
-        Duration::from_secs(5),
-    );
+    let admission =
+        AdmittedCgroupMutation::new_test_receipt(12345, true, TEST_PID, Duration::from_secs(5));
 
     // Spawn background thread to simulate the Linux kernel's asynchronous
     // cgroup.events state transition from frozen 0 -> frozen 1
@@ -280,12 +278,20 @@ fn test_scoped_freeze_admitted_write_and_cgroup_events_observation() {
         &admission,
         Duration::from_millis(200),
     );
-    assert!(res.is_ok(), "freeze_pinned_with_timeout must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "freeze_pinned_with_timeout must succeed: {:?}",
+        res.err()
+    );
 
     thread_handle.join().expect("kernel mock thread joins");
 
     // 1. Verify that '1\n' was written to cgroup.freeze
-    assert_eq!(mock.read_freeze().trim(), "1", "cgroup.freeze must contain 1");
+    assert_eq!(
+        mock.read_freeze().trim(),
+        "1",
+        "cgroup.freeze must contain 1"
+    );
 
     // 2. Independently verify cgroup.events reports frozen 1
     assert!(
@@ -398,19 +404,12 @@ fn test_scoped_freeze_veto_host_root_cgroup() {
     // Mock procfs where /proc/42/cgroup points to unified root: "0::/\n"
     let mock_proc = MockProcfsGuard::new(TEST_PID, "0::/\n");
 
-    #[cfg(not(target_os = "linux"))]
-    let mnt_ns_id = std::fs::metadata("/dev/null")
-        .map(|m| m.ino())
-        .unwrap_or(TEST_MNT_NS_ID);
-    #[cfg(target_os = "linux")]
-    let mnt_ns_id = TEST_MNT_NS_ID;
-
     let anchor = ProcessAnchor {
         host_boot_uuid: TEST_BOOT_UUID.to_string(),
         cgroup_uuid: TEST_CGROUP_UUID.to_string(),
         pidfd_birth_nsec: TEST_PIDFD_BIRTH_NSEC,
         host_pid: TEST_PID,
-        mnt_ns_id,
+        mnt_ns_id: TEST_MNT_NS_ID,
     };
 
     let recheck_res = StateRechecker::verify_and_pin_target_with_root(&anchor, mock_proc.root())
@@ -440,12 +439,8 @@ fn test_scoped_freeze_veto_member_migrated_escaped() {
     mock.set_procs(&[999]);
 
     let handle = mock.open_pinned_handle(12345);
-    let admission = AdmittedCgroupMutation::new_test_receipt(
-        12345,
-        true,
-        TEST_PID,
-        Duration::from_secs(5),
-    );
+    let admission =
+        AdmittedCgroupMutation::new_test_receipt(12345, true, TEST_PID, Duration::from_secs(5));
 
     // Attempt freeze actuation
     let res = CgroupFreezerActuator::freeze_pinned(&handle, &admission);
@@ -505,12 +500,8 @@ fn test_scoped_freeze_timeout_dstate_stall_detection() {
     let mock = MockCgroupGuard::new("dstate_stall");
     // Leave cgroup.events at "frozen 0" to simulate task stuck in TASK_UNINTERRUPTIBLE
     let handle = mock.open_pinned_handle(12345);
-    let admission = AdmittedCgroupMutation::new_test_receipt(
-        12345,
-        true,
-        TEST_PID,
-        Duration::from_secs(5),
-    );
+    let admission =
+        AdmittedCgroupMutation::new_test_receipt(12345, true, TEST_PID, Duration::from_secs(5));
 
     let start = std::time::Instant::now();
     let res = CgroupFreezerActuator::freeze_pinned_with_timeout(
@@ -565,12 +556,20 @@ fn test_scoped_thaw_recovery_and_events_observation() {
         &thaw_admission,
         Duration::from_millis(200),
     );
-    assert!(res.is_ok(), "thaw_pinned_with_timeout must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "thaw_pinned_with_timeout must succeed: {:?}",
+        res.err()
+    );
 
     thread_handle.join().expect("thaw mock thread joins");
 
     // 1. Verify that '0\n' was written to cgroup.freeze
-    assert_eq!(mock.read_freeze().trim(), "0", "cgroup.freeze must contain 0");
+    assert_eq!(
+        mock.read_freeze().trim(),
+        "0",
+        "cgroup.freeze must contain 0"
+    );
 
     // 2. Independently verify cgroup.events reports frozen 0
     assert!(

@@ -15,7 +15,7 @@
 //! - Invariants INV-AUTH-01 through INV-AUTH-25, INV-ACT-10, INV-P10-09, INV-P11-09
 //! - Gate C09 Roadmap Contract:
 //!   "wrong host/incarnation/scope/key/presenter/expiry/nonce/policy/certificate all deny independently;
-//!    the valid case admits dry-run with no kernel changes."
+//!   the valid case admits dry-run with no kernel changes."
 
 use std::fs;
 use std::io::{Read, Write};
@@ -27,9 +27,7 @@ use std::thread;
 
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::minter::CapabilityMinter;
-use kargus_auth::policy::{
-    compute_consequence_certificate_hash, PolicyEngine, PolicyRuleSet,
-};
+use kargus_auth::policy::{compute_consequence_certificate_hash, PolicyEngine, PolicyRuleSet};
 use kargus_auth::presenter::{build_execution_request, sign_dpop};
 use kargus_auth::{KeyState, PublicKeyEntry, RotatablePublicKeyRing};
 use kargus_common::{
@@ -59,6 +57,10 @@ struct TestDirGuard {
 
 impl TestDirGuard {
     fn new(prefix: &str) -> Self {
+        Self::new_in(prefix, &std::env::temp_dir())
+    }
+
+    fn new_in(prefix: &str, parent: &Path) -> Self {
         let unique = format!(
             "kargus_c09_b04_{}_{}_{}",
             prefix,
@@ -68,15 +70,16 @@ impl TestDirGuard {
                 .unwrap()
                 .as_nanos()
         );
-        let path = std::env::temp_dir().join(unique);
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("failed to create test directory");
+        let path = parent.join(unique);
+        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
-                .expect("failed to set 0700 permissions");
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
+        builder
+            .create(&path)
+            .expect("exclusively create private test directory");
         Self { path }
     }
 
@@ -224,10 +227,7 @@ fn test_e2e_proposal_policy_minter_presenter_pep_dry_run_admitted() {
         )
         .expect("Compliant proposal must mint successfully");
 
-    assert_eq!(
-        token.token_schema_version,
-        CAPABILITY_TOKEN_SCHEMA_VERSION
-    );
+    assert_eq!(token.token_schema_version, CAPABILITY_TOKEN_SCHEMA_VERSION);
     assert_eq!(
         token.authorized_undo_action,
         ContainmentActionType::ActionTypeCgroupThaw as i32
@@ -585,7 +585,8 @@ fn test_independent_negative_gate_wrong_key() {
             grace_period_sec: 300,
         },
     );
-    ring.revoked_key_ids.insert("key-auth-2026".to_string(), 750); // Mark revoked
+    ring.revoked_key_ids
+        .insert("key-auth-2026".to_string(), 750); // Mark revoked
     let mut revoked_ctx = create_test_admission_context(&auth_pubkey, true);
     revoked_ctx.key_ring = Some(&ring);
     let outcome_rev = evaluate_admission(
@@ -770,10 +771,12 @@ fn test_independent_negative_gate_wrong_expiry() {
     );
 
     // Negative Case 3: Zero-Clock Challenge Boottime TTL Expired (> 500ms)
-    let mut challenge_prop = create_valid_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "");
+    let mut challenge_prop =
+        create_valid_proposal(ContainmentActionType::ActionTypeCgroupFreeze, "");
     let challenge_nonce = [0xCC; 16];
     challenge_prop.target_challenge_nonce = challenge_nonce.to_vec();
-    challenge_prop.consequence_certificate_hash = compute_consequence_certificate_hash(&challenge_prop);
+    challenge_prop.consequence_certificate_hash =
+        compute_consequence_certificate_hash(&challenge_prop);
     let (chal_token, chal_env) = minter
         .mint_capability(
             &challenge_prop,
@@ -982,7 +985,10 @@ fn test_independent_negative_gate_wrong_policy_and_target_veto() {
     );
 
     // Negative Case 4: Target Local Network Release Veto (allow_network_release: false)
-    let net_prop = create_valid_proposal(ContainmentActionType::ActionTypeNetworkRelease, "198.51.100.0/24");
+    let net_prop = create_valid_proposal(
+        ContainmentActionType::ActionTypeNetworkRelease,
+        "198.51.100.0/24",
+    );
     let (net_token, net_env) = minter
         .mint_capability(
             &net_prop,
@@ -1069,13 +1075,15 @@ fn test_independent_negative_gate_wrong_certificate() {
     );
 
     // If an attacker attempts to bypass minter policy and synthesize a capability without certificate:
-    let mut missing_token = CapabilityToken::default();
-    missing_token.capability_id = "cap-no-cert-001".to_string();
-    missing_token.action_type = ContainmentActionType::ActionTypeCgroupFreeze as i32;
-    missing_token.consequence_cert_hash = "".to_string();
-    missing_token.token_schema_version = CAPABILITY_TOKEN_SCHEMA_VERSION;
-    missing_token.issuer_authority_id = "auth-authority-primary".to_string();
-    missing_token.presenter_key_hash = blake3::hash(&pres_pubkey).as_bytes().to_vec();
+    let mut missing_token = CapabilityToken {
+        capability_id: "cap-no-cert-001".to_string(),
+        action_type: ContainmentActionType::ActionTypeCgroupFreeze as i32,
+        consequence_cert_hash: "".to_string(),
+        token_schema_version: CAPABILITY_TOKEN_SCHEMA_VERSION,
+        issuer_authority_id: "auth-authority-primary".to_string(),
+        presenter_key_hash: blake3::hash(&pres_pubkey).as_bytes().to_vec(),
+        ..Default::default()
+    };
     missing_token.target_process = Some(ProcessAnchor {
         host_boot_uuid: TEST_BOOT_UUID.to_string(),
         cgroup_uuid: TEST_CGROUP_UUID.to_string(),
@@ -1083,9 +1091,11 @@ fn test_independent_negative_gate_wrong_certificate() {
         host_pid: TEST_PID,
         mnt_ns_id: TEST_MNT_NS_ID,
     });
-    let mut missing_env = CapabilityEnvelope::default();
-    missing_env.payload_type = "application/vnd.kargus.capability+proto".to_string();
-    missing_env.payload = missing_token.encode_to_vec();
+    let mut missing_env = CapabilityEnvelope {
+        payload_type: "application/vnd.kargus.capability+proto".to_string(),
+        payload: missing_token.encode_to_vec(),
+        ..Default::default()
+    };
     let pae_missing = kargus_auth::canonical::dsse_pre_authentication_encoding(
         &missing_env.payload_type,
         &missing_env.payload,
@@ -1128,9 +1138,8 @@ fn test_independent_negative_gate_wrong_certificate() {
     let valid_dpop = sign_dpop(&pres_key, &valid_env.payload, 1_000_000_500);
 
     let mut mismatch_cert_ctx = create_test_admission_context(&auth_pubkey, true);
-    mismatch_cert_ctx.expected_consequence_cert_hash = Some(
-        "blake3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-    );
+    mismatch_cert_ctx.expected_consequence_cert_hash =
+        Some("blake3:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     let outcome_mismatch_cert = evaluate_admission(
         &valid_env,
         &valid_token,
@@ -1247,12 +1256,16 @@ fn test_target_state_mutation_pre_admission_veto() {
 
     // Target process mutates / exits (simulated by deleting pid directory)
     fs::remove_dir_all(&pid_dir).unwrap();
-    let check_post = StateRechecker::verify_and_pin_target_with_root(&anchor, guard.path()).unwrap();
+    let check_post =
+        StateRechecker::verify_and_pin_target_with_root(&anchor, guard.path()).unwrap();
     match check_post {
         RecheckResult::TargetExited => {
             // Expected: Process exited immediately before admission
         }
-        other => panic!("Expected TargetExited upon procfs directory removal, got {:?}", other),
+        other => panic!(
+            "Expected TargetExited upon procfs directory removal, got {:?}",
+            other
+        ),
     }
 }
 
@@ -1286,8 +1299,8 @@ fn test_delivery_ack_is_not_admission_guarantee() {
     let req = build_execution_request(envelope.clone(), &pres_key, 1_000_000_500);
 
     // Keep short socket path to avoid SUN_LEN limits on macOS
-    let socket_path = PathBuf::from(format!("/tmp/kargus_c09_ack_{}.sock", std::process::id()));
-    let _ = fs::remove_file(&socket_path);
+    let socket_guard = TestDirGuard::new_in("ack", Path::new("/tmp"));
+    let socket_path = socket_guard.path().join("pep.sock");
     let listener = UnixListener::bind(&socket_path).unwrap();
 
     let server_ran = Arc::new(AtomicBool::new(false));

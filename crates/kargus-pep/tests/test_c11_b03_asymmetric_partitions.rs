@@ -569,7 +569,10 @@ fn test_anti_flapping_dwell_window_prevents_premature_unfreeze() {
 
     // Link flaps at t = 1_000_000_000
     guard.record_flap(1_000_000_000);
-    assert_eq!(guard.current_topology_state(), PartitionTopologyState::Flapping);
+    assert_eq!(
+        guard.current_topology_state(),
+        PartitionTopologyState::Flapping
+    );
 
     // Attempt reconnect at t = 3.0s (3_000_000_000ns elapsed) < required 5.0s dwell
     let premature = guard.attempt_reconnect(1_000_000_000 + 3_000_000_000);
@@ -577,7 +580,10 @@ fn test_anti_flapping_dwell_window_prevents_premature_unfreeze() {
         premature.is_err(),
         "Premature reconnect before tau_dwell >= 5.0s must be suppressed (INV-P11-10)"
     );
-    assert_eq!(guard.current_topology_state(), PartitionTopologyState::Flapping);
+    assert_eq!(
+        guard.current_topology_state(),
+        PartitionTopologyState::Flapping
+    );
 
     // Another flap interrupts stability at t = 4.0s; resets dwell clock
     guard.record_flap(1_000_000_000 + 4_000_000_000);
@@ -587,9 +593,16 @@ fn test_anti_flapping_dwell_window_prevents_premature_unfreeze() {
     assert!(flap_reconnect.is_err());
 
     // Continuous stability for 5.2s after last flap (t = 4.0s + 5.2s = 9.2s)
-    let stable = guard.attempt_reconnect(1_000_000_000 + 4_000_000_000 + MIN_STABILITY_DWELL_NS + 200_000_000);
-    assert!(stable.is_ok(), "Reconnect must succeed after continuous stability exceeding tau_dwell");
-    assert_eq!(guard.current_topology_state(), PartitionTopologyState::Healthy);
+    let stable = guard
+        .attempt_reconnect(1_000_000_000 + 4_000_000_000 + MIN_STABILITY_DWELL_NS + 200_000_000);
+    assert!(
+        stable.is_ok(),
+        "Reconnect must succeed after continuous stability exceeding tau_dwell"
+    );
+    assert_eq!(
+        guard.current_topology_state(),
+        PartitionTopologyState::Healthy
+    );
 }
 
 // -----------------------------------------------------------------------------

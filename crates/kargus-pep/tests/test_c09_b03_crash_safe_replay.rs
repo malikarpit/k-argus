@@ -199,8 +199,7 @@ fn test_durable_store_normal_commit_and_reopen_replay() {
 
     // 1. Initial Presentation against clean DurablePepReplayStore (Scenario 1)
     {
-        let mut store =
-            DurablePepReplayStore::open(guard.path()).expect("store open must succeed");
+        let mut store = DurablePepReplayStore::open(guard.path()).expect("store open must succeed");
         assert!(store.durable_backend_ready());
 
         let outcome1 = evaluate_admission(
@@ -331,7 +330,8 @@ fn test_torn_wal_write_recovery() {
 
     // 3. Reopen store: must truncate the torn write and recover cleanly
     {
-        let mut store = DurablePepReplayStore::open(guard.path()).expect("store must recover torn write");
+        let mut store =
+            DurablePepReplayStore::open(guard.path()).expect("store must recover torn write");
         // Preceding record was preserved
         let outcome1 = evaluate_admission(
             &envelope1,
@@ -416,7 +416,11 @@ fn test_corrupt_wal_header_and_record_fail_closed() {
         // Corrupt magic bytes in header
         let wal_path = guard.path().join("replay.wal");
         {
-            let mut file = OpenOptions::new().read(true).write(true).open(&wal_path).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&wal_path)
+                .unwrap();
             file.seek(SeekFrom::Start(0)).unwrap();
             file.write_all(b"CORRUPT!").unwrap();
             file.sync_all().unwrap();
@@ -441,7 +445,11 @@ fn test_corrupt_wal_header_and_record_fail_closed() {
         // Corrupt a byte in the first record payload
         let wal_path = guard.path().join("replay.wal");
         {
-            let mut file = OpenOptions::new().read(true).write(true).open(&wal_path).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&wal_path)
+                .unwrap();
             file.seek(SeekFrom::Start(64 + 10)).unwrap(); // 64-byte header + offset 10 into record
             file.write_all(&[0xFF]).unwrap();
             file.sync_all().unwrap();
@@ -500,7 +508,8 @@ fn test_compaction_crash_recovery_and_rollback_detection() {
         fs::write(&snap_next, b"abandoned-snapshot-write").unwrap();
 
         // Store must open cleanly and ignore/overwrite the temporary file
-        let mut store = DurablePepReplayStore::open(guard.path()).expect("store must open despite leftover temp");
+        let mut store = DurablePepReplayStore::open(guard.path())
+            .expect("store must open despite leftover temp");
         let outcome = evaluate_admission(
             &envelope1,
             &token1,
@@ -529,7 +538,11 @@ fn test_compaction_crash_recovery_and_rollback_detection() {
         // Forge WAL header generation to be newer than snapshot generation (generation 99 vs 0)
         let wal_path = guard.path().join("replay.wal");
         {
-            let mut file = OpenOptions::new().read(true).write(true).open(&wal_path).unwrap();
+            let mut file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&wal_path)
+                .unwrap();
             let mut header = [0u8; 64];
             file.seek(SeekFrom::Start(0)).unwrap();
             file.read_exact(&mut header).unwrap();
@@ -929,10 +942,8 @@ fn test_policy_epoch_topology_epoch_and_incarnation_fencing() {
     // Re-sign envelope after modifying token
     let resign = |tok: &CapabilityToken| -> (CapabilityToken, CapabilityEnvelope) {
         let payload = tok.encode_to_vec();
-        let pae = dsse_pre_authentication_encoding(
-            "application/vnd.kargus.capability+proto",
-            &payload,
-        );
+        let pae =
+            dsse_pre_authentication_encoding("application/vnd.kargus.capability+proto", &payload);
         let mut env = envelope.clone();
         env.payload = payload;
         env.signatures[0].sig = auth_key.sign(&pae).to_vec();

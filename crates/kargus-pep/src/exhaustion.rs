@@ -149,7 +149,10 @@ pub enum BackpressureRejection {
     /// Bounded queue reached maximum capacity; item dropped with atomic accounting
     QueueSaturated { capacity: usize, dropped_total: u64 },
     /// Durable outbox spool reached quota limit
-    SpoolQuotaExhausted { max_bytes: usize, attempted_bytes: usize },
+    SpoolQuotaExhausted {
+        max_bytes: usize,
+        attempted_bytes: usize,
+    },
     /// Audit WAL disk write failed; downgraded to SafeHold
     AuditWalFailureDowngrade { reason: String },
     /// Rate limited
@@ -163,11 +166,25 @@ pub enum BackpressureRejection {
 impl std::fmt::Display for BackpressureRejection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::QueueSaturated { capacity, dropped_total } => {
-                write!(f, "QueueSaturated(capacity={}, total_dropped={})", capacity, dropped_total)
+            Self::QueueSaturated {
+                capacity,
+                dropped_total,
+            } => {
+                write!(
+                    f,
+                    "QueueSaturated(capacity={}, total_dropped={})",
+                    capacity, dropped_total
+                )
             }
-            Self::SpoolQuotaExhausted { max_bytes, attempted_bytes } => {
-                write!(f, "SpoolQuotaExhausted(max={}, attempted={})", max_bytes, attempted_bytes)
+            Self::SpoolQuotaExhausted {
+                max_bytes,
+                attempted_bytes,
+            } => {
+                write!(
+                    f,
+                    "SpoolQuotaExhausted(max={}, attempted={})",
+                    max_bytes, attempted_bytes
+                )
             }
             Self::AuditWalFailureDowngrade { reason } => {
                 write!(f, "AuditWalFailureDowngrade({})", reason)
@@ -177,7 +194,11 @@ impl std::fmt::Display for BackpressureRejection {
                 write!(f, "FdExhausted(open={}, limit={})", open, limit)
             }
             Self::CpuStarvationExpired { elapsed_ms, ttl_ms } => {
-                write!(f, "CpuStarvationExpired(elapsed={}ms, ttl={}ms)", elapsed_ms, ttl_ms)
+                write!(
+                    f,
+                    "CpuStarvationExpired(elapsed={}ms, ttl={}ms)",
+                    elapsed_ms, ttl_ms
+                )
             }
         }
     }
@@ -219,7 +240,11 @@ impl BackpressureController {
     /// Evaluates admission against the bounded queue.
     /// Under saturation, the request is rejected with atomic drop accounting.
     /// MANDATE: Validation is NEVER bypassed due to queue pressure (INV-P11-01, Problem 11 §13).
-    pub fn try_admit(&self, current_queue_len: usize, now_ns: u64) -> Result<(), BackpressureRejection> {
+    pub fn try_admit(
+        &self,
+        current_queue_len: usize,
+        now_ns: u64,
+    ) -> Result<(), BackpressureRejection> {
         self.total_inputs.fetch_add(1, Ordering::Relaxed);
 
         if current_queue_len >= self.queue_capacity {
@@ -320,12 +345,17 @@ impl TelemetryGapPolicy {
 pub struct AuditRetentionGuard;
 
 impl AuditRetentionGuard {
-    pub fn can_evict_record(record_type: &str, is_mandatory_audit: bool) -> Result<(), &'static str> {
+    pub fn can_evict_record(
+        record_type: &str,
+        is_mandatory_audit: bool,
+    ) -> Result<(), &'static str> {
         if is_mandatory_audit {
             return Err("EVICTION_PROHIBITED: Mandatory security audit records cannot be evicted to simulate pass or relieve storage pressure");
         }
         if record_type == "CONTRADICTION_HISTORY" || record_type == "AUDIT_WAL" {
-            return Err("EVICTION_PROHIBITED: Paraconsistent contradiction history or WAL is immutable");
+            return Err(
+                "EVICTION_PROHIBITED: Paraconsistent contradiction history or WAL is immutable",
+            );
         }
         Ok(())
     }

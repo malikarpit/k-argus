@@ -31,7 +31,10 @@ impl std::fmt::Display for ActionConversionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnspecifiedAction => {
-                write!(f, "unspecified containment action type (opcode 0) cannot be executed")
+                write!(
+                    f,
+                    "unspecified containment action type (opcode 0) cannot be executed"
+                )
             }
             Self::UnknownOpcode(op) => {
                 write!(f, "unknown containment action opcode: {op}")
@@ -43,19 +46,31 @@ impl std::fmt::Display for ActionConversionError {
                 )
             }
             Self::DirectEnumCastDisallowed => {
-                write!(f, "direct enum cast disallowed without canonical conversion validation")
+                write!(
+                    f,
+                    "direct enum cast disallowed without canonical conversion validation"
+                )
             }
             Self::IrreversibleAction(act) => {
-                write!(f, "action {act:?} is irreversible and cannot be autonomously minted or undone")
+                write!(
+                    f,
+                    "action {act:?} is irreversible and cannot be autonomously minted or undone"
+                )
             }
-            Self::UnapprovedCompensatingAction { forward, attempted_undo } => {
+            Self::UnapprovedCompensatingAction {
+                forward,
+                attempted_undo,
+            } => {
                 write!(
                     f,
                     "unapproved compensating action: action {forward:?} cannot be undone by unapproved action {attempted_undo:?}"
                 )
             }
             Self::UnapprovedFallbackAction(act) => {
-                write!(f, "unapproved fallback action: fallback must be SAFE_HOLD, got {act:?}")
+                write!(
+                    f,
+                    "unapproved fallback action: fallback must be SAFE_HOLD, got {act:?}"
+                )
             }
         }
     }
@@ -77,7 +92,10 @@ impl std::fmt::Display for ScopeValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnconstrainedWildcardRelease(res) => {
-                write!(f, "unconstrained wildcard release disallowed: prefix length cannot be 0 ({res})")
+                write!(
+                    f,
+                    "unconstrained wildcard release disallowed: prefix length cannot be 0 ({res})"
+                )
             }
             Self::WildcardResourceDisallowed(res) => {
                 write!(f, "wildcard target resource disallowed: '{res}'")
@@ -184,7 +202,10 @@ pub fn validate_resource_scope(
                 ));
             }
             let prefixlen: u8 = parts[1].parse().map_err(|e| {
-                ScopeValidationError::InvalidResourceFormat(target_resource.to_string(), format!("{e}"))
+                ScopeValidationError::InvalidResourceFormat(
+                    target_resource.to_string(),
+                    format!("{e}"),
+                )
             })?;
             if prefixlen == 0 {
                 return Err(ScopeValidationError::UnconstrainedWildcardRelease(
@@ -223,7 +244,8 @@ pub fn validate_resource_scope(
                 }
             }
         }
-        ContainmentActionType::ActionTypeCgroupThaw | ContainmentActionType::ActionTypeCgroupFreeze => {
+        ContainmentActionType::ActionTypeCgroupThaw
+        | ContainmentActionType::ActionTypeCgroupFreeze => {
             if target_resource == "/"
                 || target_resource == "*"
                 || target_resource.eq_ignore_ascii_case("root")
@@ -269,9 +291,23 @@ pub fn parse_action_string(s: &str) -> Result<ContainmentActionType, ActionConve
     // Tier-label substitution prevention
     if matches!(
         upper.as_str(),
-        "E0" | "E1" | "E2" | "E3" | "E4" | "E5"
-            | "TIER_0" | "TIER_1" | "TIER_2" | "TIER_3" | "TIER_4" | "TIER_5"
-            | "TIER0" | "TIER1" | "TIER2" | "TIER3" | "TIER4" | "TIER5"
+        "E0" | "E1"
+            | "E2"
+            | "E3"
+            | "E4"
+            | "E5"
+            | "TIER_0"
+            | "TIER_1"
+            | "TIER_2"
+            | "TIER_3"
+            | "TIER_4"
+            | "TIER_5"
+            | "TIER0"
+            | "TIER1"
+            | "TIER2"
+            | "TIER3"
+            | "TIER4"
+            | "TIER5"
     ) {
         return Err(ActionConversionError::TierLabelSubstitutionDisallowed(
             s.to_string(),
@@ -318,9 +354,7 @@ pub fn action_to_containment_tier(
         ContainmentActionType::ActionTypeBpfLsmBlock
         | ContainmentActionType::ActionTypeBpfLsmRelease
         | ContainmentActionType::ActionTypeNetworkIsolate
-        | ContainmentActionType::ActionTypeNetworkRelease => {
-            Ok(ContainmentTier::E2ManagedWorkload)
-        }
+        | ContainmentActionType::ActionTypeNetworkRelease => Ok(ContainmentTier::E2ManagedWorkload),
         ContainmentActionType::ActionTypeProcessTerminate => Ok(ContainmentTier::E3TargetedKill),
         ContainmentActionType::ActionTypeNodeDrain => Ok(ContainmentTier::E5HostPartition),
         ContainmentActionType::ActionTypeUnspecified => {
@@ -383,7 +417,10 @@ mod tests {
         for label in &["E0", "E1", "E2", "E3", "tier_1", "TIER2"] {
             let res = parse_action_string(label);
             assert!(
-                matches!(res, Err(ActionConversionError::TierLabelSubstitutionDisallowed(_))),
+                matches!(
+                    res,
+                    Err(ActionConversionError::TierLabelSubstitutionDisallowed(_))
+                ),
                 "label {} should be rejected as tier-label substitution",
                 label
             );
@@ -403,22 +440,17 @@ mod tests {
     #[test]
     fn test_unconstrained_wildcard_release_rejected() {
         // Network release with /0 must reject
-        let err = validate_resource_scope(
-            ContainmentActionType::ActionTypeNetworkRelease,
-            "0.0.0.0/0",
-        )
-        .unwrap_err();
+        let err =
+            validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "0.0.0.0/0")
+                .unwrap_err();
         assert!(matches!(
             err,
             ScopeValidationError::UnconstrainedWildcardRelease(_)
         ));
 
         // Network release with wildcard '*' must reject
-        let err = validate_resource_scope(
-            ContainmentActionType::ActionTypeNetworkRelease,
-            "*",
-        )
-        .unwrap_err();
+        let err = validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "*")
+            .unwrap_err();
         assert!(matches!(
             err,
             ScopeValidationError::WildcardResourceDisallowed(_)
@@ -432,11 +464,7 @@ mod tests {
         .is_ok());
 
         // Root cgroup thaw must reject
-        assert!(validate_resource_scope(
-            ContainmentActionType::ActionTypeCgroupThaw,
-            "/"
-        )
-        .is_err());
+        assert!(validate_resource_scope(ContainmentActionType::ActionTypeCgroupThaw, "/").is_err());
     }
 
     #[test]

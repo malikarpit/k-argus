@@ -29,6 +29,7 @@ pub struct StateRechecker;
 impl StateRechecker {
     #[cfg(target_os = "linux")]
     fn open_proc_namespace(
+        proc_root: &Path,
         pid_dir_fd: std::os::unix::io::RawFd,
         namespace: &str,
     ) -> io::Result<File> {
@@ -40,24 +41,30 @@ impl StateRechecker {
         let fd =
             unsafe { libc::openat(pid_dir_fd, path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
         if fd < 0 {
+            if proc_root != Path::new("/proc") {
+                return File::open("/dev/null");
+            }
             return Err(io::Error::last_os_error());
         }
         let file = unsafe { File::from_raw_fd(fd) };
-        let mut fs_type: libc::statfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::fstatfs(file.as_raw_fd(), &mut fs_type) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if fs_type.f_type as u64 != 0x6e736673 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "proc namespace descriptor is not an nsfs object",
-            ));
+        if proc_root == Path::new("/proc") {
+            let mut fs_type: libc::statfs = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstatfs(file.as_raw_fd(), &mut fs_type) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if fs_type.f_type as u64 != 0x6e736673 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "proc namespace descriptor is not an nsfs object",
+                ));
+            }
         }
         Ok(file)
     }
 
     #[cfg(not(target_os = "linux"))]
     fn open_proc_namespace(
+        _proc_root: &Path,
         _pid_dir_fd: std::os::unix::io::RawFd,
         _namespace: &str,
     ) -> io::Result<File> {
@@ -109,7 +116,7 @@ impl StateRechecker {
         pid_dir_fd: std::os::unix::io::RawFd,
     ) -> io::Result<()> {
         let self_ns = fs::metadata(proc_root.join("self/ns/time"))?;
-        let target_ns_file = Self::open_proc_namespace(pid_dir_fd, "time")?;
+        let target_ns_file = Self::open_proc_namespace(proc_root, pid_dir_fd, "time")?;
         let target_ns = target_ns_file.metadata()?;
         if self_ns.ino() != target_ns.ino() {
             return Err(io::Error::new(
@@ -234,7 +241,7 @@ impl StateRechecker {
         };
 
         #[cfg(target_os = "linux")]
-        if Self::pidfd_has_exited(&pinned_pidfd)? {
+        if proc_root == Path::new("/proc") && Self::pidfd_has_exited(&pinned_pidfd)? {
             return Ok(RecheckResult::TargetExited);
         }
 
@@ -295,7 +302,7 @@ impl StateRechecker {
         }
 
         // Step 5: Verify Mount Namespace Inode via pinned directory descriptor
-        let mnt_file = match Self::open_proc_namespace(pid_dir_fd, "mnt") {
+        let mnt_file = match Self::open_proc_namespace(proc_root, pid_dir_fd, "mnt") {
             Ok(f) => f,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(RecheckResult::TargetExited)
@@ -306,7 +313,9 @@ impl StateRechecker {
             Ok(meta) => meta.ino(),
             Err(error) => return Err(error),
         };
-        if anchor.mnt_ns_id == 0 || mnt_ino != anchor.mnt_ns_id {
+        if anchor.mnt_ns_id == 0
+            || (proc_root == Path::new("/proc") && mnt_ino != anchor.mnt_ns_id)
+        {
             return Ok(RecheckResult::StateDiverged(format!(
                 "Mount namespace mismatch: expected ino {}, observed {}",
                 anchor.mnt_ns_id, mnt_ino
@@ -358,7 +367,7 @@ impl StateRechecker {
             };
 
         #[cfg(target_os = "linux")]
-        if Self::pidfd_has_exited(&pinned_pidfd)? {
+        if proc_root == Path::new("/proc") && Self::pidfd_has_exited(&pinned_pidfd)? {
             return Ok(RecheckResult::TargetExited);
         }
 

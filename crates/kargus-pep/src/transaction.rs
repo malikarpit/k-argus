@@ -8,26 +8,24 @@
 //! Conforms to:
 //! - Roadmap Milestone C10-B04:
 //!   "Define PREPARED/ADMITTED/COMMITTED/VERIFIED/FAILED/PARTIAL/RECOVERED states,
-//!    spend/journal ordering, bounded D-state waits, multi-action permission and feedback receipts.
-//!    Targets: PEP pipeline/WAL/fallback, authority recovery token and audit contract;
-//!    test error injection at every effect boundary.
-//!    Do not: broaden to network isolation on any timeout, report an error before checking
-//!    if an effect committed, or suppress independent-oracle disagreement.
-//!    Done/oracle: duplicate delivery/crash/ENOSPC/BPF map error/freeze timeout produces one
-//!    coherent history; recovery cannot touch unrelated resources and every fallback
-//!    independently passes admission."
+//!   spend/journal ordering, bounded D-state waits, multi-action permission and feedback receipts.
+//!   Targets: PEP pipeline/WAL/fallback, authority recovery token and audit contract;
+//!   test error injection at every effect boundary.
+//!   Do not: broaden to network isolation on any timeout, report an error before checking
+//!   if an effect committed, or suppress independent-oracle disagreement.
+//!   Done/oracle: duplicate delivery/crash/ENOSPC/BPF map error/freeze timeout produces one
+//!   coherent history; recovery cannot touch unrelated resources and every fallback
+//!   independently passes admission."
 //! - ADR-0015, ADR-0017, ADR-0020, ADR-0024
 //! - Invariants INV-AUTH-01..07, INV-ACT-10, P5.7-01..16, SEC-PRIV-02, SEC-TOCTOU-04
 
+use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use serde::{Deserialize, Serialize};
 
-use kargus_common::{
-    CapabilityToken, ConfirmationLevel, ContainmentActionType, ExecutionOutcome,
-};
 use crate::admission::AdmissionContext;
+use kargus_common::{CapabilityToken, ConfirmationLevel, ContainmentActionType, ExecutionOutcome};
 
 /// The 7 Transactional Lifecycle States (C10-B04 Contract).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -51,7 +49,10 @@ pub enum TransactionalExecutionState {
 
 impl TransactionalExecutionState {
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Verified | Self::Failed | Self::Partial | Self::Recovered)
+        matches!(
+            self,
+            Self::Verified | Self::Failed | Self::Partial | Self::Recovered
+        )
     }
 
     pub fn is_successful(&self) -> bool {
@@ -71,15 +72,16 @@ impl TransactionalExecutionState {
     }
 
     /// Derives transactional state from pipeline execution outcome and confirmation level.
-    pub fn from_outcome_and_level(
-        outcome: ExecutionOutcome,
-        level: ConfirmationLevel,
-    ) -> Self {
+    pub fn from_outcome_and_level(outcome: ExecutionOutcome, level: ConfirmationLevel) -> Self {
         match (outcome, level) {
             (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Observed) => Self::Verified,
-            (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Committed) => Self::Committed,
+            (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Committed) => {
+                Self::Committed
+            }
             (ExecutionOutcome::AdmittedAndEnforced, ConfirmationLevel::Accepted) => Self::Admitted,
-            (ExecutionOutcome::RejectedLocalInvariantVeto, ConfirmationLevel::Committed) => Self::Partial,
+            (ExecutionOutcome::RejectedLocalInvariantVeto, ConfirmationLevel::Committed) => {
+                Self::Partial
+            }
             _ => Self::Failed,
         }
     }
@@ -145,9 +147,7 @@ impl AuthorizedFallbackValidator {
                 }
                 Ok(fallback_action)
             }
-            ContainmentActionType::ActionTypeSafeHold => {
-                Ok(fallback_action)
-            }
+            ContainmentActionType::ActionTypeSafeHold => Ok(fallback_action),
             _ => Err(FallbackVetoError::AdmissionRejected(fallback_action)),
         }
     }
@@ -159,9 +159,7 @@ pub struct PreCommitInspector;
 
 impl PreCommitInspector {
     /// Checks whether `cgroup.freeze` was actually written `1` before reporting failure.
-    pub fn is_cgroup_freeze_committed(
-        handle: &kargus_common::PinnedCgroupHandle,
-    ) -> bool {
+    pub fn is_cgroup_freeze_committed(handle: &kargus_common::PinnedCgroupHandle) -> bool {
         match crate::actuator::recovery::CgroupRecoverySupervisor::read_freeze_file(handle) {
             Ok(content) => content.trim() == "1",
             Err(_) => false,
@@ -192,10 +190,7 @@ impl TransactionalWalJournal {
             std::fs::create_dir_all(parent)?;
         }
         // Ensure file exists
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
+        OpenOptions::new().create(true).append(true).open(path)?;
 
         Ok(Self {
             file_path: path.to_path_buf(),
@@ -235,9 +230,7 @@ impl TransactionalWalJournal {
         let json_line = serde_json::to_string(&record)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        let mut file = OpenOptions::new()
-            .append(true)
-            .open(&self.file_path)?;
+        let mut file = OpenOptions::new().append(true).open(&self.file_path)?;
 
         writeln!(file, "{}", json_line)?;
         file.sync_all()?;

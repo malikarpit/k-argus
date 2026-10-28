@@ -7,13 +7,13 @@
 //! Conforms to:
 //! - Roadmap Milestone C11-B01:
 //!   "Deliver authenticated receipt events, preserve commit/postcondition/objective distinctions,
-//!    and trigger reassessment on lifecycle, state, evidence, topology and lease changes.
-//!    Targets: PEP receipt channel, assessor input/reconciler, audit schema and controller trace.
-//!    Do not: let receipt delivery mint new authority, equate PMU silence with benignness,
-//!    or lose original conflicting observations.
-//!    Done/oracle: dropped/reordered/duplicate receipts, stale target restart and failed postcondition
-//!    cause correct scoped re-evaluation; missed feedback cannot extend effect leases.
-//!    Dependency/rollback: C10; fall back to bounded independent reconciliation while explicit feedback is degraded."
+//!   and trigger reassessment on lifecycle, state, evidence, topology and lease changes.
+//!   Targets: PEP receipt channel, assessor input/reconciler, audit schema and controller trace.
+//!   Do not: let receipt delivery mint new authority, equate PMU silence with benignness,
+//!   or lose original conflicting observations.
+//!   Done/oracle: dropped/reordered/duplicate receipts, stale target restart and failed postcondition
+//!   cause correct scoped re-evaluation; missed feedback cannot extend effect leases.
+//!   Dependency/rollback: C10; fall back to bounded independent reconciliation while explicit feedback is degraded."
 //! - ADR-0014 (Declarative State & DAG Reconciliation)
 //! - ADR-0017 (Canonical 5-Tuple Process Anchor)
 //! - ADR-0019 (Evidence Freshness & Attenuation)
@@ -141,7 +141,8 @@ impl AuthenticatedReceiptEvent {
         seq: u64,
         secret: &[u8],
     ) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new_keyed(&blake3::hash(secret).as_bytes()[..32].try_into().unwrap());
+        let mut hasher =
+            blake3::Hasher::new_keyed(&blake3::hash(secret).as_bytes()[..32].try_into().unwrap());
         hasher.update(b"kargus-receipt-auth-v1:");
         hasher.update(receipt_id.as_bytes());
         hasher.update(sender_id.as_bytes());
@@ -164,20 +165,45 @@ impl AuthenticatedReceiptEvent {
 /// Explicit trigger category necessitating state reassessment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReassessmentTriggerReason {
-    LifecycleChange { pid: u32, event: String },
-    StateChange { from: TransactionalExecutionState, to: TransactionalExecutionState },
-    EvidenceConflict { details: String },
-    TopologyEpochChange { old_epoch: u64, new_epoch: u64 },
-    LeaseChange { lease_id: String, state: String },
-    PostconditionFailure { reason: String },
+    LifecycleChange {
+        pid: u32,
+        event: String,
+    },
+    StateChange {
+        from: TransactionalExecutionState,
+        to: TransactionalExecutionState,
+    },
+    EvidenceConflict {
+        details: String,
+    },
+    TopologyEpochChange {
+        old_epoch: u64,
+        new_epoch: u64,
+    },
+    LeaseChange {
+        lease_id: String,
+        state: String,
+    },
+    PostconditionFailure {
+        reason: String,
+    },
 }
 
 /// Action planned by the reassessment engine upon processing receipts and observations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReassessmentAction {
-    StateUpdated { target_resource: String, new_state: TransactionalExecutionState },
-    ScopedReevaluationRequired { target_resource: String, trigger: ReassessmentTriggerReason },
-    EscalateToSafeHold { target_resource: String, reason: String },
+    StateUpdated {
+        target_resource: String,
+        new_state: TransactionalExecutionState,
+    },
+    ScopedReevaluationRequired {
+        target_resource: String,
+        trigger: ReassessmentTriggerReason,
+    },
+    EscalateToSafeHold {
+        target_resource: String,
+        reason: String,
+    },
     NoActionRequired,
 }
 
@@ -213,7 +239,10 @@ impl ReassessmentFeedbackProcessor {
         }
 
         // 2. Enforce duplicate and reordered delivery handling
-        let sender_seqs = self.seen_sequences.entry(event.sender_pep_id.clone()).or_default();
+        let sender_seqs = self
+            .seen_sequences
+            .entry(event.sender_pep_id.clone())
+            .or_default();
         if sender_seqs.contains(&event.sequence_number) {
             return Err(FeedbackError::DuplicateReceipt {
                 sender: event.sender_pep_id.clone(),
@@ -227,17 +256,16 @@ impl ReassessmentFeedbackProcessor {
         self.tracked_states.insert(target.clone(), final_state);
 
         // 3. Evaluate postcondition
-        if event.receipt.outcome == ExecutionOutcome::RejectedLocalInvariantVeto
-            || event.receipt.confirmation_level != ConfirmationLevel::Observed
+        if (event.receipt.outcome == ExecutionOutcome::RejectedLocalInvariantVeto
+            || event.receipt.confirmation_level != ConfirmationLevel::Observed)
+            && final_state == TransactionalExecutionState::Partial
         {
-            if final_state == TransactionalExecutionState::Partial {
-                return Ok(ReassessmentAction::ScopedReevaluationRequired {
-                    target_resource: target,
-                    trigger: ReassessmentTriggerReason::PostconditionFailure {
-                        reason: event.receipt.oracle_observation.clone(),
-                    },
-                });
-            }
+            return Ok(ReassessmentAction::ScopedReevaluationRequired {
+                target_resource: target,
+                trigger: ReassessmentTriggerReason::PostconditionFailure {
+                    reason: event.receipt.oracle_observation.clone(),
+                },
+            });
         }
 
         Ok(ReassessmentAction::StateUpdated {
@@ -319,7 +347,10 @@ impl ReassessmentFeedbackProcessor {
         if old_epoch != new_epoch {
             Some(ReassessmentAction::ScopedReevaluationRequired {
                 target_resource: target.to_string(),
-                trigger: ReassessmentTriggerReason::TopologyEpochChange { old_epoch, new_epoch },
+                trigger: ReassessmentTriggerReason::TopologyEpochChange {
+                    old_epoch,
+                    new_epoch,
+                },
             })
         } else {
             None

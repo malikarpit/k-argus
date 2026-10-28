@@ -13,10 +13,10 @@
 //!   Problem 5 §7 (P5.7-05, P5.7-10, P5.7-11, P5.7-16, SEC-PRIV-02)
 //! - Roadmap Contract C10-B02:
 //!   "Write 0 through the admitted recovery scope, handle ancestor freeze/migration,
-//!    and define which independently supervised component releases expired containment if the PEP crashes.
-//!    Do not: assume cgroup.freeze auto-expires, thaw another actor's restriction or grant a generic unfreeze-all escape hatch.
-//!    Done/oracle: crash/kill/reboot/ancestor-freeze tests restore only authorized owned state, never resurrect expired authority;
-//!    failed recovery remains visible and bounded operational escalation is documented."
+//!   and define which independently supervised component releases expired containment if the PEP crashes.
+//!   Do not: assume cgroup.freeze auto-expires, thaw another actor's restriction or grant a generic unfreeze-all escape hatch.
+//!   Done/oracle: crash/kill/reboot/ancestor-freeze tests restore only authorized owned state, never resurrect expired authority;
+//!   failed recovery remains visible and bounded operational escalation is documented."
 
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
@@ -33,11 +33,11 @@ use kargus_common::{
     ActionProposalObject, ContainmentActionType, ExecutionOutcome, PinnedCgroupHandle,
     ProcessAnchor,
 };
+use kargus_pep::actuator::cgroup::CgroupFreezerActuator;
 use kargus_pep::actuator::recovery::{
     CgroupRecoverySupervisor, ContainmentLeaseRecord, DurableContainmentJournal, LeaseState,
     ThawOutcome,
 };
-use kargus_pep::actuator::cgroup::CgroupFreezerActuator;
 use kargus_pep::admission::{evaluate_admission, AdmissionContext};
 use kargus_pep::pipeline::AdmittedCgroupMutation;
 use kargus_pep::replay::SlidingBitmaskReplayTracker;
@@ -187,7 +187,11 @@ fn test_golden_thaw_recovery_matrix_fixture_loads() {
     assert_eq!(json["batch_id"], "C10-B02", "Batch ID must be C10-B02");
 
     let scenarios = json["scenarios"].as_array().expect("scenarios array");
-    assert_eq!(scenarios.len(), 8, "Expected exactly 8 scenarios in fixture");
+    assert_eq!(
+        scenarios.len(),
+        8,
+        "Expected exactly 8 scenarios in fixture"
+    );
 
     let expected_ids = [
         "SCENARIO-THAW-VALID-ADMITTED-COMMITTED-01",
@@ -322,7 +326,8 @@ fn test_recovery_lease_expired_auto_release() {
 // =============================================================================
 #[test]
 fn test_recovery_pep_death_supervised_restoration() {
-    let journal_dir = std::env::temp_dir().join(format!("kargus_crash_test_{}", std::process::id()));
+    let journal_dir =
+        std::env::temp_dir().join(format!("kargus_crash_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);
@@ -387,7 +392,8 @@ fn test_recovery_pep_death_supervised_restoration() {
 // =============================================================================
 #[test]
 fn test_recovery_ancestor_freeze_leaf_restored_refuses_unowned_thaw() {
-    let journal_dir = std::env::temp_dir().join(format!("kargus_ancestor_test_{}", std::process::id()));
+    let journal_dir =
+        std::env::temp_dir().join(format!("kargus_ancestor_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);
@@ -459,7 +465,8 @@ fn test_recovery_veto_generic_unfreeze_all() {
     let err = res.unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
     assert!(
-        err.to_string().contains("generic unfreeze-all escape hatch is strictly forbidden"),
+        err.to_string()
+            .contains("generic unfreeze-all escape hatch is strictly forbidden"),
         "Must explain unfreeze-all prohibition: {}",
         err
     );
@@ -519,8 +526,7 @@ fn test_recovery_veto_expired_authority_resurrection() {
 
     // Target PEP evaluated after token expiration
     let mut ctx = create_test_context(&auth_pubkey, 1_000_000_500);
-    ctx.current_wall_time_unix_ns =
-        token.validity.as_ref().unwrap().not_after_ns + 200_000_000;
+    ctx.current_wall_time_unix_ns = token.validity.as_ref().unwrap().not_after_ns + 200_000_000;
 
     let outcome = evaluate_admission(
         &envelope,
@@ -583,7 +589,11 @@ fn test_recovery_failed_visibility_and_escalation() {
     assert_eq!(results.len(), 1);
     match &results[0].1 {
         ThawOutcome::Failed(msg) => {
-            assert!(msg.contains("kernel descriptor revoked"), "Error must be reported: {}", msg);
+            assert!(
+                msg.contains("kernel descriptor revoked"),
+                "Error must be reported: {}",
+                msg
+            );
         }
         other => panic!("Expected ThawOutcome::Failed, got {:?}", other),
     }
@@ -592,7 +602,11 @@ fn test_recovery_failed_visibility_and_escalation() {
     let updated = journal.get_lease("lease-failed-004").expect("get lease");
     assert_eq!(updated.state, LeaseState::RecoveryFailed);
     assert!(
-        updated.failure_reason.as_ref().unwrap().contains("cgroup handle resolution failed"),
+        updated
+            .failure_reason
+            .as_ref()
+            .unwrap()
+            .contains("cgroup handle resolution failed"),
         "Failure reason must be latched in journal: {:?}",
         updated.failure_reason
     );
@@ -605,7 +619,8 @@ fn test_recovery_failed_visibility_and_escalation() {
 // =============================================================================
 #[test]
 fn test_journal_crash_consistency_and_reload() {
-    let journal_dir = std::env::temp_dir().join(format!("kargus_persist_test_{}", std::process::id()));
+    let journal_dir =
+        std::env::temp_dir().join(format!("kargus_persist_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);

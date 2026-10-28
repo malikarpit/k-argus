@@ -8,14 +8,14 @@
 //! Conforms to:
 //! - Roadmap Contract C10-B03:
 //!   "Specify whether denial covers new connects, established TCP, unconnected UDP, IPv6,
-//!    shared namespaces, NAT and IP reassignment; choose reviewed LSM/TC/XDP scope accordingly.
-//!    Targets: PEP network/LSM adapter (crates/kargus-pep/src/actuator/xdp.rs, crates/kargus-pep/src/actuator/bpf.rs),
-//!    kernel map ABI, netns workload and independent packet oracle.
-//!    Do not: claim socket_connect stops existing traffic, map remote cgroup IDs to local targets,
-//!    or isolate a shared host/IP prefix based only on a threat label.
-//!    Done/oracle: exact traffic in scope stops, benign siblings/control/recovery traffic remains within policy;
-//!    expiry/release and partial map-update failures preserve truthful shadow state.
-//!    Dependency/rollback: B01–B02 plus specific capability scope; remove only the exact admitted rule under authorized recovery."
+//!   shared namespaces, NAT and IP reassignment; choose reviewed LSM/TC/XDP scope accordingly.
+//!   Targets: PEP network/LSM adapter (crates/kargus-pep/src/actuator/xdp.rs, crates/kargus-pep/src/actuator/bpf.rs),
+//!   kernel map ABI, netns workload and independent packet oracle.
+//!   Do not: claim socket_connect stops existing traffic, map remote cgroup IDs to local targets,
+//!   or isolate a shared host/IP prefix based only on a threat label.
+//!   Done/oracle: exact traffic in scope stops, benign siblings/control/recovery traffic remains within policy;
+//!   expiry/release and partial map-update failures preserve truthful shadow state.
+//!   Dependency/rollback: B01–B02 plus specific capability scope; remove only the exact admitted rule under authorized recovery."
 //! - ADR-0003, ADR-0010, ADR-0015, ADR-0017, ADR-0020, ADR-0024
 //! - Invariants INV-AUTH-01, INV-AUTH-03, INV-AUTH-05, INV-ACT-10, P5.7-01..16, SEC-PRIV-02, SEC-TOCTOU-04
 
@@ -33,8 +33,7 @@ use kargus_pep::actuator::recovery::{
 };
 use kargus_pep::actuator::xdp::{
     default_protected_ipv4_subnets, default_protected_ipv6_subnets, DenialMechanismScope,
-    IpNetworkScope, IpPrefix, IpPrefixV6, ThreatReason, XdpAction, XdpActuator,
-    XdpError,
+    IpNetworkScope, IpPrefix, IpPrefixV6, ThreatReason, XdpAction, XdpActuator, XdpError,
 };
 use kargus_pep::admission::{evaluate_admission, AdmissionContext};
 use kargus_pep::recheck::{RecheckResult, StateRechecker};
@@ -108,7 +107,10 @@ fn test_network_exact_cidr_admission_and_xdp_scope() {
     let prefix = IpPrefix::parse("198.51.100.0/24").expect("Valid CIDR");
     let res = actuator.block_ip(prefix.clone(), ThreatReason::C2Beacon, lease_ns, now_ns);
     assert!(
-        matches!(res, Err(XdpError::AttachmentFailed(_, _)) | Err(XdpError::AdmissionRequired(_))),
+        matches!(
+            res,
+            Err(XdpError::AttachmentFailed(_, _)) | Err(XdpError::AdmissionRequired(_))
+        ),
         "Direct block without verified backend or PEP receipt must fail closed"
     );
 
@@ -165,14 +167,14 @@ fn test_network_management_subnet_veto_v4_and_v6() {
 
     // IPv4 Management Subnets
     let v4_forbidden = vec![
-        "127.0.0.1/32",     // Loopback
-        "127.0.0.0/8",      // Loopback range
-        "10.0.0.1/32",      // Internal management
-        "10.10.0.0/16",     // Internal range
-        "172.16.0.1/32",    // Private subnet
-        "192.168.1.1/32",   // Gateway / node IP
+        "127.0.0.1/32",       // Loopback
+        "127.0.0.0/8",        // Loopback range
+        "10.0.0.1/32",        // Internal management
+        "10.10.0.0/16",       // Internal range
+        "172.16.0.1/32",      // Private subnet
+        "192.168.1.1/32",     // Gateway / node IP
         "169.254.169.254/32", // Link-local metadata service
-        "224.0.0.1/32",     // Multicast
+        "224.0.0.1/32",       // Multicast
     ];
 
     for cidr in v4_forbidden {
@@ -187,11 +189,11 @@ fn test_network_management_subnet_veto_v4_and_v6() {
 
     // IPv6 Management Subnets
     let v6_forbidden = vec![
-        "::1/128",            // Loopback
-        "fe80::1/64",         // Link-local
+        "::1/128",                      // Loopback
+        "fe80::1/64",                   // Link-local
         "fe80::200:5aee:feaa:20a2/128", // Link-local host
-        "fc00::1/64",         // Unique local address
-        "ff02::1/128",        // Multicast
+        "fc00::1/64",                   // Unique local address
+        "ff02::1/128",                  // Multicast
     ];
 
     for cidr in v6_forbidden {
@@ -264,10 +266,7 @@ fn test_network_ipv6_dual_stack_prefix_validation() {
     // Valid IPv6 /32
     let p_v6_32 = IpPrefixV6::parse("2001:db8::/32").expect("Valid IPv6 CIDR");
     assert_eq!(p_v6_32.prefixlen, 32);
-    assert_eq!(
-        p_v6_32.addr,
-        Ipv6Addr::from_str("2001:db8::").unwrap()
-    );
+    assert_eq!(p_v6_32.addr, Ipv6Addr::from_str("2001:db8::").unwrap());
 
     // Valid IPv6 /128 (host)
     let p_v6_128 = IpPrefixV6::parse("2001:db8::1/128").expect("Valid IPv6 host");
@@ -315,7 +314,10 @@ fn test_network_veto_unanchored_threat_label() {
     let now = 1_000_000_000u64;
     let block_res = actuator.block_ip(target, ThreatReason::C2Beacon, now + 1_000_000, now);
     assert!(
-        matches!(block_res, Err(XdpError::AttachmentFailed(_, _)) | Err(XdpError::AdmissionRequired(_))),
+        matches!(
+            block_res,
+            Err(XdpError::AttachmentFailed(_, _)) | Err(XdpError::AdmissionRequired(_))
+        ),
         "Must fail closed without capability token receipt"
     );
 }
@@ -365,7 +367,10 @@ fn test_network_veto_remote_cgroup_mapping() {
                     || e.kind() == std::io::ErrorKind::NotFound
             );
         }
-        Ok(other) => panic!("Expected TargetExited or error for remote PID, got {:?}", other),
+        Ok(other) => panic!(
+            "Expected TargetExited or error for remote PID, got {:?}",
+            other
+        ),
     }
 
     // 4. Target PEP evaluate_admission rejects foreign host boot UUID with RejectedTargetMismatch
@@ -512,21 +517,20 @@ fn test_network_authorized_recovery_exact_scope_and_refuse_unblock_all() {
     };
 
     journal.commit_lease(expired_lease).expect("Commit lease 1");
-    journal.commit_lease(active_sibling_lease).expect("Commit lease 2");
+    journal
+        .commit_lease(active_sibling_lease)
+        .expect("Commit lease 2");
     assert_eq!(journal.active_leases().len(), 2);
 
     // Mock exact rule unblocker that records touched rules
     let touched_rules = Arc::new(std::sync::Mutex::new(Vec::new()));
     let touched_clone = Arc::clone(&touched_rules);
 
-    let results = NetworkRecoverySupervisor::recover_expired_leases(
-        &mut journal,
-        now,
-        move |cidr| {
+    let results =
+        NetworkRecoverySupervisor::recover_expired_leases(&mut journal, now, move |cidr| {
             touched_clone.lock().unwrap().push(cidr.to_string());
             Ok(true)
-        },
-    );
+        });
 
     assert_eq!(results.len(), 1, "Exactly one expired lease recovered");
     assert_eq!(results[0].0, "lease-net-001");
@@ -583,7 +587,8 @@ fn test_network_truthful_shadow_state_when_detached_or_failed() {
     let action_v4 = actuator.simulate_packet(Ipv4Addr::new(198, 51, 100, 1), 64, now);
     assert_eq!(action_v4, XdpAction::Pass);
 
-    let action_v6 = actuator.simulate_packet_v6(Ipv6Addr::from_str("2001:db8::1").unwrap(), 64, now);
+    let action_v6 =
+        actuator.simulate_packet_v6(Ipv6Addr::from_str("2001:db8::1").unwrap(), 64, now);
     assert_eq!(action_v6, XdpAction::Pass);
 
     // 4. Active rules list must be empty
