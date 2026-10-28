@@ -80,6 +80,7 @@ artifacts/
 *.log
 *.out
 .cache/
+graphify-out/
 
 # 8. Local Research Run Records & Ephemeral Artifacts (Per ADR-0012)
 # Summary reports (research/analysis/) and manifests (research/manifests/) are tracked.

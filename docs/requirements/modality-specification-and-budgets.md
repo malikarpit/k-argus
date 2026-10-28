@@ -179,7 +179,7 @@ message ObservationEvent {
 In accordance with `ADR-0004` and forward-compatibility rules:
 1. **Unrecognized Tag Skipping:** Old Zone 2 consumers encountering tags 6 (`connect`), 7 (`file`), 8 (`lifecycle`), or higher skip the length-delimited wire slice via `skip_field` without allocation or parsing failure.
 2. **Deterministic Rejection Without Crash:** The exec-only analytical engine returns `std::nullopt` for envelopes containing only non-exec payloads, logging an epistemic security warning (`[SECURITY_WARN] Unknown payload type or unhandled exec payload`) and continuing its event loop.
-3. **Envelope Ceiling Invariant (`INV-E07`):** Every serialized message conforms strictly to the $64\text{ KB}$ maximum wire frame ceiling.
+3. **Envelope Ceiling Requirement (`REQ-PROTO-001`):** Every serialized message conforms strictly to the $64\text{ KB}$ maximum wire frame ceiling.
 
 ---
 

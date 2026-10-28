@@ -228,10 +228,16 @@ def run_test_suites():
     suite = loader.discover(str(TOOLS / "p13_recorder"), top_level_dir=str(TOOLS / "p13_recorder"))
     if (TOOLS / "adjudicate").exists():
         suite.addTests(loader.discover(str(TOOLS / "adjudicate"), pattern="test_*.py", top_level_dir=str(TOOLS / "adjudicate")))
+    if (TOOLS / "traceability").exists():
+        # L0 canonical ID/claim consistency only; no runtime invariant proof.
+        suite.addTests(loader.discover(str(TOOLS / "traceability"), pattern="test_*.py", top_level_dir=str(TOOLS / "traceability")))
     if (TOOLS / "deployment").exists():
         suite.addTests(loader.discover(str(TOOLS / "deployment"), pattern="test_*.py", top_level_dir=str(TOOLS / "deployment")))
     if (TOOLS / "release").exists():
         suite.addTests(loader.discover(str(TOOLS / "release"), pattern="test_*.py", top_level_dir=str(TOOLS / "release")))
+    if (WORKSPACE / "kernel" / "bpf" / "tests").exists():
+        # Fake-tool build controls are portable; this does not load BPF.
+        suite.addTests(loader.discover(str(WORKSPACE / "kernel" / "bpf" / "tests"), pattern="test_*.py", top_level_dir=str(WORKSPACE / "kernel" / "bpf" / "tests")))
     if (WORKSPACE / "testbed" / "scripts").exists():
         suite.addTests(loader.discover(str(WORKSPACE / "testbed" / "scripts"), pattern="test_*.py", top_level_dir=str(WORKSPACE / "testbed" / "scripts")))
     suite.addTests(loader.discover(str(TOOLS), pattern="test_secret_scan.py", top_level_dir=str(TOOLS)))
@@ -318,6 +324,56 @@ def verify_scaffolded_architecture_and_contracts():
         ("tools/p13_recorder/generate_artifact_package.sh", "Turnkey reproducibility packager"),
         ("docs/reports/WEEK4_RELEASE_AND_PRODUCTION_REPORT.md", "Week 4 definitive release report"),
         ("RELEASE_DECISION.json", "Signed release decision document"),
+
+        # Accepted receiver qualification and coordinator checkpoint records (presence only)
+        ("crates/kargus-mesh/tests/test_remote_provenance_receiver.rs", "Scoped receiver qualification source"),
+        ("docs/project-state/remote-provenance-receiver-qualification.md", "Scoped receiver evidence report"),
+        ("docs/project-state/batches/C06-B01-REMOTE-RECEIVER-01.md", "Receiver task checkpoint record"),
+        ("docs/project-state/h00-remote-receiver-integration.md", "H00 receiver integration report"),
+        ("docs/project-state/batches/C00-B01-H00-07.md", "H00 receiver integration checkpoint record"),
+
+        # Accepted persistent replay qualification and current coordinator status (presence only)
+        ("crates/kargus-mesh/tests/test_persistent_receiver_restart.rs", "Persistent receiver qualification source"),
+        ("docs/project-state/persistent-receiver-restart-qualification.md", "Persistent receiver qualification report"),
+        ("docs/project-state/batches/C06-B03-PERSISTENT-REPLAY-01.md", "Persistent receiver task checkpoint"),
+        ("docs/project-state/h00-persistent-replay-integration.md", "H00 persistent replay integration report"),
+        ("docs/project-state/batches/C00-B01-H00-08.md", "H00 persistent replay integration checkpoint"),
+        ("docs/project-state/current-execution-status.md", "Current bounded execution status"),
+
+        # Root-reviewed parallel inventory/audit and current serial integration (presence only)
+        ("docs/project-state/open-test-obligations.md", "Bounded open-test planning inventory"),
+        ("docs/project-state/batches/C00-B03-TEST-INVENTORY-01.md", "Test inventory checkpoint"),
+        ("crates/kargus-pep/tests/test_audit_identity_collision.rs", "Audit identity review source"),
+        ("docs/project-state/audit-identity-collision-review.md", "Audit ambiguity reproduction review"),
+        ("docs/project-state/batches/C01-B04-H08-AUDIT-COLLISION-01.md", "Audit review checkpoint"),
+        ("docs/project-state/h00-parallel-results-integration.md", "H00 parallel results integration"),
+        ("docs/project-state/batches/C00-B01-H00-09.md", "H00 parallel results checkpoint"),
+
+        # Corrected duration-intake acceptance and serial coordinator checkpoint (presence only)
+        ("tools/oracle/tests/test_cli_duration_strict.py", "Strict duration intake driver source"),
+        ("docs/project-state/oracle-duration-strict-intake.md", "Duration intake scoped qualification report"),
+        ("docs/project-state/batches/C01-B04-O10-DURATION-01.md", "Corrected duration task checkpoint"),
+        ("docs/project-state/h00-duration-intake-integration.md", "H00 duration integration report"),
+        ("docs/project-state/batches/C00-B01-H00-10.md", "H00 duration integration checkpoint"),
+
+        # Accepted store ownership qualification and current coordinator checkpoint (presence only)
+        ("crates/kargus-mesh/tests/test_persistent_store_ownership.rs", "Persistent store ownership test source"),
+        ("docs/project-state/persistent-store-ownership-qualification.md", "Persistent store ownership report"),
+        ("docs/project-state/batches/C06-B03-O22-LOCK-01.md", "Store ownership task checkpoint"),
+        ("docs/project-state/h00-store-ownership-integration.md", "H00 store ownership integration report"),
+        ("docs/project-state/batches/C00-B01-H00-11.md", "H00 store ownership integration checkpoint"),
+
+        # Root-accepted final wrap outputs and automation closeout (presence only)
+        ("crates/kargus-obs/tests/test_envelope_structure_cross_language.rs", "Shared envelope Rust qualification source"),
+        ("tests/wire/envelope_structure/vectors.txt", "Shared envelope literal corpus"),
+        ("tests/wire/envelope_structure/test_envelope_structure.cpp", "Shared envelope C++ qualification source"),
+        ("tests/wire/envelope_structure/CMakeLists.txt", "Isolated envelope test build definition"),
+        ("docs/project-state/cross-language-envelope-structure.md", "Scoped cross-language envelope report"),
+        ("docs/project-state/batches/C03-B01-O16-ENVELOPE-01.md", "Shared envelope task checkpoint"),
+        ("docs/project-state/mvp-completion-handoff.md", "Immutable MVP implementation handoff"),
+        ("docs/project-state/batches/C00-B03-MVP-HANDOFF-01.md", "MVP handoff task checkpoint"),
+        ("docs/project-state/automation-test-closeout.md", "Bounded testing automation phase closeout"),
+        ("docs/project-state/batches/C00-B01-H00-12.md", "Final automation integration checkpoint"),
 
         # Testbed netns scripts
         ("testbed/netns/setup-two-node.sh", "Two-node netns setup script"),
