@@ -7,6 +7,7 @@ use kargus_obs::normalizer::{
 };
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
+use std::os::fd::AsRawFd;
 use std::sync::mpsc::TrySendError;
 use std::sync::Arc;
 use std::thread;
@@ -171,10 +172,15 @@ fn test_queue_rejection_no_descriptor_leak() {
     let enricher = AsyncHashEnricher::with_config_store_callback(1, 0, store, None);
 
     let temp_bin = std::env::temp_dir().join(format!("kargus_test_fdleak_{}", std::process::id()));
+    let distinct_bin = std::env::temp_dir().join(format!(
+        "kargus_test_fdleak_distinct_{}",
+        std::process::id()
+    ));
     fs::write(&temp_bin, b"test payload").unwrap();
+    fs::write(&distinct_bin, b"test payload").unwrap();
 
     let job1 = HashJob::from_exec_event("ev-1", temp_bin.to_str().unwrap(), 0, 0);
-    let job2 = HashJob::from_exec_event("ev-2", temp_bin.to_str().unwrap(), 0, 0);
+    let job2 = HashJob::from_exec_event("ev-2", distinct_bin.to_str().unwrap(), 0, 0);
 
     // First submission succeeds
     assert!(enricher.try_submit(job1).is_ok());
@@ -184,13 +190,20 @@ fn test_queue_rejection_no_descriptor_leak() {
         Err(TrySendError::Full(rejected_job)) => {
             enricher.record_queue_drop();
             assert_eq!(enricher.dropped_jobs(), 1);
-            // Dropping rejected_job explicitly drops pinned_file and closes the FD
+            let rejected_fd = rejected_job
+                .pinned_file
+                .as_ref()
+                .expect("rejected pinned job retains its descriptor for the caller")
+                .as_raw_fd();
             drop(rejected_job);
+            assert_eq!(unsafe { libc::fcntl(rejected_fd, libc::F_GETFD) }, -1);
+            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
         }
         other => panic!("Expected TrySendError::Full, got {:?}", other),
     }
 
     let _ = fs::remove_file(&temp_bin);
+    let _ = fs::remove_file(&distinct_bin);
 }
 
 #[test]

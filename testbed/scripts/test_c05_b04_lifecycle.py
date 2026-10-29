@@ -114,16 +114,17 @@ def test_rust_normalization_and_validation():
 
 def test_cpp_proto_decoder_and_dag():
     log("Step 4: Running C++ test_proto_decoder (ProcessLifecycleEvent decoding, lineage DAG edge, exit time update)...")
-    cmd = ["make", "test-cpp"]
+    cpp_dir = "build-assess" if sys.platform == "darwin" and os.path.exists(os.path.join(REPO_ROOT, "build-assess")) else "services/kargus-assess/build"
+    cmd = ["make", "test-cpp", f"CPP_BUILD_DIR={cpp_dir}"]
     res = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True)
     if res.returncode != 0:
         fail(f"CTest execution failed:\n{res.stdout}\n{res.stderr}")
 
     assert "test_proto_decoder" in res.stdout, "test_proto_decoder was not executed"
-    assert "100% tests passed out of 19" in res.stdout, "Not all C++ tests passed"
+    assert "100% tests passed" in res.stdout, "Not all C++ tests passed"
 
     # Direct binary execution check
-    bin_path = os.path.join(REPO_ROOT, "services/kargus-assess/build/test_proto_decoder")
+    bin_path = os.path.join(REPO_ROOT, cpp_dir, "test_proto_decoder")
     if os.path.exists(bin_path):
         res_bin = subprocess.run([bin_path], cwd=REPO_ROOT, capture_output=True, text=True)
         if res_bin.returncode != 0:

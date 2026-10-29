@@ -66,8 +66,15 @@ def test_rust_abi_golden_suite():
 
 def test_cpp_proto_decoder_old_reader():
     log("Step 3: Executing C++ proto_decoder test suite with old-reader modality behavior...")
-    # Run test_proto_decoder binary built by CMake
-    build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
+    # Select build directory (support Darwin local build and Linux guest container)
+    if sys.platform == "darwin" and os.path.exists(os.path.join(REPO_ROOT, "build-assess", "test_proto_decoder")):
+        build_dir = os.path.join(REPO_ROOT, "build-assess")
+    elif os.path.exists(os.path.join(REPO_ROOT, "services/kargus-assess/build", "test_proto_decoder")):
+        build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
+    elif os.path.exists(os.path.join(REPO_ROOT, "build-assess")):
+        build_dir = os.path.join(REPO_ROOT, "build-assess")
+    else:
+        build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
     test_bin = os.path.join(build_dir, "test_proto_decoder")
     if not os.path.exists(test_bin):
         # Build first

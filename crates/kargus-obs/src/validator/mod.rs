@@ -173,6 +173,16 @@ impl ObservationValidator {
                     }
                 }
             }
+            ObservationPayload::Mmap(mmap) => {
+                let anchor = mmap
+                    .anchor
+                    .as_ref()
+                    .ok_or(ValidationError::MissingPayload)?;
+                Self::validate_anchor(anchor)?;
+                if !mmap.backing_path.is_empty() && !mmap.backing_path.starts_with('[') {
+                    Self::validate_path(&mmap.backing_path)?;
+                }
+            }
         }
 
         Ok(())

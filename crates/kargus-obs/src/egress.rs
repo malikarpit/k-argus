@@ -218,6 +218,14 @@ pub enum V2Delivery {
     Abandoned,
 }
 
+pub const LOCAL_V2_BATCH_SIZE: usize = 32;
+
+#[derive(Clone, Copy)]
+struct LocalV2Target<'a> {
+    path: &'a Path,
+    uid: u32,
+}
+
 fn write_until(
     stream: &mut UnixStream,
     bytes: &[u8],
@@ -281,34 +289,79 @@ fn read_until(
 }
 
 /// Explicit v2 transport. No version fallback, re-signing or replacement identity.
-/// This first receiving integration negotiates one in-flight frame; batching is
-/// a separate throughput obligation and this function cannot qualify that gate.
-pub fn send_local_v2(
+/// Frames remain owned by the caller for the whole call, including reconnects.
+/// Every attempt pipelines all pending frames before reading its first receipt.
+pub fn send_local_v2_batch(
     current: &mut Option<UnixStream>,
     negotiated: &mut bool,
     path: &Path,
     uid: u32,
-    frame: &[u8],
-    binding: crate::local_v2::Binding,
+    frames: &[(&[u8], crate::local_v2::Binding, Instant)],
+    outcomes: &mut [V2Delivery; LOCAL_V2_BATCH_SIZE],
     stop: &DrainDeadline,
-) -> V2Delivery {
+) -> usize {
+    send_local_v2_window(
+        current,
+        negotiated,
+        LocalV2Target { path, uid },
+        frames,
+        outcomes,
+        LOCAL_V2_BATCH_SIZE as u16,
+        stop,
+    )
+}
+
+fn send_local_v2_window(
+    current: &mut Option<UnixStream>,
+    negotiated: &mut bool,
+    target: LocalV2Target<'_>,
+    frames: &[(&[u8], crate::local_v2::Binding, Instant)],
+    outcomes: &mut [V2Delivery; LOCAL_V2_BATCH_SIZE],
+    window: u16,
+    stop: &DrainDeadline,
+) -> usize {
     use crate::local_v2::{preface, Outcome, Receipt, RECEIPT_BYTES};
-    let end = Instant::now() + Duration::from_secs(2);
-    let mut frame_written = false;
+
+    if frames.is_empty() {
+        return 0;
+    }
+    if frames.len() > LOCAL_V2_BATCH_SIZE || frames.len() > window as usize {
+        outcomes[..frames.len().min(LOCAL_V2_BATCH_SIZE)].fill(V2Delivery::Abandoned);
+        return frames.len().min(LOCAL_V2_BATCH_SIZE);
+    }
+
+    outcomes[..frames.len()].fill(V2Delivery::Unknown);
+    let mut pending = [0usize; LOCAL_V2_BATCH_SIZE];
+    let mut pending_count = frames.len();
+    for (index, slot) in pending.iter_mut().take(pending_count).enumerate() {
+        *slot = index;
+    }
+    pending[..pending_count].sort_by_key(|index| frames[*index].1.sequence);
+    let end = frames
+        .iter()
+        .map(|frame| frame.2)
+        .min()
+        .unwrap_or_else(|| Instant::now() + Duration::from_secs(2));
+    let mut frame_written = [false; LOCAL_V2_BATCH_SIZE];
+
     for _ in 0..2 {
-        if stop.expired() || Instant::now() >= end {
+        if pending_count == 0 || stop.expired() || Instant::now() >= end {
             break;
         }
         if current.is_none() {
-            *current = connect_authenticated(path, uid, end, stop).ok();
+            *current = connect_authenticated(target.path, target.uid, end, stop).ok();
             *negotiated = false;
         }
-        let attempt = (|| -> io::Result<V2Delivery> {
+
+        let attempt = (|| -> io::Result<()> {
             let stream = current.as_mut().ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotConnected, "local v2 peer unavailable")
             })?;
+            let attempt_count = pending_count;
+            let send_order = pending;
             if !*negotiated {
-                let hello = preface(1).expect("fixed supported v2 window");
+                let hello = preface(window)
+                    .expect("fixed supported v2 batch window");
                 let mut hello_written = false;
                 write_until(stream, &hello, end, stop, &mut hello_written)?;
                 let mut response = [0; 8];
@@ -321,34 +374,154 @@ pub fn send_local_v2(
                 }
                 *negotiated = true;
             }
-            write_until(stream, frame, end, stop, &mut frame_written)?;
-            let mut raw = [0; RECEIPT_BYTES];
-            read_until(stream, &mut raw, end, stop)?;
-            let receipt = Receipt::decode(&raw).ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "malformed v2 receipt")
-            })?;
-            if receipt.binding != binding {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "receipt identity mismatch",
-                ));
+
+            // Service readable receipts while writing. This prevents a slow or
+            // rejecting receiver from deadlocking on full-duplex socket buffers.
+            let mut write_position = 0usize;
+            let mut write_offset = 0usize;
+            let mut receipt = [0; RECEIPT_BYTES];
+            let mut receipt_len = 0usize;
+            let mut received = 0usize;
+            while write_position < attempt_count || received < attempt_count {
+                if stop.expired() || Instant::now() >= end {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "egress deadline"));
+                }
+                let mut fds = [
+                    libc::pollfd {
+                        fd: stream.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: stream.as_raw_fd(),
+                        events: if write_position < attempt_count {
+                            libc::POLLOUT
+                        } else {
+                            0
+                        },
+                        revents: 0,
+                    },
+                ];
+                let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, 10) };
+                if ready < 0 {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+                if fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+                    loop {
+                        match stream.read(&mut receipt[receipt_len..]) {
+                            Ok(0) => {
+                                return Err(io::Error::new(
+                                    io::ErrorKind::UnexpectedEof,
+                                    "partial receipt",
+                                ))
+                            }
+                            Ok(n) => {
+                                receipt_len += n;
+                                if receipt_len < RECEIPT_BYTES {
+                                    continue;
+                                }
+                                let decoded = Receipt::decode(&receipt).ok_or_else(|| {
+                                    io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        "malformed v2 receipt",
+                                    )
+                                })?;
+                                let position = pending[..pending_count]
+                                    .iter()
+                                    .position(|index| frames[*index].1 == decoded.binding)
+                                    .ok_or_else(|| {
+                                        io::Error::new(
+                                            io::ErrorKind::InvalidData,
+                                            "receipt identity mismatch",
+                                        )
+                                    })?;
+                                let index = pending[position];
+                                outcomes[index] = match decoded.outcome {
+                    Outcome::Admitted => V2Delivery::Admitted,
+                    Outcome::AlreadyCommitted => V2Delivery::AlreadyCommitted,
+                    Outcome::Rejected => V2Delivery::Rejected(decoded.reason),
+                    Outcome::Unknown => V2Delivery::Unknown,
+                                };
+                                pending.copy_within(position + 1..pending_count, position);
+                                pending_count -= 1;
+                                received += 1;
+                                receipt_len = 0;
+                                if received == attempt_count {
+                                    break;
+                                }
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                }
+                if write_position < attempt_count && fds[1].revents & libc::POLLOUT != 0 {
+                    let index = send_order[write_position];
+                    match stream.write(&frames[index].0[write_offset..]) {
+                        Ok(0) => {
+                            return Err(io::Error::new(
+                                io::ErrorKind::WriteZero,
+                                "peer stopped reading",
+                            ))
+                        }
+                        Ok(n) => {
+                            write_offset += n;
+                            frame_written[index] = true;
+                            if write_offset == frames[index].0.len() {
+                                write_position += 1;
+                                write_offset = 0;
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                        Err(error) => return Err(error),
+                    }
+                }
             }
-            Ok(match receipt.outcome {
-                Outcome::Admitted => V2Delivery::Admitted,
-                Outcome::AlreadyCommitted => V2Delivery::AlreadyCommitted,
-                Outcome::Rejected => V2Delivery::Rejected(receipt.reason),
-                Outcome::Unknown => V2Delivery::Unknown,
-            })
+            Ok(())
         })();
-        if let Ok(outcome) = attempt {
-            return outcome;
+
+        if attempt.is_ok() {
+            break;
         }
         *current = None;
         *negotiated = false;
     }
-    if frame_written {
-        V2Delivery::Unknown
-    } else {
-        V2Delivery::Abandoned
+
+    for index in pending.iter().take(pending_count) {
+        outcomes[*index] = if frame_written[*index] {
+            V2Delivery::Unknown
+        } else {
+            V2Delivery::Abandoned
+        };
     }
+    frames.len()
+}
+
+/// Single-frame compatibility wrapper for callers that have not yet batched.
+pub fn send_local_v2(
+    current: &mut Option<UnixStream>,
+    negotiated: &mut bool,
+    path: &Path,
+    uid: u32,
+    frame: &[u8],
+    binding: crate::local_v2::Binding,
+    stop: &DrainDeadline,
+) -> V2Delivery {
+    let mut outcomes = [V2Delivery::Abandoned; LOCAL_V2_BATCH_SIZE];
+    send_local_v2_window(
+        current,
+        negotiated,
+        LocalV2Target { path, uid },
+        &[(frame, binding, Instant::now() + Duration::from_secs(2))],
+        &mut outcomes,
+        1,
+        stop,
+    );
+    outcomes[0]
 }

@@ -10,7 +10,8 @@ use bytes::BytesMut;
 use kargus_common::try_boottime_now_ns;
 use kargus_common::{
     KargusEventRecord, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
-    KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_FILE_FLAG_PATH_TRUNCATED,
+    KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MMAP, KARGUS_FILE_FLAG_PATH_TRUNCATED,
+    KARGUS_MMAP_FLAG_PATH_TRUNCATED,
 };
 use prost::Message;
 use sha2::{Digest, Sha256};
@@ -240,11 +241,74 @@ use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct FileIdentity {
+    mnt_ns_id: u64,
+    device: u64,
+    inode: u64,
+    size: u64,
+    mtime_sec: i64,
+    mtime_nsec: i64,
+    ctime_sec: i64,
+    ctime_nsec: i64,
+}
+
+#[cfg(unix)]
+fn file_identity(file: &std::fs::File, mnt_ns_id: u64) -> Option<FileIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata().ok()?;
+    Some(FileIdentity {
+        mnt_ns_id,
+        device: meta.dev(),
+        inode: meta.ino(),
+        size: meta.len(),
+        mtime_sec: meta.mtime(),
+        mtime_nsec: meta.mtime_nsec(),
+        ctime_sec: meta.ctime(),
+        ctime_nsec: meta.ctime_nsec(),
+    })
+}
+
+#[cfg(not(unix))]
+fn file_identity(_file: &std::fs::File, _mnt_ns_id: u64) -> Option<FileIdentity> {
+    None
+}
+
+#[derive(Debug, Default)]
+struct IdentityCache {
+    entries: HashMap<FileIdentity, Vec<u8>>,
+    bytes: usize,
+}
+
+impl IdentityCache {
+    const MAX_BYTES: usize = 64 * 1024;
+
+    fn get(&self, identity: &FileIdentity) -> Option<Vec<u8>> {
+        self.entries.get(identity).cloned()
+    }
+
+    fn insert(&mut self, identity: FileIdentity, hash: Vec<u8>) {
+        if hash.len() > Self::MAX_BYTES {
+            return;
+        }
+        if let Some(old) = self.entries.remove(&identity) {
+            self.bytes = self.bytes.saturating_sub(old.len());
+        }
+        if self.bytes.saturating_add(hash.len()) > Self::MAX_BYTES {
+            self.entries.clear();
+            self.bytes = 0;
+        }
+        self.bytes += hash.len();
+        self.entries.insert(identity, hash);
+    }
+}
+
 /// Thread-safe bounded LRU-style cache for executable binary SHA-256 digests.
 #[derive(Debug)]
 pub struct HashStore {
     cache: RwLock<HashMap<String, Vec<u8>>>,
     inode_cache: RwLock<HashMap<u64, Vec<u8>>>,
+    identity_cache: Mutex<IdentityCache>,
     async_mode: AtomicBool,
 }
 
@@ -259,6 +323,7 @@ impl HashStore {
         Self {
             cache: RwLock::new(HashMap::new()),
             inode_cache: RwLock::new(HashMap::new()),
+            identity_cache: Mutex::new(IdentityCache::default()),
             async_mode: AtomicBool::new(false),
         }
     }
@@ -326,6 +391,16 @@ impl HashStore {
         }
     }
 
+    fn get_by_identity(&self, identity: &FileIdentity) -> Option<Vec<u8>> {
+        self.identity_cache.lock().ok()?.get(identity)
+    }
+
+    fn insert_by_identity(&self, identity: FileIdentity, hash: Vec<u8>) {
+        if let Ok(mut cache) = self.identity_cache.lock() {
+            cache.insert(identity, hash);
+        }
+    }
+
     pub fn get_or_compute(&self, path: &str) -> Vec<u8> {
         if path.is_empty() {
             return Vec::new();
@@ -375,6 +450,8 @@ pub struct HashJob {
     pub pinned_file: Option<std::fs::File>,
     pub expected_size: u64,
     pub expected_mtime: Option<std::time::SystemTime>,
+    identity: Option<FileIdentity>,
+    queued_at: Option<std::time::Instant>,
 }
 
 impl Clone for HashJob {
@@ -388,6 +465,8 @@ impl Clone for HashJob {
             pinned_file: self.pinned_file.as_ref().and_then(|f| f.try_clone().ok()),
             expected_size: self.expected_size,
             expected_mtime: self.expected_mtime,
+            identity: self.identity,
+            queued_at: self.queued_at,
         }
     }
 }
@@ -403,6 +482,8 @@ impl HashJob {
             pinned_file: None,
             expected_size: 0,
             expected_mtime: None,
+            identity: None,
+            queued_at: Some(std::time::Instant::now()),
         }
     }
 
@@ -428,6 +509,7 @@ impl HashJob {
         mtime: Option<std::time::SystemTime>,
         inode: u64,
     ) -> Self {
+        self.identity = file_identity(&file, self.mnt_ns_id);
         self.pinned_file = Some(file);
         self.expected_size = size;
         self.expected_mtime = mtime;
@@ -473,6 +555,26 @@ impl HashJob {
 
 /// Asynchronous, bounded worker pool for off-path executable binary hashing.
 /// Defends against ring-buffer stalls and packet loss (INV-E02, FIX-012, R-10).
+const MAX_HASH_EVENT_ID_BYTES: usize = 512;
+const MAX_HASH_PATH_BYTES: usize = 4096;
+const MAX_HASH_FLIGHT_BYTES: usize = 1024 * 1024;
+const MAX_HASH_FLIGHT_WAITERS: usize = 1024;
+const HASH_JOB_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+
+struct HashWaiter {
+    event_id: String,
+    binary_path: String,
+    bytes: usize,
+    queued_at: std::time::Instant,
+}
+
+#[derive(Default)]
+struct HashFlightTable {
+    entries: HashMap<FileIdentity, Vec<HashWaiter>>,
+    bytes: usize,
+    waiters: usize,
+}
+
 pub struct AsyncHashEnricher {
     sender: SyncSender<HashJob>,
     worker_count: usize,
@@ -480,6 +582,10 @@ pub struct AsyncHashEnricher {
     hash_store: Arc<HashStore>,
     dropped_jobs: std::sync::atomic::AtomicU64,
     _receiver: Arc<Mutex<std::sync::mpsc::Receiver<HashJob>>>,
+    flights: Arc<Mutex<HashFlightTable>>,
+    stopping: Arc<AtomicBool>,
+    workers: Mutex<Vec<thread::JoinHandle<()>>>,
+    callback: Option<HashEnrichmentCallback>,
 }
 
 pub type HashEnrichmentCallback = Arc<dyn Fn(&str, &str, &[u8]) + Send + Sync>;
@@ -538,25 +644,65 @@ impl AsyncHashEnricher {
         hash_store.set_async_mode(true);
         let (tx, rx) = sync_channel::<HashJob>(capacity);
         let rx_arc = Arc::new(Mutex::new(rx));
+        let flights = Arc::new(Mutex::new(HashFlightTable::default()));
+        let stopping = Arc::new(AtomicBool::new(false));
+        let mut workers = Vec::with_capacity(worker_count);
 
         for i in 0..worker_count {
             let rx_worker = Arc::clone(&rx_arc);
             let store = Arc::clone(&hash_store);
             let cb_worker = callback.clone();
-            let _ = thread::Builder::new()
+            let worker_flights = Arc::clone(&flights);
+            let worker_stopping = Arc::clone(&stopping);
+            if let Ok(handle) = thread::Builder::new()
                 .name(format!("kargus-hash-{}", i))
                 .spawn(move || {
-                    while let Ok(job) = {
-                        let lock = rx_worker.lock().unwrap();
-                        lock.recv()
-                    } {
-                        let (hash, inode) = if let Some(pinned) = job.pinned_file {
-                            hash_executable_from_pinned_handle(
-                                pinned,
-                                job.expected_size,
-                                job.expected_mtime,
-                                job.inode,
-                            )
+                    loop {
+                        if worker_stopping.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let received = {
+                            let lock = rx_worker.lock().unwrap();
+                            lock.recv_timeout(std::time::Duration::from_millis(20))
+                        };
+                        let job = match received {
+                            Ok(job) => job,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        };
+
+                        let identity = job.identity;
+                        let queued_at = job.queued_at.unwrap_or_else(std::time::Instant::now);
+                        let (hash, inode) = if std::time::Instant::now()
+                            >= queued_at + HASH_JOB_TTL
+                        {
+                            (Vec::new(), job.inode)
+                        } else if identity.is_some() {
+                            match job.pinned_file.as_ref() {
+                                Some(pinned) => {
+                                    let before = file_identity(pinned, job.mnt_ns_id);
+                                    if before != identity {
+                                        (Vec::new(), job.inode)
+                                    } else if let Ok(copy) = pinned.try_clone() {
+                                        let (hash, inode) = hash_executable_from_pinned_handle(
+                                            copy,
+                                            job.expected_size,
+                                            job.expected_mtime,
+                                            job.inode,
+                                        );
+                                        if before == file_identity(pinned, job.mnt_ns_id) {
+                                            (hash, inode)
+                                        } else {
+                                            (Vec::new(), inode)
+                                        }
+                                    } else {
+                                        (Vec::new(), job.inode)
+                                    }
+                                }
+                                None => (Vec::new(), job.inode),
+                            }
+                        } else if job.pinned_file.is_some() {
+                            (Vec::new(), job.inode)
                         } else {
                             hash_executable_file_with_inode(
                                 &job.binary_path,
@@ -565,23 +711,69 @@ impl AsyncHashEnricher {
                             )
                         };
 
-                        if !hash.is_empty() {
-                            let effective_inode = if job.inode > 0 { job.inode } else { inode };
-                            if effective_inode > 0 {
-                                store.insert_by_inode(effective_inode, hash.clone());
-                            }
-                            store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
-
-                            // Consume event_id and invoke asynchronous enrichment callback (R-10, INV-E02)
-                            if !job.event_id.is_empty() {
-                                if let Some(ref cb) = cb_worker {
-                                    cb(&job.event_id, &job.binary_path, &hash);
+                        if worker_stopping.load(Ordering::Acquire)
+                            || hash.is_empty()
+                            || std::time::Instant::now() >= queued_at + HASH_JOB_TTL
+                        {
+                            if let Some(identity) = identity {
+                                let mut table = worker_flights.lock().unwrap();
+                                if let Some(waiters) = table.entries.remove(&identity) {
+                                    table.bytes = table.bytes.saturating_sub(
+                                        job.event_id.len() + job.binary_path.len(),
+                                    );
+                                    table.waiters = table.waiters.saturating_sub(waiters.len());
+                                    table.bytes = table.bytes.saturating_sub(
+                                        waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
+                                    );
                                 }
                             }
-                            store.insert(&job.binary_path, hash);
+                            continue;
+                        }
+                        let effective_inode = if job.inode > 0 { job.inode } else { inode };
+                        if effective_inode > 0 {
+                            store.insert_by_inode(effective_inode, hash.clone());
+                        }
+                        store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
+                        store.insert(&job.binary_path, hash.clone());
+                        if let Some(identity) = identity {
+                            store.insert_by_identity(identity, hash.clone());
+                        }
+
+                        let waiters = if let Some(identity) = identity {
+                            let mut table = worker_flights.lock().unwrap();
+                            let waiters = table.entries.remove(&identity).unwrap_or_default();
+                            table.bytes = table
+                                .bytes
+                                .saturating_sub(job.event_id.len() + job.binary_path.len());
+                            table.waiters = table.waiters.saturating_sub(waiters.len());
+                            table.bytes = table.bytes.saturating_sub(
+                                waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
+                            );
+                            waiters
+                        } else {
+                            Vec::new()
+                        };
+
+                        if !job.event_id.is_empty() {
+                            if let Some(ref cb) = cb_worker {
+                                cb(&job.event_id, &job.binary_path, &hash);
+                            }
+                        }
+                        for waiter in waiters {
+                            if !worker_stopping.load(Ordering::Acquire)
+                                && std::time::Instant::now() < waiter.queued_at + HASH_JOB_TTL
+                                && !waiter.event_id.is_empty()
+                            {
+                                if let Some(ref cb) = cb_worker {
+                                    cb(&waiter.event_id, &waiter.binary_path, &hash);
+                                }
+                            }
                         }
                     }
-                });
+                })
+            {
+                workers.push(handle);
+            }
         }
 
         Self {
@@ -591,14 +783,91 @@ impl AsyncHashEnricher {
             hash_store,
             dropped_jobs: std::sync::atomic::AtomicU64::new(0),
             _receiver: rx_arc,
+            flights,
+            stopping,
+            workers: Mutex::new(workers),
+            callback,
         }
     }
 
     /// Submits a hashing job without blocking the hot path.
     /// If the bounded queue is saturated, returns Err(TrySendError::Full(job))
-    /// to preserve the sub-50µs ring buffer consumption SLA.
-    pub fn try_submit(&self, job: HashJob) -> Result<(), TrySendError<HashJob>> {
-        self.sender.try_send(job)
+    /// to preserve the sub-50µs ring buffer consumption SLA. Keep the concrete
+    /// job in the error for retry without adding a per-job heap allocation.
+    #[allow(clippy::result_large_err)]
+    pub fn try_submit(&self, mut job: HashJob) -> Result<(), TrySendError<HashJob>> {
+        if self.stopping.load(Ordering::Acquire) {
+            return Err(TrySendError::Disconnected(job));
+        }
+        if job.event_id.len() > MAX_HASH_EVENT_ID_BYTES
+            || job.binary_path.len() > MAX_HASH_PATH_BYTES
+        {
+            return Err(TrySendError::Full(job));
+        }
+        let queued_at = *job.queued_at.get_or_insert_with(std::time::Instant::now);
+        if std::time::Instant::now() >= queued_at + HASH_JOB_TTL {
+            return Err(TrySendError::Full(job));
+        }
+        if job.pinned_file.is_some() && job.identity.is_none() {
+            return Err(TrySendError::Full(job));
+        }
+        let Some(identity) = job.identity else {
+            return self.sender.try_send(job);
+        };
+        if let Some(hash) = self.hash_store.get_by_identity(&identity) {
+            if !job.event_id.is_empty() {
+                if let Some(callback) = &self.callback {
+                    callback(&job.event_id, &job.binary_path, &hash);
+                }
+            }
+            return Ok(());
+        }
+        let cost = job.event_id.len().saturating_add(job.binary_path.len());
+        let mut table = self.flights.lock().unwrap();
+        let is_inflight = table.entries.contains_key(&identity);
+        let waiter_limit_hit = table.waiters >= MAX_HASH_FLIGHT_WAITERS
+            || table.bytes.saturating_add(cost) > MAX_HASH_FLIGHT_BYTES;
+        if is_inflight {
+            if waiter_limit_hit {
+                return Err(TrySendError::Full(job));
+            }
+            table.entries.get_mut(&identity).unwrap().push(HashWaiter {
+                event_id: job.event_id,
+                binary_path: job.binary_path,
+                bytes: cost,
+                queued_at: std::time::Instant::now(),
+            });
+            table.waiters += 1;
+            table.bytes += cost;
+            return Ok(());
+        }
+        if table.entries.len() >= self.capacity
+            || table.bytes.saturating_add(cost) > MAX_HASH_FLIGHT_BYTES
+        {
+            return Err(TrySendError::Full(job));
+        }
+        table.entries.insert(identity, Vec::new());
+        table.bytes += cost;
+        match self.sender.try_send(job) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let job = match error {
+                    TrySendError::Full(job) | TrySendError::Disconnected(job) => job,
+                };
+                if let Some(waiters) = table.entries.remove(&identity) {
+                    table.bytes = table.bytes.saturating_sub(cost);
+                    table.waiters = table.waiters.saturating_sub(waiters.len());
+                    table.bytes = table.bytes.saturating_sub(
+                        waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
+                    );
+                }
+                Err(if self.stopping.load(Ordering::Acquire) {
+                    TrySendError::Disconnected(job)
+                } else {
+                    TrySendError::Full(job)
+                })
+            }
+        }
     }
 
     pub fn record_queue_drop(&self) {
@@ -620,6 +889,50 @@ impl AsyncHashEnricher {
 
     pub fn worker_count(&self) -> usize {
         self.worker_count
+    }
+
+    pub fn shutdown(&self, stop: &crate::egress::DrainDeadline) {
+        self.stopping.store(true, Ordering::Release);
+        if let Ok(mut table) = self.flights.lock() {
+            table.entries.clear();
+            table.bytes = 0;
+            table.waiters = 0;
+        }
+        let fallback_end = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        while !stop.expired() && std::time::Instant::now() < fallback_end {
+            let mut workers = match self.workers.lock() {
+                Ok(workers) => workers,
+                Err(_) => return,
+            };
+            let mut index = 0;
+            while index < workers.len() {
+                if workers[index].is_finished() {
+                    let handle = workers.swap_remove(index);
+                    let _ = handle.join();
+                } else {
+                    index += 1;
+                }
+            }
+            if workers.is_empty() {
+                return;
+            }
+            drop(workers);
+            thread::sleep(std::time::Duration::from_millis(5));
+        }
+        if let Ok(mut workers) = self.workers.lock() {
+            let mut index = 0;
+            while index < workers.len() {
+                if workers[index].is_finished() {
+                    let handle = workers.swap_remove(index);
+                    let _ = handle.join();
+                } else {
+                    index += 1;
+                }
+            }
+            // Remaining handles detach at the absolute stop deadline. The worker
+            // checks `stopping` before cache writes and callbacks after hashing.
+            workers.clear();
+        }
     }
 }
 
@@ -755,16 +1068,9 @@ impl ReusableNormalizer {
 
         if record.event_type == KARGUS_EVENT_EXEC {
             let binary_path = record.path_str().unwrap_or("").to_string();
-            // Bind cached or computed SHA-256 executable hash into the evidence record (VULN-05, R-10, SEC-KERN-03)
-            let mut sha256_binary = if record.anchor.mnt_ns_id > 0 || record.anchor.host_pid > 0 {
-                self.hash_store.get_or_compute_scoped(
-                    record.anchor.mnt_ns_id,
-                    record.anchor.host_pid,
-                    &binary_path,
-                )
-            } else {
-                self.hash_store.get_or_compute(&binary_path)
-            };
+            // Identity-scoped hits avoid reusing a pathname/inode-only digest after
+            // the executable was replaced or modified.
+            let mut sha256_binary = Vec::new();
 
             // Single-open inspection & synchronous pinning (SEC-TOCTOU-03, INV-TOCTOU-03):
             // Opens file once at observation time (< 1.2 µs). For small binaries (<= 64 KB),
@@ -778,6 +1084,13 @@ impl ReusableNormalizer {
                 ) {
                     if let Ok(meta) = file.metadata() {
                         if meta.is_file() {
+                            let identity = file_identity(&file, record.anchor.mnt_ns_id);
+                            if let Some(identity) = identity {
+                                sha256_binary = self
+                                    .hash_store
+                                    .get_by_identity(&identity)
+                                    .unwrap_or_default();
+                            }
                             let inode = {
                                 #[cfg(unix)]
                                 {
@@ -792,11 +1105,27 @@ impl ReusableNormalizer {
                             let file_size = meta.len();
                             let file_mtime = meta.modified().ok();
 
-                            if file_size <= 65536 {
-                                let (fast_hash, _) = hash_executable_from_pinned_handle(
-                                    file, file_size, file_mtime, inode,
+                            if !sha256_binary.is_empty() {
+                                // A validated identity cache hit needs no read.
+                            } else if file_size <= 65536 {
+                                let before = identity;
+                                let fast_hash = file.try_clone().map_or_else(
+                                    |_| Vec::new(),
+                                    |hash_file| {
+                                        hash_executable_from_pinned_handle(
+                                            hash_file,
+                                            file_size,
+                                            file_mtime,
+                                            inode,
+                                        )
+                                        .0
+                                    },
                                 );
-                                if !fast_hash.is_empty() {
+                                if !fast_hash.is_empty() && before == file_identity(&file, record.anchor.mnt_ns_id) {
+                                    if let Some(identity) = before {
+                                        self.hash_store
+                                            .insert_by_identity(identity, fast_hash.clone());
+                                    }
                                     if inode > 0 {
                                         self.hash_store.insert_by_inode(inode, fast_hash.clone());
                                     }
@@ -819,15 +1148,6 @@ impl ReusableNormalizer {
                                 }
                             }
                         }
-                    }
-                } else if let Some(ref enricher) = self.hash_enricher {
-                    // Fallback unpinned job if initial synchronous open failed
-                    let job = HashJob::new(event_id.clone(), binary_path.clone())
-                        .with_host_pid(record.anchor.host_pid)
-                        .with_mnt_ns_id(record.anchor.mnt_ns_id);
-
-                    if let Err(TrySendError::Full(_)) = enricher.try_submit(job) {
-                        enricher.record_queue_drop();
                     }
                 }
             }
@@ -933,17 +1253,19 @@ impl ReusableNormalizer {
         } else if record.event_type == KARGUS_EVENT_LIFECYCLE {
             let lifecycle = match record.lifecycle_payload() {
                 Ok(raw) => {
-                    let child_anchor = ProcessAnchor {
-                        host_boot_uuid: if raw.child_anchor.host_boot_uuid != [0u8; 16] {
-                            format_uuid_bytes(&raw.child_anchor.host_boot_uuid)
-                        } else {
-                            String::new()
-                        },
-                        cgroup_uuid: raw.child_anchor.cgroup_id().to_string(),
-                        pidfd_birth_nsec: raw.child_anchor.pidfd_birth_nsec,
-                        host_pid: raw.child_anchor.host_pid,
-                        mnt_ns_id: raw.child_anchor.mnt_ns_id,
-                    };
+                    let child_anchor = (raw.lifecycle_subtype
+                        == kargus_common::KARGUS_LIFECYCLE_FORK)
+                        .then(|| ProcessAnchor {
+                            host_boot_uuid: if raw.child_anchor.host_boot_uuid != [0u8; 16] {
+                                format_uuid_bytes(&raw.child_anchor.host_boot_uuid)
+                            } else {
+                                anchor.host_boot_uuid.clone()
+                            },
+                            cgroup_uuid: raw.child_anchor.cgroup_id().to_string(),
+                            pidfd_birth_nsec: raw.child_anchor.pidfd_birth_nsec,
+                            host_pid: raw.child_anchor.host_pid,
+                            mnt_ns_id: raw.child_anchor.mnt_ns_id,
+                        });
                     ProcessLifecycleEvent {
                         anchor: Some(anchor),
                         lifecycle_subtype: raw.lifecycle_subtype,
@@ -951,7 +1273,7 @@ impl ReusableNormalizer {
                         exit_code: raw.exit_code,
                         new_uid: raw.new_uid,
                         new_gid: raw.new_gid,
-                        child_anchor: Some(child_anchor),
+                        child_anchor,
                     }
                 }
                 Err(_) => ProcessLifecycleEvent {
@@ -971,6 +1293,35 @@ impl ReusableNormalizer {
                 syscall_type: SyscallType::ProcessLifecycle as i32,
                 kernel_sequence: sequence,
                 payload: Some(ObservationPayload::Lifecycle(lifecycle)),
+            })
+        } else if record.event_type == KARGUS_EVENT_MMAP {
+            let mmap = match record.mmap_payload() {
+                Ok(raw) => MmapMemoryEvent {
+                    anchor: Some(anchor),
+                    backing_path: raw.path_str().unwrap_or("").to_string(),
+                    prot: raw.prot,
+                    flags: raw.flags,
+                    mmap_flags: raw.mmap_flags,
+                    addr: raw.addr,
+                    len: raw.len,
+                },
+                Err(_) => MmapMemoryEvent {
+                    anchor: Some(anchor),
+                    backing_path: String::new(),
+                    prot: 0,
+                    flags: 0,
+                    mmap_flags: KARGUS_MMAP_FLAG_PATH_TRUNCATED,
+                    addr: 0,
+                    len: 0,
+                },
+            };
+
+            Ok(ObservationEvent {
+                event_id,
+                temporal: Some(temporal),
+                syscall_type: SyscallType::Mmap as i32,
+                kernel_sequence: sequence,
+                payload: Some(ObservationPayload::Mmap(mmap)),
             })
         } else {
             Ok(ObservationEvent {

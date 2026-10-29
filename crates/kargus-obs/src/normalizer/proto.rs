@@ -51,6 +51,7 @@ pub enum SyscallType {
     SocketConnect = 2,
     FileOpen = 3,
     ProcessLifecycle = 4,
+    Mmap = 5,
 }
 
 #[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
@@ -135,6 +136,25 @@ pub struct ProcessLifecycleEvent {
     pub child_anchor: Option<ProcessAnchor>,
 }
 
+#[derive(Clone, PartialEq, ::prost::Message, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MmapMemoryEvent {
+    #[prost(message, optional, tag = "1")]
+    pub anchor: Option<ProcessAnchor>,
+    #[prost(string, tag = "2")]
+    pub backing_path: String,
+    #[prost(uint32, tag = "3")]
+    pub prot: u32,
+    #[prost(uint32, tag = "4")]
+    pub flags: u32,
+    #[prost(uint32, tag = "5")]
+    pub mmap_flags: u32,
+    #[prost(uint64, tag = "6")]
+    pub addr: u64,
+    #[prost(uint64, tag = "7")]
+    pub len: u64,
+}
+
 #[derive(Clone, PartialEq, ::prost::Oneof, serde::Serialize, serde::Deserialize)]
 pub enum ObservationPayload {
     #[prost(message, tag = "5")]
@@ -145,6 +165,8 @@ pub enum ObservationPayload {
     File(FileOpenEvent),
     #[prost(message, tag = "8")]
     Lifecycle(ProcessLifecycleEvent),
+    #[prost(message, tag = "9")]
+    Mmap(MmapMemoryEvent),
 }
 
 /// ObservationEvent (O1): Normalized event emitted by Zone 1 broker
@@ -158,6 +180,6 @@ pub struct ObservationEvent {
     pub syscall_type: i32,
     #[prost(uint64, tag = "4")]
     pub kernel_sequence: u64,
-    #[prost(oneof = "ObservationPayload", tags = "5, 6, 7, 8")]
+    #[prost(oneof = "ObservationPayload", tags = "5, 6, 7, 8, 9")]
     pub payload: Option<ObservationPayload>,
 }

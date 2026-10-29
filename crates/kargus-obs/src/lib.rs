@@ -8,6 +8,7 @@ pub mod evidence;
 pub mod frame_pool;
 pub mod local_v2;
 pub mod normalizer;
+pub mod pmu;
 pub mod timing;
 pub mod validator;
 
@@ -23,6 +24,10 @@ pub use evidence::{
 };
 pub use normalizer::{
     AsyncHashEnricher, FramingError, HashJob, HashStore, ObservationEvent, ReusableNormalizer,
+};
+pub use pmu::{
+    CusumDetector, MicroarchitecturalFeatureVector, MockPmuSensor, PmuAnomalyClassification,
+    PmuCounterSnapshot, PmuSensor, PmuSensorError, PmuSensorManager, PmuSubsystem,
 };
 pub use timing::{monotonic_raw_nanos, StageTimingAdapter, TemporalCoordinate};
 pub use validator::{ObservationValidator, ValidationError};

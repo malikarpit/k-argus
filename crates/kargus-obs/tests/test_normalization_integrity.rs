@@ -4,9 +4,10 @@
 
 use kargus_common::{
     CanonicalProcessAnchor, KargusConnectPayloadRaw, KargusEventRecord, KargusFilePayloadRaw,
-    KargusLifecyclePayloadRaw, KARGUS_CONNECT_FLAG_NON_IP, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC,
-    KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_FILE_FLAG_DELETED,
-    KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK,
+    KargusLifecyclePayloadRaw, KargusMmapPayloadRaw, KARGUS_CONNECT_FLAG_NON_IP, KARGUS_EVENT_CONNECT,
+    KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_EVENT_MMAP,
+    KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK,
+    KARGUS_MMAP_FLAG_FILELESS, KARGUS_MMAP_FLAG_WX_VIOLATION,
 };
 use kargus_obs::normalizer::proto::*;
 use kargus_obs::normalizer::ReusableNormalizer;
@@ -530,6 +531,7 @@ fn test_lifecycle_modality_normalization_and_validation() {
         observe_time_ns: now.saturating_sub(10_000_000),
         ..Default::default()
     };
+    record.anchor.host_boot_uuid = [0x11; 16];
     record.anchor.host_pid = 5678;
     record.anchor.pidfd_birth_nsec = 800_000;
     record.anchor.mnt_ns_id = 4026531840;
@@ -569,6 +571,7 @@ fn test_lifecycle_modality_normalization_and_validation() {
         assert_eq!(lc.new_gid, 1000);
         assert!(lc.child_anchor.is_some());
         let child = lc.child_anchor.as_ref().unwrap();
+        assert_eq!(child.host_boot_uuid, "11111111-1111-1111-1111-111111111111");
         assert_eq!(child.host_pid, 7890);
         assert_eq!(child.pidfd_birth_nsec, 900_000);
         assert_eq!(child.mnt_ns_id, 4026531840);
@@ -617,7 +620,113 @@ fn test_lifecycle_modality_normalization_and_validation() {
         assert_eq!(lc.lifecycle_subtype, KARGUS_LIFECYCLE_EXIT);
         assert_eq!(lc.child_pid, 7890);
         assert_eq!(lc.exit_code, 137);
+        assert!(lc.child_anchor.is_none(), "final exit must not fabricate a child anchor");
     } else {
         panic!("Expected ObservationPayload::Lifecycle");
     }
 }
+
+#[test]
+fn test_mmap_modality_normalization_and_validation() {
+    let normalizer = ReusableNormalizer::new();
+    let now = kargus_common::clock::try_boottime_now_ns().unwrap();
+
+    // 1. Raw Executable Shared Library Mapping (/usr/lib/libc.so)
+    let mut record = KargusEventRecord {
+        magic: KARGUS_EVENT_MAGIC,
+        event_type: KARGUS_EVENT_MMAP,
+        timestamp_ns: now.saturating_sub(20_000_000),
+        observe_time_ns: now.saturating_sub(10_000_000),
+        ..Default::default()
+    };
+    record.anchor.host_pid = 5678;
+    record.anchor.pidfd_birth_nsec = 800_000;
+    record.anchor.mnt_ns_id = 4026531840;
+    record.anchor.cgroup_uuid[0..8].copy_from_slice(&24576u64.to_le_bytes());
+
+    let mut mmap_raw = KargusMmapPayloadRaw {
+        prot: 0x5, // PROT_READ | PROT_EXEC
+        flags: 0x2, // MAP_PRIVATE
+        mmap_flags: 0,
+        addr: 0x7fff0000,
+        len: 4096 * 8,
+        pgoff: 0,
+        ..Default::default()
+    };
+    let path = b"/usr/lib/libc.so\0";
+    mmap_raw.path[..path.len()].copy_from_slice(path);
+    mmap_raw.path_len = path.len() as u32;
+
+    let raw_bytes = unsafe {
+        std::slice::from_raw_parts(
+            &mmap_raw as *const KargusMmapPayloadRaw as *const u8,
+            std::mem::size_of::<KargusMmapPayloadRaw>(),
+        )
+    };
+    record.payload[..raw_bytes.len()].copy_from_slice(raw_bytes);
+
+    let norm_res = normalizer.normalize(&record, now.saturating_sub(5_000_000));
+    assert!(norm_res.is_ok());
+    let mut event = norm_res.unwrap();
+    assert_eq!(event.syscall_type, SyscallType::Mmap as i32);
+    if let Some(ObservationPayload::Mmap(ref mmap)) = event.payload {
+        assert_eq!(mmap.backing_path, "/usr/lib/libc.so");
+        assert_eq!(mmap.prot, 0x5);
+        assert_eq!(mmap.flags, 0x2);
+        assert_eq!(mmap.mmap_flags, 0);
+        assert_eq!(mmap.addr, 0x7fff0000);
+        assert_eq!(mmap.len, 4096 * 8);
+    } else {
+        panic!("Expected ObservationPayload::Mmap");
+    }
+
+    // Populate anchor host_boot_uuid for validation
+    if let Some(ObservationPayload::Mmap(ref mut mmap)) = event.payload {
+        if let Some(ref mut anchor) = mmap.anchor {
+            if anchor.host_boot_uuid.is_empty() {
+                anchor.host_boot_uuid = "11111111-1111-1111-1111-111111111111".to_string();
+            }
+        }
+    }
+    assert!(ObservationValidator::validate(&event, now).is_ok());
+
+    // 2. Anonymous W^X Violation Mapping ([anon])
+    let mut mmap_wx = KargusMmapPayloadRaw {
+        prot: 0x7, // PROT_READ | PROT_WRITE | PROT_EXEC
+        flags: 0x22, // MAP_PRIVATE | MAP_ANONYMOUS
+        mmap_flags: KARGUS_MMAP_FLAG_WX_VIOLATION | KARGUS_MMAP_FLAG_FILELESS,
+        addr: 0x10000000,
+        len: 4096,
+        pgoff: 0,
+        ..Default::default()
+    };
+    let anon_path = b"[anon]\0";
+    mmap_wx.path[..anon_path.len()].copy_from_slice(anon_path);
+    mmap_wx.path_len = anon_path.len() as u32;
+
+    let wx_bytes = unsafe {
+        std::slice::from_raw_parts(
+            &mmap_wx as *const KargusMmapPayloadRaw as *const u8,
+            std::mem::size_of::<KargusMmapPayloadRaw>(),
+        )
+    };
+    record.payload[..wx_bytes.len()].copy_from_slice(wx_bytes);
+
+    let norm_wx = normalizer
+        .normalize(&record, now.saturating_sub(2_000_000))
+        .unwrap();
+    if let Some(ObservationPayload::Mmap(ref mmap)) = norm_wx.payload {
+        assert_eq!(mmap.backing_path, "[anon]");
+        assert_eq!(
+            mmap.mmap_flags & KARGUS_MMAP_FLAG_WX_VIOLATION,
+            KARGUS_MMAP_FLAG_WX_VIOLATION
+        );
+        assert_eq!(
+            mmap.mmap_flags & KARGUS_MMAP_FLAG_FILELESS,
+            KARGUS_MMAP_FLAG_FILELESS
+        );
+    } else {
+        panic!("Expected ObservationPayload::Mmap");
+    }
+}
+

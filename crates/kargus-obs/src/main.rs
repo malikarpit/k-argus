@@ -10,7 +10,9 @@ use kargus_common::{
     KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
 };
 use kargus_ebpf::BpfObserver;
-use kargus_obs::egress::{connect_authenticated, send_legacy, DrainDeadline, LegacyDelivery};
+use kargus_obs::egress::{
+    connect_authenticated, send_legacy, DrainDeadline, LegacyDelivery, LOCAL_V2_BATCH_SIZE,
+};
 use kargus_obs::evidence::{
     EvidenceObject, EvidenceSigner, ShardedReplayCache, DSSE_PAYLOAD_TYPE_JSON,
     DSSE_PAYLOAD_TYPE_PROTO,
@@ -19,7 +21,7 @@ use kargus_obs::frame_pool::{
     enqueue, enqueue_bound, EnqueueError, FrameLease, FramePool, LOCAL_FRAME_SLOTS,
     MESH_FRAME_SLOTS,
 };
-use kargus_obs::normalizer::{AsyncHashEnricher, HashJob, ReusableNormalizer};
+use kargus_obs::normalizer::{AsyncHashEnricher, ReusableNormalizer};
 use kargus_obs::validator::ObservationValidator;
 use kargus_obs::LossAccountingLedger;
 use prost::Message;
@@ -606,35 +608,81 @@ fn main() -> std::process::ExitCode {
                 .spawn(move || {
                     let mut current_stream = Some(stream);
                     let mut v2_negotiated = false;
-                    while let Ok(frame) = egress_rx.recv() {
+                    while let Ok(first_frame) = egress_rx.recv() {
                         if local_ipc_version == 2 {
-                            use kargus_obs::egress::{send_local_v2, V2Delivery};
-                            let Some(binding) = frame.binding() else {
-                                egress_ledger.record_egress_abandoned();
-                                continue;
+                            use kargus_obs::egress::{send_local_v2_batch, V2Delivery};
+                            let mut leases: [Option<FrameLease>; LOCAL_V2_BATCH_SIZE] =
+                                std::array::from_fn(|_| None);
+                            leases[0] = Some(first_frame);
+                            let mut count = 1;
+                            while count < LOCAL_V2_BATCH_SIZE {
+                                let oldest_deadline = leases[0]
+                                    .as_ref()
+                                    .map(FrameLease::delivery_deadline)
+                                    .unwrap_or_else(Instant::now);
+                                let coalesce = Duration::from_millis(1)
+                                    .min(oldest_deadline.saturating_duration_since(Instant::now()));
+                                if coalesce.is_zero() {
+                                    break;
+                                }
+                                match egress_rx.recv_timeout(coalesce) {
+                                    Ok(frame) => {
+                                        leases[count] = Some(frame);
+                                        count += 1;
+                                    }
+                                    Err(_) => break,
+                                }
+                            }
+
+                            let empty_binding = kargus_obs::local_v2::Binding {
+                                epoch: 0,
+                                sequence: 0,
+                                signer: [0; 32],
+                                payload: [0; 32],
                             };
-                            match send_local_v2(
+                            let mut frames = [
+                                (&[][..], empty_binding, Instant::now());
+                                LOCAL_V2_BATCH_SIZE
+                            ];
+                            let mut packed = 0;
+                            for lease in leases.iter().take(count).flatten() {
+                                if let Some(binding) = lease.binding() {
+                                    frames[packed] =
+                                        (lease.bytes(), binding, lease.delivery_deadline());
+                                    packed += 1;
+                                } else {
+                                    egress_ledger.record_egress_abandoned();
+                                }
+                            }
+                            let mut outcomes = [V2Delivery::Abandoned; LOCAL_V2_BATCH_SIZE];
+                            let delivered = send_local_v2_batch(
                                 &mut current_stream,
                                 &mut v2_negotiated,
                                 Path::new(sock_path.as_ref().unwrap()),
                                 peer_uid.unwrap(),
-                                frame.bytes(),
-                                binding,
+                                &frames[..packed],
+                                &mut outcomes,
                                 &EGRESS_STOP,
-                            ) {
-                                V2Delivery::Admitted | V2Delivery::AlreadyCommitted => {
-                                    egress_ledger.record_egress_success()
+                            );
+                            for outcome in outcomes.iter().take(delivered) {
+                                match outcome {
+                                    V2Delivery::Admitted | V2Delivery::AlreadyCommitted => {
+                                        egress_ledger.record_egress_success()
+                                    }
+                                    V2Delivery::Rejected(_) => {
+                                        egress_ledger
+                                            .egress_rejected
+                                            .fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    V2Delivery::Unknown => egress_ledger.record_egress_unknown(),
+                                    V2Delivery::Abandoned => {
+                                        egress_ledger.record_egress_abandoned()
+                                    }
                                 }
-                                V2Delivery::Rejected(_) => {
-                                    egress_ledger
-                                        .egress_rejected
-                                        .fetch_add(1, Ordering::Relaxed);
-                                }
-                                V2Delivery::Unknown => egress_ledger.record_egress_unknown(),
-                                V2Delivery::Abandoned => egress_ledger.record_egress_abandoned(),
                             }
                             continue;
                         }
+                        let frame = first_frame;
                         let outcome = send_legacy(
                             &mut current_stream,
                             Path::new(sock_path.as_ref().unwrap()),
@@ -775,26 +823,6 @@ fn main() -> std::process::ExitCode {
                 obs.event_id =
                     format!("ev2-{}-{}-{}", signer.key_id(), session_epoch, obs.event_id);
             }
-            // 0. Off-path asynchronous binary hash enrichment (R-10, FIX-012, INV-E02)
-            // On cache miss, normalize emits an empty/pending digest without stalling the callback.
-            // Submit bounded background hashing job to worker pool off the hot path.
-            if let Some(kargus_obs::normalizer::ObservationPayload::Exec(ref exec)) = obs.payload {
-                if exec.sha256_binary.is_empty() && !exec.binary_path.is_empty() {
-                    let job = HashJob::from_exec_event(
-                        obs.event_id.clone(),
-                        exec.binary_path.clone(),
-                        record.anchor.host_pid,
-                        record.anchor.mnt_ns_id,
-                    );
-                    if let Err(e) = hash_enricher.try_submit(job) {
-                        eprintln!(
-                            "[OBS-HASH] Async hash worker queue saturated or dropped: {}",
-                            e
-                        );
-                    }
-                }
-            }
-
             // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
             if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {
                 eprintln!("[REJECT INV-E07] Observation validation failed: {}", e);
@@ -951,7 +979,37 @@ fn main() -> std::process::ExitCode {
             }
             res
         } else {
-            observer.poll_events(config.timeout_ms.min(50), &mut event_handler)
+            // Adaptive hybrid ingestion:
+            // First busy-drain active memory-mapped ring buffer pages with 0 syscalls
+            // up to a bounded burst limit (MAX_CONSUME_BURST = 128).
+            // When ring buffer is empty (0 consumed), fall back to bounded epoll wait
+            // on the kernel wait queue.
+            const MAX_CONSUME_BURST: usize = 128;
+            let mut burst_consumed = 0;
+            let mut loop_res = Ok(0);
+
+            loop {
+                match observer.consume_events(&mut event_handler) {
+                    Ok(n) if n > 0 => {
+                        burst_consumed += n;
+                        if burst_consumed >= MAX_CONSUME_BURST || !RUNNING.load(Ordering::SeqCst) {
+                            loop_res = Ok(burst_consumed);
+                            break;
+                        }
+                    }
+                    Ok(_) => break,
+                    Err(e) => {
+                        loop_res = Err(e);
+                        break;
+                    }
+                }
+            }
+
+            if burst_consumed == 0 && loop_res.is_ok() && RUNNING.load(Ordering::SeqCst) {
+                observer.poll_events(config.timeout_ms.min(50), &mut event_handler)
+            } else {
+                loop_res
+            }
         };
 
         if let Err(e) = poll_res {
@@ -1011,6 +1069,8 @@ fn main() -> std::process::ExitCode {
     if let Some(handle) = mesh_egress_thread {
         let _ = handle.join();
     }
+
+    hash_enricher.shutdown(&EGRESS_STOP);
 
     let diagnostic_drops = diagnostic_output.finish();
     eprintln!("  Diagnostic Output Drops: {}", diagnostic_drops);

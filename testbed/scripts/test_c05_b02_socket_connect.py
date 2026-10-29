@@ -115,7 +115,14 @@ def test_rust_normalization_and_validation():
 
 def test_cpp_proto_decoder_and_dag():
     log("Step 4: Executing C++ proto_decoder unit test suite (connect decoding, oneof exclusivity, DAG)...")
-    build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
+    if sys.platform == "darwin" and os.path.exists(os.path.join(REPO_ROOT, "build-assess", "test_proto_decoder")):
+        build_dir = os.path.join(REPO_ROOT, "build-assess")
+    elif os.path.exists(os.path.join(REPO_ROOT, "services/kargus-assess/build", "test_proto_decoder")):
+        build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
+    elif os.path.exists(os.path.join(REPO_ROOT, "build-assess")):
+        build_dir = os.path.join(REPO_ROOT, "build-assess")
+    else:
+        build_dir = os.path.join(REPO_ROOT, "services/kargus-assess/build")
     build_cmd = ["cmake", "--build", build_dir, "--target", "test_proto_decoder"]
     b_res = subprocess.run(build_cmd, capture_output=True, text=True)
     if b_res.returncode != 0:

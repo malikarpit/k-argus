@@ -1,9 +1,10 @@
 //! Fixed-byte frame storage for local/mesh egress (REQ-EVID-003).
 //! No payload allocation or copy occurs when transferring a frozen lease.
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const FRAME_BYTES: usize = 65536 + 4;
 pub const LOCAL_FRAME_SLOTS: usize = 32;
@@ -17,6 +18,7 @@ struct Slot {
 pub struct FramePool {
     slots: Box<[Slot]>,
     available: AtomicU32,
+    capacity_drops: AtomicU64,
 }
 
 // SAFETY: An available bit grants exactly one mutable builder. Freezing consumes
@@ -37,6 +39,7 @@ impl FramePool {
                 })
                 .collect(),
             available: AtomicU32::new(u32::MAX >> (32 - slots)),
+            capacity_drops: AtomicU64::new(0),
         })
     }
 
@@ -44,10 +47,19 @@ impl FramePool {
         self.slots.len() * FRAME_BYTES
     }
 
+    pub fn capacity_drops(&self) -> u64 {
+        self.capacity_drops.load(Ordering::Relaxed)
+    }
+
+    pub fn available_slots(&self) -> usize {
+        self.available.load(Ordering::Relaxed).count_ones() as usize
+    }
+
     pub fn try_acquire(self: &Arc<Self>) -> Option<FrameBuilder> {
         let mut free = self.available.load(Ordering::Acquire);
         loop {
             if free == 0 {
+                self.capacity_drops.fetch_add(1, Ordering::Relaxed);
                 return None;
             }
             let index = free.trailing_zeros() as usize;
@@ -65,6 +77,7 @@ impl FramePool {
                             index,
                             len: 0,
                             binding: None,
+                            queued_at: Instant::now(),
                         },
                     });
                 }
@@ -84,6 +97,8 @@ impl FrameBuilder {
         unsafe { &mut *self.lease.pool.slots[self.lease.index].bytes.get() }
     }
 
+    // Preserve the builder on failure without boxing or allocating on this path.
+    #[allow(clippy::result_large_err)]
     pub fn freeze(mut self, len: usize) -> Result<FrameLease, Self> {
         if !(4..=FRAME_BYTES).contains(&len) {
             return Err(self);
@@ -98,10 +113,14 @@ pub struct FrameLease {
     index: usize,
     len: usize,
     binding: Option<crate::local_v2::Binding>,
+    queued_at: Instant,
 }
 impl FrameLease {
     pub fn binding(&self) -> Option<crate::local_v2::Binding> {
         self.binding
+    }
+    pub fn delivery_deadline(&self) -> Instant {
+        self.queued_at + Duration::from_secs(2)
     }
     pub fn bytes(&self) -> &[u8] {
         // SAFETY: Mutable builder was consumed; this lease keeps the slot
@@ -122,6 +141,7 @@ impl Clone for FrameLease {
             index: self.index,
             len: self.len,
             binding: self.binding,
+            queued_at: self.queued_at,
         }
     }
 }

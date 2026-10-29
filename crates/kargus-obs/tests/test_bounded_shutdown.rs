@@ -55,7 +55,7 @@ fn stalled_receipt_stop(partial_receipt: bool, version: u8, stall_negotiation: b
                                 if buffer.len() < 8 {
                                     continue;
                                 }
-                                assert_eq!(&buffer[..8], b"KARG\0\x02\0\x01");
+                                assert_eq!(&buffer[..8], b"KARG\0\x02\0\x20");
                                 if stall_negotiation {
                                     let _ = peer.write_all(&buffer[..2]);
                                     let _ = ready.send(());
