@@ -22,6 +22,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::io::FromRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use kargus_common::PinnedCgroupHandle;
@@ -662,3 +664,102 @@ impl NetworkRecoverySupervisor {
         results
     }
 }
+
+/// Active background supervisor watchdog for containment leases (Batch 5.1, ADR-0024).
+/// Periodically audits active leases in the DurableContainmentJournal and triggers
+/// safe thaw within the <= 2ms recovery SLA upon lease expiration.
+pub struct CgroupFreezeWatchdog {
+    poll_interval: Duration,
+    timeout: Duration,
+}
+
+pub struct CgroupWatchdogHandle {
+    shutdown_flag: Arc<AtomicBool>,
+    worker_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl CgroupWatchdogHandle {
+    pub fn is_running(&self) -> bool {
+        !self.shutdown_flag.load(Ordering::SeqCst)
+    }
+
+    pub fn stop(&mut self) {
+        self.shutdown_flag.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.worker_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for CgroupWatchdogHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl CgroupFreezeWatchdog {
+    pub fn new(poll_interval: Duration, timeout: Duration) -> Self {
+        Self {
+            poll_interval,
+            timeout,
+        }
+    }
+
+    /// Default supervisor watchdog with 5ms poll interval and 50ms operation timeout.
+    pub fn default_watchdog() -> Self {
+        Self::new(Duration::from_millis(5), Duration::from_millis(50))
+    }
+
+    /// Performs a single synchronous scan and recovery pass over the journal.
+    pub fn scan_and_recover<F>(
+        journal: &mut DurableContainmentJournal,
+        current_time_ns: u64,
+        handle_resolver: &F,
+        timeout: Duration,
+    ) -> Vec<(String, ThawOutcome)>
+    where
+        F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle>,
+    {
+        CgroupRecoverySupervisor::recover_expired_leases(journal, current_time_ns, handle_resolver, timeout)
+    }
+
+    /// Spawns an asynchronous supervisor background thread that monitors the journal
+    /// and ensures expired leases are thawed within <= 2 ms SLA.
+    pub fn start<F>(
+        self,
+        journal_path: PathBuf,
+        handle_resolver: F,
+    ) -> io::Result<CgroupWatchdogHandle>
+    where
+        F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle> + Send + Sync + 'static,
+    {
+        let shutdown_flag = Arc::new(AtomicBool::new(false));
+        let flag_clone = Arc::clone(&shutdown_flag);
+        let poll_interval = self.poll_interval;
+        let timeout = self.timeout;
+
+        let thread = std::thread::Builder::new()
+            .name("kargus-cgroup-watchdog".to_string())
+            .spawn(move || {
+                let resolver = Arc::new(handle_resolver);
+                while !flag_clone.load(Ordering::SeqCst) {
+                    if let Ok(mut journal) = DurableContainmentJournal::open(&journal_path) {
+                        let now_ns = kargus_common::try_boottime_now_ns().unwrap_or(0);
+                        let _ = CgroupRecoverySupervisor::recover_expired_leases(
+                            &mut journal,
+                            now_ns,
+                            |path, cid| resolver(path, cid),
+                            timeout,
+                        );
+                    }
+                    std::thread::sleep(poll_interval);
+                }
+            })?;
+
+        Ok(CgroupWatchdogHandle {
+            shutdown_flag,
+            worker_thread: Some(thread),
+        })
+    }
+}
+

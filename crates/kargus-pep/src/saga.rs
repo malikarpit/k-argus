@@ -7,6 +7,7 @@
 
 use crate::actuator::bpf::BpfLsmActuator;
 use crate::actuator::cgroup::CgroupFreezerActuator;
+use crate::actuator::xdp::{IpPrefix, XdpActuator};
 use std::path::Path;
 use std::time::Instant;
 
@@ -58,6 +59,30 @@ impl RollbackSagaCoordinator {
                         e
                     ),
                 }
+            }
+        }
+    }
+
+    /// Executes forward recovery saga for isolated network workload (XDP CIDR rules) (Batch 5.2, C10-B04).
+    pub fn rollback_xdp_batch(prefixes: &[IpPrefix], xdp_actuator: &XdpActuator) -> SagaOutcome {
+        let start = Instant::now();
+        let mut errors = Vec::new();
+        for prefix in prefixes {
+            if let Err(e) = xdp_actuator.rollback_single_prefix(prefix) {
+                errors.push(format!("{}/{}: {}", prefix.addr, prefix.prefixlen, e));
+            }
+        }
+        if errors.is_empty() {
+            let latency = start.elapsed().as_micros() as u64;
+            SagaOutcome::CompensatedSuccessfully {
+                latency_micros: latency,
+            }
+        } else {
+            SagaOutcome::CompensationFailed {
+                reason: format!(
+                    "P5.7-16: XDP rollback compensation failed for prefixes [{}]; SAFE_HOLD could not be engaged.",
+                    errors.join(", ")
+                ),
             }
         }
     }

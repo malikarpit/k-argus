@@ -27,15 +27,15 @@ pub use reconciliation::{
     ReconciliationStatus,
 };
 pub use recovery::{
-    CgroupRecoverySupervisor, ContainmentLeaseRecord, DurableContainmentJournal,
-    DurableNetworkLeaseJournal, LeaseState, NetworkContainmentLeaseRecord,
-    NetworkRecoverySupervisor, ThawOutcome,
+    CgroupFreezeWatchdog, CgroupRecoverySupervisor, CgroupWatchdogHandle, ContainmentLeaseRecord,
+    DurableContainmentJournal, DurableNetworkLeaseJournal, LeaseState,
+    NetworkContainmentLeaseRecord, NetworkRecoverySupervisor, ThawOutcome,
 };
 pub use xdp::{
     default_protected_ipv4_subnets, default_protected_ipv6_subnets, DenialMechanismScope,
     IpNetworkScope, IpPrefix, IpPrefixV6, KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal,
-    ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError, DEFAULT_MAX_XDP_RULES,
-    DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH,
+    ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError, XdpTransactionReceipt,
+    DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH,
 };
 
 use thiserror::Error;

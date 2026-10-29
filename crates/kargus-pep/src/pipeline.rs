@@ -254,7 +254,7 @@ impl AdmittedBpfMutation {
 
 /// Opaque receipt binding a successful PEP decision to one exact XDP prefix
 /// and its suspend-aware kernel lease deadline.
-pub(crate) struct AdmittedXdpMutation {
+pub struct AdmittedXdpMutation {
     prefix: IpPrefix,
     #[cfg(target_os = "linux")]
     lease_expiry_monotonic_ns: u64,
@@ -265,7 +265,23 @@ pub(crate) struct AdmittedXdpMutation {
 }
 
 impl AdmittedXdpMutation {
-    fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
+    #[allow(dead_code, unused_variables)]
+    pub fn new_test_receipt(prefix: IpPrefix, block: bool, duration: Duration) -> Self {
+        let now_mono = kargus_common::try_monotonic_now_ns().unwrap_or(1_000_000_000);
+        let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(1_000_000_000);
+        let dur_ns = duration.as_nanos() as u64;
+        Self {
+            prefix,
+            #[cfg(target_os = "linux")]
+            lease_expiry_monotonic_ns: now_mono.saturating_add(dur_ns),
+            #[cfg(target_os = "linux")]
+            lease_expiry_boottime_ns: now_boot.saturating_add(dur_ns),
+            #[cfg(target_os = "linux")]
+            block,
+        }
+    }
+
+    pub fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
         match token.action_type() {
             ContainmentActionType::ActionTypeNetworkIsolate
             | ContainmentActionType::ActionTypeNetworkRelease

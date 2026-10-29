@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use thiserror::Error;
 
 pub const AUDIT_WAL_MAGIC: &[u8; 8] = b"KGAUDT01";
 pub const AUDIT_HEAD_MAGIC: &[u8; 8] = b"KGAUDH01";
@@ -405,6 +406,119 @@ pub fn append_emergency_spill(
     file.flush()?;
     file.sync_data()?;
     Ok(spill_path)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditLogVerificationReport {
+    pub record_count: usize,
+    pub head_hash: [u8; 32],
+    pub valid: bool,
+}
+
+#[derive(Debug, Error)]
+pub enum AuditVerificationError {
+    #[error("I/O error during audit verification: {0}")]
+    Io(#[from] io::Error),
+    #[error("Corrupt header magic at offset {offset}")]
+    InvalidHeaderMagic { offset: u64 },
+    #[error("Chain hash mismatch at record {index}: expected {expected:?}, got {actual:?}")]
+    ChainBroken { index: usize, expected: [u8; 32], actual: [u8; 32] },
+    #[error("Record hash mismatch at record {index}")]
+    RecordHashMismatch { index: usize },
+    #[error("Audit head anchor mismatch: head file has count {head_count}, WAL has {wal_count}")]
+    HeadAnchorMismatch { head_count: usize, wal_count: usize },
+    #[error("Audit head anchor hash mismatch")]
+    HeadAnchorHashMismatch,
+}
+
+/// Standalone verifier that validates the complete cryptographic chain of an audit WAL file from genesis (Batch 5.3).
+pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationReport, AuditVerificationError> {
+    let mut file = File::open(wal_path)?;
+    let head_path = wal_path.with_extension("head");
+    let expected_head = if head_path.exists() {
+        let mut head_file = File::open(&head_path)?;
+        let mut buf = [0u8; AUDIT_HEAD_LEN];
+        if head_file.read_exact(&mut buf).is_ok() && &buf[0..8] == AUDIT_HEAD_MAGIC {
+            let count = u64::from_be_bytes(buf[8..16].try_into().unwrap()) as usize;
+            let hash: [u8; 32] = buf[16..48].try_into().unwrap();
+            Some((count, hash))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut prev_hash = [0u8; 32];
+    let mut count = 0;
+    let file_len = file.metadata()?.len();
+    let mut valid_offset = 0u64;
+    let mut header_buf = [0u8; AUDIT_HEADER_LEN];
+
+    while valid_offset + (AUDIT_HEADER_LEN as u64) <= file_len {
+        file.seek(SeekFrom::Start(valid_offset))?;
+        if file.read_exact(&mut header_buf).is_err() {
+            break;
+        }
+        if &header_buf[0..8] != AUDIT_WAL_MAGIC {
+            return Err(AuditVerificationError::InvalidHeaderMagic { offset: valid_offset });
+        }
+        let record_prev_hash: [u8; 32] = header_buf[8..40].try_into().unwrap();
+        let record_curr_hash: [u8; 32] = header_buf[40..72].try_into().unwrap();
+        let payload_len = u32::from_be_bytes(header_buf[80..84].try_into().unwrap()) as usize;
+
+        if record_prev_hash != prev_hash {
+            return Err(AuditVerificationError::ChainBroken {
+                index: count,
+                expected: prev_hash,
+                actual: record_prev_hash,
+            });
+        }
+
+        let mut payload = vec![0u8; payload_len];
+        file.read_exact(&mut payload)?;
+        let record = ActionAuditRecord::decode(&payload[..]).map_err(|_| {
+            AuditVerificationError::RecordHashMismatch { index: count }
+        })?;
+
+        let recomputed_hash = compute_audit_record_hash(
+            &record.audit_id,
+            &record.capability_id,
+            &record.proposal_id,
+            record.outcome,
+            record.admission_time_ns,
+            record.actuation_latency_ns,
+            &record.executing_pep_id,
+            &prev_hash,
+            record.confirmation_level,
+            record.fencing_token,
+        );
+        if recomputed_hash != record_curr_hash {
+            return Err(AuditVerificationError::RecordHashMismatch { index: count });
+        }
+
+        prev_hash = record_curr_hash;
+        count += 1;
+        valid_offset += (AUDIT_HEADER_LEN + payload_len) as u64;
+    }
+
+    if let Some((expected_count, expected_hash)) = expected_head {
+        if count != expected_count {
+            return Err(AuditVerificationError::HeadAnchorMismatch {
+                head_count: expected_count,
+                wal_count: count,
+            });
+        }
+        if prev_hash != expected_hash {
+            return Err(AuditVerificationError::HeadAnchorHashMismatch);
+        }
+    }
+
+    Ok(AuditLogVerificationReport {
+        record_count: count,
+        head_hash: prev_hash,
+        valid: true,
+    })
 }
 
 #[cfg(test)]

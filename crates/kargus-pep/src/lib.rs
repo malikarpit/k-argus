@@ -29,7 +29,10 @@ pub use admission::{
     evaluate_admission, verify_epoch_freshness, AdmissionContext, AdmissionError,
     MAX_LEASE_DURATION_NS,
 };
-pub use audit::{compute_audit_record_hash, AuditLogger, AUDIT_HEAD_MAGIC, AUDIT_WAL_MAGIC};
+pub use audit::{
+    compute_audit_record_hash, verify_audit_log_file, AuditLogVerificationReport,
+    AuditLogger, AuditVerificationError, AUDIT_HEAD_MAGIC, AUDIT_WAL_MAGIC,
+};
 pub use challenge::{ChallengeStore, PendingChallenges, TrackedChallenge, DEFAULT_MAX_CHALLENGES};
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};
 pub use replay::{
@@ -40,17 +43,18 @@ pub use replay::{
 pub use actuator::{
     default_protected_ipv4_subnets, default_protected_ipv6_subnets, plan_reconciliation_diff,
     refuse_resurrect_expired_lease, ActuatorError, BpfLsmActuator, CallerZone, CgroupFreezeError,
-    CgroupFreezePoller, CgroupFreezerActuator, CgroupRecoverySupervisor, ContainmentLeaseRecord,
-    ControllerOwnership, CorrectiveDriftProposal, DeclaredSecurityPosture, DenialMechanismScope,
-    DurableContainmentJournal, DurableNetworkLeaseJournal, IpNetworkScope, IpPrefix, IpPrefixV6,
-    KargusLpmKey, KargusLpmKeyV6, KargusXdpActionVal, LeaseState, NetworkContainmentLeaseRecord,
+    CgroupFreezePoller, CgroupFreezeWatchdog, CgroupFreezerActuator, CgroupRecoverySupervisor,
+    CgroupWatchdogHandle, ContainmentLeaseRecord, ControllerOwnership, CorrectiveDriftProposal,
+    DeclaredSecurityPosture, DenialMechanismScope, DurableContainmentJournal,
+    DurableNetworkLeaseJournal, IpNetworkScope, IpPrefix, IpPrefixV6, KargusLpmKey,
+    KargusLpmKeyV6, KargusXdpActionVal, LeaseState, NetworkContainmentLeaseRecord,
     NetworkRecoverySupervisor, ObservedSecurityState, PepReconciliationActuator, PidfdActuator,
     PrivilegedObservationBoundary, ReconciliationAction, ReconciliationAuthContext,
     ReconciliationControllerRegistry, ReconciliationHysteresisTracker, ReconciliationStatus,
     ThawOutcome, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
-    DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES,
-    DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH, KARGUS_DENY_EXEC, KARGUS_DENY_FILE,
-    KARGUS_DENY_SOCKET,
+    XdpTransactionReceipt, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
+    DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH,
+    KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};
@@ -71,7 +75,9 @@ pub use partition::{
     ActionImpactTier, MergedHistorySummary, ParaconsistentObservation, PartitionPolicyGuard,
     PartitionTopologyState, ReconnectDwellSuppressed, MIN_STABILITY_DWELL_NS,
 };
-pub use pipeline::{AdmittedCgroupMutation, PipelineExecutionResult, TargetPepPipeline};
+pub use pipeline::{
+    AdmittedCgroupMutation, AdmittedXdpMutation, PipelineExecutionResult, TargetPepPipeline,
+};
 pub use recheck::{RecheckResult, StateRechecker};
 pub use saga::{RollbackSagaCoordinator, SagaOutcome};
 pub use timing::PepTimingAdapter;

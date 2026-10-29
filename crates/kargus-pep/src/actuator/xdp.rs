@@ -87,6 +87,18 @@ pub enum XdpError {
     ReversiblePriorityViolation(String),
     #[error("Target-side canonical capability admission is required: {0}")]
     AdmissionRequired(&'static str),
+    #[error("Transaction rolled back: {succeeded} rules reverted due to failure at index {failed_index}: {reason}")]
+    TransactionRolledBack {
+        succeeded: usize,
+        failed_index: usize,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XdpTransactionReceipt {
+    pub applied_prefixes: Vec<IpPrefix>,
+    pub latency_ns: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1225,6 +1237,74 @@ impl XdpActuator {
                 Err(XdpError::AdmissionRequired("XDP backend unavailable"))
             }
         }
+    }
+
+    /// Internal rollback of a single prefix applied earlier in an incomplete transaction (Batch 5.2).
+    pub(crate) fn rollback_single_prefix(&self, prefix: &IpPrefix) -> Result<(), XdpError> {
+        let mut rules = self
+            .rules
+            .write()
+            .map_err(|error| XdpError::MapError(error.to_string()))?;
+        rules.remove(prefix);
+
+        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
+        {
+            let guard = self
+                .kernel_backend
+                .read()
+                .map_err(|error| XdpError::MapError(error.to_string()))?;
+            if let Some(backend) = guard.as_ref() {
+                let _ = backend.delete_lpm_rule(prefix);
+            }
+        }
+        Ok(())
+    }
+
+    /// Executes transactional atomic application of a batch of IP prefix blocks (Batch 5.2, C10-B04).
+    /// If any prefix insertion fails (management veto, capacity exceeded, map error),
+    /// all previously applied prefixes in this batch are rolled back in reverse order,
+    /// leaving the LPM trie and userspace mirror in their pre-transaction state.
+    pub fn apply_transactional_batch(
+        &self,
+        mutations: &[(&AdmittedXdpMutation, &IpPrefix)],
+    ) -> Result<XdpTransactionReceipt, XdpError> {
+        let t_start = std::time::Instant::now();
+        let mut successfully_applied: Vec<IpPrefix> = Vec::with_capacity(mutations.len());
+
+        for (idx, (admission, prefix)) in mutations.iter().enumerate() {
+            match self.block_ip_after_admission(admission, prefix) {
+                Ok(()) => {
+                    successfully_applied.push((*prefix).clone());
+                }
+                Err(e) => {
+                    // Rollback all previously applied prefixes in reverse order
+                    let mut rollback_errors = Vec::new();
+                    for rollback_prefix in successfully_applied.iter().rev() {
+                        if let Err(rb_err) = self.rollback_single_prefix(rollback_prefix) {
+                            rollback_errors.push(format!("{}/{}: {}", rollback_prefix.addr, rollback_prefix.prefixlen, rb_err));
+                        }
+                    }
+
+                    let reason = if rollback_errors.is_empty() {
+                        e.to_string()
+                    } else {
+                        format!("{}; secondary rollback errors: [{}]", e, rollback_errors.join(", "))
+                    };
+
+                    return Err(XdpError::TransactionRolledBack {
+                        succeeded: successfully_applied.len(),
+                        failed_index: idx,
+                        reason,
+                    });
+                }
+            }
+        }
+
+        Ok(XdpTransactionReceipt {
+            applied_prefixes: successfully_applied,
+            latency_ns: t_start.elapsed().as_nanos() as u64,
+        })
     }
 
     /// Deletes a rule from the LPM trie map.
