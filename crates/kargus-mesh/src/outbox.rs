@@ -20,6 +20,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -29,6 +30,49 @@ pub const DEFAULT_MAX_OUTBOX_BYTES: usize = 16 * 1024 * 1024; // 16 MB bounded s
 pub const SPOOL_MAGIC: &[u8; 4] = b"KGSP"; // KaRGuS SPool
 pub const SPOOL_RECORD_VERSION: u16 = 1;
 pub const HEADER_LEN: usize = 28;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionSummary {
+    pub initial_bytes: u64,
+    pub compacted_bytes: u64,
+    pub retained_records: usize,
+    pub expired_dropped_records: usize,
+    pub reclaimed_bytes: u64,
+}
+
+fn acquire_spool_lock(spool_path: &Path) -> io::Result<File> {
+    let mut lock_path = spool_path.to_path_buf();
+    let mut lock_name = lock_path
+        .file_name()
+        .map(|f| f.to_os_string())
+        .unwrap_or_default();
+    lock_name.push(".lock");
+    lock_path.set_file_name(lock_name);
+
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)?;
+
+    let fd = lock_file.as_raw_fd();
+    let res = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+    if res != 0 {
+        let err = io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN) {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                format!(
+                    "exclusive spool store ownership already held for {}",
+                    spool_path.display()
+                ),
+            ));
+        }
+        return Err(err);
+    }
+    Ok(lock_file)
+}
 
 // Read one regular-file snapshot without allocating or following growth beyond
 // the configured quota. Reject observed growth/truncation without rewriting
@@ -135,6 +179,14 @@ pub struct DurableSpool {
     spool_path: PathBuf,
     max_bytes: usize,
     metrics: Arc<DurableSpoolMetrics>,
+    _lock_file: File,
+}
+
+impl Drop for DurableSpool {
+    fn drop(&mut self) {
+        let fd = self._lock_file.as_raw_fd();
+        let _ = unsafe { libc::flock(fd, libc::LOCK_UN) };
+    }
 }
 
 pub type DurableEgressOutbox = DurableSpool;
@@ -151,6 +203,7 @@ impl DurableSpool {
         if let Some(parent) = spool_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let lock_file = acquire_spool_lock(&spool_path)?;
 
         let max_bytes = if max_bytes > 0 {
             max_bytes
@@ -266,6 +319,7 @@ impl DurableSpool {
             spool_path,
             max_bytes,
             metrics,
+            _lock_file: lock_file,
         })
     }
 
@@ -505,6 +559,132 @@ impl DurableSpool {
         }
         Ok(delivered)
     }
+
+    /// Performs standalone compaction of the spool on disk, purging any records whose
+    /// expiration timestamp has elapsed (`current_time_ns > expiry_ns`).
+    /// Uses atomic temporary file write and rename via `replace_spool_with` to guarantee crash-safety.
+    pub fn compact(&mut self, current_time_ns: u64) -> io::Result<CompactionSummary> {
+        let initial_bytes = self.pending_bytes()?;
+        if initial_bytes == 0 {
+            return Ok(CompactionSummary {
+                initial_bytes: 0,
+                compacted_bytes: 0,
+                retained_records: 0,
+                expired_dropped_records: 0,
+                reclaimed_bytes: 0,
+            });
+        }
+
+        let mut file = File::open(&self.spool_path)?;
+        let buffer = read_spool_snapshot(&mut file, self.max_bytes)?;
+
+        let mut offset = 0;
+        let mut retained_records = 0;
+        let mut expired_dropped_records = 0;
+        let mut compacted = Vec::with_capacity(buffer.len());
+
+        while offset < buffer.len() {
+            let (is_expired, record_end) = if offset + HEADER_LEN <= buffer.len()
+                && &buffer[offset..offset + 4] == SPOOL_MAGIC
+            {
+                let version = u16::from_be_bytes([buffer[offset + 4], buffer[offset + 5]]);
+                if version != SPOOL_RECORD_VERSION {
+                    break;
+                }
+                let expiry = u64::from_be_bytes([
+                    buffer[offset + 8],
+                    buffer[offset + 9],
+                    buffer[offset + 10],
+                    buffer[offset + 11],
+                    buffer[offset + 12],
+                    buffer[offset + 13],
+                    buffer[offset + 14],
+                    buffer[offset + 15],
+                ]);
+                let len = u32::from_be_bytes([
+                    buffer[offset + 16],
+                    buffer[offset + 17],
+                    buffer[offset + 18],
+                    buffer[offset + 19],
+                ]) as usize;
+                let mut expected_cksum = [0u8; 8];
+                expected_cksum.copy_from_slice(&buffer[offset + 20..offset + 28]);
+                let Some(rec_end) = offset
+                    .checked_add(HEADER_LEN)
+                    .and_then(|start| start.checked_add(len))
+                else {
+                    break;
+                };
+                if rec_end > buffer.len() {
+                    break;
+                }
+                let payload = &buffer[offset + HEADER_LEN..rec_end];
+                let hash = blake3::hash(payload);
+                if hash.as_bytes()[..8] != expected_cksum {
+                    break;
+                }
+                let expired = expiry != 0 && current_time_ns > expiry;
+                (expired, rec_end)
+            } else if offset + 4 <= buffer.len() {
+                let len = u32::from_be_bytes([
+                    buffer[offset],
+                    buffer[offset + 1],
+                    buffer[offset + 2],
+                    buffer[offset + 3],
+                ]) as usize;
+                let Some(rec_end) = offset
+                    .checked_add(4)
+                    .and_then(|start| start.checked_add(len))
+                else {
+                    break;
+                };
+                if rec_end > buffer.len() {
+                    break;
+                }
+                (false, rec_end)
+            } else {
+                break;
+            };
+
+            if is_expired {
+                expired_dropped_records += 1;
+                self.metrics
+                    .records_expired_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+            } else {
+                compacted.extend_from_slice(&buffer[offset..record_end]);
+                retained_records += 1;
+            }
+            offset = record_end;
+        }
+
+        if offset < buffer.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "spool has an unprocessed invalid tail; compaction aborted",
+            ));
+        }
+
+        if expired_dropped_records > 0 {
+            replace_spool_with(
+                &self.spool_path,
+                &compacted,
+                write_spool_replacement,
+                File::sync_all,
+            )?;
+        }
+
+        let compacted_bytes = compacted.len() as u64;
+        let reclaimed_bytes = initial_bytes.saturating_sub(compacted_bytes);
+
+        Ok(CompactionSummary {
+            initial_bytes,
+            compacted_bytes,
+            retained_records,
+            expired_dropped_records,
+            reclaimed_bytes,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -578,7 +758,7 @@ mod tests {
             );
             assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::ENOSPC));
             assert_eq!(std::fs::read(spool.spool_path()).unwrap(), original);
-            assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 1);
+            assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 2);
         }
     }
 
@@ -618,7 +798,7 @@ mod tests {
             let mut retained_inode = Vec::new();
             old_file.read_to_end(&mut retained_inode).unwrap();
             assert_eq!(retained_inode, original);
-            assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 1);
+            assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 2);
         }
     }
 
@@ -661,7 +841,7 @@ mod tests {
         )
         .is_err());
         assert_eq!(std::fs::read(sentinel).unwrap(), b"must remain");
-        assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 2);
+        assert_eq!(std::fs::read_dir(owned.path()).unwrap().count(), 3);
     }
 
     async fn receive_test_frame(stream: &mut tokio::io::DuplexStream) -> Vec<u8> {

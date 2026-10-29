@@ -409,6 +409,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         });
     }
 
+    // Background spool compactor: periodically prunes expired records from durable outboxes
+    let compact_inbound = inbound_outbox.clone();
+    let compact_outbound = outbound_outbox.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
+            let now_ns = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0);
+
+            if let Ok(mut in_ob) = compact_inbound.try_lock() {
+                if let Ok(summary) = in_ob.compact(now_ns) {
+                    if summary.expired_dropped_records > 0 {
+                        eprintln!(
+                            "[MESH-COMPACT] Inbound spool compacted: purged {} expired records, reclaimed {} bytes",
+                            summary.expired_dropped_records, summary.reclaimed_bytes
+                        );
+                    }
+                }
+            }
+
+            if let Ok(mut out_ob) = compact_outbound.try_lock() {
+                if let Ok(summary) = out_ob.compact(now_ns) {
+                    if summary.expired_dropped_records > 0 {
+                        eprintln!(
+                            "[MESH-COMPACT] Outbound spool compacted: purged {} expired records, reclaimed {} bytes",
+                            summary.expired_dropped_records, summary.reclaimed_bytes
+                        );
+                    }
+                }
+            }
+        }
+    });
+
     // Handle OS signals (SIGINT / SIGTERM)
     tokio::spawn(async move {
         tokio::signal::ctrl_c().await.ok();
