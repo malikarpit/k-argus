@@ -84,12 +84,16 @@ int main(void) {
     assert(_Alignof(struct kargus_file_payload_raw) == 8);
     assert(sizeof(struct kargus_lifecycle_payload_raw) == 512);
     assert(_Alignof(struct kargus_lifecycle_payload_raw) == 8);
+    assert(sizeof(struct kargus_mmap_payload_raw) == 512);
+    assert(_Alignof(struct kargus_mmap_payload_raw) == 8);
     assert(offsetof(struct kargus_event_record, connect_payload) == 128);
     assert(offsetof(struct kargus_event_record, file_payload) == 128);
     assert(offsetof(struct kargus_event_record, lifecycle_payload) == 128);
+    assert(offsetof(struct kargus_event_record, mmap_payload) == 128);
     printf("    [PASS] kargus_connect_payload_raw: 512 bytes, natural 8-byte alignment\n");
     printf("    [PASS] kargus_file_payload_raw: 512 bytes, natural 8-byte alignment\n");
     printf("    [PASS] kargus_lifecycle_payload_raw: 512 bytes, natural 8-byte alignment\n");
+    printf("    [PASS] kargus_mmap_payload_raw: 512 bytes, natural 8-byte alignment\n");
 
     /* 7. ABI v2 and flag consistency validations */
     printf("\n[7] Validating ABI v2 and execution flag definitions...\n");
@@ -99,6 +103,7 @@ int main(void) {
     assert(KARGUS_EVENT_CONNECT == 2);
     assert(KARGUS_EVENT_FILE == 3);
     assert(KARGUS_EVENT_LIFECYCLE == 4);
+    assert(KARGUS_EVENT_MMAP == 5);
     assert(KARGUS_EXEC_FLAG_FILELESS == (1U << 0));
     assert(KARGUS_EXEC_FLAG_PATH_TRUNCATED == (1U << 1));
     assert(KARGUS_EXEC_FLAG_INTERPRETER == (1U << 2));
@@ -119,6 +124,9 @@ int main(void) {
     assert(KARGUS_LIFECYCLE_FORK == 1U);
     assert(KARGUS_LIFECYCLE_EXIT == 2U);
     assert(KARGUS_LIFECYCLE_CRED == 3U);
+    assert(KARGUS_MMAP_FLAG_WX_VIOLATION == (1U << 0));
+    assert(KARGUS_MMAP_FLAG_FILELESS == (1U << 1));
+    assert(KARGUS_MMAP_FLAG_PATH_TRUNCATED == (1U << 2));
     printf("    [PASS] ABI v2 constants and bitmask flags verified\n");
 
     printf("\n======================================================================\n");

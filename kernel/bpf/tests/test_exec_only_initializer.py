@@ -78,7 +78,7 @@ struct bpf_link { int index; bool live; };
 struct ring_buffer { int unused; };
 static struct bpf_object object;
 static struct ring_buffer ring;
-static struct bpf_link links[8];
+static struct bpf_link links[9];
 static struct bpf_program programs[] = {
  {"kargus_bprm_check_security","lsm/bprm_check_security",BPF_PROG_TYPE_LSM,true,false},
  {"kargus_socket_connect","lsm/socket_connect",BPF_PROG_TYPE_LSM,true,false},
@@ -87,7 +87,8 @@ static struct bpf_program programs[] = {
  {"unexpected_program","xdp",BPF_PROG_TYPE_UNSPEC,true,false},
  {"kargus_sched_process_fork","raw_tp/sched_process_fork",BPF_PROG_TYPE_UNSPEC,true,false},
  {"kargus_sched_process_exit","raw_tp/sched_process_exit",BPF_PROG_TYPE_UNSPEC,true,false},
- {"kargus_task_free","lsm/task_free",BPF_PROG_TYPE_LSM,true,false}
+ {"kargus_task_free","lsm/task_free",BPF_PROG_TYPE_LSM,true,false},
+ {"kargus_mmap_file","lsm/mmap_file",BPF_PROG_TYPE_LSM,true,false}
 };
 static struct bpf_map maps[] = {
  {"kargus_events", "/unexpected/events",false},
@@ -103,7 +104,7 @@ struct bpf_object *bpf_object__open_file(const char *path, const struct bpf_obje
 }
 struct bpf_program *bpf_object__next_program(const struct bpf_object *o, struct bpf_program *p) {
  assert(o==&object); size_t i=p ? (size_t)(p-programs)+1 : 0;
- return i<8 ? &programs[i] : NULL;
+ return i<9 ? &programs[i] : NULL;
 }
 const char *bpf_program__name(const struct bpf_program *p) { return p->name; }
 const char *bpf_program__section_name(const struct bpf_program *p) { return p->section; }
@@ -127,18 +128,18 @@ const char *bpf_map__pin_path(const struct bpf_map *m) { return m->pin; }
 int bpf_object__load(struct bpf_object *o) {
  assert(o==&object);
  if (!legacy) {
-  for (int i=0;i<8;i++) assert(programs[i].configured && programs[i].autoload==(i==0));
+  for (int i=0;i<9;i++) assert(programs[i].configured && programs[i].autoload==(i==0));
   for (int i=0;i<4;i++) assert(maps[i].configured && !maps[i].pin);
   assert(cleared==4); /* Including the unrecognized ELF auto-pin map. */
  }
  loaded++; return is_case("load_fail") ? -1 : 0;
 }
 struct bpf_program *bpf_object__find_program_by_name(const struct bpf_object *o,const char *n) {
- assert(o==&object); for (int i=0;i<8;i++) if (strcmp(programs[i].name,n)==0) return &programs[i];
+ assert(o==&object); for (int i=0;i<9;i++) if (strcmp(programs[i].name,n)==0) return &programs[i];
  return NULL;
 }
 struct bpf_link *bpf_program__attach(const struct bpf_program *p) {
- assert(loaded==1); int i=(int)(p-programs); assert(legacy ? (i<3 || i==5 || i==6) : i==0);
+ assert(loaded==1); int i=(int)(p-programs); assert(legacy ? (i<3 || i==5 || i==6 || i==8) : i==0);
  attached++; if (is_case("attach_fail")) return NULL;
  links[i].index=i; links[i].live=true; return &links[i];
 }
@@ -155,7 +156,7 @@ struct bpf_map *bpf_object__find_map_by_name(const struct bpf_object *o,const ch
  return NULL;
 }
 struct ring_buffer *ring_buffer__new(int fd,int (*cb)(void *,void *,size_t),void *ctx,const struct ring_buffer_opts *opts) {
- assert(fd==10 && cb && ctx && !opts); assert(attached==(legacy?5:1));
+ assert(fd==10 && cb && ctx && !opts); assert(attached==(legacy?6:1));
  if (is_case("ring_fail")) return NULL; rings++; return &ring;
 }
 void ring_buffer__free(struct ring_buffer *r) { assert(r==&ring && rings==1); freed++; }
@@ -203,7 +204,7 @@ int main(int argc,char **argv) {
  assert(freed==rings);
  assert(!pins && !unlinks);
  assert(legacy ? env_reads==1 && stats==1 : !env_reads && !stats);
- if (success) assert(loaded==1 && attached==(legacy?5:1) && rings==1);
+ if (success) assert(loaded==1 && attached==(legacy?6:1) && rings==1);
  if (is_case("absent_exec") || is_case("wrong_section") || is_case("missing_section") ||
      is_case("wrong_type") || is_case("duplicate_exec") || is_case("autoload_fail") ||
      is_case("unknown_map_clear_fail") || is_case("unknown_map_stays_pinned")) assert(!loaded && !attached);

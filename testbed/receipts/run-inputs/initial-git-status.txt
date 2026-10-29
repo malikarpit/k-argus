@@ -1,0 +1,44 @@
+ M crates/kargus-common/src/lib.rs
+ M crates/kargus-common/tests/abi_layout_golden.rs
+ M crates/kargus-ebpf/src/c/bpf_shim.c
+ M crates/kargus-ebpf/src/c/bpf_shim.h
+ M crates/kargus-obs/src/egress.rs
+ M crates/kargus-obs/src/frame_pool.rs
+ M crates/kargus-obs/src/lib.rs
+ M crates/kargus-obs/src/main.rs
+ M crates/kargus-obs/src/normalizer/mod.rs
+ M crates/kargus-obs/src/normalizer/proto.rs
+ M crates/kargus-obs/src/validator/mod.rs
+ M crates/kargus-obs/tests/test_bounded_shutdown.rs
+ M crates/kargus-obs/tests/test_content_provenance.rs
+ M crates/kargus-obs/tests/test_local_v2_transport.rs
+ M crates/kargus-obs/tests/test_normalization_integrity.rs
+ M docs/project-state/single-node-observation-repair-plan.md
+ M kernel/bpf/include/kargus_bpf_common.h
+ M kernel/bpf/src/kargus_lsm_exec.bpf.c
+ M kernel/bpf/tests/test_anchor_layout.c
+ M services/kargus-assess/CMakeLists.txt
+ M services/kargus-assess/include/kargus/assess/local_v2_replay.hpp
+ M services/kargus-assess/src/local_v2_replay.cpp
+ M services/kargus-assess/src/main.cpp
+ M services/kargus-assess/tests/test_local_v2_replay.cpp
+ M services/kargus-assess/tests/test_receiving_capacity.py
+ M testbed/scripts/test_c05_b01_modality_contracts.py
+ M testbed/scripts/test_c05_b02_socket_connect.py
+ M testbed/scripts/test_c05_b03_file_access.py
+ M testbed/scripts/test_c05_b04_lifecycle.py
+?? crates/kargus-obs/src/pmu/
+?? crates/kargus-obs/tests/test_hash_singleflight.rs
+?? crates/kargus-obs/tests/test_pmu_telemetry.rs
+?? services/kargus-assess/include/kargus/assess/evidence_archive.hpp
+?? services/kargus-assess/include/kargus/assess/retained_state.hpp
+?? services/kargus-assess/src/evidence_archive.cpp
+?? services/kargus-assess/src/retained_state.cpp
+?? services/kargus-assess/tests/test_evidence_archive.cpp
+?? services/kargus-assess/tests/test_receiving_replay_capacity.py
+?? services/kargus-assess/tests/test_retained_state.cpp
+?? testbed/receipts/
+?? testbed/scripts/run_kernel_reverification.sh
+?? testbed/scripts/test_pmu_counters.py
+?? tools/deployment/test_mvp_commit_plan.py
+?? tools/generate_distinguished_graph.py

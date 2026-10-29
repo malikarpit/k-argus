@@ -5,16 +5,17 @@
 
 use kargus_common::{
     CanonicalProcessAnchor, KargusConnectPayloadRaw, KargusEventRecord, KargusFilePayloadRaw,
-    KargusLifecyclePayloadRaw, RecordParseError, KARGUS_BPF_ABI_VERSION,
+    KargusLifecyclePayloadRaw, KargusMmapPayloadRaw, RecordParseError, KARGUS_BPF_ABI_VERSION,
     KARGUS_CONNECT_FLAG_NON_IP, KARGUS_CONNECT_FLAG_TRUNCATED, KARGUS_CONNECT_FLAG_UNSPEC,
     KARGUS_CONNECT_FLAG_ZERO_ENDPOINT, KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE,
-    KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_EVENT_RECORD_SIZE,
+    KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_EVENT_MMAP, KARGUS_EVENT_RECORD_SIZE,
     KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN, KARGUS_EXEC_FLAG_ATTEMPT, KARGUS_EXEC_FLAG_COMMITTED,
     KARGUS_EXEC_FLAG_FAILED, KARGUS_EXEC_FLAG_FILELESS, KARGUS_EXEC_FLAG_INTERPRETER,
     KARGUS_EXEC_FLAG_NONTERMINATED, KARGUS_EXEC_FLAG_PATH_TRUNCATED, KARGUS_FILE_FLAG_ANONYMOUS,
     KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_DIRECTORY, KARGUS_FILE_FLAG_PATH_TRUNCATED,
     KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_CRED, KARGUS_LIFECYCLE_EXIT,
-    KARGUS_LIFECYCLE_FORK, KARGUS_MAX_PATH_LEN, KARGUS_PROCESS_ANCHOR_SIZE,
+    KARGUS_LIFECYCLE_FORK, KARGUS_MAX_PATH_LEN, KARGUS_MMAP_FLAG_WX_VIOLATION,
+    KARGUS_PROCESS_ANCHOR_SIZE,
 };
 
 #[test]
@@ -30,13 +31,15 @@ fn test_c_rust_abi_sizes_and_alignments() {
     assert_eq!(KARGUS_MAX_PATH_LEN, 512);
     assert_eq!(KARGUS_BPF_ABI_VERSION, 2);
 
-    // Modality raw payload structures (512 bytes each, 8-byte aligned, Phase C05)
+    // Modality raw payload structures (512 bytes each, 8-byte aligned, Phase C05 & Phase 2)
     assert_eq!(std::mem::size_of::<KargusConnectPayloadRaw>(), 512);
     assert_eq!(std::mem::align_of::<KargusConnectPayloadRaw>(), 8);
     assert_eq!(std::mem::size_of::<KargusFilePayloadRaw>(), 512);
     assert_eq!(std::mem::align_of::<KargusFilePayloadRaw>(), 8);
     assert_eq!(std::mem::size_of::<KargusLifecyclePayloadRaw>(), 512);
     assert_eq!(std::mem::align_of::<KargusLifecyclePayloadRaw>(), 8);
+    assert_eq!(std::mem::size_of::<KargusMmapPayloadRaw>(), 512);
+    assert_eq!(std::mem::align_of::<KargusMmapPayloadRaw>(), 8);
 }
 
 #[test]
@@ -200,7 +203,7 @@ fn test_unsupported_event_type_rejection() {
         Err(RecordParseError::UnsupportedEventType(0))
     );
 
-    record.event_type = 5; // Out of range [1..4]
+    record.event_type = 6; // Out of range [1..5]
     let bytes = unsafe {
         std::slice::from_raw_parts(
             &record as *const _ as *const u8,
@@ -209,15 +212,16 @@ fn test_unsupported_event_type_rejection() {
     };
     assert_eq!(
         KargusEventRecord::from_bytes(bytes),
-        Err(RecordParseError::UnsupportedEventType(5))
+        Err(RecordParseError::UnsupportedEventType(6))
     );
 
-    // Supported event types [1, 2, 3, 4] (Phase C05)
+    // Supported event types [1, 2, 3, 4, 5] (Phase C05 & Phase 2)
     for valid_type in [
         KARGUS_EVENT_EXEC,
         KARGUS_EVENT_CONNECT,
         KARGUS_EVENT_FILE,
         KARGUS_EVENT_LIFECYCLE,
+        KARGUS_EVENT_MMAP,
     ] {
         record.event_type = valid_type;
         let bytes = unsafe {
@@ -531,4 +535,46 @@ fn test_payload_mismatched_event_types() {
             actual: KARGUS_EVENT_EXEC,
         })
     );
+    assert_eq!(
+        record.mmap_payload(),
+        Err(RecordParseError::MismatchedEventType {
+            expected: KARGUS_EVENT_MMAP,
+            actual: KARGUS_EVENT_EXEC,
+        })
+    );
 }
+
+#[test]
+fn test_mmap_payload_parsing() {
+    let mut record = KargusEventRecord {
+        magic: KARGUS_EVENT_MAGIC,
+        event_type: KARGUS_EVENT_MMAP,
+        payload_len: std::mem::size_of::<KargusMmapPayloadRaw>() as u32,
+        ..Default::default()
+    };
+    let mmap = KargusMmapPayloadRaw {
+        prot: 7, // rwx
+        flags: 0x22,
+        mmap_flags: KARGUS_MMAP_FLAG_WX_VIOLATION,
+        path_len: 0,
+        addr: 0x7fff0000,
+        len: 4096,
+        pgoff: 0,
+        _reserved: [0; 8],
+        path: [0; 464],
+    };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            &mmap as *const _ as *const u8,
+            std::mem::size_of::<KargusMmapPayloadRaw>(),
+        )
+    };
+    record.payload.copy_from_slice(bytes);
+
+    let parsed = record.mmap_payload().expect("Failed to parse mmap payload");
+    assert_eq!(parsed.addr, 0x7fff0000);
+    assert_eq!(parsed.len, 4096);
+    assert_eq!(parsed.prot, 7);
+    assert_eq!(parsed.mmap_flags, KARGUS_MMAP_FLAG_WX_VIOLATION);
+}
+

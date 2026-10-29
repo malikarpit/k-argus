@@ -11,6 +11,7 @@
 #define KARGUS_EVENT_CONNECT   2 /* Socket connect attempt intercepted at socket_connect */
 #define KARGUS_EVENT_FILE      3 /* File access attempt intercepted at file_open */
 #define KARGUS_EVENT_LIFECYCLE 4 /* Task lifecycle event (fork/exit/creds) */
+#define KARGUS_EVENT_MMAP      5 /* Memory mapping attempt intercepted at mmap_file */
 
 /* Execution Attribute Flags */
 #define KARGUS_EXEC_FLAG_FILELESS           (1U << 0) /* Anonymous in-memory execution (memfd_create) */
@@ -52,6 +53,17 @@
 #define KARGUS_LIFECYCLE_FORK             1U
 #define KARGUS_LIFECYCLE_EXIT             2U
 #define KARGUS_LIFECYCLE_CRED             3U
+
+/* Mmap Specific Flags (Phase 2, W^X and in-memory execution defense) */
+#define KARGUS_MMAP_FLAG_WX_VIOLATION     (1U << 0) /* Simultaneous PROT_WRITE | PROT_EXEC */
+#define KARGUS_MMAP_FLAG_FILELESS         (1U << 1) /* Anonymous or memfd_create mapping */
+#define KARGUS_MMAP_FLAG_PATH_TRUNCATED   (1U << 2) /* File path exceeded buffer capacity */
+
+#ifndef PROT_READ
+#define PROT_READ  0x1
+#define PROT_WRITE 0x2
+#define PROT_EXEC  0x4
+#endif
 
 /* In-Kernel Containment Policy Flags (ADR-0015, Phase ENG-10) */
 #define KARGUS_DENY_EXEC    (1U << 0) /* Drop binary execution in bprm_check_security (-EPERM) */
@@ -124,6 +136,22 @@ struct kargus_lifecycle_payload_raw {
 } __attribute__((aligned(8)));
 
 /*
+ * Raw mmap event payload (512 bytes, fits inside kargus_event_record.payload)
+ * Conforms to Phase 2 W^X defense and microarchitectural alignment
+ */
+struct kargus_mmap_payload_raw {
+    unsigned int prot;                       /* 4 bytes: Protection flags (PROT_READ, WRITE, EXEC) */
+    unsigned int flags;                      /* 4 bytes: Mapping flags (MAP_SHARED, PRIVATE, ANONYMOUS) */
+    unsigned int mmap_flags;                 /* 4 bytes: KARGUS_MMAP_FLAG_* */
+    unsigned int path_len;                   /* 4 bytes: Length of null-terminated backing path */
+    unsigned long long addr;                 /* 8 bytes: Requested mapping address / hint */
+    unsigned long long len;                  /* 8 bytes: Requested mapping length in bytes */
+    unsigned long long pgoff;                /* 8 bytes: File offset in pages */
+    unsigned char _reserved[8];              /* 8 bytes: Header padding to 48 bytes */
+    char path[464];                          /* 464 bytes: Null-terminated file path */
+} __attribute__((aligned(8)));
+
+/*
  * Kernel ring buffer event record
  * Total size: 640 bytes (10 * 64-byte cache lines), perfectly aligned
  */
@@ -149,6 +177,7 @@ struct kargus_event_record {
         struct kargus_connect_payload_raw connect_payload;
         struct kargus_file_payload_raw file_payload;
         struct kargus_lifecycle_payload_raw lifecycle_payload;
+        struct kargus_mmap_payload_raw mmap_payload;
     };
 } __attribute__((aligned(8)));
 
@@ -157,6 +186,7 @@ _Static_assert(sizeof(struct kargus_process_anchor_raw) == 56, "kargus_process_a
 _Static_assert(sizeof(struct kargus_connect_payload_raw) == 512, "kargus_connect_payload_raw must be exactly 512 bytes");
 _Static_assert(sizeof(struct kargus_file_payload_raw) == 512, "kargus_file_payload_raw must be exactly 512 bytes");
 _Static_assert(sizeof(struct kargus_lifecycle_payload_raw) == 512, "kargus_lifecycle_payload_raw must be exactly 512 bytes");
+_Static_assert(sizeof(struct kargus_mmap_payload_raw) == 512, "kargus_mmap_payload_raw must be exactly 512 bytes");
 _Static_assert(sizeof(struct kargus_event_record) == 640, "kargus_event_record must be exactly 640 bytes (10 * 64B cache lines)");
 _Static_assert(sizeof(struct kargus_lsm_policy_value) == 32, "kargus_lsm_policy_value must be exactly 32 bytes");
 _Static_assert(__builtin_offsetof(struct kargus_event_record, anchor) == 64, "anchor must start at offset 64");
@@ -164,6 +194,7 @@ _Static_assert(__builtin_offsetof(struct kargus_event_record, payload) == 128, "
 _Static_assert(__builtin_offsetof(struct kargus_event_record, connect_payload) == 128, "connect_payload must start at offset 128");
 _Static_assert(__builtin_offsetof(struct kargus_event_record, file_payload) == 128, "file_payload must start at offset 128");
 _Static_assert(__builtin_offsetof(struct kargus_event_record, lifecycle_payload) == 128, "lifecycle_payload must start at offset 128");
+_Static_assert(__builtin_offsetof(struct kargus_event_record, mmap_payload) == 128, "mmap_payload must start at offset 128");
 #endif
 
 #endif /* __KARGUS_BPF_COMMON_H__ */

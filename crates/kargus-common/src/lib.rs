@@ -8,6 +8,7 @@ pub const KARGUS_EVENT_EXEC: u32 = 1;
 pub const KARGUS_EVENT_CONNECT: u32 = 2;
 pub const KARGUS_EVENT_FILE: u32 = 3;
 pub const KARGUS_EVENT_LIFECYCLE: u32 = 4;
+pub const KARGUS_EVENT_MMAP: u32 = 5;
 
 pub const KARGUS_EXEC_FLAG_FILELESS: u32 = 1 << 0;
 pub const KARGUS_EXEC_FLAG_PATH_TRUNCATED: u32 = 1 << 1;
@@ -35,6 +36,11 @@ pub const KARGUS_FILE_FLAG_WRITE_INTENT: u32 = 1 << 4;
 pub const KARGUS_LIFECYCLE_FORK: u32 = 1;
 pub const KARGUS_LIFECYCLE_EXIT: u32 = 2;
 pub const KARGUS_LIFECYCLE_CRED: u32 = 3;
+
+/* Mmap Specific Flags (Phase 2, W^X and in-memory execution defense) */
+pub const KARGUS_MMAP_FLAG_WX_VIOLATION: u32 = 1 << 0;
+pub const KARGUS_MMAP_FLAG_FILELESS: u32 = 1 << 1;
+pub const KARGUS_MMAP_FLAG_PATH_TRUNCATED: u32 = 1 << 2;
 
 pub const KARGUS_MAX_PATH_LEN: usize = 512;
 pub const KARGUS_EVENT_RECORD_SIZE: usize = 640;
@@ -215,6 +221,58 @@ impl Default for KargusLifecyclePayloadRaw {
             child_anchor: CanonicalProcessAnchor::empty(),
             _reserved: [0u8; 432],
         }
+    }
+}
+
+/// Raw in-kernel mmap payload (512 bytes, natural 8-byte alignment).
+/// Corresponds to `struct kargus_mmap_payload_raw` in `kargus_bpf_common.h`.
+#[repr(C, align(8))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KargusMmapPayloadRaw {
+    pub prot: u32,
+    pub flags: u32,
+    pub mmap_flags: u32,
+    pub path_len: u32,
+    pub addr: u64,
+    pub len: u64,
+    pub pgoff: u64,
+    pub _reserved: [u8; 8],
+    pub path: [u8; 464],
+}
+
+impl Default for KargusMmapPayloadRaw {
+    fn default() -> Self {
+        Self {
+            prot: 0,
+            flags: 0,
+            mmap_flags: 0,
+            path_len: 0,
+            addr: 0,
+            len: 0,
+            pgoff: 0,
+            _reserved: [0u8; 8],
+            path: [0u8; 464],
+        }
+    }
+}
+
+impl KargusMmapPayloadRaw {
+    /// Returns the backing file path as a UTF-8 string slice if null-terminated.
+    pub fn path_str(&self) -> Result<&str, RecordParseError> {
+        let max_len = (self.path_len as usize).min(self.path.len());
+        let slice = &self.path[..max_len];
+        let term_pos = slice.iter().position(|&b| b == 0);
+        let len = match term_pos {
+            Some(p) => p,
+            None => {
+                if (self.mmap_flags & KARGUS_MMAP_FLAG_PATH_TRUNCATED) != 0 {
+                    max_len
+                } else {
+                    return Err(RecordParseError::NonTerminatedPayload);
+                }
+            }
+        };
+        std::str::from_utf8(&slice[..len]).map_err(|_| RecordParseError::InvalidUtf8)
     }
 }
 
@@ -404,7 +462,7 @@ impl KargusEventRecord {
         if record.magic != KARGUS_EVENT_MAGIC {
             return Err(RecordParseError::InvalidMagic(record.magic));
         }
-        if record.event_type < KARGUS_EVENT_EXEC || record.event_type > KARGUS_EVENT_LIFECYCLE {
+        if record.event_type < KARGUS_EVENT_EXEC || record.event_type > KARGUS_EVENT_MMAP {
             return Err(RecordParseError::UnsupportedEventType(record.event_type));
         }
         if record.payload_len as usize > KARGUS_MAX_PATH_LEN {
@@ -499,6 +557,18 @@ impl KargusEventRecord {
         let ptr = self.payload.as_ptr() as *const KargusLifecyclePayloadRaw;
         Ok(unsafe { &*ptr })
     }
+
+    /// Returns the typed memory mapping payload if this record is a KARGUS_EVENT_MMAP.
+    pub fn mmap_payload(&self) -> Result<&KargusMmapPayloadRaw, RecordParseError> {
+        if self.event_type != KARGUS_EVENT_MMAP {
+            return Err(RecordParseError::MismatchedEventType {
+                expected: KARGUS_EVENT_MMAP,
+                actual: self.event_type,
+            });
+        }
+        let ptr = self.payload.as_ptr() as *const KargusMmapPayloadRaw;
+        Ok(unsafe { &*ptr })
+    }
 }
 
 // Compile-time static assertions matching C _Static_assert and offset tests
@@ -518,6 +588,8 @@ const _: () = {
     assert!(std::mem::align_of::<KargusFilePayloadRaw>() == 8);
     assert!(std::mem::size_of::<KargusLifecyclePayloadRaw>() == 512);
     assert!(std::mem::align_of::<KargusLifecyclePayloadRaw>() == 8);
+    assert!(std::mem::size_of::<KargusMmapPayloadRaw>() == 512);
+    assert!(std::mem::align_of::<KargusMmapPayloadRaw>() == 8);
 
     assert!(std::mem::size_of::<KargusEventRecord>() == 640);
     assert!(std::mem::align_of::<KargusEventRecord>() == 8);

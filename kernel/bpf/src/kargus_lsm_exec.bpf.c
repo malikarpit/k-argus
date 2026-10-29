@@ -724,6 +724,129 @@ int BPF_PROG(kargus_file_open, struct file *file, int ret)
 }
 
 /*
+ * In-Kernel eBPF LSM Probe: mmap_file
+ * Intercepts memory mappings in mm/mmap.c (Phase 2, ARCH-PHASE2-SPEC-001)
+ * Enforces W^X policy containment and emits telemetry for executable mappings.
+ */
+SEC("lsm/mmap_file")
+int BPF_PROG(kargus_mmap_file, struct file *file, unsigned long reqprot,
+             unsigned long prot, unsigned long flags, int ret)
+{
+    /* Preserve earlier BPF LSM decisions before policy checks or telemetry. */
+    if (ret != 0)
+        return ret;
+#ifdef KARGUS_BPF_HAS_CTX
+    (void)ctx;
+#endif
+    (void)reqprot;
+
+    __u32 traversal_uncertainty = 0;
+    __u32 denied_flags = lookup_hierarchical_denied_flags(&traversal_uncertainty);
+
+    /* Invariant: Policy denial check strictly precedes ring buffer reservation */
+    if (denied_flags & KARGUS_DENY_EXEC) {
+        /* Line-rate block on W^X violation (simultaneous write and exec) */
+        if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) {
+            return -13; /* -EACCES */
+        }
+    }
+
+    /* Scoped safe-hold under uncertainty: if cgroup uncertain, block W^X */
+    if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1) {
+        if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) {
+            return -13; /* -EACCES */
+        }
+    }
+
+    /* Fast-path filter: Only collect telemetry for executable mappings or W^X attempts */
+    if (!(prot & PROT_EXEC)) {
+        return 0;
+    }
+
+    __u64 now_boot_ns = bpf_ktime_get_boot_ns();
+    struct kargus_event_record *record;
+    record = (struct kargus_event_record *)bpf_ringbuf_reserve(&kargus_events, sizeof(*record), 0);
+    if (!record) {
+        record_telemetry_drop(now_boot_ns);
+        return 0;
+    }
+
+    /* Header & Monotonic Telemetry Tracking */
+    record->magic = KARGUS_EVENT_MAGIC;
+    record->event_type = KARGUS_EVENT_MMAP;
+    record->timestamp_ns = now_boot_ns;
+    record->sequence = 0;
+
+    __u32 drop_key = 0;
+    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
+    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+
+    /* Process Credentials & Lineage */
+    __u64 uid_gid = bpf_get_current_uid_gid();
+    record->uid = (__u32)uid_gid;
+    record->gid = (__u32)(uid_gid >> 32);
+    record->flags = traversal_uncertainty;
+
+    bpf_get_current_comm(record->comm, sizeof(record->comm));
+
+    __u64 pid_tgid = bpf_get_current_pid_tgid();
+    record->anchor.host_pid = (__u32)(pid_tgid >> 32);
+    record->anchor.reserved0 = 0;
+
+    struct task_struct *task = (struct task_struct *)bpf_get_current_task();
+    if (task) {
+        record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
+        record->anchor.pidfd_birth_nsec = BPF_CORE_READ(task, group_leader, start_boottime);
+        record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
+        struct task_struct *parent_task = BPF_CORE_READ(task, real_parent);
+        if (parent_task) {
+            __u64 parent_birth = BPF_CORE_READ(parent_task, group_leader, start_boottime);
+            record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        }
+    } else {
+        record->ppid = 0;
+        record->anchor.pidfd_birth_nsec = 0;
+        record->anchor.mnt_ns_id = 0;
+    }
+
+    /* Cgroup Identification */
+    __u64 cg_id = bpf_get_current_cgroup_id();
+    __builtin_memcpy(record->anchor.cgroup_uuid, &cg_id, sizeof(cg_id));
+    __builtin_memset(&record->anchor.cgroup_uuid[8], 0, 8);
+
+    /* Zero payload memory */
+    __builtin_memset(&record->mmap_payload, 0, sizeof(record->mmap_payload));
+    record->mmap_payload.prot = (__u32)prot;
+    record->mmap_payload.flags = (__u32)flags;
+
+    if ((prot & (PROT_WRITE | PROT_EXEC)) == (PROT_WRITE | PROT_EXEC)) {
+        record->mmap_payload.mmap_flags |= KARGUS_MMAP_FLAG_WX_VIOLATION;
+    }
+
+    if (file) {
+        long path_len = bpf_d_path(&file->f_path, record->mmap_payload.path, sizeof(record->mmap_payload.path));
+        if (path_len > 0) {
+            record->mmap_payload.path_len = (__u32)path_len;
+        } else {
+            record->mmap_payload.mmap_flags |= KARGUS_MMAP_FLAG_PATH_TRUNCATED;
+            record->mmap_payload.path_len = 0;
+        }
+    } else {
+        record->mmap_payload.mmap_flags |= KARGUS_MMAP_FLAG_FILELESS;
+        const char anon_tag[] = "[anon]";
+        __builtin_memcpy(record->mmap_payload.path, anon_tag, sizeof(anon_tag));
+        record->mmap_payload.path_len = sizeof(anon_tag) - 1;
+    }
+    record->mmap_payload.path[sizeof(record->mmap_payload.path) - 1] = '\0';
+    record->payload_len = sizeof(struct kargus_mmap_payload_raw);
+
+    record->observe_time_ns = bpf_ktime_get_boot_ns();
+    bpf_ringbuf_submit(record, 0);
+
+    return 0;
+}
+
+/*
  * In-Kernel eBPF LSM Probe: task_alloc (Process Fork / Clone)
  * Emits KARGUS_EVENT_LIFECYCLE with KARGUS_LIFECYCLE_FORK (C05-B04, REQ-BPF-001)
  */

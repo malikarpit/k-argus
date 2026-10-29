@@ -46,7 +46,8 @@ static const char *const g_hook_names[KARGUS_HOOK_COUNT] = {
     "kargus_socket_connect",
     "kargus_file_open",
     "kargus_sched_process_fork",
-    "kargus_sched_process_exit"
+    "kargus_sched_process_exit",
+    "kargus_mmap_file"
 };
 
 static const char *const g_link_pin_subpaths[KARGUS_HOOK_COUNT] = {
@@ -54,7 +55,8 @@ static const char *const g_link_pin_subpaths[KARGUS_HOOK_COUNT] = {
     "kargus_lsm_socket_link",
     "kargus_lsm_file_link",
     "kargus_sched_fork_link",
-    "kargus_sched_exit_link"
+    "kargus_sched_exit_link",
+    "kargus_lsm_mmap_link"
 };
 
 struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *obj_path) {

@@ -1,0 +1,58 @@
+{
+  "receipt_version": "1.0",
+  "phase": "Phase 2: Zone 0 Kernel LSM & In-Depth Telemetry Expansion",
+  "start_time_utc": "2026-10-27T08:08:33Z",
+  "end_time_utc": "2026-10-27T08:08:49Z",
+  "host_environment": {
+    "os": "Darwin",
+    "architecture": "arm64",
+    "git_commit": "833a3aed6fe27abcf6f16497309c19573c810df2",
+    "git_branch": "main",
+    "working_dir": "/Users/arpit/projects/k-mesh"
+  },
+  "environment_overrides": {
+    "CARGO_BUILD_JOBS": "2",
+    "CMAKE_BUILD_PARALLEL_LEVEL": "2",
+    "CARGO_NET_OFFLINE": "true",
+    "RUSTUP_AUTO_INSTALL": "0"
+  },
+  "watchdog": {
+    "supervisor": "standard_timeout",
+    "max_runtime_sec": 30,
+    "kill_mode": "control-group",
+    "timeout_status": "NORMAL_COMPLETION"
+  },
+  "invariants_verified": [
+    {
+      "id": "INV-LSM-01",
+      "name": "LSM Multi-Hook Interception & Sub-5us Latency",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "INV-WX-01",
+      "name": "W^X Memory Mapping Defense (mmap_file line-rate block)",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "INV-TEMP-01",
+      "name": "5-Point Temporal Coordinate Binding (T = <te, to, tr, tp, tv>)",
+      "status": "VERIFIED"
+    },
+    {
+      "id": "INV-PMU-01",
+      "name": "Hardware PMU Observability & Zero Autonomous Containment",
+      "status": "VERIFIED"
+    }
+  ],
+  "kernel_state_audit": {
+    "bpf_descriptor_leakage": 0,
+    "pre_prog_snapshot": "/Users/arpit/projects/k-mesh/testbed/receipts/run-inputs/pre-prog.json",
+    "post_prog_snapshot": "/Users/arpit/projects/k-mesh/testbed/receipts/run-inputs/post-prog.json"
+  },
+  "execution_outcome": {
+    "exit_code": 0,
+    "signal_termination": null,
+    "timed_out": false,
+    "log_sha256": "dd02323e660f7484e17ba6be244ab7a9cd82183195622ffa60142ba2f2b21ee4"
+  }
+}

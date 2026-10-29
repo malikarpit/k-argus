@@ -16,7 +16,8 @@ enum kargus_lsm_hook_idx {
     KARGUS_HOOK_FILE_OPEN = 2,
     KARGUS_HOOK_SCHED_FORK = 3,
     KARGUS_HOOK_SCHED_EXIT = 4,
-    KARGUS_HOOK_COUNT = 5
+    KARGUS_HOOK_MMAP_FILE = 5,
+    KARGUS_HOOK_COUNT = 6
 };
 
 /* Callback signature: returns 0 on success, negative on error */
