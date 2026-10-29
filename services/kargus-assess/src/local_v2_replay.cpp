@@ -65,23 +65,40 @@ bool LocalV2Replay::open(const std::string& path,const std::string& boot,uint64_
  if(same_boot&&std::any_of(state_.begin(),state_.end(),[](const Domain& domain){return domain.used;}))mark_history_uncertain();
  return true;
 }
+std::optional<LocalV2Replay::Status> LocalV2Replay::lookup(
+    const Digest& signer, std::string_view boot, uint64_t epoch,
+    uint64_t sequence, const Digest& payload, uint64_t now) {
+    if (!ready_ || now == 0 || now < last_now_) {
+        ready_ = false;
+        return Status::Unavailable;
+    }
+    last_now_ = now;
+    if (boot != boot_) return Status::WrongBoot;
+    if (epoch == 0 || sequence == 0) return Status::Invalid;
+    for (size_t domain = 0; domain < domains; ++domain) {
+        const auto& state = state_[domain];
+        if (!state.used || state.signer != signer) continue;
+        if (epoch > state.epoch || (epoch == state.epoch && sequence > state.sequence)) {
+            return std::nullopt;
+        }
+        for (size_t i = 0; i < recent; ++i) {
+            const auto* entry = record(domain, i);
+            if (get64(entry) == 0 || get64(entry + 8) != epoch || get64(entry + 16) != sequence) continue;
+            if (!std::equal(payload.begin(), payload.end(), entry + 32)) return Status::Conflict;
+            return (get64(entry) & 1) ? Status::AlreadyCommitted : Status::Unknown;
+        }
+        return Status::Replayed;
+    }
+    return std::nullopt;
+}
+
 LocalV2Replay::Preparation LocalV2Replay::prepare(const Digest& signer,std::string_view boot,uint64_t epoch,uint64_t sequence,const Digest& payload,uint64_t now){
  auto result=[](Status status){return Preparation{status,std::nullopt,false};};
- if(!ready_||now==0||now<last_now_){ready_=false;return result(Status::Unavailable);}last_now_=now;
- if(boot!=boot_)return result(Status::WrongBoot);
- if(!epoch||!sequence)return result(Status::Invalid);
+ if (const auto prior = lookup(signer, boot, epoch, sequence, payload, now)) return result(*prior);
  size_t domain=domains,unused=domains;
  for(size_t i=0;i<domains;i++){if(state_[i].used&&state_[i].signer==signer){domain=i;break;}if(!state_[i].used&&unused==domains)unused=i;}
  if(domain==domains){if(unused==domains)return result(Status::ResourceLimit);domain=unused;}
  auto&state=state_[domain];
- if(state.used&&(epoch<state.epoch||(epoch==state.epoch&&sequence<=state.sequence))){
-  for(size_t i=0;i<recent;i++){
-   const auto*p=record(domain,i);if(!get64(p)||get64(p+8)!=epoch||get64(p+16)!=sequence)continue;
-   if(!std::equal(payload.begin(),payload.end(),p+32))return result(Status::Conflict);
-   return result((get64(p)&1)?Status::AlreadyCommitted:Status::Unknown);
-  }
-  return result(Status::Replayed);
- }
  if(state.generation>=std::numeric_limits<uint64_t>::max()/2-1)return result(Status::ResourceLimit);
  const bool gap=state.used&&epoch==state.epoch&&sequence-state.sequence>1;
  const auto generation=state.generation+1;const size_t position=generation%recent;

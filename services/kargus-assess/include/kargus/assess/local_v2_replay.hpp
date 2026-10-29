@@ -26,6 +26,11 @@ public:
     LocalV2Replay(const LocalV2Replay&)=delete;
     LocalV2Replay& operator=(const LocalV2Replay&)=delete;
     bool open(const std::string& path,const std::string& boot,uint64_t now,std::string& error);
+    // Classify a retained retry without consuming a new replay identity. A null
+    // result means new identity; graph/queue reservation must precede prepare.
+    // Clock rollback still makes this process fail closed as in prepare().
+    std::optional<Status> lookup(const Digest& signer, std::string_view boot,
+        uint64_t epoch, uint64_t sequence, const Digest& payload, uint64_t now);
     Preparation prepare(const Digest& signer,std::string_view boot,uint64_t epoch,uint64_t sequence,const Digest& payload,uint64_t now);
     bool commit(const Ticket& ticket);
     [[nodiscard]] size_t pending_count() const;

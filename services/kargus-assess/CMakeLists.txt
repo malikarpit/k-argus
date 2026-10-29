@@ -114,6 +114,13 @@ target_link_libraries(kargus_b0_tests PRIVATE
     kargus_assess_core
 )
 
+add_executable(kargus_b0_multimodal_tests
+    tests/test_b0_multimodal.cpp
+)
+target_link_libraries(kargus_b0_multimodal_tests PRIVATE
+    kargus_assess_core
+)
+
 add_executable(kargus_evidence_graph_tests
     tests/test_evidence_graph.cpp
 )
@@ -293,6 +300,7 @@ target_link_libraries(kargus_c08_b04_tests PRIVATE
 
 add_test(NAME kargus_dag_tests COMMAND kargus_assess_tests)
 add_test(NAME kargus_b0_tests COMMAND kargus_b0_tests)
+add_test(NAME kargus_b0_multimodal_tests COMMAND kargus_b0_multimodal_tests)
 add_test(NAME kargus_evidence_graph_tests COMMAND kargus_evidence_graph_tests)
 add_test(NAME kargus_query_window_tests COMMAND kargus_query_window_tests)
 add_test(NAME kargus_baselines_tests COMMAND kargus_baselines_tests)
@@ -382,3 +390,69 @@ add_test(NAME kargus_local_ipc_v2_tests COMMAND kargus_local_ipc_v2_tests)
 add_test(NAME kargus_evidence_anchor_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_evidence_anchor.py)
 
 add_test(NAME kargus_receiving_capacity_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_receiving_capacity.py)
+
+add_test(NAME kargus_receiving_replay_capacity_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_receiving_replay_capacity.py)
+
+add_test(NAME kargus_receiving_failstop_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_receiving_failstop.py)
+
+# Compact history component; runtime integration remains a separate gate.
+target_sources(kargus_assess_core PRIVATE src/retained_state.cpp)
+add_executable(kargus_retained_state_tests tests/test_retained_state.cpp)
+target_link_libraries(kargus_retained_state_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_retained_state_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+# Run each unchanged oracle independently; retain the same per-case deadline.
+foreach(case
+    reservation_duplicate_and_references
+    immutable_revisions_pinning_and_reclaim
+    exit_reservation_is_transactional_and_latest_revision_is_exact
+    exit_preflight_rejects_unverified_unknown_wrong_clock_and_order
+    lifetime_pair_reservation_is_atomic_and_has_no_fake_revision
+    lifetime_view_reports_exact_exit_pins_and_missing_revision_without_allocation
+    more_than_sixty_thousand_lifetimes_and_bounded_accounting
+    full_width_namespace_signer_scope_and_resource_limit
+    resource_key_accepts_full_contract_length
+    each_revision_keeps_its_resource_and_reuses_capacity
+    anchor_hash_ignores_padding_bytes
+    future_timestamps_do_not_poison_boottime_watermark
+    index_hash_key_must_be_explicit_outside_test_configuration
+    revision_reclaim_work_is_bounded_for_one_long_lifetime
+    index_probe_budget_refuses_without_duplicate_aliasing
+)
+    add_test(NAME kargus_retained_state_${case}
+        COMMAND kargus_retained_state_tests test_${case})
+endforeach()
+
+# Receiver-private bounded signed-byte archive; explicit assertion oracle.
+target_sources(kargus_assess_core PRIVATE src/evidence_archive.cpp)
+add_executable(kargus_evidence_archive_tests tests/test_evidence_archive.cpp)
+target_link_libraries(kargus_evidence_archive_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_evidence_archive_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_evidence_archive_tests COMMAND kargus_evidence_archive_tests)
+
+# Transactional receiver storage component: no runtime switch-over implied.
+target_sources(kargus_assess_core PRIVATE src/receiving_store.cpp)
+add_executable(kargus_receiving_store_tests tests/test_receiving_store.cpp)
+target_link_libraries(kargus_receiving_store_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiving_store_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiving_store_tests COMMAND kargus_receiving_store_tests)
+
+# Canonical current process projection; immutable history remains separate.
+add_executable(kargus_process_projection_tests tests/test_process_projection.cpp)
+target_link_libraries(kargus_process_projection_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_process_projection_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+foreach(case reexec validation edges risk alias identity lifecycle capacity transaction allocation observations lifecycle_observation initial_fork digest retirement retirement_safety retirement_capacity)
+    add_test(NAME kargus_process_projection_${case}
+        COMMAND kargus_process_projection_tests ${case})
+endforeach()
+
+# Receiving-state publication and bounded downstream work are distinct commits.
+target_sources(kargus_assess_core PRIVATE src/runtime_receiving.cpp)
+add_executable(kargus_runtime_receiving_tests tests/test_runtime_receiving.cpp)
+target_link_libraries(kargus_runtime_receiving_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_runtime_receiving_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_runtime_receiving_tests COMMAND kargus_runtime_receiving_tests)

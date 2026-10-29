@@ -1311,6 +1311,109 @@ void test_parse_lifecycle_payload() {
 
 } // namespace
 
+// V2 identities are used by both the compact store and current graph. Distinct
+// text forms must not name the same numeric cgroup in one representation only.
+void test_v2_canonical_process_identity_contract() {
+    using Bytes = std::vector<uint8_t>;
+    const std::string boot = "123e4567-e89b-12d3-a456-426614174000";
+    auto field = [](uint32_t tag, const Bytes& value, Bytes& out) {
+        encode_tag(tag, 2, out);
+        encode_varint(value.size(), out);
+        out.insert(out.end(), value.begin(), value.end());
+    };
+    auto anchor = [&](const std::string& group, bool complete = true) {
+        Bytes out;
+        encode_string_field(1, boot, out);
+        encode_string_field(2, group, out);
+        if (complete) {
+            encode_varint_field(3, 100, out);
+            encode_varint_field(4, 42, out);
+            encode_varint_field(5, 4026531840ULL, out);
+        }
+        return out;
+    };
+    auto observation = [&](const std::string& group, uint32_t syscall,
+                           bool lifecycle, const Bytes& relative, uint32_t subtype = 1) {
+        Bytes event;
+        field(1, anchor(group), event);
+        if (lifecycle) {
+            encode_varint_field(2, subtype, event);
+            encode_varint_field(3, 42, event);
+            if (!relative.empty()) field(7, relative, event);
+        } else {
+            encode_string_field(2, "/usr/bin/fixture", event);
+            if (!relative.empty()) {
+                encode_varint_field(9, 42, event);
+                field(10, relative, event);
+            }
+        }
+        Bytes temporal;
+        for (uint32_t i = 1; i <= 4; ++i) encode_varint_field(i, 200 + i, temporal);
+        encode_varint_field(5, 1'000'000, temporal);
+        Bytes obs;
+        encode_string_field(1, "identity-control", obs);
+        field(2, temporal, obs);
+        encode_varint_field(3, syscall, obs);
+        encode_varint_field(4, 1, obs);
+        field(lifecycle ? 8 : 5, event, obs);
+        return obs;
+    };
+    auto accepted = [&](const Bytes& obs, bool lifecycle, bool v2 = true) {
+        kargus::assess::ProtoDecoder::TrustedEvidenceKeys keys;
+        Bytes payload;
+        if (v2) {
+            field(1, obs, payload);
+            encode_varint_field(2, 7, payload);
+            encode_varint_field(3, 1, payload);
+            encode_varint_field(4, 1, payload);
+            encode_varint_field(5, lifecycle ? 2 : 1, payload);
+        } else payload = obs;
+        auto signed_bytes = sign_observation_envelope(payload, keys, v2 ?
+            "application/vnd.kargus.local-observation.v2+proto" :
+            "application/vnd.kargus.observation.v1+proto");
+        return kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            signed_bytes.data(), signed_bytes.size(), keys).has_value();
+    };
+    assert(accepted(observation("42", 1, false, {}), false));
+    assert(!accepted(observation("042", 1, false, {}), false));
+    assert(!accepted(observation("42", 2, false, {}), false));
+    assert(!accepted(observation("42", 1, false, anchor("42", false)), false));
+    assert(!accepted(observation("42", 1, false, anchor("042")), false));
+    // The deployed broker's PID/birth-only parent hint is preserved as
+    // incomplete context, never promoted into a full parent identity.
+    Bytes parent_hint;
+    encode_string_field(1, boot, parent_hint);
+    encode_varint_field(3, 50, parent_hint);
+    encode_varint_field(4, 42, parent_hint);
+    const auto hinted_observation = observation("42", 1, false, parent_hint);
+    assert(accepted(hinted_observation, false));
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys hint_keys;
+    Bytes hinted_v2;
+    field(1, hinted_observation, hinted_v2);
+    encode_varint_field(2, 7, hinted_v2);
+    encode_varint_field(3, 1, hinted_v2);
+    encode_varint_field(4, 1, hinted_v2);
+    encode_varint_field(5, 1, hinted_v2);
+    const auto hinted_signed = sign_observation_envelope(hinted_v2, hint_keys,
+        "application/vnd.kargus.local-observation.v2+proto");
+    const auto hinted = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        hinted_signed.data(), hinted_signed.size(), hint_keys);
+    assert(hinted && hinted->get().exec_payload);
+    const auto& hinted_exec = *hinted->get().exec_payload;
+    assert(!hinted_exec.has_parent_anchor && hinted_exec.parent_identity_incomplete &&
+           hinted_exec.traversal_uncertainty && hinted_exec.parent_birth_time_ns == 50 &&
+           hinted_exec.parent_host_pid == 42 && hinted_exec.parent_cgroup_uuid.empty() &&
+           hinted_exec.parent_mnt_ns_id == 0);
+    assert(accepted(observation("42", 4, true, anchor("42")), true));
+    assert(!accepted(observation("42", 4, true, anchor("42", false)), true));
+    assert(!accepted(observation("42", 4, true, anchor("042")), true));
+    assert(!accepted(observation("42", 4, true, {}, 0), true));
+    assert(!accepted(observation("42", 4, true, {}, 99), true));
+    // The explicitly negotiated legacy contract retains its prior behavior.
+    assert(accepted(observation("042", 1, false, {}), false, false));
+    assert(accepted(observation("42", 1, false, anchor("42", false)), false, false));
+}
+
 int main() {
     std::cout << "=== K-ARGUS ProtoDecoder Unit Test Suite ===\n";
     test_reject_legacy_process_exec_payload();
@@ -1323,6 +1426,7 @@ int main() {
     test_parse_socket_connect_payload();
     test_parse_file_open_payload();
     test_parse_lifecycle_payload();
+    test_v2_canonical_process_identity_contract();
     std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
     return 0;
 }

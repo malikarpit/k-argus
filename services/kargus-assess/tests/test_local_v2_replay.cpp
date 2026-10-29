@@ -13,8 +13,10 @@ int main(){
  char pattern[]="/tmp/kargus-v2-replay-XXXXXX";char*made=mkdtemp(pattern);CHECK(made);const std::string root(made),boot="12345678-1234-1234-1234-123456789abc";std::string error;Guard::Digest signer{},payload{};signer[0]=1;payload[0]=9;
  {
   Guard guard;CHECK(guard.open(root+"/state",boot,100,error));
+  CHECK(!guard.lookup(signer,boot,1,1,payload,100));CHECK(guard.pending_count()==0);
   auto p=guard.prepare(signer,boot,1,1,payload,101);CHECK(p.status==Guard::Status::Prepared&&p.ticket&&!p.gap);CHECK(guard.pending_count()==1);CHECK(guard.commit(*p.ticket));CHECK(!guard.commit(*p.ticket));
   CHECK(guard.prepare(signer,boot,1,1,payload,102).status==Guard::Status::AlreadyCommitted);
+  CHECK(guard.lookup(signer,boot,1,1,payload,102)==Guard::Status::AlreadyCommitted);CHECK(guard.pending_count()==0);
   auto changed=payload;changed[0]++;CHECK(guard.prepare(signer,boot,1,1,changed,103).status==Guard::Status::Conflict);
   p=guard.prepare(signer,boot,1,3,payload,104);CHECK(p.status==Guard::Status::Prepared&&p.gap);CHECK(guard.commit(*p.ticket));
   CHECK(guard.prepare(signer,boot,1,2,payload,105).status==Guard::Status::Replayed);

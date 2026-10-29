@@ -910,6 +910,57 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
             verified_envelope.file_payload ? verified_envelope.file_payload->kernel_sequence :
             verified_envelope.connect_payload ? verified_envelope.connect_payload->kernel_sequence : verified_envelope.lifecycle_payload->kernel_sequence;
         if(sequence!=verified_envelope.producer_sequence||verified_envelope.entry_kind!=(verified_envelope.lifecycle_payload ? 2u:1u)) return std::nullopt;
+        // V2 uses these identities across numeric compact storage and textual
+        // graph keys. Require one representation in this version, while keeping
+        // the explicitly negotiated legacy parser's behavior unchanged.
+        const auto complete_anchor = [](const std::string& boot, const std::string& group,
+                                        uint64_t birth, uint32_t pid, uint64_t mount) {
+            if (!is_canonical_nonzero_uuid(boot) || group.empty() || group.front() == '0' ||
+                birth == 0 || birth >= kMaxSaneMonotonicTimestampNs || pid == 0 || mount == 0)
+                return false;
+            uint64_t group_id = 0;
+            const auto parsed = std::from_chars(group.data(), group.data() + group.size(), group_id, 10);
+            return parsed.ec == std::errc{} && parsed.ptr == group.data() + group.size() && group_id != 0;
+        };
+        const auto valid_target = [&](const auto& event, uint32_t syscall) {
+            return event.syscall_type == syscall && complete_anchor(event.host_boot_uuid,
+                event.cgroup_uuid, event.birth_time_ns, event.host_pid, event.mnt_ns_id);
+        };
+        if (verified_envelope.exec_payload) {
+            auto& event = *verified_envelope.exec_payload;
+            if (!valid_target(event, 1)) return std::nullopt;
+            if (event.has_parent_anchor) {
+                const bool complete = complete_anchor(event.parent_host_boot_uuid, event.parent_cgroup_uuid,
+                    event.parent_birth_time_ns, event.parent_host_pid, event.parent_mnt_ns_id);
+                // The deployed producer can report PID/birth without the
+                // parent's cgroup/namespace. Preserve those signed hints while
+                // refusing to treat them as the complete ADR-0017 identity.
+                const bool incomplete_hint = event.parent_cgroup_uuid.empty() &&
+                    event.parent_mnt_ns_id == 0 && event.parent_host_pid != 0 &&
+                    event.parent_birth_time_ns <= event.birth_time_ns;
+                if ((!complete && !incomplete_hint) ||
+                    event.parent_host_boot_uuid != event.host_boot_uuid ||
+                    event.parent_host_pid != event.parent_pid) return std::nullopt;
+                if (!complete) {
+                    event.has_parent_anchor = false;
+                    event.parent_identity_incomplete = true;
+                    event.traversal_uncertainty = true;
+                }
+            }
+        } else if (verified_envelope.connect_payload) {
+            if (!valid_target(*verified_envelope.connect_payload, 2)) return std::nullopt;
+        } else if (verified_envelope.file_payload) {
+            if (!valid_target(*verified_envelope.file_payload, 3)) return std::nullopt;
+        } else {
+            const auto& event = *verified_envelope.lifecycle_payload;
+            if (!valid_target(event, 4) || (!event.is_fork() && !event.is_exit() && !event.is_cred()) ||
+                (event.is_fork() && !event.has_child_anchor)) return std::nullopt;
+            if (event.has_child_anchor &&
+                (!event.is_fork() || !complete_anchor(event.child_host_boot_uuid, event.child_cgroup_uuid,
+                    event.child_birth_time_ns, event.child_host_pid, event.child_mnt_ns_id) ||
+                 event.child_host_boot_uuid != event.host_boot_uuid ||
+                 event.child_host_pid != event.child_pid)) return std::nullopt;
+        }
     }
     failure = EvidenceVerificationFailure::None;
     return VerifiedEvidence(std::move(verified_envelope));

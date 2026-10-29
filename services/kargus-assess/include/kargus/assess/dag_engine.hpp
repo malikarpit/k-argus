@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <array>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -11,6 +13,7 @@
 #include <atomic>
 #include <functional>
 #include <chrono>
+#include "blake3.h"
 #include "kargus/assess/evidence_graph.hpp"
 #include "kargus/assess/socket_connect.hpp"
 #include "kargus/assess/file_open.hpp"
@@ -77,6 +80,60 @@ struct DagNode {
     }
 };
 
+// Exact ADR-0017 process identity used by the bounded current-exec projection.
+struct ProcessIdentity {
+    std::string host_boot_uuid;
+    std::string cgroup_uuid;
+    uint64_t birth_boottime_ns{0};
+    uint32_t host_pid{0};
+    uint64_t mount_namespace_id{0};
+    friend bool operator==(const ProcessIdentity&, const ProcessIdentity&) = default;
+};
+
+enum class ExecProjectionStatus : uint8_t {
+    kAdded,
+    kUpdated,
+    kDuplicate,
+    kConflict,
+    kResourceLimit,
+    kInvalidCausality,
+    kExited,
+};
+
+struct CurrentExecRef {
+    NodeId process_entity_id;
+    NodeId immutable_revision_id;
+    uint64_t revision_time_ns{0};
+};
+
+struct ExecProjectionReservation {
+    uint64_t token{0};
+};
+
+enum class ExecProjectionLookupStatus : uint8_t {
+    kCurrent,
+    kNotMaterialized,
+    kNoCurrentExecution,
+};
+
+enum class ObservationHistoryStatus : uint8_t {
+    kLegacyMaterialized,
+    kIncomplete,
+};
+
+enum class ProjectionRetirementStatus : uint8_t {
+    kRetired,
+    kNotFound,
+    kPinnedOrDependent,
+    kIncomplete,
+    kInvalidCausality,
+    kBusy,
+};
+
+// The owner callback proves exact immutable history and that no archive/work
+// ownership still pins the lifetime. It must be read-only with respect to DAG.
+using CanonicalHistoryGuard = bool (*)(void*, const ProcessIdentity&, uint64_t);
+
 /**
  * Typed classification of causal graph edges across separate architectural views (ADR-0014, C04-B03).
  */
@@ -112,6 +169,12 @@ public:
 
     static constexpr size_t MAX_NODE_CAPACITY = 10000;
     static constexpr uint64_t RETENTION_WINDOW_NS = 60000000000ULL; // 60 seconds
+    static constexpr size_t MAX_EXEC_EVENT_ID_BYTES = 512;
+    static constexpr size_t MAX_EXEC_REVISION_ID_BYTES = 529;
+    static constexpr size_t MAX_EXEC_LABEL_BYTES = 4096;
+    static constexpr size_t MAX_EXEC_BINARY_PATH_BYTES = 4096;
+    static constexpr size_t MAX_EXEC_PARENT_ID_BYTES = 512;
+    static constexpr std::string_view EXEC_REVISION_ID_PREFIX = "exec-revision:v2:";
 
     // Read-only node preflight shared with recording. The receiver is serial:
     // no other callback can consume these slots before recording. This is not
@@ -133,6 +196,50 @@ public:
      * @return true if added, false if node already exists.
      */
     bool add_node(const DagNode& node);
+
+    // Maintains one canonical process entity and its latest immutable history
+    // reference. The reference ID is the local `exec-revision:v2:` namespace
+    // followed by the signed event ID; event nodes are never inserted or aliased.
+    [[nodiscard]] ExecProjectionStatus project_current_exec(
+        const ProcessIdentity& identity, const DagNode& event_node,
+        const NodeId& immutable_revision_id, uint64_t revision_time_ns,
+        uint64_t trusted_now_boottime_ns);
+    [[nodiscard]] ExecProjectionStatus prepare_current_exec(
+        const ProcessIdentity& identity, const DagNode& event_node,
+        const NodeId& immutable_revision_id, uint64_t revision_time_ns,
+        uint64_t trusted_now_boottime_ns, ExecProjectionReservation& reservation);
+    [[nodiscard]] ExecProjectionStatus commit_current_exec(
+        ExecProjectionReservation reservation);
+    void cancel_current_exec(ExecProjectionReservation reservation) noexcept;
+    [[nodiscard]] ExecProjectionStatus prepare_observation(
+        const ParsedSocketConnect& observation, uint64_t trusted_now_boottime_ns,
+        ExecProjectionReservation& reservation);
+    [[nodiscard]] ExecProjectionStatus prepare_observation(
+        const ParsedFileOpen& observation, uint64_t trusted_now_boottime_ns,
+        ExecProjectionReservation& reservation);
+    [[nodiscard]] ExecProjectionStatus prepare_observation(
+        const ParsedLifecycle& observation, uint64_t trusted_now_boottime_ns,
+        bool actual_exit_verified, ExecProjectionReservation& reservation);
+    [[nodiscard]] ExecProjectionStatus commit_observation(
+        ExecProjectionReservation reservation);
+    void cancel_observation(ExecProjectionReservation reservation) noexcept;
+    [[nodiscard]] ObservationHistoryStatus observation_history_status() const noexcept {
+        return projected_history_incomplete_ ? ObservationHistoryStatus::kIncomplete
+                                             : ObservationHistoryStatus::kLegacyMaterialized;
+    }
+    [[nodiscard]] std::optional<CurrentExecRef> get_current_exec(
+        const ProcessIdentity& identity) const;
+    // A non-current archived revision is intentionally not materialized in
+    // this bounded projection. This does not claim that an arbitrary ID exists.
+    [[nodiscard]] ExecProjectionLookupStatus lookup_exec_revision(
+        const ProcessIdentity& identity, const NodeId& immutable_revision_id,
+        CurrentExecRef& out) const;
+    // Removes only a verified exited working projection after an owner proves
+    // immutable history and completed assessment ownership. Historical lookup
+    // becomes explicitly incomplete; this API grants no execution authority.
+    [[nodiscard]] ProjectionRetirementStatus retire_archived_exit(
+        const ProcessIdentity& identity, uint64_t expected_verified_exit_ns,
+        CanonicalHistoryGuard canonical_history_guard, void* guard_context);
 
     /**
      * Add a directed causal edge from source (parent) to target (child).
@@ -240,9 +347,9 @@ public:
      */
     bool record_socket_connect(const ParsedSocketConnect& conn);
 
-    /**
-     * Queries socket connect observations for a specific process node ID.
-     */
+    // All get/query_* event vectors below contain legacy record_* materialized
+    // history only. V2 observations remain in the archive; check this status.
+    /** Queries socket connect observations for a specific process node ID. */
     [[nodiscard]] std::vector<ParsedSocketConnect> get_socket_connects(const NodeId& id) const;
 
     /**
@@ -259,9 +366,7 @@ public:
      */
     bool record_file_open(const ParsedFileOpen& file);
 
-    /**
-     * Queries file open observations for a specific process node ID.
-     */
+    /** Queries file open observations for a specific process node ID. */
     [[nodiscard]] std::vector<ParsedFileOpen> get_file_opens(const NodeId& id) const;
 
     /**
@@ -278,9 +383,7 @@ public:
      */
     bool record_lifecycle(const ParsedLifecycle& lifecycle);
 
-    /**
-     * Queries lifecycle observations for a specific process node ID.
-     */
+    /** Queries lifecycle observations for a specific process node ID. */
     [[nodiscard]] std::vector<ParsedLifecycle> get_lifecycles(const NodeId& id) const;
 
     /**
@@ -296,8 +399,79 @@ public:
     void clear() noexcept;
 
 private:
+    friend struct CausalDagEngineMetadataTestAccess;
     [[nodiscard]] bool has_capacity_for_entities(const NodeId& process, const NodeId& resource) const;
+    static constexpr size_t PROJECTION_METADATA_MAX_BYTES =
+        sizeof("kargus.current-exec-metadata.v1") + 6 * sizeof(uint64_t) +
+        MAX_EXEC_EVENT_ID_BYTES + 36 + 20 + MAX_EXEC_LABEL_BYTES +
+        MAX_EXEC_BINARY_PATH_BYTES + MAX_EXEC_PARENT_ID_BYTES + 8 * sizeof(uint64_t);
+    [[nodiscard]] bool projection_metadata_digest(const ProcessIdentity& identity,
+        const DagNode& node, std::array<uint8_t, 32>& digest);
+    struct CurrentExecState {
+        NodeId immutable_revision_id;
+        uint64_t revision_time_ns{0};
+        std::array<uint8_t, 32> source_metadata_digest{};
+    };
+    struct PendingProjection {
+        ExecProjectionReservation reservation;
+        ExecProjectionStatus result{ExecProjectionStatus::kResourceLimit};
+        bool replace_existing_node{false};
+        bool add_parent_edge{false};
+        bool replace_parent_node_id{false};
+        NodeId entity_id;
+        DagNode replacement_node;
+        std::string updated_label;
+        std::string updated_binary_path;
+        std::string updated_parent_node_id;
+        StateRisk updated_risk_state{StateRisk::Clean};
+        std::uint32_t updated_uid{};
+        std::uint32_t updated_parent_pid{};
+        bool updated_is_critical_service{};
+        bool updated_traversal_uncertainty{};
+        CurrentExecState current_state;
+        std::unordered_map<NodeId, DagNode> nodes;
+        std::unordered_map<NodeId, CurrentExecState> current;
+        std::unordered_map<NodeId, std::vector<NodeId>> revisions;
+        std::unordered_map<NodeId, std::vector<NodeId>> adj;
+        std::unordered_map<NodeId, std::vector<NodeId>> rev_adj;
+        std::unordered_map<NodeId, size_t> in_degree;
+        std::array<NodeId, 2> revision_append_keys;
+        std::array<NodeId, 2> revision_append_ids;
+        std::size_t revision_append_count{};
+        DagEdge edge;
+        NodeId adjacency_target;
+        NodeId reverse_adjacency_source;
+        bool update_lifecycle_fields{false};
+        NodeId lifecycle_node_id;
+        bool set_exit_time{false};
+        bool set_uid{false};
+        bool set_parent_node_id{false};
+        uint64_t lifecycle_exit_time{};
+        uint32_t lifecycle_uid{};
+        std::string lifecycle_parent_node_id;
+        bool mark_projected_history_incomplete{false};
+    };
+    struct ObservationProjectionPlan {
+        std::array<DagNode, 2> nodes;
+        std::array<bool, 2> process_nodes{};
+        std::size_t node_count{};
+        DagEdge edge;
+        bool has_edge{};
+        bool set_exit_time{};
+        bool set_uid{};
+        bool set_parent_node_id{};
+        uint64_t exit_time{};
+        uint32_t uid{};
+        std::string parent_node_id;
+    };
+    [[nodiscard]] ExecProjectionStatus prepare_observation_plan(
+        ObservationProjectionPlan&& plan, ExecProjectionReservation& reservation);
+    [[nodiscard]] ExecProjectionStatus prepare_projection_impl(
+        const ProcessIdentity& identity, const DagNode& event_node,
+        const NodeId& immutable_revision_id, uint64_t revision_time_ns,
+        uint64_t trusted_now_boottime_ns, ExecProjectionReservation& reservation);
     ObservationAdmissionFailure last_observation_failure_{ObservationAdmissionFailure::None};
+    std::unordered_map<NodeId, CurrentExecState> current_exec_by_process_;
     // Bounded by MAX_NODE_CAPACITY. Exact anchors isolate PID reuse; historical
     // revisions remain distinct nodes and are never redirected to a newer exec.
     std::unordered_map<NodeId, std::vector<NodeId>> process_revision_ids_;
@@ -309,6 +483,13 @@ private:
     std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
     std::unordered_map<NodeId, std::vector<ParsedFileOpen>> file_opens_;
     std::unordered_map<NodeId, std::vector<ParsedLifecycle>> lifecycles_;
+    std::optional<PendingProjection> pending_projection_;
+    uint64_t next_projection_token_{1};
+    bool projected_history_incomplete_{false};
+    // Reused only by the single writer during metadata digesting. This avoids
+    // placing BLAKE3's ~1.8 KiB internal CV stack on every reexec call stack.
+    blake3_hasher projection_digest_hasher_{};
+    std::array<uint8_t, PROJECTION_METADATA_MAX_BYTES> projection_digest_bytes_{};
 };
 
 // ============================================================================

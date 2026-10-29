@@ -64,6 +64,41 @@ bool BaselineB0Evaluator::is_legitimate_privilege_escalation(const std::string& 
             binary_path == "/bin/su");
 }
 
+bool BaselineB0Evaluator::is_sensitive_credential_file(const std::string& path) {
+    if (path.empty()) return false;
+    static const std::vector<std::string> prefixes = {
+        "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/pam.d/",
+        "/root/.ssh/", "memfd:", "/memfd:"
+    };
+    for (const auto& p : prefixes) {
+        if (path.starts_with(p)) return true;
+    }
+    if (path.find(".ssh/id_") != std::string::npos || path.find("/.ssh/authorized_keys") != std::string::npos) {
+        return true;
+    }
+    return false;
+}
+
+bool BaselineB0Evaluator::is_unauthorized_outbound_socket(const ParsedSocketConnect& conn, const std::string& binary_path) {
+    if (conn.family != 2 /* AF_INET */ && conn.family != 10 /* AF_INET6 */) {
+        return false;
+    }
+    // Check if loopback
+    if (conn.remote_ip == "127.0.0.1" || conn.remote_ip == "::1" || conn.remote_ip.empty()) {
+        return false;
+    }
+    // Interactive shell opening an outbound socket is a reverse shell
+    if (is_interactive_shell(binary_path)) {
+        return true;
+    }
+    // Also if comm is a shell or script engine attempting outbound connection
+    if (conn.comm == "sh" || conn.comm == "bash" || conn.comm == "dash" || conn.comm == "zsh" ||
+        conn.comm == "ash" || conn.comm == "nc" || conn.comm == "netcat" || conn.comm == "ncat") {
+        return true;
+    }
+    return false;
+}
+
 std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     const CausalDagEngine& dag,
     const DagNode& exec_node,
@@ -226,6 +261,223 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
         proposals.push_back(construct_proposal("RULE-B0-04-ANCESTOR-TRAVERSAL-UNCERTAIN", 0.85));
     }
 
+    return proposals;
+}
+
+std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_socket_connect(
+    const CausalDagEngine& dag,
+    const ParsedSocketConnect& conn,
+    const std::string& evidence_id,
+    uint64_t now_ns,
+    CounterfactualEvaluator* evaluator,
+    const std::vector<EvidenceItemView>* corroborating_evidence,
+    const CandidateIndependenceModel* ind_model
+) {
+    std::vector<ActionProposalObject> proposals;
+    if (evidence_id.empty()) {
+        return proposals;
+    }
+
+    std::string proc_id = "proc:v1:" + conn.host_boot_uuid + ":" + conn.cgroup_uuid + ":" +
+                          std::to_string(conn.birth_time_ns) + ":" + std::to_string(conn.host_pid) + ":" +
+                          std::to_string(conn.mnt_ns_id);
+
+    auto proc_node_opt = dag.get_node(proc_id);
+    std::string bin_path = proc_node_opt.has_value() ? proc_node_opt->binary_path : "";
+    if (bin_path.empty()) {
+        bin_path = conn.comm;
+    }
+
+    if (!is_unauthorized_outbound_socket(conn, bin_path)) {
+        return proposals;
+    }
+
+    CounterfactualEvaluator local_evaluator;
+    CounterfactualEvaluator* cf_eval = evaluator ? evaluator : &local_evaluator;
+
+    const std::string rule_id = "RULE-B0-05-REVERSE-SHELL-SOCKET";
+    const double threat_conf = 0.95;
+
+    auto cf_result = cf_eval->evaluate_candidate_actions(dag, proc_id, threat_conf, now_ns);
+    auto blast_radius = dag.simulate_consequence_containment(proc_id);
+    bool hits_critical = dag.contains_critical_service(blast_radius);
+
+    ActionProposalObject p;
+    p.proposal_id = "prop-" + proc_id + "-" + rule_id;
+    p.rule_id = rule_id;
+    p.target_entity_id = proc_id;
+
+    const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
+        ? std::optional{cf_result.selected_action->action} : std::nullopt);
+
+    if (!resolved.rejected) {
+        p.action_type = resolved.mapping.wire_value;
+        p.estimated_availability_impact = cf_result.selected_action->availability_impact;
+        p.estimated_security_benefit = threat_conf;
+        p.certificate.proposed_action = resolved.mapping.certificate_name;
+    } else {
+        p.action_type = kWireNetworkIsolate.wire_value;
+        p.certificate.proposed_action = "NETWORK_ISOLATE";
+        p.estimated_availability_impact = 0.05;
+        p.estimated_security_benefit = threat_conf;
+    }
+
+    p.supporting_evidence_ids = {evidence_id};
+    p.analytical_model_version = std::string(kAnalyticalModelVersionB0);
+    p.proposal_time_ns = now_ns;
+
+    p.certificate.target_node_id = proc_id;
+    p.certificate.downstream_affected_count = blast_radius.size();
+    p.certificate.predicted_security_gain = p.estimated_security_benefit;
+    p.certificate.predicted_sla_impact = p.estimated_availability_impact;
+    p.certificate.dwell_time_ms = 500;
+
+    p.require_human_override = (resolved.rejected ||
+        p.action_type == kWireProcessTerminate.wire_value ||
+        p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override ||
+        !proc_node_opt.has_value() || (proc_node_opt.has_value() && proc_node_opt->traversal_uncertainty));
+
+    // Fuse corroborating evidence if provided
+    if (ind_model != nullptr && corroborating_evidence != nullptr && !corroborating_evidence->empty()) {
+        auto eval_res = ind_model->evaluate(*corroborating_evidence);
+        for (const auto& ev : *corroborating_evidence) {
+            if (std::find(p.supporting_evidence_ids.begin(), p.supporting_evidence_ids.end(), ev.evidence_id) == p.supporting_evidence_ids.end()) {
+                p.supporting_evidence_ids.push_back(ev.evidence_id);
+            }
+        }
+        p.support_certificate = eval_res.certificate;
+        p.consequence_certificate_hash = eval_res.certificate.canonical_digest;
+        p.analytical_model_version = eval_res.certificate.analytical_model_version;
+        p.estimated_security_benefit = eval_res.projected_probability;
+        p.certificate.predicted_security_gain = eval_res.projected_probability;
+
+        if (eval_res.conflict_mass >= 0.50 || eval_res.verdict == "CONTESTED") {
+            p.action_type = 6;
+            p.certificate.proposed_action = "SAFE_HOLD";
+            p.require_human_override = true;
+        } else if (eval_res.verdict != "ADMIT" ||
+                   eval_res.n_eff_low < ind_model->weights().min_support_low ||
+                   eval_res.n_div_fail < ind_model->weights().min_failure_diversity) {
+            p.action_type = 6;
+            p.certificate.proposed_action = "SAFE_HOLD";
+            p.require_human_override = true;
+        } else if (p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
+            if (eval_res.n_eff_low < 2.5) {
+                p.require_human_override = true;
+            }
+        }
+    }
+
+    proposals.push_back(std::move(p));
+    return proposals;
+}
+
+std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_file_open(
+    const CausalDagEngine& dag,
+    const ParsedFileOpen& file,
+    const std::string& evidence_id,
+    uint64_t now_ns,
+    CounterfactualEvaluator* evaluator,
+    const std::vector<EvidenceItemView>* corroborating_evidence,
+    const CandidateIndependenceModel* ind_model
+) {
+    std::vector<ActionProposalObject> proposals;
+    if (evidence_id.empty()) {
+        return proposals;
+    }
+
+    if (!is_sensitive_credential_file(file.file_path)) {
+        return proposals;
+    }
+
+    // Exclude legitimate root security services (e.g. sshd, login, sudo reading shadow/ssh)
+    if (file.uid == 0 && (file.comm == "sshd" || file.comm == "login" || file.comm == "su" || file.comm == "sudo")) {
+        return proposals;
+    }
+
+    std::string proc_id = "proc:v1:" + file.host_boot_uuid + ":" + file.cgroup_uuid + ":" +
+                          std::to_string(file.birth_time_ns) + ":" + std::to_string(file.host_pid) + ":" +
+                          std::to_string(file.mnt_ns_id);
+
+    auto proc_node_opt = dag.get_node(proc_id);
+
+    CounterfactualEvaluator local_evaluator;
+    CounterfactualEvaluator* cf_eval = evaluator ? evaluator : &local_evaluator;
+
+    const std::string rule_id = "RULE-B0-06-SENSITIVE-CREDENTIAL-ACCESS";
+    const double threat_conf = 0.92;
+
+    auto cf_result = cf_eval->evaluate_candidate_actions(dag, proc_id, threat_conf, now_ns);
+    auto blast_radius = dag.simulate_consequence_containment(proc_id);
+    bool hits_critical = dag.contains_critical_service(blast_radius);
+
+    ActionProposalObject p;
+    p.proposal_id = "prop-" + proc_id + "-" + rule_id;
+    p.rule_id = rule_id;
+    p.target_entity_id = proc_id;
+
+    const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
+        ? std::optional{cf_result.selected_action->action} : std::nullopt);
+
+    if (!resolved.rejected) {
+        p.action_type = resolved.mapping.wire_value;
+        p.estimated_availability_impact = cf_result.selected_action->availability_impact;
+        p.estimated_security_benefit = threat_conf;
+        p.certificate.proposed_action = resolved.mapping.certificate_name;
+    } else {
+        p.action_type = kWireCgroupFreeze.wire_value;
+        p.certificate.proposed_action = "CGROUP_FREEZE";
+        p.estimated_availability_impact = 0.05;
+        p.estimated_security_benefit = threat_conf;
+    }
+
+    p.supporting_evidence_ids = {evidence_id};
+    p.analytical_model_version = std::string(kAnalyticalModelVersionB0);
+    p.proposal_time_ns = now_ns;
+
+    p.certificate.target_node_id = proc_id;
+    p.certificate.downstream_affected_count = blast_radius.size();
+    p.certificate.predicted_security_gain = p.estimated_security_benefit;
+    p.certificate.predicted_sla_impact = p.estimated_availability_impact;
+    p.certificate.dwell_time_ms = 500;
+
+    p.require_human_override = (resolved.rejected ||
+        p.action_type == kWireProcessTerminate.wire_value ||
+        p.estimated_availability_impact > 0.8 || hits_critical || cf_result.require_human_override ||
+        !proc_node_opt.has_value() || (proc_node_opt.has_value() && proc_node_opt->traversal_uncertainty));
+
+    // Fuse corroborating evidence if provided
+    if (ind_model != nullptr && corroborating_evidence != nullptr && !corroborating_evidence->empty()) {
+        auto eval_res = ind_model->evaluate(*corroborating_evidence);
+        for (const auto& ev : *corroborating_evidence) {
+            if (std::find(p.supporting_evidence_ids.begin(), p.supporting_evidence_ids.end(), ev.evidence_id) == p.supporting_evidence_ids.end()) {
+                p.supporting_evidence_ids.push_back(ev.evidence_id);
+            }
+        }
+        p.support_certificate = eval_res.certificate;
+        p.consequence_certificate_hash = eval_res.certificate.canonical_digest;
+        p.analytical_model_version = eval_res.certificate.analytical_model_version;
+        p.estimated_security_benefit = eval_res.projected_probability;
+        p.certificate.predicted_security_gain = eval_res.projected_probability;
+
+        if (eval_res.conflict_mass >= 0.50 || eval_res.verdict == "CONTESTED") {
+            p.action_type = 6;
+            p.certificate.proposed_action = "SAFE_HOLD";
+            p.require_human_override = true;
+        } else if (eval_res.verdict != "ADMIT" ||
+                   eval_res.n_eff_low < ind_model->weights().min_support_low ||
+                   eval_res.n_div_fail < ind_model->weights().min_failure_diversity) {
+            p.action_type = 6;
+            p.certificate.proposed_action = "SAFE_HOLD";
+            p.require_human_override = true;
+        } else if (p.action_type == 3 || p.action_type == 4 || p.action_type == 5) {
+            if (eval_res.n_eff_low < 2.5) {
+                p.require_human_override = true;
+            }
+        }
+    }
+
+    proposals.push_back(std::move(p));
     return proposals;
 }
 

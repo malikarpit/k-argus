@@ -94,6 +94,34 @@ public:
     static bool is_webserver_or_daemon(const std::string& binary_path);
     static bool is_temporary_directory(const std::string& binary_path);
     static bool is_legitimate_privilege_escalation(const std::string& binary_path);
+    static bool is_sensitive_credential_file(const std::string& path);
+    static bool is_unauthorized_outbound_socket(const ParsedSocketConnect& conn, const std::string& binary_path);
+
+    /**
+     * Evaluates a socket connect observation (Rule B0-05: Reverse Shell / C2 Socket Egress).
+     */
+    [[nodiscard]] std::vector<ActionProposalObject> evaluate_socket_connect(
+        const CausalDagEngine& dag,
+        const ParsedSocketConnect& conn,
+        const std::string& evidence_id,
+        uint64_t now_ns,
+        CounterfactualEvaluator* evaluator = nullptr,
+        const std::vector<EvidenceItemView>* corroborating_evidence = nullptr,
+        const CandidateIndependenceModel* ind_model = nullptr
+    );
+
+    /**
+     * Evaluates a file open observation (Rule B0-06: Sensitive Credential Access & Memory Injection).
+     */
+    [[nodiscard]] std::vector<ActionProposalObject> evaluate_file_open(
+        const CausalDagEngine& dag,
+        const ParsedFileOpen& file,
+        const std::string& evidence_id,
+        uint64_t now_ns,
+        CounterfactualEvaluator* evaluator = nullptr,
+        const std::vector<EvidenceItemView>* corroborating_evidence = nullptr,
+        const CandidateIndependenceModel* ind_model = nullptr
+    );
 };
 
 } // namespace kargus::assess

@@ -9,7 +9,14 @@ StartLimitIntervalSec=30s
 [Service]
 Type=simple
 EnvironmentFile=/etc/kargus/kargus-assess.env
-ExecStart=/usr/bin/kargus-assess --daemon --ipc-socket /run/kargus-assess/obs.sock --allowed-peer-user _kargus-obs --evidence-key-file ${KARGUS_OBS_VERIFY_KEY_FILE}
+ExecStart=/usr/bin/kargus-assess \
+    --daemon \
+    --ipc-socket /run/kargus-assess/obs.sock \
+    --peer-socket /run/kargus-assess/mesh.sock \
+    --proposal-socket /run/kargus-auth/proposals.sock \
+    --desired-state /etc/kargus/desired-state.yaml \
+    --allowed-peer-user _kargus-obs \
+    --evidence-key-file ${KARGUS_OBS_VERIFY_KEY_FILE}
 # This unit provides authenticated, freshness-checked Zone 1 evidence ingress
 Restart=on-failure
 RestartSec=1s

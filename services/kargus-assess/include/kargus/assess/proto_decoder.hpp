@@ -48,6 +48,9 @@ struct ParsedProcessExec {
     bool traversal_uncertainty{false};
     uint32_t parent_pid{0};
     bool has_parent_anchor{false};
+    // A signed PID/birth hint has no complete cgroup/namespace identity. Keep
+    // its observed facts, but never expose it as an authenticated parent anchor.
+    bool parent_identity_incomplete{false};
     std::string parent_host_boot_uuid;
     std::string parent_cgroup_uuid;
     uint64_t parent_birth_time_ns{0};

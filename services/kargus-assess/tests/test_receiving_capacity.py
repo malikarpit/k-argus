@@ -23,6 +23,7 @@ class ReceivingCapacity(unittest.TestCase):
         guard = source[start:end]
         program = r'''
 #include <cstddef>
+#include <optional>
 namespace kargus::assess { struct CausalDagEngine { static constexpr size_t MAX_NODE_CAPACITY=10000; }; }
 enum class LocalReason { Invalid, ResourceLimit };
 struct Receipt { LocalReason reason{LocalReason::Invalid}; };
@@ -30,7 +31,8 @@ struct Dag { size_t count; size_t node_count() const { return count; } };
 struct Graph { size_t count; size_t active_node_count() const { return count; } };
 struct Evidence { bool exec_payload; };
 bool allow(size_t nodes, bool exec, size_t evidence_nodes, bool graph_capacity_available) {
-    Dag dag{nodes}; Graph evidence_graph{evidence_nodes}; Evidence evidence{exec}; Receipt receipt;
+    Dag dag{nodes}; Graph evidence_graph_value{evidence_nodes}; Graph* evidence_graph = &evidence_graph_value; Evidence evidence{exec}; Receipt receipt;
+    std::optional<int> prior;
     (void)dag; (void)graph_capacity_available;
 GUARD
     return true;
