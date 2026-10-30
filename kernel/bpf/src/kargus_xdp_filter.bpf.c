@@ -127,6 +127,9 @@ char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #ifndef ETH_P_8021AD
 #define ETH_P_8021AD 0x88A8
 #endif
+#ifndef ETH_P_QINQ1
+#define ETH_P_QINQ1 0x9100
+#endif
 
 /*
  * BPF Map 1: LPM Trie for Blocked IPv4 CIDR Prefixes
@@ -167,13 +170,36 @@ struct {
 } kargus_blocked_v6_ips SEC(".maps");
 
 /*
+ * Helper: Atomically records parse error and packet statistics.
+ */
+static __always_inline void record_xdp_parse_error(__u64 pkt_len) {
+    __u32 stats_key = 0;
+    struct kargus_xdp_stats *stats = bpf_map_lookup_elem(&kargus_xdp_stats_map, &stats_key);
+    if (stats) {
+        stats->rx_packets++;
+        stats->rx_bytes += pkt_len;
+        stats->parse_errors++;
+    }
+}
+
+/*
  * Helper: Evaluates action token and lease validity on matching LPM entry.
  */
 static __always_inline int evaluate_xdp_action(struct kargus_xdp_action_val *val, __u64 pkt_len) {
     if (!val)
         return KARGUS_XDP_ACT_PASS;
-    if (val->abi_version != KARGUS_XDP_ABI_VERSION)
+    if (val->abi_version != KARGUS_XDP_ABI_VERSION) {
+        __u32 stats_key = 0;
+        struct kargus_xdp_stats *stats = bpf_map_lookup_elem(&kargus_xdp_stats_map, &stats_key);
+        if (stats) {
+            stats->rx_packets++;
+            stats->rx_bytes += pkt_len;
+            stats->dropped_packets++;
+            stats->dropped_bytes += pkt_len;
+            stats->parse_errors++;
+        }
         return KARGUS_XDP_ACT_DROP;
+    }
     if (val->action == KARGUS_XDP_ACT_DROP) {
         __u64 now_ns = bpf_ktime_get_boot_ns();
         if (val->lease_expiry_ns == 0 || now_ns < val->lease_expiry_ns) {
@@ -211,53 +237,77 @@ int kargus_xdp_filter(struct xdp_md *ctx) {
 
     /* 1. Packet Boundary Check: Ethernet Header */
     struct ethhdr *eth = data;
-    if ((void *)(eth + 1) > data_end)
+    if ((void *)(eth + 1) > data_end) {
+        record_xdp_parse_error(pkt_len);
         return XDP_PASS;
+    }
 
     __u16 h_proto = bpf_ntohs(eth->h_proto);
     void *nh = (void *)(eth + 1);
 
-    /* 2. Bounded VLAN Stripping (Single 802.1Q and QinQ 802.1ad) */
+    /* 2. Bounded VLAN Stripping (Up to 4 tags: 802.1Q, QinQ 802.1ad, QinQ 0x9100) */
     #pragma unroll
-    for (int i = 0; i < 2; i++) {
-        if (h_proto == ETH_P_8021Q || h_proto == ETH_P_8021AD) {
+    for (int i = 0; i < 4; i++) {
+        if (h_proto == ETH_P_8021Q || h_proto == ETH_P_8021AD || h_proto == ETH_P_QINQ1) {
             struct vlan_hdr *vlh = nh;
-            if ((void *)(vlh + 1) > data_end)
-                return XDP_PASS;
+            if ((void *)(vlh + 1) > data_end) {
+                record_xdp_parse_error(pkt_len);
+                return XDP_DROP;
+            }
             h_proto = bpf_ntohs(vlh->h_vlan_encapsulated_proto);
             nh = (void *)(vlh + 1);
         }
     }
 
+    /* Reject frames with excessive VLAN encapsulation depth (> 4 tags: evasion defense) */
+    if (h_proto == ETH_P_8021Q || h_proto == ETH_P_8021AD || h_proto == ETH_P_QINQ1) {
+        record_xdp_parse_error(pkt_len);
+        return XDP_DROP;
+    }
+
     /* 3. Fast Path Inspection: IPv4 (Bidirectional Source & Destination) */
     if (h_proto == ETH_P_IP) {
         struct iphdr *ip = nh;
-        if ((void *)(ip + 1) > data_end)
-            return XDP_PASS;
+        if ((void *)(ip + 1) > data_end) {
+            record_xdp_parse_error(pkt_len);
+            return XDP_DROP;
+        }
 
-        if (ip->ihl < 5)
-            return XDP_PASS;
+        if (ip->ihl < 5) {
+            record_xdp_parse_error(pkt_len);
+            return XDP_DROP;
+        }
+
+        /* Strict boundary check for IPv4 Options (RFC 791) */
+        if ((void *)ip + (((__u32)ip->ihl) << 2) > data_end) {
+            record_xdp_parse_error(pkt_len);
+            return XDP_DROP;
+        }
 
         /* Bidirectional check 1: Source IP */
         struct kargus_lpm_key key = {};
         key.prefixlen = 32;
-        *(__u32 *)key.data = ip->saddr;
+        __builtin_memcpy(key.data, &ip->saddr, sizeof(key.data));
         struct kargus_xdp_action_val *val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
         if (evaluate_xdp_action(val, pkt_len) == KARGUS_XDP_ACT_DROP)
             return XDP_DROP;
 
-        /* Bidirectional check 2: Destination IP */
-        key.prefixlen = 32;
-        *(__u32 *)key.data = ip->daddr;
-        val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
-        if (evaluate_xdp_action(val, pkt_len) == KARGUS_XDP_ACT_DROP)
-            return XDP_DROP;
+        /* Bidirectional check 2: Destination IP (skip if saddr == daddr) */
+        if (ip->saddr != ip->daddr) {
+            key.prefixlen = 32;
+            __builtin_memcpy(key.data, &ip->daddr, sizeof(key.data));
+            val = bpf_map_lookup_elem(&kargus_blocked_ips, &key);
+            if (evaluate_xdp_action(val, pkt_len) == KARGUS_XDP_ACT_DROP)
+                return XDP_DROP;
+        }
     }
     /* 4. Fast Path Inspection: IPv6 (Bidirectional Source & Destination) */
     else if (h_proto == ETH_P_IPV6) {
         struct ipv6hdr *ip6 = nh;
-        if ((void *)(ip6 + 1) > data_end)
-            return XDP_PASS;
+        if ((void *)(ip6 + 1) > data_end) {
+            record_xdp_parse_error(pkt_len);
+            return XDP_DROP;
+        }
 
         /* Bidirectional check 1: Source IPv6 */
         struct kargus_lpm_key_v6 key6 = {};
@@ -270,15 +320,25 @@ int kargus_xdp_filter(struct xdp_md *ctx) {
         if (evaluate_xdp_action(val6, pkt_len) == KARGUS_XDP_ACT_DROP)
             return XDP_DROP;
 
-        /* Bidirectional check 2: Destination IPv6 */
-        key6.prefixlen = 128;
+        /* Bidirectional check 2: Destination IPv6 (skip if saddr == daddr) */
+        int same_ip = 1;
         #pragma unroll
         for (int i = 0; i < 16; i++) {
-            key6.data[i] = ((__u8 *)&ip6->daddr)[i];
+            if (((__u8 *)&ip6->saddr)[i] != ((__u8 *)&ip6->daddr)[i]) {
+                same_ip = 0;
+                break;
+            }
         }
-        val6 = bpf_map_lookup_elem(&kargus_blocked_v6_ips, &key6);
-        if (evaluate_xdp_action(val6, pkt_len) == KARGUS_XDP_ACT_DROP)
-            return XDP_DROP;
+        if (!same_ip) {
+            key6.prefixlen = 128;
+            #pragma unroll
+            for (int i = 0; i < 16; i++) {
+                key6.data[i] = ((__u8 *)&ip6->daddr)[i];
+            }
+            val6 = bpf_map_lookup_elem(&kargus_blocked_v6_ips, &key6);
+            if (evaluate_xdp_action(val6, pkt_len) == KARGUS_XDP_ACT_DROP)
+                return XDP_DROP;
+        }
     }
     else {
         /* Pass non-IP traffic (e.g., ARP) cleanly */

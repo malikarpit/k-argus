@@ -58,12 +58,11 @@ struct ns {uint32_t inum;};struct mnt {struct ns ns;};struct nsp {struct mnt *mn
 struct uid {uint32_t val;};struct cred {struct uid uid,gid;};
 struct atomic {int counter;};struct signal_struct {struct atomic live;};
 struct task_struct {uint64_t start_boottime;uint32_t pid,tgid;struct task_struct *group_leader,*real_parent;struct css *cgroups;struct nsp *nsproxy;struct cred *real_cred;struct signal_struct *signal;int exit_code;char comm[16];};
-static int kargus_events,kargus_drops;static struct kargus_event_record event;
-static struct kargus_drop_stats drops={.total_drops=17};static int submitted;
+static int kargus_events;static struct kargus_event_record event;volatile uint64_t kargus_global_drops = 17;
+static int submitted;
 static uint64_t bpf_ktime_get_boot_ns(void){return 999999;}
 static void *bpf_ringbuf_reserve(void*m,uint64_t n,uint64_t f){(void)m;(void)n;(void)f;memset(&event,0xa5,sizeof(event));return &event;}
 static void bpf_ringbuf_submit(void*r,uint64_t f){(void)r;(void)f;submitted++;}
-static void *bpf_map_lookup_elem(void*m,const void*k){(void)m;(void)k;return &drops;}
 static void record_telemetry_drop(uint64_t t){(void)t;}
 '''
         suffix = r'''

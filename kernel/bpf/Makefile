@@ -5,12 +5,51 @@ CLANG ?= clang
 LLVM_STRIP ?= llvm-strip
 BPFTOOL ?= bpftool
 
-ARCH ?= $(shell uname -m | sed 's/x86_64/x86/' | sed 's/aarch64/arm64/')
+UNAME_M := $(shell uname -m)
+ifeq ($(ARCH),)
+    ifeq ($(UNAME_M),x86_64)
+        TARGET_ARCH := x86
+        ARCH_DIR := x86_64
+    else ifeq ($(UNAME_M),amd64)
+        TARGET_ARCH := x86
+        ARCH_DIR := x86_64
+    else ifeq ($(UNAME_M),aarch64)
+        TARGET_ARCH := arm64
+        ARCH_DIR := arm64
+    else ifeq ($(UNAME_M),arm64)
+        TARGET_ARCH := arm64
+        ARCH_DIR := arm64
+    else
+        TARGET_ARCH := $(UNAME_M)
+        ARCH_DIR := $(UNAME_M)
+    endif
+else
+    ifeq ($(ARCH),x86_64)
+        TARGET_ARCH := x86
+        ARCH_DIR := x86_64
+    else ifeq ($(ARCH),x86)
+        TARGET_ARCH := x86
+        ARCH_DIR := x86_64
+    else ifeq ($(ARCH),amd64)
+        TARGET_ARCH := x86
+        ARCH_DIR := x86_64
+    else ifeq ($(ARCH),arm64)
+        TARGET_ARCH := arm64
+        ARCH_DIR := arm64
+    else ifeq ($(ARCH),aarch64)
+        TARGET_ARCH := arm64
+        ARCH_DIR := arm64
+    else
+        TARGET_ARCH := $(ARCH)
+        ARCH_DIR := $(ARCH)
+    endif
+endif
+
 CFLAGS ?= -g -O2
-override BPF_CFLAGS := -target bpf -D__TARGET_ARCH_$(ARCH) -Wall -Wextra -Werror
+override BPF_CFLAGS := -target bpf -D__TARGET_ARCH_$(TARGET_ARCH) -Wall -Wextra -Werror
 BUILD_DIR ?= .
 BTF_FILE ?= /sys/kernel/btf/vmlinux
-INCLUDES := -I$(BUILD_DIR)/include -Iinclude
+INCLUDES := -I$(BUILD_DIR)/include/arch/$(ARCH_DIR) -Iinclude/arch/$(ARCH_DIR) -I$(BUILD_DIR)/include -Iinclude
 
 LSM_SRC := src/kargus_lsm_exec.bpf.c
 LSM_OBJ := $(BUILD_DIR)/kargus_lsm_exec.bpf.o
@@ -20,13 +59,20 @@ XDP_SRC := src/kargus_xdp_filter.bpf.c
 XDP_OBJ := $(BUILD_DIR)/kargus_xdp_filter.bpf.o
 XDP_SKEL := $(BUILD_DIR)/include/kargus_xdp_filter.skel.h
 
-.PHONY: all build build-linux check-linux vmlinux skeleton syntax-check test-layout clean
+.PHONY: all build build-all build-linux check-linux vmlinux skeleton syntax-check test-layout clean check
 .DELETE_ON_ERROR:
 
 all: build
 
+check: syntax-check test-layout
+
 build: build-linux
 	@echo "eBPF BPF CO-RE compilation target (requires Linux + Clang/LLVM)"
+
+build-all:
+	@echo "Building BPF objects for dual architectures (x86_64 and arm64)..."
+	$(MAKE) -f $(lastword $(MAKEFILE_LIST)) build-linux ARCH=x86_64 BUILD_DIR=$(BUILD_DIR)/x86_64
+	$(MAKE) -f $(lastword $(MAKEFILE_LIST)) build-linux ARCH=arm64 BUILD_DIR=$(BUILD_DIR)/arm64
 
 check-linux:
 	@test "$$(uname -s)" = Linux || { echo "BLOCKED: real BPF compilation requires Linux; use syntax-check/test-layout for portable checks."; exit 1; }
@@ -35,22 +81,22 @@ vmlinux: check-linux
 	@set -eu; \
 	test -f "$(BTF_FILE)" || { echo "BLOCKED: current kernel BTF input missing: $(BTF_FILE)"; exit 1; }; \
 	mkdir -p "$(BUILD_DIR)/include"; \
-	tmp=$$(mktemp "$(BUILD_DIR)/include/.vmlinux.XXXXXX"); \
+	tmp=$$(mktemp "/tmp/.vmlinux.XXXXXX"); \
 	trap 'rm -f "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
 	$(BPFTOOL) btf dump file "$(BTF_FILE)" format c > "$$tmp"; \
 	test -s "$$tmp"; \
-	mv -f "$$tmp" "$(BUILD_DIR)/include/vmlinux.h"
+	cp -f "$$tmp" "$(BUILD_DIR)/include/vmlinux.h"
 
 build-linux: vmlinux $(LSM_SRC) $(XDP_SRC)
 	@set -eu; \
-	tmp=$$(mktemp -d "$(BUILD_DIR)/.objects.XXXXXX"); \
+	tmp=$$(mktemp -d "/tmp/.objects.XXXXXX"); \
 	trap 'rm -rf "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
 	$(CLANG) $(CFLAGS) $(BPF_CFLAGS) $(INCLUDES) -c $(LSM_SRC) -o "$$tmp/lsm.o"; \
 	$(LLVM_STRIP) -g "$$tmp/lsm.o"; \
 	$(CLANG) $(CFLAGS) $(BPF_CFLAGS) $(INCLUDES) -c $(XDP_SRC) -o "$$tmp/xdp.o"; \
 	$(LLVM_STRIP) -g "$$tmp/xdp.o"; \
-	mv -f "$$tmp/lsm.o" "$(LSM_OBJ)"; \
-	mv -f "$$tmp/xdp.o" "$(XDP_OBJ)"
+	cp -f "$$tmp/lsm.o" "$(LSM_OBJ)"; \
+	cp -f "$$tmp/xdp.o" "$(XDP_OBJ)"
 	@echo "Compiled BPF CO-RE objects: $(LSM_OBJ), $(XDP_OBJ)"
 
 skeleton: build-linux
@@ -66,8 +112,8 @@ skeleton: build-linux
 
 syntax-check:
 	@echo "Running local syntax check on BPF headers and source..."
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(LSM_SRC)
-	$(CLANG) -fsyntax-only $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(XDP_SRC)
+	$(CLANG) -fsyntax-only -DKARGUS_HOST_SYNTAX_CHECK $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(LSM_SRC)
+	$(CLANG) -fsyntax-only -DKARGUS_HOST_SYNTAX_CHECK $(INCLUDES) -Wall -Wextra -Werror -Wno-unknown-attributes -Wno-unused-parameter $(XDP_SRC)
 	@echo "Local BPF syntax check passed with zero warnings for LSM and XDP; Linux build/load/attach NOT_RUN."
 
 test-layout: tests/test_anchor_layout.c

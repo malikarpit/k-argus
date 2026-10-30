@@ -139,3 +139,12 @@ sys.exit(3)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(unrelated.is_file(), "clean removed unrelated user work")
         self.assertEqual(unrelated.read_bytes(), b"UNRELATED_WORK")
+
+    def test_build_all_separates_architecture_directories(self):
+        result = self.run_make("build-all")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.source / "x86_64" / "kargus_lsm_exec.bpf.o").exists())
+        self.assertTrue((self.source / "arm64" / "kargus_lsm_exec.bpf.o").exists())
+        self.assertTrue((self.source / "x86_64" / "kargus_xdp_filter.bpf.o").exists())
+        self.assertTrue((self.source / "arm64" / "kargus_xdp_filter.bpf.o").exists())
+

@@ -324,9 +324,7 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm, int ret)
     record->sequence = 0;
 
     /* Snapshot global monotonic drop counter to guarantee monotonic telemetry across multi-core systems (SEC-KERN-04, INV-E06) */
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     /* Step 5: Extract Process Credentials, Command Name & Lineage */
     __u64 uid_gid = bpf_get_current_uid_gid();
@@ -380,7 +378,12 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm, int ret)
             KARGUS_MAX_PATH_LEN,
             (const void *)BPF_CORE_READ(bprm, filename)
         );
-        record->payload_len = fallback_len > 0 ? (__u32)fallback_len : 0;
+        if (fallback_len > 0) {
+            record->payload_len = (__u32)fallback_len;
+        } else {
+            record->payload_len = 0;
+            record->payload[0] = '\0';
+        }
     }
 
     /* Strictly enforce boundary null termination */
@@ -447,9 +450,7 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
     record->timestamp_ns = now_boot_ns;
     record->sequence = 0;
 
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     /* Process Credentials & Lineage */
     __u64 uid_gid = bpf_get_current_uid_gid();
@@ -504,13 +505,14 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
             if (addrlen < (int)sizeof(struct sockaddr_in)) {
                 record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_TRUNCATED;
             } else {
-                struct sockaddr_in sin;
-                __builtin_memset(&sin, 0, sizeof(sin));
-                bpf_probe_read_kernel(&sin, sizeof(sin), address);
-                record->connect_payload.dport = bpf_ntohs(sin.sin_port);
-                *(__u32 *)&record->connect_payload.dst_ip[0] = sin.sin_addr.s_addr;
+                unsigned short sin_port = 0;
+                unsigned int sin_addr = 0;
+                bpf_probe_read_kernel(&sin_port, sizeof(sin_port), &((struct sockaddr_in *)address)->sin_port);
+                bpf_probe_read_kernel(&sin_addr, sizeof(sin_addr), &((struct sockaddr_in *)address)->sin_addr.s_addr);
+                record->connect_payload.dport = bpf_ntohs(sin_port);
+                *(__u32 *)&record->connect_payload.dst_ip[0] = sin_addr;
 
-                if (sin.sin_addr.s_addr == 0 || sin.sin_port == 0) {
+                if (sin_addr == 0 || sin_port == 0) {
                     record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_ZERO_ENDPOINT;
                 }
             }
@@ -518,13 +520,10 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
             if (addrlen < (int)sizeof(struct sockaddr_in6)) {
                 record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_TRUNCATED;
             } else {
-                struct sockaddr_in6 sin6;
-                __builtin_memset(&sin6, 0, sizeof(sin6));
-                bpf_probe_read_kernel(&sin6, sizeof(sin6), address);
-                record->connect_payload.dport = bpf_ntohs(sin6.sin6_port);
-                /* BTF preserves the address type, not the UAPI s6_addr macro alias. */
-                _Static_assert(sizeof(sin6.sin6_addr) == 16, "IPv6 address must be 16 bytes");
-                __builtin_memcpy(record->connect_payload.dst_ip, &sin6.sin6_addr, 16);
+                unsigned short sin6_port = 0;
+                bpf_probe_read_kernel(&sin6_port, sizeof(sin6_port), &((struct sockaddr_in6 *)address)->sin6_port);
+                record->connect_payload.dport = bpf_ntohs(sin6_port);
+                bpf_probe_read_kernel(record->connect_payload.dst_ip, 16, &((struct sockaddr_in6 *)address)->sin6_addr);
 
                 int is_zero_ip = 1;
                 for (int i = 0; i < 16; i++) {
@@ -533,16 +532,13 @@ int BPF_PROG(kargus_socket_connect, struct socket *sock, struct sockaddr *addres
                         break;
                     }
                 }
-                if (is_zero_ip || sin6.sin6_port == 0) {
+                if (is_zero_ip || sin6_port == 0) {
                     record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_ZERO_ENDPOINT;
                 }
             }
         } else if (sa_fam == 1 /* AF_UNIX */) {
             record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_NON_IP;
-            struct sockaddr_un sun;
-            __builtin_memset(&sun, 0, sizeof(sun));
-            bpf_probe_read_kernel(&sun, sizeof(sun), address);
-            bpf_probe_read_kernel_str(record->connect_payload.unix_path, sizeof(record->connect_payload.unix_path), sun.sun_path);
+            bpf_probe_read_kernel_str(record->connect_payload.unix_path, sizeof(record->connect_payload.unix_path), ((struct sockaddr_un *)address)->sun_path);
             record->connect_payload.unix_path[sizeof(record->connect_payload.unix_path) - 1] = '\0';
         } else {
             record->connect_payload.connect_flags |= KARGUS_CONNECT_FLAG_NON_IP;
@@ -622,9 +618,7 @@ int BPF_PROG(kargus_file_open, struct file *file, int ret)
     record->timestamp_ns = now_boot_ns;
     record->sequence = 0;
 
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     /* Process Credentials & Lineage */
     __u64 uid_gid = bpf_get_current_uid_gid();
@@ -777,9 +771,7 @@ int BPF_PROG(kargus_mmap_file, struct file *file, unsigned long reqprot,
     record->timestamp_ns = now_boot_ns;
     record->sequence = 0;
 
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     /* Process Credentials & Lineage */
     __u64 uid_gid = bpf_get_current_uid_gid();
@@ -793,6 +785,7 @@ int BPF_PROG(kargus_mmap_file, struct file *file, unsigned long reqprot,
     record->anchor.host_pid = (__u32)(pid_tgid >> 32);
     record->anchor.reserved0 = 0;
 
+    __u64 parent_birth = 0;
     struct task_struct *task = (struct task_struct *)bpf_get_current_task();
     if (task) {
         record->ppid = (__u32)BPF_CORE_READ(task, real_parent, tgid);
@@ -800,19 +793,23 @@ int BPF_PROG(kargus_mmap_file, struct file *file, unsigned long reqprot,
         record->anchor.mnt_ns_id = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
         struct task_struct *parent_task = BPF_CORE_READ(task, real_parent);
         if (parent_task) {
-            __u64 parent_birth = BPF_CORE_READ(parent_task, group_leader, start_boottime);
+            parent_birth = BPF_CORE_READ(parent_task, group_leader, start_boottime);
             record->anchor.reserved0 = (__u32)(parent_birth & 0xFFFFFFFF);
+        } else {
+            record->anchor.reserved0 = 0;
         }
     } else {
         record->ppid = 0;
         record->anchor.pidfd_birth_nsec = 0;
         record->anchor.mnt_ns_id = 0;
+        record->anchor.reserved0 = 0;
     }
 
-    /* Cgroup Identification */
+    /* Cgroup Identification & Full 64-bit Parent Birth Binding */
     __u64 cg_id = bpf_get_current_cgroup_id();
-    __builtin_memcpy(record->anchor.cgroup_uuid, &cg_id, sizeof(cg_id));
-    __builtin_memset(&record->anchor.cgroup_uuid[8], 0, 8);
+    *(__u64 *)(&record->anchor.cgroup_uuid[0]) = cg_id;
+    *(__u64 *)(&record->anchor.cgroup_uuid[8]) = parent_birth;
+    __builtin_memset(record->anchor.host_boot_uuid, 0, 16);
 
     /* Zero payload memory */
     __builtin_memset(&record->mmap_payload, 0, sizeof(record->mmap_payload));
@@ -885,9 +882,7 @@ int BPF_PROG(kargus_task_alloc, struct task_struct *task, unsigned long clone_fl
     record->timestamp_ns = now_boot_ns;
     record->sequence = 0;
 
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     __u64 uid_gid = bpf_get_current_uid_gid();
     record->uid = (__u32)uid_gid;
@@ -985,9 +980,7 @@ int BPF_PROG(kargus_task_free, struct task_struct *task)
     record->timestamp_ns = now_boot_ns;
     record->sequence = 0;
 
-    __u32 drop_key = 0;
-    struct kargus_drop_stats *drop_stat = (struct kargus_drop_stats *)bpf_map_lookup_elem(&kargus_drops, &drop_key);
-    record->dropped_counter = drop_stat ? (__u32)drop_stat->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
 
     __u64 uid_gid = bpf_get_current_uid_gid();
     record->uid = (__u32)uid_gid;
@@ -1103,9 +1096,7 @@ static __always_inline int emit_scheduler_lifecycle(struct task_struct *target,
     record->event_type = KARGUS_EVENT_LIFECYCLE;
     record->timestamp_ns = now_ns;
     record->payload_len = sizeof(record->lifecycle_payload);
-    __u32 key = 0;
-    struct kargus_drop_stats *stats = bpf_map_lookup_elem(&kargus_drops, &key);
-    record->dropped_counter = stats ? (__u32)stats->total_drops : 0;
+    record->dropped_counter = (__u32)kargus_global_drops;
     record->uid = BPF_CORE_READ(target, real_cred, uid.val);
     record->gid = BPF_CORE_READ(target, real_cred, gid.val);
     record->ppid = BPF_CORE_READ(target, real_parent, tgid);
