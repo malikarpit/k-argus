@@ -152,6 +152,10 @@ pub fn send_legacy(
     frame: &[u8],
     stop: &DrainDeadline,
 ) -> LegacyDelivery {
+    // Peer-zero wire framing: reject empty or 0-byte payload frames (< 5 bytes)
+    if frame.len() < 5 {
+        return LegacyDelivery::Abandoned;
+    }
     let end = Instant::now() + Duration::from_secs(2);
     let mut wrote = false;
     for _ in 0..2 {
@@ -332,9 +336,17 @@ fn send_local_v2_window(
 
     outcomes[..frames.len()].fill(V2Delivery::Unknown);
     let mut pending = [0usize; LOCAL_V2_BATCH_SIZE];
-    let mut pending_count = frames.len();
-    for (index, slot) in pending.iter_mut().take(pending_count).enumerate() {
-        *slot = index;
+    let mut pending_count = 0;
+    for (index, frame) in frames.iter().enumerate() {
+        if frame.0.len() < 5 {
+            outcomes[index] = V2Delivery::Abandoned;
+        } else {
+            pending[pending_count] = index;
+            pending_count += 1;
+        }
+    }
+    if pending_count == 0 {
+        return frames.len();
     }
     pending[..pending_count].sort_by_key(|index| frames[*index].1.sequence);
     let end = frames

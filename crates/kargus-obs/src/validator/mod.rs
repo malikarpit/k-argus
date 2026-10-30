@@ -54,6 +54,9 @@ pub enum ValidationError {
 
     #[error("ERR_INVALID_REMOTE_IP: Malformed remote IP address: {0}")]
     InvalidRemoteIp(String),
+
+    #[error("ERR_TIMESTAMP_SANITY_EXCEEDED: Timestamp exceeds 10^19 ns sanity ceiling: {0}")]
+    TimestampSanityExceeded(u64),
 }
 
 /// Ingress Semantic Validator.
@@ -63,6 +66,7 @@ impl ObservationValidator {
     pub const MAX_PATH_LEN: usize = 512;
     pub const MAX_FRAME_SIZE: usize = 65536; // 64 KB (INV-E07)
     pub const MAX_TTL_NS: u64 = 10_000_000_000; // 10 seconds
+    pub const MAX_SANE_MONOTONIC_TIMESTAMP_NS: u64 = 10_000_000_000_000_000_000; // 10^19 ns (~317 years ceiling, SEC-FLOW-DATA-01)
     pub const MIN_DYNAMIC_MNT_NS: u64 = 4_026_531_840; // Linux procfs dynamic ns range (0xF0000000)
 
     /// Validates an incoming observation event against causality, schema, and frame invariants.
@@ -86,6 +90,23 @@ impl ObservationValidator {
             || temporal.validity_time_ns == 0
         {
             return Err(ValidationError::MissingTemporal);
+        }
+
+        // Enforce timestamp sanity bounds (10^19 ns limit, matching Zone 2)
+        if temporal.event_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(temporal.event_time_ns));
+        }
+        if temporal.observe_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(temporal.observe_time_ns));
+        }
+        if temporal.receive_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(temporal.receive_time_ns));
+        }
+        if temporal.process_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(temporal.process_time_ns));
+        }
+        if temporal.validity_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(temporal.validity_time_ns));
         }
 
         // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
@@ -208,6 +229,9 @@ impl ObservationValidator {
         }
         if anchor.pidfd_birth_nsec == 0 {
             return Err(ValidationError::ZeroPidfdBirth);
+        }
+        if anchor.pidfd_birth_nsec >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(ValidationError::TimestampSanityExceeded(anchor.pidfd_birth_nsec));
         }
         if anchor.mnt_ns_id < Self::MIN_DYNAMIC_MNT_NS {
             return Err(ValidationError::InvalidMntNs(anchor.mnt_ns_id));
@@ -420,4 +444,46 @@ mod tests {
         let res = ObservationValidator::validate(&event, 5000);
         assert!(matches!(res, Err(ValidationError::FrameExceedsCeiling(_))));
     }
+
+    #[test]
+    fn test_validator_rejects_timestamp_sanity_at_ceiling() {
+        let ceiling = ObservationValidator::MAX_SANE_MONOTONIC_TIMESTAMP_NS;
+
+        // Test each of the 5 coordinates at exact ceiling
+        for coord_idx in 0..5 {
+            let mut event = make_valid_event();
+            let temporal = event.temporal.as_mut().unwrap();
+            match coord_idx {
+                0 => temporal.event_time_ns = ceiling,
+                1 => temporal.observe_time_ns = ceiling,
+                2 => temporal.receive_time_ns = ceiling,
+                3 => temporal.process_time_ns = ceiling,
+                4 => temporal.validity_time_ns = ceiling,
+                _ => unreachable!(),
+            }
+            let res = ObservationValidator::validate(&event, 5000);
+            assert!(
+                matches!(res, Err(ValidationError::TimestampSanityExceeded(t)) if t == ceiling),
+                "Coordinate {} at ceiling was not rejected with TimestampSanityExceeded",
+                coord_idx
+            );
+        }
+    }
+
+    #[test]
+    fn test_validator_rejects_anchor_birth_sanity_at_ceiling() {
+        let ceiling = ObservationValidator::MAX_SANE_MONOTONIC_TIMESTAMP_NS;
+        let mut event = make_valid_event();
+        if let Some(ObservationPayload::Exec(ref mut exec)) = event.payload {
+            if let Some(ref mut anchor) = exec.anchor {
+                anchor.pidfd_birth_nsec = ceiling;
+            }
+        }
+        let res = ObservationValidator::validate(&event, 5000);
+        assert!(
+            matches!(res, Err(ValidationError::TimestampSanityExceeded(t)) if t == ceiling),
+            "Anchor pidfd_birth_nsec at ceiling was not rejected with TimestampSanityExceeded"
+        );
+    }
 }
+

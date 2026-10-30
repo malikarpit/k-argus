@@ -586,6 +586,7 @@ fn main() -> std::process::ExitCode {
         config.local_ipc_version
     );
     let loss_ledger = Arc::new(LossAccountingLedger::new());
+    let normalizer = normalizer.with_loss_ledger(Arc::clone(&loss_ledger));
     // Pools count queued AND worker-held frames, with no per-message payload clone.
     // Independent mesh storage cannot retain all local delivery slots.
     let local_frame_pool = config
@@ -986,27 +987,28 @@ fn main() -> std::process::ExitCode {
             // on the kernel wait queue.
             const MAX_CONSUME_BURST: usize = 128;
             let mut burst_consumed = 0;
-            let mut loop_res = Ok(0);
 
-            loop {
+            let loop_res = loop {
                 match observer.consume_events(&mut event_handler) {
                     Ok(n) if n > 0 => {
                         burst_consumed += n;
                         if burst_consumed >= MAX_CONSUME_BURST || !RUNNING.load(Ordering::SeqCst) {
-                            loop_res = Ok(burst_consumed);
-                            break;
+                            break Ok(burst_consumed);
                         }
                     }
-                    Ok(_) => break,
+                    Ok(_) => {
+                        break Ok(burst_consumed);
+                    }
                     Err(e) => {
-                        loop_res = Err(e);
-                        break;
+                        break Err(e);
                     }
                 }
-            }
+            };
 
             if burst_consumed == 0 && loop_res.is_ok() && RUNNING.load(Ordering::SeqCst) {
                 observer.poll_events(config.timeout_ms.min(50), &mut event_handler)
+            } else if loop_res.is_ok() {
+                Ok(burst_consumed)
             } else {
                 loop_res
             }

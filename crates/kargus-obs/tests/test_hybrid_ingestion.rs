@@ -123,9 +123,11 @@ fn test_hybrid_drain_burst_and_empty_fallback() {
     // Inject mock events
     let num_events = 250;
     for i in 0..num_events {
-        let mut rec = KargusEventRecord::default();
-        rec.event_type = 1;
-        rec.ppid = 1000 + i as u32;
+        let rec = KargusEventRecord {
+            event_type: 1,
+            ppid: 1000 + i as u32,
+            ..Default::default()
+        };
         observer.inject_mock_event(rec);
     }
 

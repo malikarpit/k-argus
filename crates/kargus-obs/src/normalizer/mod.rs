@@ -307,7 +307,7 @@ impl IdentityCache {
 #[derive(Debug)]
 pub struct HashStore {
     cache: RwLock<HashMap<String, Vec<u8>>>,
-    inode_cache: RwLock<HashMap<u64, Vec<u8>>>,
+    inode_cache: RwLock<HashMap<(u64, u64), Vec<u8>>>,
     identity_cache: Mutex<IdentityCache>,
     async_mode: AtomicBool,
 }
@@ -344,18 +344,17 @@ impl HashStore {
         let lock = self.cache.read().ok()?;
         if mnt_ns_id > 0 {
             let key = format!("{}:{}", mnt_ns_id, path);
-            if let Some(h) = lock.get(&key) {
-                return Some(h.clone());
-            }
+            lock.get(&key).cloned()
+        } else {
+            lock.get(path).cloned()
         }
-        lock.get(path).cloned()
     }
 
-    pub fn get_by_inode(&self, inode: u64) -> Option<Vec<u8>> {
+    pub fn get_by_inode(&self, dev: u64, inode: u64) -> Option<Vec<u8>> {
         if inode == 0 {
             return None;
         }
-        self.inode_cache.read().ok()?.get(&inode).cloned()
+        self.inode_cache.read().ok()?.get(&(dev, inode)).cloned()
     }
 
     pub fn insert(&self, path: &str, hash: Vec<u8>) {
@@ -373,13 +372,14 @@ impl HashStore {
                 lock.clear();
             }
             if mnt_ns_id > 0 {
-                lock.insert(format!("{}:{}", mnt_ns_id, path), hash.clone());
+                lock.insert(format!("{}:{}", mnt_ns_id, path), hash);
+            } else {
+                lock.insert(path.to_string(), hash);
             }
-            lock.insert(path.to_string(), hash);
         }
     }
 
-    pub fn insert_by_inode(&self, inode: u64, hash: Vec<u8>) {
+    pub fn insert_by_inode(&self, dev: u64, inode: u64, hash: Vec<u8>) {
         if inode == 0 {
             return;
         }
@@ -387,7 +387,7 @@ impl HashStore {
             if lock.len() >= 1024 {
                 lock.clear();
             }
-            lock.insert(inode, hash);
+            lock.insert((dev, inode), hash);
         }
     }
 
@@ -729,12 +729,15 @@ impl AsyncHashEnricher {
                             }
                             continue;
                         }
+                        let effective_dev = identity.map(|id| id.device).unwrap_or(0);
                         let effective_inode = if job.inode > 0 { job.inode } else { inode };
                         if effective_inode > 0 {
-                            store.insert_by_inode(effective_inode, hash.clone());
+                            store.insert_by_inode(effective_dev, effective_inode, hash.clone());
                         }
                         store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
-                        store.insert(&job.binary_path, hash.clone());
+                        if job.mnt_ns_id == 0 {
+                            store.insert(&job.binary_path, hash.clone());
+                        }
                         if let Some(identity) = identity {
                             store.insert_by_identity(identity, hash.clone());
                         }
@@ -960,6 +963,11 @@ pub struct ReusableNormalizer {
     seq_counter: std::sync::atomic::AtomicU64,
     hash_store: Arc<HashStore>,
     hash_enricher: Option<Arc<AsyncHashEnricher>>,
+    cached_clock_dispersion: std::sync::atomic::AtomicU32,
+    last_clock_sample_ns: std::sync::atomic::AtomicU64,
+    loss_ledger: Option<Arc<crate::backpressure::LossAccountingLedger>>,
+    last_dropped_counter: std::sync::atomic::AtomicU32,
+    drop_signaled: std::sync::atomic::AtomicBool,
 }
 
 impl Default for ReusableNormalizer {
@@ -975,6 +983,11 @@ impl ReusableNormalizer {
 
     pub fn with_hash_store(hash_store: Arc<HashStore>) -> Self {
         let cached_boot_uuid = read_system_boot_uuid();
+        let initial_dispersion = kargus_common::clock::ClockQualityAssessor::assess_clock(
+            &kargus_common::clock::SystemClockQualityAssessor,
+        )
+        .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
+        .unwrap_or(1_000_000);
         Self {
             // Pre-allocate 64 KB capacity (INV-E07 ceiling)
             encode_buf: BytesMut::with_capacity(65536),
@@ -983,6 +996,58 @@ impl ReusableNormalizer {
             seq_counter: std::sync::atomic::AtomicU64::new(1),
             hash_store,
             hash_enricher: None,
+            cached_clock_dispersion: std::sync::atomic::AtomicU32::new(initial_dispersion),
+            last_clock_sample_ns: std::sync::atomic::AtomicU64::new(0),
+            loss_ledger: None,
+            last_dropped_counter: std::sync::atomic::AtomicU32::new(0),
+            drop_signaled: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub fn with_loss_ledger(mut self, ledger: Arc<crate::backpressure::LossAccountingLedger>) -> Self {
+        self.loss_ledger = Some(ledger);
+        self
+    }
+
+    pub fn set_loss_ledger(&mut self, ledger: Arc<crate::backpressure::LossAccountingLedger>) {
+        self.loss_ledger = Some(ledger);
+    }
+
+    pub fn has_drop_state(&self) -> bool {
+        self.drop_signaled.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn clear_drop_state(&self) {
+        self.drop_signaled.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn get_clock_dispersion(&self, now_ns: u64) -> u32 {
+        const CLOCK_ASSESSMENT_INTERVAL_NS: u64 = 100_000_000; // 100 ms throttle
+        let last_sample = self.last_clock_sample_ns.load(std::sync::atomic::Ordering::Relaxed);
+        if last_sample == 0 || now_ns.saturating_sub(last_sample) >= CLOCK_ASSESSMENT_INTERVAL_NS {
+            if self
+                .last_clock_sample_ns
+                .compare_exchange(
+                    last_sample,
+                    now_ns,
+                    std::sync::atomic::Ordering::Relaxed,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+            {
+                let dispersion = kargus_common::clock::ClockQualityAssessor::assess_clock(
+                    &kargus_common::clock::SystemClockQualityAssessor,
+                )
+                .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
+                .unwrap_or(1_000_000);
+                self.cached_clock_dispersion
+                    .store(dispersion, std::sync::atomic::Ordering::Relaxed);
+                dispersion
+            } else {
+                self.cached_clock_dispersion.load(std::sync::atomic::Ordering::Relaxed)
+            }
+        } else {
+            self.cached_clock_dispersion.load(std::sync::atomic::Ordering::Relaxed)
         }
     }
 
@@ -1010,6 +1075,26 @@ impl ReusableNormalizer {
         record: &KargusEventRecord,
         receive_time_ns: u64,
     ) -> std::io::Result<ObservationEvent> {
+        const MAX_SANE_MONOTONIC_TIMESTAMP_NS: u64 = 10_000_000_000_000_000_000;
+        if record.timestamp_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "record timestamp exceeds 10^19 ns sanity ceiling",
+            ));
+        }
+
+        if record.dropped_counter > 0 {
+            let prev = self.last_dropped_counter.load(std::sync::atomic::Ordering::Relaxed);
+            if record.dropped_counter > prev {
+                let delta = (record.dropped_counter - prev) as u64;
+                self.last_dropped_counter.store(record.dropped_counter, std::sync::atomic::Ordering::Relaxed);
+                self.drop_signaled.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(ref ledger) = self.loss_ledger {
+                    ledger.record_kernel_batch(0, delta);
+                }
+            }
+        }
+
         let now_ns = try_boottime_now_ns()?;
 
         let host_boot_uuid = if record.anchor.host_boot_uuid != [0u8; 16] {
@@ -1042,11 +1127,7 @@ impl ReusableNormalizer {
         let validity_time_ns = receive_time_ns.saturating_add(10_000_000_000);
 
         // 5-Point Temporal Coordinate Binding (INV-E03, ADR-0017, VULN-07)
-        let clock_dispersion_ns = kargus_common::clock::ClockQualityAssessor::assess_clock(
-            &kargus_common::clock::SystemClockQualityAssessor,
-        )
-        .map(|a| a.uncertainty_ns.min(u32::MAX as u64) as u32)
-        .unwrap_or(1_000_000);
+        let clock_dispersion_ns = self.get_clock_dispersion(now_ns);
 
         let temporal = TemporalCoordinate {
             event_time_ns,
@@ -1091,15 +1172,15 @@ impl ReusableNormalizer {
                                     .get_by_identity(&identity)
                                     .unwrap_or_default();
                             }
-                            let inode = {
+                            let (dev, inode) = {
                                 #[cfg(unix)]
                                 {
                                     use std::os::unix::fs::MetadataExt;
-                                    meta.ino()
+                                    (meta.dev(), meta.ino())
                                 }
                                 #[cfg(not(unix))]
                                 {
-                                    0u64
+                                    (0u64, 0u64)
                                 }
                             };
                             let file_size = meta.len();
@@ -1127,14 +1208,16 @@ impl ReusableNormalizer {
                                             .insert_by_identity(identity, fast_hash.clone());
                                     }
                                     if inode > 0 {
-                                        self.hash_store.insert_by_inode(inode, fast_hash.clone());
+                                        self.hash_store.insert_by_inode(dev, inode, fast_hash.clone());
                                     }
                                     self.hash_store.insert_scoped(
                                         record.anchor.mnt_ns_id,
                                         &binary_path,
                                         fast_hash.clone(),
                                     );
-                                    self.hash_store.insert(&binary_path, fast_hash.clone());
+                                    if record.anchor.mnt_ns_id == 0 {
+                                        self.hash_store.insert(&binary_path, fast_hash.clone());
+                                    }
                                     sha256_binary = fast_hash;
                                 }
                             } else if let Some(ref enricher) = self.hash_enricher {
@@ -1627,6 +1710,19 @@ mod tests {
 
         assert_eq!(store.get_scoped(4026531841, "/bin/sh"), Some(hash_a));
         assert_eq!(store.get_scoped(4026531842, "/bin/sh"), Some(hash_b));
+
+        // Global unscoped cache must NOT be polluted
+        assert_eq!(store.get("/bin/sh"), None);
+        assert_eq!(store.get_scoped(0, "/bin/sh"), None);
+
+        // Inode cache keyed on (dev, inode): same inode on different devices must not collide
+        let dev1_hash = vec![0x03u8; 32];
+        let dev2_hash = vec![0x04u8; 32];
+        store.insert_by_inode(100, 42, dev1_hash.clone());
+        store.insert_by_inode(200, 42, dev2_hash.clone());
+
+        assert_eq!(store.get_by_inode(100, 42), Some(dev1_hash));
+        assert_eq!(store.get_by_inode(200, 42), Some(dev2_hash));
     }
 
     #[test]
@@ -1710,4 +1806,29 @@ mod tests {
 
         let _ = std::fs::remove_file(temp_bin);
     }
+
+    #[test]
+    fn test_normalizer_rejects_timestamp_at_or_above_sanity_ceiling() {
+        let normalizer = ReusableNormalizer::new();
+        const CEILING: u64 = 10_000_000_000_000_000_000;
+
+        let record_exact = KargusEventRecord {
+            timestamp_ns: CEILING,
+            ..Default::default()
+        };
+        assert!(
+            normalizer.normalize(&record_exact, 1000).is_err(),
+            "Normalizer must reject exact 10^19 ns"
+        );
+
+        let record_above = KargusEventRecord {
+            timestamp_ns: CEILING + 1,
+            ..Default::default()
+        };
+        assert!(
+            normalizer.normalize(&record_above, 1000).is_err(),
+            "Normalizer must reject > 10^19 ns"
+        );
+    }
 }
+

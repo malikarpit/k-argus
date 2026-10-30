@@ -144,9 +144,8 @@ fn test_pmu_subsystem_evaluation_and_authority_boundary() {
 
     // Invariant: Non-compensatory safety invariant & authority separation
     // PMU events alone must NEVER possess autonomous containment authority.
-    assert_eq!(
-        subsystem.is_autonomous_containment_permitted(),
-        false,
+    assert!(
+        !subsystem.is_autonomous_containment_permitted(),
         "SECURITY INVARIANT VIOLATION: PMU signals must never directly authorize kernel drops"
     );
 }

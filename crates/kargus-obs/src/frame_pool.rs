@@ -100,7 +100,8 @@ impl FrameBuilder {
     // Preserve the builder on failure without boxing or allocating on this path.
     #[allow(clippy::result_large_err)]
     pub fn freeze(mut self, len: usize) -> Result<FrameLease, Self> {
-        if !(4..=FRAME_BYTES).contains(&len) {
+        // Enforce Peer-Zero wire policy: reject frames without payload (< 5 bytes)
+        if !(5..=FRAME_BYTES).contains(&len) {
             return Err(self);
         }
         self.lease.len = len;
@@ -200,14 +201,14 @@ mod tests {
         let pool = FramePool::new(2);
         assert_eq!(pool.storage_bytes(), 2 * FRAME_BYTES);
         let mut one = pool.try_acquire().unwrap();
-        one.storage()[..4].copy_from_slice(b"test");
-        let lease = one.freeze(4).ok().unwrap();
+        one.storage()[..5].copy_from_slice(b"test1");
+        let lease = one.freeze(5).ok().unwrap();
         let copy = lease.clone();
         let second = pool.try_acquire().unwrap();
         assert!(pool.try_acquire().is_none());
         drop(lease);
         assert!(pool.try_acquire().is_none());
-        assert_eq!(copy.bytes(), b"test");
+        assert_eq!(copy.bytes(), b"test1");
         drop(copy);
         let next = pool.try_acquire().unwrap();
         assert!(pool.try_acquire().is_none());
@@ -220,13 +221,24 @@ mod tests {
         let pool = FramePool::new(1);
         for index in 0..1000u32 {
             let mut slot = pool.try_acquire().unwrap();
-            slot.storage()[..4].copy_from_slice(&index.to_be_bytes());
-            let lease = slot.freeze(4).ok().unwrap();
+            slot.storage()[..8].copy_from_slice(&((index as u64).to_be_bytes()));
+            let lease = slot.freeze(8).ok().unwrap();
             let copy = lease.clone();
-            let thread = std::thread::spawn(move || assert_eq!(copy.bytes(), index.to_be_bytes()));
+            let thread = std::thread::spawn(move || assert_eq!(copy.bytes(), (index as u64).to_be_bytes()));
             drop(lease);
             thread.join().unwrap();
             assert!(pool.try_acquire().is_some());
         }
+    }
+    #[test]
+    fn test_reject_empty_zero_byte_frame() {
+        let pool = FramePool::new(1);
+        let b1 = pool.try_acquire().unwrap();
+        assert!(b1.freeze(0).is_err());
+        let b2 = pool.try_acquire().unwrap();
+        assert!(b2.freeze(4).is_err());
+        let mut b3 = pool.try_acquire().unwrap();
+        b3.storage()[..5].copy_from_slice(b"valid");
+        assert!(b3.freeze(5).is_ok());
     }
 }

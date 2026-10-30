@@ -136,6 +136,9 @@ pub struct ActionContract {
     pub max_blast_radius: u32,
     pub conflict_domain: String,
     pub undo_saga_instruction: Option<ContainmentInstruction>,
+    pub undo_saga_id: Option<String>,
+    pub lease_timeout_ms: u64,
+    pub autonomous_thaw_on_lease_timeout: bool,
 }
 
 impl ActionContract {
@@ -150,6 +153,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: Some(ContainmentInstruction::Thaw),
+                undo_saga_id: Some(format!("saga:thaw:{}", target_scope)),
+                lease_timeout_ms: 10_000,
+                autonomous_thaw_on_lease_timeout: true,
             },
             ContainmentInstruction::Thaw => Self {
                 instruction,
@@ -159,6 +165,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::Isolate => Self {
                 instruction,
@@ -168,6 +177,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("netns:{}", target_scope),
                 undo_saga_instruction: Some(ContainmentInstruction::Release),
+                undo_saga_id: Some(format!("saga:release:{}", target_scope)),
+                lease_timeout_ms: 10_000,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::Release => Self {
                 instruction,
@@ -177,6 +189,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("netns:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::BpfBlock => Self {
                 instruction,
@@ -186,6 +201,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: Some(ContainmentInstruction::BpfRelease),
+                undo_saga_id: Some(format!("saga:bpf-release:{}", target_scope)),
+                lease_timeout_ms: 10_000,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::BpfRelease => Self {
                 instruction,
@@ -195,6 +213,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::Terminate => Self {
                 instruction,
@@ -204,6 +225,9 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("process:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::ForceTerminate => Self {
                 instruction,
@@ -213,6 +237,9 @@ impl ActionContract {
                 max_blast_radius: 5,
                 conflict_domain: format!("cgroup:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
             ContainmentInstruction::Restore => Self {
                 instruction,
@@ -222,8 +249,23 @@ impl ActionContract {
                 max_blast_radius: 1,
                 conflict_domain: format!("workload:{}", target_scope),
                 undo_saga_instruction: None,
+                undo_saga_id: None,
+                lease_timeout_ms: 0,
+                autonomous_thaw_on_lease_timeout: false,
             },
         }
+    }
+
+    /// Returns true if this contract specifies an autonomous thaw on lease expiration.
+    pub fn triggers_autonomous_thaw_on_lease_timeout(&self) -> bool {
+        self.autonomous_thaw_on_lease_timeout
+            && self.tier == ContainmentTier::E1ReversibleFreeze
+            && self.undo_saga_instruction == Some(ContainmentInstruction::Thaw)
+    }
+
+    /// Returns the autonomous undo saga ID if configured.
+    pub fn undo_saga_id(&self) -> Option<&str> {
+        self.undo_saga_id.as_deref()
     }
 }
 
@@ -270,6 +312,12 @@ mod tests {
             freeze_contract.undo_saga_instruction,
             Some(ContainmentInstruction::Thaw)
         );
+        assert_eq!(
+            freeze_contract.undo_saga_id(),
+            Some("saga:thaw:test-container")
+        );
+        assert_eq!(freeze_contract.lease_timeout_ms, 10_000);
+        assert!(freeze_contract.triggers_autonomous_thaw_on_lease_timeout());
         assert_eq!(freeze_contract.conflict_domain, "cgroup:test-container");
 
         let isolate_contract =
@@ -278,11 +326,20 @@ mod tests {
             isolate_contract.undo_saga_instruction,
             Some(ContainmentInstruction::Release)
         );
+        assert_eq!(
+            isolate_contract.undo_saga_id(),
+            Some("saga:release:test-pod")
+        );
+        assert_eq!(isolate_contract.lease_timeout_ms, 10_000);
+        assert!(!isolate_contract.triggers_autonomous_thaw_on_lease_timeout());
 
         let force_kill =
             ActionContract::for_instruction(ContainmentInstruction::ForceTerminate, "rogue-cgroup");
         assert_eq!(force_kill.tier, ContainmentTier::E4WorkloadDestruction);
         assert_eq!(force_kill.undo_saga_instruction, None);
+        assert_eq!(force_kill.undo_saga_id(), None);
+        assert_eq!(force_kill.lease_timeout_ms, 0);
+        assert!(!force_kill.triggers_autonomous_thaw_on_lease_timeout());
     }
 
     #[test]

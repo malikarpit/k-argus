@@ -131,7 +131,7 @@ fn local_pool_caps_immutable_batch_leases_at_thirty_two() {
     let mut leases = Vec::new();
     for _ in 0..32 {
         let builder = pool.try_acquire().expect("all fixed slots are available");
-        leases.push(builder.freeze(4).ok().unwrap());
+        leases.push(builder.freeze(5).ok().unwrap());
     }
     assert_eq!(LOCAL_FRAME_SLOTS, LOCAL_V2_BATCH_SIZE);
     assert!(pool.try_acquire().is_none(), "the 33rd lease exceeds capacity");
