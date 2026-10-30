@@ -10,6 +10,7 @@
 #include <csignal>
 #include <span>
 #include <string>
+#include <stdexcept>
 #include <vector>
 
 #include <fcntl.h>
@@ -420,6 +421,55 @@ void test_record_capacity_and_wrap_recovery() {
   assert(bytes_read == 89);
 }
 
+struct Inventory {
+  EvidenceArchive* archive{};
+  std::vector<EvidenceArchive::RecordView> records;
+};
+bool inventory(void* context, const EvidenceArchive::RecordView& record) {
+  auto& state=*static_cast<Inventory*>(context);
+  EvidenceArchive::RecordView inspected;
+  assert(state.archive->inspect(record.reference, inspected)==EvidenceArchive::Status::kOk);
+  assert(inspected.pins==record.pins && inspected.observed_boottime_ns==record.observed_boottime_ns);
+  assert(state.archive->pin(record.reference)==EvidenceArchive::Status::kBusy);
+  assert(state.archive->unpin(record.reference)==EvidenceArchive::Status::kBusy);
+  assert(state.archive->visit_committed(inventory,context)==EvidenceArchive::Status::kBusy);
+  state.records.push_back(record);return true;
+}
+bool stopped_inventory(void*, const EvidenceArchive::RecordView&) {return false;}
+bool throwing_inventory(void*, const EvidenceArchive::RecordView&) {throw std::runtime_error("owned inventory failure");}
+void test_exact_owner_inventory_is_read_only_and_complete() {
+  TempDir dir;EvidenceArchive archive(config(dir.file()));
+  EvidenceArchive::ArchiveRef first,second;
+  for(std::uint64_t i=1;i<=2;++i) {
+    EvidenceArchive::Reservation reservation;EvidenceArchive::ArchiveRef reference;
+    const auto bytes=payload(32,static_cast<std::uint8_t>(i));
+    assert(archive.prepare(bytes,i,reservation)==EvidenceArchive::Status::kOk);
+    assert(archive.commit(reservation,reference)==EvidenceArchive::Status::kOk);
+    (i==1?first:second)=reference;
+  }
+  assert(archive.pin(first)==EvidenceArchive::Status::kOk);
+  assert(archive.pin(first)==EvidenceArchive::Status::kOk);
+  Inventory state{&archive,{}};
+  assert(archive.visit_committed(inventory,&state)==EvidenceArchive::Status::kOk);
+  assert(state.records.size()==2 && state.records[0].reference.generation==first.generation);
+  assert(state.records[0].pins==2 && state.records[1].pins==0);
+  assert(archive.visit_committed(stopped_inventory,nullptr)==EvidenceArchive::Status::kUnknown);
+  assert(archive.visit_committed(throwing_inventory,nullptr)==EvidenceArchive::Status::kUnknown);
+  assert(archive.unpin(first)==EvidenceArchive::Status::kOk);
+  EvidenceArchive::RecordView inspected;
+  assert(archive.inspect(first,inspected)==EvidenceArchive::Status::kOk && inspected.pins==1);
+  EvidenceArchive::Reservation pending;const auto bytes=payload(8,3);
+  assert(archive.prepare(bytes,3,pending)==EvidenceArchive::Status::kOk);
+  assert(archive.visit_committed(inventory,&state)==EvidenceArchive::Status::kUnknown);
+  assert(archive.cancel(pending)==EvidenceArchive::Status::kOk);
+  assert(archive.unpin(first)==EvidenceArchive::Status::kOk);
+  assert(archive.reclaim(60'000'000'004ULL,4)==EvidenceArchive::Status::kOk);
+  assert(archive.inspect(first,inspected)==EvidenceArchive::Status::kStaleReference);
+  assert(inspected.reference.generation==0);
+  state.records.clear();
+  assert(archive.visit_committed(inventory,&state)==EvidenceArchive::Status::kOk && state.records.empty());
+}
+
 }  // namespace
 
 int main() {
@@ -434,4 +484,5 @@ int main() {
   test_nofollow_parents_private_mode_and_header_corruption();
   test_corrupt_latest_superblock_never_rolls_back_state();
   test_record_capacity_and_wrap_recovery();
+  test_exact_owner_inventory_is_read_only_and_complete();
 }

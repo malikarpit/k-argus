@@ -222,6 +222,77 @@ AdmissionParticipant::Status AdmissionParticipant::commit_observation(
   return Status::kIncomplete;
 }
 
+bool AdmitReservationToken::cancel() noexcept {
+  bool ok = true;
+  if (proposal_active_ && proposal_pool_ != nullptr) {
+    proposal_pool_->cancel(proposal_reservation_);
+    proposal_active_ = false;
+  }
+  if (counterfactual_active_ && counterfactual_pool_ != nullptr) {
+    counterfactual_pool_->cancel(counterfactual_reservation_);
+    counterfactual_active_ = false;
+  }
+  if (traversal_active_ && traversal_pool_ != nullptr) {
+    traversal_pool_->cancel(traversal_scratch_);
+    traversal_active_ = false;
+  }
+  if (window_active_ && window_pool_ != nullptr) {
+    window_pool_->cancel(window_reservation_);
+    window_active_ = false;
+  }
+  if (participant_active_ && participant_ != nullptr) {
+    if (participant_reservation_.token != 0) {
+      participant_->cancel_exec(participant_reservation_);
+    }
+    participant_active_ = false;
+  }
+  if (retained_ != nullptr) {
+    switch (retained_kind_) {
+      case RetainedKind::kExec:
+        retained_->cancel_exec(compact_reservation_);
+        break;
+      case RetainedKind::kExit:
+        retained_->cancel_exit(exit_reservation_);
+        break;
+      case RetainedKind::kLifetimes:
+        retained_->cancel_lifetimes(lifetime_reservation_);
+        break;
+      case RetainedKind::kNone:
+        break;
+    }
+    retained_kind_ = RetainedKind::kNone;
+  }
+  if (archive_pin_active_ && archive_ != nullptr) {
+    (void)archive_->unpin(preview_);
+    archive_pin_active_ = false;
+  }
+  if (archive_active_ && archive_ != nullptr) {
+    if (archive_->cancel(archive_reservation_) != EvidenceArchive::Status::kOk) {
+      ok = false;
+    }
+    archive_active_ = false;
+  }
+  return ok;
+}
+
+void AdmitReservationToken::disarm() noexcept {
+  archive_ = nullptr;
+  archive_active_ = false;
+  archive_pin_active_ = false;
+  retained_ = nullptr;
+  retained_kind_ = RetainedKind::kNone;
+  participant_ = nullptr;
+  participant_active_ = false;
+  window_pool_ = nullptr;
+  window_active_ = false;
+  traversal_pool_ = nullptr;
+  traversal_active_ = false;
+  counterfactual_pool_ = nullptr;
+  counterfactual_active_ = false;
+  proposal_pool_ = nullptr;
+  proposal_active_ = false;
+}
+
 ReceivingStore::ReceivingStore(LocalV2Replay& replay, EvidenceArchive& archive,
     RetainedState& retained, const ProtoDecoder::TrustedEvidenceKeys& trusted_keys,
     AdmissionParticipant& participant)
@@ -267,9 +338,13 @@ ReceivingStore::Outcome ReceivingStore::receive_observation(
   return receive(signed_envelope, trusted_now_boottime_ns, receipt, false);
 }
 
-ReceivingStore::Outcome ReceivingStore::receive(
+ReceivingStore::Outcome ReceivingStore::prepare_admission(
     std::span<const std::uint8_t> signed_envelope,
-    std::uint64_t trusted_now_boottime_ns, Receipt& receipt, bool exec_only) {
+    std::uint64_t trusted_now_boottime_ns,
+    AdmitReservationToken& out_token,
+    Receipt& receipt,
+    bool exec_only) {
+  out_token.cancel();
   receipt = {};
   bool unknown_notified = false;
   auto mark_context_incomplete = [&]() {
@@ -339,6 +414,18 @@ ReceivingStore::Outcome ReceivingStore::receive(
   if (replay_.history_uncertain()) mark_context_incomplete();
   if (prior) {
     receipt.outcome = replay_outcome(*prior);
+    if (*prior == LocalV2Replay::Status::AlreadyCommitted) {
+      const auto confirmed = participant_.confirm_prior_admission(*verified, signer, payload_hash);
+      if (confirmed != AdmissionParticipant::Status::kOk) {
+        receipt.outcome = participant_outcome(confirmed);
+        if (receipt.outcome == Outcome::kUnknown) {
+          replay_.mark_history_uncertain();
+          mark_context_incomplete();
+          pending_ = true;
+        }
+        return receipt.outcome;
+      }
+    }
     if (*prior == LocalV2Replay::Status::AlreadyCommitted &&
         has_incomplete_retained_context(evidence, retained_))
       mark_context_incomplete();
@@ -389,23 +476,19 @@ ReceivingStore::Outcome ReceivingStore::receive(
     }
     return receipt.outcome;
   }
-  auto cancel_archive = [&]() {
-    if (archive_.cancel(archive_reservation) != EvidenceArchive::Status::kOk) {
-      replay_.mark_history_uncertain();
-      mark_context_incomplete();
-      return false;
-    }
-    return true;
-  };
 
   EvidenceArchive::ArchiveRef preview{};
   if (archive_.describe_pending(archive_reservation, preview) != EvidenceArchive::Status::kOk) {
-    cancel_archive();
+    (void)archive_.cancel(archive_reservation);
     replay_.mark_history_uncertain();
     mark_context_incomplete();
     pending_ = true;
     return receipt.outcome = Outcome::kUnknown;
   }
+
+  AdmitReservationToken token;
+  token.set_archive_reservation(archive_, archive_reservation, preview);
+
   RetainedState::EvidenceRef compact_evidence{};
   compact_evidence.append_log_offset = preview.absolute_offset;
   compact_evidence.archive_generation = preview.generation;
@@ -413,21 +496,6 @@ ReceivingStore::Outcome ReceivingStore::receive(
   compact_evidence.producer_epoch = evidence.producer_epoch;
   compact_evidence.sequence = evidence.producer_sequence;
   compact_evidence.digest = preview.digest;
-
-  RetainedState::Reservation compact_reservation{};
-  bool compact_active = false;
-  RetainedState::ExitReservation exit_reservation{};
-  bool exit_active = false;
-  RetainedState::LifetimeReservation lifetime_reservation{};
-  bool lifetime_active = false;
-  auto cancel_retained = [&]() {
-    if (compact_active) retained_.cancel_exec(compact_reservation);
-    if (exit_active) retained_.cancel_exit(exit_reservation);
-    if (lifetime_active) retained_.cancel_lifetimes(lifetime_reservation);
-    compact_active = false;
-    exit_active = false;
-    lifetime_active = false;
-  };
 
   if (evidence.exec_payload) {
     if (evidence.exec_payload->traversal_uncertainty ||
@@ -440,7 +508,7 @@ ReceivingStore::Outcome ReceivingStore::receive(
       mark_context_incomplete();
     else if (context_status != RetainedState::Status::kOk &&
              context_status != RetainedState::Status::kNotFound) {
-      if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+      if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
       return receipt.outcome = retained_outcome(context_status);
     }
     RetainedState::ExecInput compact_input{};
@@ -451,10 +519,11 @@ ReceivingStore::Outcome ReceivingStore::receive(
     compact_input.signer_id = signer;
     compact_input.archive_reference_owned = true;
     compact_input.context_incomplete = receipt.context_incomplete;
+    RetainedState::Reservation compact_reservation{};
     const auto compact_prepared = retained_.prepare_exec(
         compact_input, trusted_now_boottime_ns, compact_reservation);
     if (compact_prepared != RetainedState::Status::kOk) {
-      if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+      if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
       if (compact_prepared == RetainedState::Status::kDuplicate) {
         replay_.mark_history_uncertain();
         mark_context_incomplete();
@@ -462,7 +531,7 @@ ReceivingStore::Outcome ReceivingStore::receive(
       }
       return receipt.outcome = retained_outcome(compact_prepared);
     }
-    compact_active = true;
+    token.set_compact_reservation(retained_, compact_reservation);
   } else if (evidence.lifecycle_payload && evidence.lifecycle_payload->is_exit()) {
     bool prior_context_incomplete{};
     const auto context_status = retained_.lifetime_context_incomplete(
@@ -471,19 +540,20 @@ ReceivingStore::Outcome ReceivingStore::receive(
       mark_context_incomplete();
     else if (context_status != RetainedState::Status::kOk &&
              context_status != RetainedState::Status::kNotFound) {
-      if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+      if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
       return receipt.outcome = retained_outcome(context_status);
     }
+    RetainedState::ExitReservation exit_reservation{};
     const auto exit_prepared = retained_.prepare_exit(anchor,
         evidence.lifecycle_payload->event_time_ns, trusted_now_boottime_ns,
         true, exit_reservation);
     if (exit_prepared != RetainedState::Status::kOk) {
-      if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+      if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
       if (exit_prepared == RetainedState::Status::kNotFound)
         return receipt.outcome = Outcome::kIncomplete;
       return receipt.outcome = retained_outcome(exit_prepared);
     }
-    exit_active = true;
+    token.set_exit_reservation(retained_, exit_reservation);
   } else {
     std::array<RetainedState::LifetimeObservation, 2> observations{};
     observations[0] = {anchor, context.observed};
@@ -493,7 +563,7 @@ ReceivingStore::Outcome ReceivingStore::receive(
       auto& child = observations[1].anchor;
       if (!decode_boot_id(lifecycle.child_host_boot_uuid, child.host_boot_id) ||
           !decode_cgroup_id(lifecycle.child_cgroup_uuid, child.cgroup_id)) {
-        if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+        if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
         return receipt.outcome = Outcome::kInvalidCausality;
       }
       child.birth_boottime_ns = lifecycle.child_birth_time_ns;
@@ -503,15 +573,16 @@ ReceivingStore::Outcome ReceivingStore::receive(
       observation_count = 2;
     }
     bool lifetime_context_incomplete{};
+    RetainedState::LifetimeReservation lifetime_reservation{};
     const auto lifetime_prepared = retained_.prepare_lifetimes(
         std::span<const RetainedState::LifetimeObservation>(observations.data(),
                                                              observation_count),
         trusted_now_boottime_ns, lifetime_context_incomplete, lifetime_reservation);
     if (lifetime_prepared != RetainedState::Status::kOk) {
-      if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+      if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
       return receipt.outcome = retained_outcome(lifetime_prepared);
     }
-    lifetime_active = true;
+    token.set_lifetimes_reservation(retained_, lifetime_reservation);
     if (lifetime_context_incomplete) mark_context_incomplete();
   }
 
@@ -521,25 +592,28 @@ ReceivingStore::Outcome ReceivingStore::receive(
     participant_prepared = participant_.prepare_observation(
         *verified, compact_evidence, trusted_now_boottime_ns, participant_reservation);
   } catch (const std::exception&) {
-    if (participant_reservation.token != 0) participant_.cancel_exec(participant_reservation);
-    cancel_retained();
-    cancel_archive();
+    if (participant_reservation.token != 0) {
+      token.set_participant_reservation(participant_, participant_reservation);
+    }
+    token.cancel();
     replay_.mark_history_uncertain();
     mark_context_incomplete();
     return receipt.outcome = Outcome::kUnknown;
   } catch (...) {
-    if (participant_reservation.token != 0) participant_.cancel_exec(participant_reservation);
-    cancel_retained();
-    cancel_archive();
+    if (participant_reservation.token != 0) {
+      token.set_participant_reservation(participant_, participant_reservation);
+    }
+    token.cancel();
     replay_.mark_history_uncertain();
     mark_context_incomplete();
     return receipt.outcome = Outcome::kUnknown;
   }
+  if (participant_reservation.token != 0) {
+    token.set_participant_reservation(participant_, participant_reservation);
+  }
   if (participant_prepared != AdmissionParticipant::Status::kOk) {
     const auto outcome = participant_outcome(participant_prepared);
-    if (participant_reservation.token != 0) participant_.cancel_exec(participant_reservation);
-    cancel_retained();
-    if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
     if (participant_prepared == AdmissionParticipant::Status::kUnknown) {
       replay_.mark_history_uncertain();
       mark_context_incomplete();
@@ -547,22 +621,91 @@ ReceivingStore::Outcome ReceivingStore::receive(
     }
     return receipt.outcome = outcome;
   }
-  bool participant_active = true;
-  auto cancel_participant = [&]() {
-    if (participant_active) {
-      participant_.cancel_exec(participant_reservation);
-      participant_active = false;
+  token.set_participant_reservation(participant_, participant_reservation);
+
+  // 4. Analytical Window Reservation (F7 / Problem 2)
+  const auto target = "cgroup:" + std::string(context.cgroup);
+  const std::size_t estimated_window_bytes = sizeof(EvidenceItemView) + target.size() + 128;
+  AnalyticalWindowReservation window_res{};
+  const auto window_prep = window_pool_.prepare(target, estimated_window_bytes, window_res, trusted_now_boottime_ns);
+  if (window_prep != AnalyticalWindowPool::Status::kOk) {
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
+    return receipt.outcome = Outcome::kResourceLimit;
+  }
+  token.set_window_reservation(window_pool_, window_res);
+
+  // 5. DAG Traversal Scratch Reservation (F7 / Problem 1)
+  DAGTraversalScratch traversal_res{};
+  const auto traversal_prep = traversal_pool_.prepare(traversal_res);
+  if (traversal_prep != DAGTraversalScratchPool::Status::kOk) {
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
+    return receipt.outcome = Outcome::kResourceLimit;
+  }
+  token.set_traversal_scratch(traversal_pool_, traversal_res);
+
+  // 6. Counterfactual Reservation (F7 / Problem 4)
+  CounterfactualReservation cf_res{};
+  const auto cf_prep = counterfactual_pool_.prepare(cf_res);
+  if (cf_prep != CounterfactualReservationPool::Status::kOk) {
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
+    return receipt.outcome = Outcome::kResourceLimit;
+  }
+  token.set_counterfactual_reservation(counterfactual_pool_, cf_res);
+
+  // 7. Proposal Reservation (F7 / Problem 4)
+  ProposalReservation prop_res{};
+  const auto prop_prep = proposal_pool_.prepare(prop_res);
+  if (prop_prep != ProposalReservationPool::Status::kOk) {
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
+    return receipt.outcome = Outcome::kResourceLimit;
+  }
+  token.set_proposal_reservation(proposal_pool_, prop_res);
+
+  AdmitReservationToken::PreparedContext ctx;
+  ctx.verified_evidence = std::move(verified);
+  ctx.signer_id = signer;
+  ctx.boot_id = std::string(context.boot);
+  ctx.producer_epoch = evidence.producer_epoch;
+  ctx.producer_sequence = evidence.producer_sequence;
+  ctx.payload_hash = payload_hash;
+  ctx.compact_evidence = compact_evidence;
+  ctx.context_incomplete = receipt.context_incomplete;
+  ctx.replay_gap = receipt.replay_gap;
+  token.set_context(std::move(ctx));
+
+  out_token = std::move(token);
+  return receipt.outcome = Outcome::kAccepted;
+}
+
+ReceivingStore::Outcome ReceivingStore::commit_admission(
+    AdmitReservationToken token,
+    std::uint64_t trusted_now_boottime_ns,
+    Receipt& receipt) {
+  if (!token.is_valid()) {
+    return receipt.outcome = Outcome::kUnknown;
+  }
+  const auto& ctx = token.context();
+  if (!ctx.verified_evidence.has_value()) {
+    token.cancel();
+    return receipt.outcome = Outcome::kUnknown;
+  }
+  const auto& verified = *ctx.verified_evidence;
+
+  bool unknown_notified = false;
+  auto mark_context_incomplete = [&]() {
+    receipt.context_incomplete = true;
+    if (!unknown_notified) {
+      participant_.mark_unknown();
+      unknown_notified = true;
     }
   };
 
-  auto replay_prepared = replay_.prepare(signer, context.boot,
-      evidence.producer_epoch, evidence.producer_sequence, payload_hash,
+  auto replay_prepared = replay_.prepare(ctx.signer_id, ctx.boot_id,
+      ctx.producer_epoch, ctx.producer_sequence, ctx.payload_hash,
       trusted_now_boottime_ns);
   if (replay_prepared.status != LocalV2Replay::Status::Prepared ||
       !replay_prepared.ticket.has_value()) {
-    cancel_retained();
-    cancel_participant();
-    if (!cancel_archive()) return receipt.outcome = Outcome::kUnknown;
+    if (!token.cancel()) return receipt.outcome = Outcome::kUnknown;
     if (replay_prepared.status == LocalV2Replay::Status::Unknown ||
         replay_prepared.status == LocalV2Replay::Status::Unavailable) {
       replay_.mark_history_uncertain();
@@ -574,58 +717,50 @@ ReceivingStore::Outcome ReceivingStore::receive(
   }
   pending_ = true;
   EvidenceArchive::ArchiveRef committed_evidence{};
-  bool archive_pin_active = false;
   auto uncertain = [&]() {
     replay_.mark_history_uncertain();
     mark_context_incomplete();
-    if (archive_pin_active) {
-      (void)archive_.unpin(committed_evidence);
-      archive_pin_active = false;
-    }
-    cancel_retained();
-    cancel_participant();
+    token.cancel();
     receipt.outcome = Outcome::kUnknown;
     return receipt.outcome;
   };
-  if (replay_prepared.gap) {
+  if (replay_prepared.gap || ctx.replay_gap) {
     replay_.mark_history_uncertain();
     receipt.replay_gap = true;
     mark_context_incomplete();
   }
 
-  if (archive_.commit(archive_reservation, committed_evidence) != EvidenceArchive::Status::kOk)
+  if (archive_.commit(token.archive_reservation(), committed_evidence) != EvidenceArchive::Status::kOk)
     return uncertain();
+  const auto& preview = token.preview();
   if (committed_evidence.absolute_offset != preview.absolute_offset ||
       committed_evidence.generation != preview.generation ||
       committed_evidence.length != preview.length || committed_evidence.digest != preview.digest)
     return uncertain();
 
-  if (compact_active) {
+  if (token.retained_kind() == AdmitReservationToken::RetainedKind::kExec) {
     if (archive_.pin(committed_evidence) != EvidenceArchive::Status::kOk)
       return uncertain();
-    archive_pin_active = true;
+    token.set_archive_pin_active(true);
   }
 
   RetainedState::RevisionRef revision{};
-  if (compact_active) {
-    if (retained_.commit_exec(compact_reservation, revision) != RetainedState::Status::kOk)
+  if (token.retained_kind() == AdmitReservationToken::RetainedKind::kExec) {
+    if (retained_.commit_exec(token.compact_reservation(), revision) != RetainedState::Status::kOk)
       return uncertain();
-    compact_active = false;
-    archive_pin_active = false;
-  } else if (exit_active) {
-    if (retained_.commit_exit(exit_reservation) != RetainedState::Status::kOk)
+    token.set_archive_pin_active(false);
+  } else if (token.retained_kind() == AdmitReservationToken::RetainedKind::kExit) {
+    if (retained_.commit_exit(token.exit_reservation()) != RetainedState::Status::kOk)
       return uncertain();
-    exit_active = false;
-  } else if (lifetime_active) {
-    if (retained_.commit_lifetimes(lifetime_reservation) != RetainedState::Status::kOk)
+  } else if (token.retained_kind() == AdmitReservationToken::RetainedKind::kLifetimes) {
+    if (retained_.commit_lifetimes(token.lifetime_reservation()) != RetainedState::Status::kOk)
       return uncertain();
-    lifetime_active = false;
   }
 
   AdmissionParticipant::Status participant_committed = AdmissionParticipant::Status::kUnknown;
   try {
-    participant_committed = participant_.commit_observation(*verified,
-        participant_reservation, revision);
+    participant_committed = participant_.commit_observation(verified,
+        token.participant_reservation(), revision);
   } catch (const std::exception&) {
     return uncertain();
   } catch (...) {
@@ -634,13 +769,39 @@ ReceivingStore::Outcome ReceivingStore::receive(
   if (participant_committed != AdmissionParticipant::Status::kOk) return uncertain();
 
   if (!replay_.commit(*replay_prepared.ticket)) return uncertain();
-  if (!participant_.finalize_observation(participant_reservation)) return uncertain();
-  participant_active = false;
+  if (!participant_.finalize_observation(token.participant_reservation())) return uncertain();
+
+  if (token.has_window()) {
+    window_pool_.commit(const_cast<AnalyticalWindowReservation&>(token.window_reservation()), trusted_now_boottime_ns);
+  }
+  if (token.has_traversal_scratch()) {
+    traversal_pool_.commit(token.traversal_scratch());
+  }
+  if (token.has_counterfactual()) {
+    counterfactual_pool_.commit(const_cast<CounterfactualReservation&>(token.counterfactual_reservation()));
+  }
+  if (token.has_proposal()) {
+    proposal_pool_.commit(const_cast<ProposalReservation&>(token.proposal_reservation()));
+  }
+
+  token.disarm();
   pending_ = false;
   receipt.outcome = Outcome::kAccepted;
   receipt.revision = revision;
   receipt.evidence = committed_evidence;
   return receipt.outcome;
+}
+
+ReceivingStore::Outcome ReceivingStore::receive(
+    std::span<const std::uint8_t> signed_envelope,
+    std::uint64_t trusted_now_boottime_ns, Receipt& receipt, bool exec_only) {
+  AdmitReservationToken token;
+  const auto prep = prepare_admission(signed_envelope, trusted_now_boottime_ns,
+                                      token, receipt, exec_only);
+  if (prep != Outcome::kAccepted) {
+    return prep;
+  }
+  return commit_admission(std::move(token), trusted_now_boottime_ns, receipt);
 }
 
 }  // namespace kargus::assess

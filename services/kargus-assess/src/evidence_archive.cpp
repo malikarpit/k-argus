@@ -165,6 +165,7 @@ struct EvidenceArchive::Impl {
   Status recovery{Status::kOk};
   std::uint32_t recovered_pinned_records{};
   bool poisoned{};
+  mutable bool inspecting{};
   bool pending_active{};
   std::uint64_t pending_token{};
   Super super{};
@@ -451,6 +452,7 @@ EvidenceArchive::Status EvidenceArchive::prepare(std::span<const std::uint8_t> s
     std::uint64_t observed_boottime_ns, Reservation& out) {
   auto& state = *impl_;
   if (state.open_status != Status::kOk) return state.open_status;
+  if (state.inspecting) return Status::kBusy;
   if (state.poisoned || state.recovery == Status::kUnknown) return Status::kUnknown;
   if (state.pending_active || state.super.has_pending) return Status::kUnknown;
   if (signed_bytes.empty() || signed_bytes.size() > state.config.scratch_capacity ||
@@ -559,6 +561,7 @@ EvidenceArchive::Status EvidenceArchive::describe_pending(Reservation reservatio
 
 EvidenceArchive::Status EvidenceArchive::commit(Reservation reservation, ArchiveRef& out) {
   auto& state = *impl_;
+  if (state.inspecting) return Status::kBusy;
   if (state.open_status != Status::kOk) return state.open_status;
   if (state.poisoned || state.recovery == Status::kUnknown) return Status::kUnknown;
   if (!state.pending_active || reservation.token == 0 || reservation.token != state.pending_token)
@@ -600,6 +603,7 @@ EvidenceArchive::Status EvidenceArchive::commit(Reservation reservation, Archive
 
 EvidenceArchive::Status EvidenceArchive::cancel(Reservation reservation) {
   auto& state = *impl_;
+  if (state.inspecting) return Status::kBusy;
   if (state.open_status != Status::kOk) return state.open_status;
   if (state.poisoned || state.recovery == Status::kUnknown) return Status::kUnknown;
   if (!state.pending_active || reservation.token == 0 || reservation.token != state.pending_token)
@@ -662,6 +666,7 @@ EvidenceArchive::Status EvidenceArchive::read_into(const ArchiveRef& ref,
 
 EvidenceArchive::Status EvidenceArchive::pin(const ArchiveRef& ref) {
   auto& state = *impl_;
+  if (state.inspecting) return Status::kBusy;
   if (state.open_status != Status::kOk) return state.open_status;
   if (state.poisoned) return Status::kUnknown;
   Impl::Frame frame{};
@@ -675,6 +680,7 @@ EvidenceArchive::Status EvidenceArchive::pin(const ArchiveRef& ref) {
 
 EvidenceArchive::Status EvidenceArchive::unpin(const ArchiveRef& ref) {
   auto& state = *impl_;
+  if (state.inspecting) return Status::kBusy;
   if (state.open_status != Status::kOk) return state.open_status;
   if (state.poisoned) return Status::kUnknown;
   Impl::Frame frame{};
@@ -686,9 +692,71 @@ EvidenceArchive::Status EvidenceArchive::unpin(const ArchiveRef& ref) {
   return state.write_updated_frame(ring_offset, frame);
 }
 
+EvidenceArchive::Status EvidenceArchive::inspect(const ArchiveRef& ref, RecordView& out) const {
+  out = {};
+  const auto& state = *impl_;
+  if (state.open_status != Status::kOk) return state.open_status;
+  if (state.poisoned) return Status::kUnknown;
+  Impl::Frame frame{};
+  std::uint64_t offset{};
+  const auto status = state.validate_ref(ref, frame, offset);
+  if (status != Status::kOk) return status;
+  out = {ref, frame.observed_ns, frame.pins};
+  return Status::kOk;
+}
+
+EvidenceArchive::Status EvidenceArchive::visit_committed(RecordVisitor visitor, void* context) const {
+  const auto& state = *impl_;
+  if (state.open_status != Status::kOk) return state.open_status;
+  if (state.inspecting) return Status::kBusy;
+  if (state.poisoned || state.recovery != Status::kOk || state.super.has_pending)
+    return Status::kUnknown;
+  if (!visitor) return Status::kInvalidInput;
+  struct InspectionScope {
+    bool& flag;
+    explicit InspectionScope(bool& value) : flag(value) { flag = true; }
+    ~InspectionScope() { flag = false; }
+  } scope(state.inspecting);
+  auto offset = state.super.head;
+  auto remaining = state.super.used;
+  auto generation = state.super.reclaimed_generation;
+  std::uint32_t count{};
+  while (remaining != 0) {
+    const auto to_end = state.super.ring_bytes - offset;
+    if (to_end < kFrameBytes) {
+      if (remaining < to_end) return Status::kCorrupt;
+      remaining -= to_end; offset = 0; continue;
+    }
+    Impl::Frame frame{};
+    if (!state.read_frame(offset, frame) || frame.total > to_end || frame.total > remaining)
+      return Status::kCorrupt;
+    if (frame.state == kWrap) {
+      if (frame.total != to_end || frame.length != 0) return Status::kCorrupt;
+    } else {
+      if (frame.state != kCommitted || frame.generation <= generation ||
+          frame.generation >= state.super.next_generation || count == state.super.count ||
+          frame.length > state.config.scratch_capacity ||
+          !read_full(state.fd, state.scratch.get(), frame.length, kDataStart + offset + kFrameBytes))
+        return frame.state == kPending ? Status::kUnknown : Status::kCorrupt;
+      const auto digest = blake3(std::span<const std::uint8_t>(state.scratch.get(), frame.length));
+      if (digest != frame.digest) return Status::kCorrupt;
+      RecordView record{{kDataStart + offset + kFrameBytes, frame.generation,
+                         frame.length, frame.digest}, frame.observed_ns, frame.pins};
+      try {
+        if (!visitor(context, record)) return Status::kUnknown;
+      } catch (...) { return Status::kUnknown; }
+      generation = frame.generation; ++count;
+    }
+    remaining -= frame.total; offset += frame.total;
+    if (offset == state.super.ring_bytes) offset = 0;
+  }
+  return count == state.super.count && offset == state.super.tail ? Status::kOk : Status::kCorrupt;
+}
+
 EvidenceArchive::Status EvidenceArchive::reclaim(std::uint64_t now_boottime_ns,
     std::uint64_t validated_retention_floor_boottime_ns) {
   auto& state = *impl_;
+  if (state.inspecting) return Status::kBusy;
   if (state.open_status != Status::kOk) return state.open_status;
   if (state.poisoned || state.recovery == Status::kUnknown || state.super.has_pending)
     return Status::kUnknown;

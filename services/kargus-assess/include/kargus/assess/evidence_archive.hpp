@@ -50,6 +50,12 @@ class EvidenceArchive {
     std::uint32_t length{};
     std::array<std::uint8_t, 32> digest{};
   };
+  struct RecordView {
+    ArchiveRef reference{};
+    std::uint64_t observed_boottime_ns{};
+    std::uint32_t pins{};
+  };
+  using RecordVisitor = bool (*)(void*, const RecordView&);
 
   explicit EvidenceArchive(const Config& config);
   ~EvidenceArchive();
@@ -72,6 +78,11 @@ class EvidenceArchive {
                    std::size_t& bytes_read);
   Status pin(const ArchiveRef& ref);
   Status unpin(const ArchiveRef& ref);
+  Status inspect(const ArchiveRef& ref, RecordView& out) const;
+  // Read-only complete inventory for owner reconciliation. Incomplete/pending
+  // storage or a stopped/throwing callback never yields a successful scan.
+  // Callback mutation and nested scans are refused; this is not authentication.
+  Status visit_committed(RecordVisitor visitor, void* context) const;
   // The caller validates the floor; this component enforces monotonic BOOTTIME
   // and floor <= now-60s. Only FIFO, committed, unpinned records at or below
   // the floor can be reclaimed. Pending state blocks reuse as UNKNOWN.

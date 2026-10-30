@@ -24,6 +24,7 @@
 #include <sys/prctl.h>
 #endif
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <unistd.h>
 #include <unordered_map>
 #include "blake3.h"
@@ -66,6 +67,7 @@ void enforce_no_new_privs() {
 } // namespace
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/baseline_b0.hpp"
+#include "kargus/assess/observation_claim.hpp"
 #include "kargus/assess/ipc_server.hpp"
 #include "kargus/assess/local_replay.hpp"
 #include "kargus/assess/local_v2_replay.hpp"
@@ -328,12 +330,18 @@ std::string compute_consequence_certificate_hash(
 
     hash_u32(&cert_hasher, proposal.action_type);
 
+    // Canonicalize IEEE 754 negative zero to positive zero before bit
+    // conversion (SEC-ZONE3-FLOAT-001).  Without this, -0.0 (sign bit=1,
+    // 0x8000000000000000) and +0.0 (0x0) produce diverging certificate
+    // hashes despite comparing equal, breaking cross-zone binding.
     double avail = proposal.estimated_availability_impact;
+    if (avail == 0.0) avail = 0.0;
     uint64_t avail_bits;
     std::memcpy(&avail_bits, &avail, sizeof(avail_bits));
     hash_u64(&cert_hasher, avail_bits);
 
     double sec = proposal.estimated_security_benefit;
+    if (sec == 0.0) sec = 0.0;
     uint64_t sec_bits;
     std::memcpy(&sec_bits, &sec, sizeof(sec_bits));
     hash_u64(&cert_hasher, sec_bits);
@@ -1116,6 +1124,12 @@ int main(int argc, char* argv[]) {
                 config.lifetime_capacity = profile->lifetime_capacity;
                 config.revision_capacity = profile->revision_capacity;
                 config.resource_capacity = profile->resource_capacity;
+                const auto required_arena_bytes =
+                    kargus::assess::RetainedState::required_allocation_bytes(config);
+                if (!required_arena_bytes || *required_arena_bytes > 32'000'000ULL) {
+                    std::cerr << "[FATAL] error_code=RESOURCE_LIMIT retained arena exceeds node ceiling before allocation\n";
+                    return kRuntimeUnavailable;
+                }
                 local_retained = std::make_unique<kargus::assess::RetainedState>(config);
                 if (local_retained->allocated_bytes() > 32'000'000ULL) {
                     std::cerr << "[FATAL] error_code=RESOURCE_LIMIT retained arena alone exceeds node ceiling\n";
@@ -1338,10 +1352,27 @@ int main(int argc, char* argv[]) {
                                     // An empty proposal set means no rule fired. It cannot
                                     // establish a positive benign claim, especially when
                                     // earlier process or ancestry context is incomplete.
+                                    std::optional<std::string> producer_replica;
+                                    if (!proposals.empty()) {
+                                        producer_replica = LocalV2Replay::producer_replica_id(
+                                            event.host_boot_uuid, work->verified_signer_key_id,
+                                            work->producer_epoch);
+                                        if (!producer_replica) return false;
+                                    }
+                                    if (!proposals.empty()) {
+                                        const auto claim = kargus::assess::record_observation_risk(reg, entity,
+                                            proposals, now, *producer_replica, work->producer_sequence);
+                                        if (claim != kargus::assess::ObservationClaimStatus::Recorded &&
+                                            claim != kargus::assess::ObservationClaimStatus::AlreadyRecorded)
+                                            return false;
+                                    }
+                                    bool work_context_incomplete = work->context_incomplete;
+                                    if (reg.status() == kargus::assess::EpistemicStatus::DEGRADED_UNRESOLVED || reg.is_shield_triggered()) {
+                                        work_context_incomplete = true;
+                                        local_participant->mark_unknown();
+                                    }
                                     for (auto& proposal : proposals) {
-                                        reg.update(entity, "MALICIOUS", proposal.estimated_security_benefit, now,
-                                            event.host_boot_uuid, work->producer_sequence);
-                                        if (work->context_incomplete || reg.is_shield_triggered())
+                                        if (work_context_incomplete || reg.is_shield_triggered())
                                             proposal.require_human_override = true;
                                         std::cout << "[ASSESS] proposal_id=" << proposal.proposal_id
                                                   << " rule_id=" << proposal.rule_id

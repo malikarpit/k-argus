@@ -103,7 +103,9 @@ std::vector<std::uint8_t> make_signed_observation(
     ProtoDecoder::TrustedEvidenceKeys& trusted_keys,
     std::uint64_t birth_time_ns = 1'000'000,
     std::uint64_t child_birth_time_ns = 1'050'000,
-    std::uint32_t child_pid = 4343) {
+    std::uint32_t child_pid = 4343,
+    std::uint64_t validity_time_ns = 10'000'000,
+    std::uint64_t base_time_ns = 1'100'000) {
   std::vector<std::uint8_t> anchor;
   encode_string(1, kBoot, anchor);
   encode_string(2, kCgroup, anchor);
@@ -151,12 +153,12 @@ std::vector<std::uint8_t> make_signed_observation(
   }
 
   std::vector<std::uint8_t> temporal;
-  const auto event_time = 1'100'000 + sequence * 100'000;
+  const auto event_time = base_time_ns + sequence * 100'000;
   encode_integer(1, event_time, temporal);
   encode_integer(2, event_time + 100'000, temporal);
   encode_integer(3, event_time + 200'000, temporal);
   encode_integer(4, event_time + 300'000, temporal);
-  encode_integer(5, 10'000'000, temporal);
+  encode_integer(5, validity_time_ns, temporal);
 
   std::vector<std::uint8_t> observation;
   encode_string(1, "event-" + std::to_string(sequence), observation);
@@ -214,8 +216,10 @@ std::vector<std::uint8_t> make_signed_observation(
 
 std::vector<std::uint8_t> make_signed_exec(
     std::uint64_t sequence, ProtoDecoder::TrustedEvidenceKeys& trusted_keys,
-    std::uint64_t birth_time_ns = 1'000'000) {
-  return make_signed_observation(TestModality::kExec, sequence, trusted_keys, birth_time_ns);
+    std::uint64_t birth_time_ns = 1'000'000,
+    std::uint64_t validity_time_ns = 10'000'000) {
+  return make_signed_observation(TestModality::kExec, sequence, trusted_keys,
+                                 birth_time_ns, 1'050'000, 4343, validity_time_ns);
 }
 
 std::array<std::uint8_t, 16> boot_bytes() {
@@ -237,6 +241,18 @@ RetainedState::Config retained_config() {
 }
 
 struct Participant final : AdmissionParticipant {
+  Status prior_status{Status::kOk};
+  mutable unsigned confirmations{};
+  mutable bool prior_inputs_valid{true};
+  Status confirm_prior_admission(const VerifiedEvidence& evidence,
+      const RetainedState::SignerId& signer,const LocalV2Replay::Digest& payload)const noexcept override {
+    ++confirmations;
+    const auto& parsed=evidence.get();
+    prior_inputs_valid=prior_inputs_valid && parsed.producer_epoch!=0 && parsed.producer_sequence!=0 &&
+      signer==hash_bytes({reinterpret_cast<const uint8_t*>(parsed.verified_signer_key_id.data()),parsed.verified_signer_key_id.size()}) &&
+      payload==hash_bytes(parsed.raw_payload);
+    return prior_status;
+  }
   bool reject_prepare{};
   bool reject_commit{};
   bool throw_prepare{};
@@ -1149,7 +1165,564 @@ void test_fork_causality_refusal_leaves_replay_and_archive_unconsumed() {
   assert(participant.commits == 1 && archive.live_records() == 1);
 }
 
+void test_prior_admission_confirmation_is_required() {
+  for(const auto modality:{TestModality::kExec,TestModality::kConnect,TestModality::kFile,TestModality::kFork}) {
+    TempDir dir;ProtoDecoder::TrustedEvidenceKeys keys;
+    const auto frame=make_signed_observation(modality,1,keys);
+    LocalV2Replay replay;std::string error;
+    assert(replay.open(dir.file("replay"),kBoot,5'000'000,error));
+    EvidenceArchive archive({dir.file("archive"),1<<20,128,65536});
+    RetainedState retained(retained_config());Participant participant;
+    ReceivingStore store(replay,archive,retained,keys,participant);ReceivingStore::Receipt receipt{};
+    assert(store.receive_observation(frame,5'000'001,receipt)==ReceivingStore::Outcome::kAccepted);
+    assert(participant.confirmations==0 && participant.prepares==1 && participant.commits==1);
+    auto forged=frame;forged.back()^=1;
+    assert(store.receive_observation(forged,5'000'002,receipt)==ReceivingStore::Outcome::kUnauthenticated);
+    assert(participant.confirmations==0);
+    const std::array<std::pair<AdmissionParticipant::Status,ReceivingStore::Outcome>,4> cases{{
+      {AdmissionParticipant::Status::kResourceLimit,ReceivingStore::Outcome::kResourceLimit},
+      {AdmissionParticipant::Status::kIncomplete,ReceivingStore::Outcome::kIncomplete},
+      {AdmissionParticipant::Status::kInvalidCausality,ReceivingStore::Outcome::kInvalidCausality},
+      {AdmissionParticipant::Status::kOk,ReceivingStore::Outcome::kDuplicate}}};
+    for(size_t i=0;i<cases.size();++i){
+      participant.prior_status=cases[i].first;
+      assert(store.receive_observation(frame,5'000'010+i,receipt)==cases[i].second);
+      assert(participant.confirmations==i+1 && participant.prior_inputs_valid);
+      assert(participant.prepares==1 && participant.commits==1 && participant.finalizations==1);
+      assert(archive.live_records()==1 && replay.pending_count()==0);
+    }
+    participant.prior_status=AdmissionParticipant::Status::kUnknown;
+    assert(store.receive_observation(frame,5'000'020,receipt)==ReceivingStore::Outcome::kUnknown && receipt.context_incomplete);
+    const auto fresh=make_signed_observation(modality,2,keys);
+    participant.prior_status=AdmissionParticipant::Status::kOk;
+    assert(store.receive_observation(fresh,5'000'021,receipt)==ReceivingStore::Outcome::kUnknown);
+    assert(participant.prepares==1 && participant.commits==1 && archive.live_records()==1);
+    // A new receiving context stands in for separately validated recovery in
+    // this component oracle. Actual process/journal recovery is a later gate.
+    ReceivingStore recovered(replay,archive,retained,keys,participant);
+    assert(recovered.receive_observation(frame,5'000'022,receipt)==ReceivingStore::Outcome::kDuplicate);
+    assert(participant.prepares==1 && participant.commits==1);
+    assert(recovered.receive_observation(fresh,5'000'023,receipt)==ReceivingStore::Outcome::kAccepted);
+    assert(participant.prepares==2 && participant.commits==2 && archive.live_records()==2);
+  }
+}
+
+void test_replay_commit_without_receiving_witness_is_not_admission() {
+  TempDir dir;ProtoDecoder::TrustedEvidenceKeys keys;const auto frame=make_signed_exec(1,keys);
+  const auto verified=ProtoDecoder::parse_and_verify_evidence_object(frame.data(),frame.size(),keys);assert(verified);
+  const auto& parsed=verified->get();
+  const auto signer=hash_bytes({reinterpret_cast<const uint8_t*>(parsed.verified_signer_key_id.data()),parsed.verified_signer_key_id.size()});
+  LocalV2Replay replay;std::string error;assert(replay.open(dir.file("replay"),kBoot,5'000'000,error));
+  const auto pending=replay.prepare(signer,kBoot,7,1,hash_bytes(parsed.raw_payload),5'000'001);
+  assert(pending.ticket && replay.commit(*pending.ticket));
+  EvidenceArchive archive({dir.file("archive"),1<<20,128,65536});RetainedState retained(retained_config());
+  Participant participant;participant.prior_status=AdmissionParticipant::Status::kUnknown;
+  ReceivingStore store(replay,archive,retained,keys,participant);ReceivingStore::Receipt receipt{};
+  assert(store.receive_exec(frame,5'000'002,receipt)==ReceivingStore::Outcome::kUnknown);
+  assert(participant.confirmations==1 && participant.prior_inputs_valid && participant.prepares==0 && participant.commits==0);
+  assert(archive.live_records()==0 && retained.live_lifetimes()==0 && retained.live_revisions()==0);
+}
+
+void test_admit_reservation_token_move_and_cancellation() {
+  TempDir dir;
+  ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+  auto envelope1 = make_signed_exec(1, trusted_keys);
+  auto envelope2 = make_signed_exec(2, trusted_keys);
+  LocalV2Replay replay;
+  std::string error;
+  assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+  EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+  RetainedState retained(retained_config());
+  Participant participant;
+  ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+  ReceivingStore::Receipt receipt{};
+
+  // 1. Prepare envelope1 and verify token state before PENDING
+  AdmitReservationToken token1;
+  assert(store.prepare_admission(envelope1, 5'000'000, token1, receipt, true) ==
+         ReceivingStore::Outcome::kAccepted);
+  assert(token1.is_valid());
+  assert(token1.has_archive() && token1.has_retained() && token1.has_participant());
+  assert(token1.has_window() && token1.has_traversal_scratch() &&
+         token1.has_counterfactual() && token1.has_proposal());
+  assert(store.window_pool().allocated_bytes() > 0);
+  assert(store.traversal_pool().available_slots() == 31);
+  assert(store.counterfactual_pool().available_slots() == 31);
+  assert(store.proposal_pool().available_slots() == 31);
+  assert(token1.retained_kind() == AdmitReservationToken::RetainedKind::kExec);
+  assert(replay.pending_count() == 0);
+  assert(archive.live_records() == 1);
+  assert(participant.prepares == 1 && participant.commits == 0);
+
+  // 2. Test move construction: token2 takes ownership of token1
+  AdmitReservationToken token2(std::move(token1));
+  assert(!token1.is_valid());
+  assert(token2.is_valid());
+  assert(token2.has_archive() && token2.has_retained() && token2.has_participant());
+  assert(token2.has_window() && token2.has_traversal_scratch() &&
+         token2.has_counterfactual() && token2.has_proposal());
+
+  // 3. Test explicit cancel() on token2
+  assert(token2.cancel());
+  assert(!token2.is_valid());
+  assert(store.window_pool().allocated_bytes() == 0);
+  assert(store.traversal_pool().available_slots() == 32);
+  assert(store.counterfactual_pool().available_slots() == 32);
+  assert(store.proposal_pool().available_slots() == 32);
+  assert(participant.cancels == 1);
+  assert(archive.live_records() == 0 && retained.live_lifetimes() == 0 && retained.live_revisions() == 0);
+  assert(replay.pending_count() == 0);
+
+  // 4. Re-admit envelope1: should succeed with zero duplicate error
+  assert(store.receive_exec(envelope1, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+  assert(archive.live_records() == 1 && retained.live_lifetimes() == 1 && retained.live_revisions() == 1);
+  assert(participant.commits == 1);
+
+  // 5. Test move assignment and scope-exit cancellation
+  {
+    AdmitReservationToken token3;
+    assert(store.prepare_admission(envelope2, 5'000'002, token3, receipt, true) ==
+           ReceivingStore::Outcome::kAccepted);
+    assert(token3.is_valid());
+    AdmitReservationToken token4;
+    token4 = std::move(token3);
+    assert(!token3.is_valid());
+    assert(token4.is_valid());
+    // token4 goes out of scope here: destructor must invoke cancel() safely
+  }
+  assert(participant.cancels == 2);
+  assert(archive.live_records() == 1 && retained.live_revisions() == 1);
+  assert(replay.pending_count() == 0);
+
+  // 6. envelope2 was cancelled before PENDING; re-submitting must succeed
+  assert(store.receive_exec(envelope2, 5'000'003, receipt) == ReceivingStore::Outcome::kAccepted);
+  assert(archive.live_records() == 2 && retained.live_revisions() == 2);
+  assert(participant.commits == 2);
+}
+
+void test_independent_resource_exhaustion_and_recovery() {
+  // Case A: EvidenceArchive capacity exhaustion and recovery
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto first = make_signed_observation(TestModality::kFile, 1, trusted_keys);
+    auto second = make_signed_observation(TestModality::kFile, 2, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 1, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // First observation commits and fills the single archive slot (1/1)
+    assert(store.receive_observation(first, 5'000'000, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+
+    // Second observation is refused with kResourceLimit due to archive capacity
+    assert(store.receive_observation(second, 5'000'001, receipt) == ReceivingStore::Outcome::kResourceLimit);
+    assert(replay.pending_count() == 0);
+    assert(archive.live_records() == 1);
+
+    // Reclaim past retention window (file observation has no retained pin, archive frees slot)
+    const auto due = 5'000'000 + RetainedState::kRequiredRetentionNs + 1;
+    const auto reclaimed = store.reclaim(due);
+    assert(reclaimed.retained_status == RetainedState::Status::kOk);
+    assert(reclaimed.archive_status == EvidenceArchive::Status::kOk);
+    assert(archive.live_records() == 0);
+
+    // Now submit a fresh observation at time > due: succeeds cleanly!
+    auto third = make_signed_observation(TestModality::kFile, 3, trusted_keys,
+                                         due + 500'000, 1'050'000, 4343,
+                                         due + 50'000'000, due + 1'000'000);
+    const auto now_after_reclaim = due + 2'000'000;
+    assert(store.receive_observation(third, now_after_reclaim, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+  }
+
+  // Case B: RetainedState revision capacity exhaustion and recovery
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto exec_env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    auto cfg = retained_config();
+    cfg.revision_capacity = 1;
+    RetainedState retained(cfg);
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Hold the single revision slot with an uncommitted reservation
+    RetainedState::Reservation blocking_rev{};
+    RetainedState::ExecInput input{};
+    input.anchor.host_boot_id = boot_bytes();
+    input.anchor.cgroup_id[0] = 99;
+    input.anchor.birth_boottime_ns = 1'000'000;
+    input.anchor.host_pid = 9999;
+    input.anchor.mount_namespace_id = 4026531840ULL;
+    input.resource_key = "/usr/bin/blocking";
+    input.observed_boottime_ns = 1'200'000;
+    input.signer_id[0] = 9;
+    input.evidence.append_log_offset = 64;
+    input.evidence.archive_generation = 1;
+    input.evidence.length = 128;
+    input.evidence.producer_epoch = 1;
+    input.evidence.sequence = 1;
+    assert(retained.prepare_exec(input, 5'000'000, blocking_rev) == RetainedState::Status::kOk);
+    assert(retained.live_revisions() == 0);
+
+    // Exec refused due to revision capacity limit
+    assert(store.receive_exec(exec_env, 5'000'001, receipt) == ReceivingStore::Outcome::kResourceLimit);
+    assert(replay.pending_count() == 0);
+    assert(retained.live_revisions() == 0);
+
+    // Cancel the blocking reservation to restore capacity
+    assert(retained.cancel_exec(blocking_rev) == RetainedState::Status::kOk);
+    assert(retained.live_revisions() == 0);
+
+    // Now re-submit exact same exec: succeeds cleanly!
+    assert(store.receive_exec(exec_env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(retained.live_revisions() == 1);
+  }
+
+  // Case C: RetainedState lifetime capacity exhaustion and recovery
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto exec_env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    auto cfg = retained_config();
+    cfg.lifetime_capacity = 1;
+    RetainedState retained(cfg);
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Hold the single lifetime slot with an uncommitted lifetime reservation
+    RetainedState::LifetimeReservation blocking_life{};
+    RetainedState::LifetimeObservation obs{};
+    obs.anchor.host_boot_id = boot_bytes();
+    obs.anchor.cgroup_id[0] = 88;
+    obs.anchor.birth_boottime_ns = 1'000'000;
+    obs.anchor.host_pid = 8888;
+    obs.anchor.mount_namespace_id = 4026531840ULL;
+    obs.observed_boottime_ns = 1'200'000;
+    bool context_incomplete = false;
+    assert(retained.prepare_lifetimes(std::span(&obs, 1), 5'000'000, context_incomplete, blocking_life) ==
+           RetainedState::Status::kOk);
+    assert(retained.live_lifetimes() == 0);
+
+    // Exec refused due to lifetime capacity limit
+    assert(store.receive_exec(exec_env, 5'000'001, receipt) == ReceivingStore::Outcome::kResourceLimit);
+    assert(replay.pending_count() == 0);
+    assert(retained.live_lifetimes() == 0);
+
+    // Cancel the blocking reservation to restore capacity
+    assert(retained.cancel_lifetimes(blocking_life) == RetainedState::Status::kOk);
+    assert(retained.live_lifetimes() == 0);
+
+    // Now re-submit exact same exec: succeeds cleanly!
+    assert(store.receive_exec(exec_env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(retained.live_lifetimes() == 1);
+  }
+
+  // Case D: AdmissionParticipant work capacity exhaustion and recovery
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto exec_env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    participant.reject_prepare = true;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    assert(store.receive_exec(exec_env, 5'000'000, receipt) == ReceivingStore::Outcome::kResourceLimit);
+    assert(replay.pending_count() == 0);
+    assert(participant.cancels == 1);
+    assert(archive.live_records() == 0 && retained.live_revisions() == 0);
+
+    participant.reject_prepare = false;
+
+    // Re-submit exact same exec: succeeds cleanly!
+    assert(store.receive_exec(exec_env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1 && retained.live_revisions() == 1);
+    assert(participant.commits == 1);
+  }
+}
+
+void test_f7_complete_all_resource_admit_reservation_token() {
+  // Test Case 1: Comprehensive all-resource reservation acquisition, move, and cancel
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    AdmitReservationToken token;
+    assert(store.prepare_admission(env, 5'000'000, token, receipt, true) ==
+           ReceivingStore::Outcome::kAccepted);
+    assert(token.is_valid());
+    // Verify all 7 resources are held
+    assert(token.has_archive());
+    assert(token.has_retained());
+    assert(token.has_participant());
+    assert(token.has_window());
+    assert(token.has_traversal_scratch());
+    assert(token.has_counterfactual());
+    assert(token.has_proposal());
+
+    // Verify replay WAL is completely uncommitted (pending_count == 0)
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+
+    // Verify scratch buffers are pre-allocated and accessible
+    assert(token.traversal_scratch().buffer != nullptr);
+    assert(token.counterfactual_reservation().buffer != nullptr);
+    assert(token.proposal_reservation().buffer != nullptr);
+    assert(token.window_reservation().bytes > 0);
+
+    // Cancel token: all resources must rollback safely in reverse order
+    assert(token.cancel());
+    assert(!token.is_valid());
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    assert(store.window_pool().allocated_bytes() == 0);
+    assert(store.traversal_pool().available_slots() == 32);
+    assert(store.counterfactual_pool().available_slots() == 32);
+    assert(store.proposal_pool().available_slots() == 32);
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+
+    // Clean retry succeeds with zero duplicate error
+    assert(store.receive_exec(env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+    assert(participant.commits == 1);
+  }
+
+  // Test Case 2: Analytical Window capacity saturation leaves replay WAL uncommitted
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env1 = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Artificially saturate window capacity to 0 bytes
+    store.window_pool().set_capacity(10000, 0);
+
+    AdmitReservationToken token;
+    assert(store.prepare_admission(env1, 5'000'000, token, receipt, true) ==
+           ReceivingStore::Outcome::kResourceLimit);
+    assert(!token.is_valid());
+    // Replay WAL MUST NOT be committed
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    // Upstream archive, retained, participant reservations rolled back in reverse order
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+    assert(participant.cancels == 1);
+
+    // Restore window capacity
+    store.window_pool().set_capacity(10000, 32 * ProtoDecoder::MAX_FRAME_SIZE);
+
+    // Retry exact same envelope: must succeed cleanly without replay rejection
+    assert(store.receive_exec(env1, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+    assert(participant.commits == 1);
+  }
+
+  // Test Case 3: DAG Traversal Scratch exhaustion leaves replay WAL uncommitted
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Exhaust scratch pool
+    store.traversal_pool().set_capacity(0);
+
+    AdmitReservationToken token;
+    assert(store.prepare_admission(env, 5'000'000, token, receipt, true) ==
+           ReceivingStore::Outcome::kResourceLimit);
+    assert(!token.is_valid());
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+    assert(participant.cancels == 1);
+    assert(store.window_pool().allocated_bytes() == 0);
+
+    // Restore scratch capacity
+    store.traversal_pool().set_capacity(32);
+
+    // Clean retry succeeds
+    assert(store.receive_exec(env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+    assert(participant.commits == 1);
+  }
+
+  // Test Case 4: Counterfactual reservation exhaustion leaves replay WAL uncommitted
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Exhaust counterfactual reservation pool
+    store.counterfactual_pool().set_capacity(0);
+
+    AdmitReservationToken token;
+    assert(store.prepare_admission(env, 5'000'000, token, receipt, true) ==
+           ReceivingStore::Outcome::kResourceLimit);
+    assert(!token.is_valid());
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+    assert(participant.cancels == 1);
+    assert(store.window_pool().allocated_bytes() == 0);
+    assert(store.traversal_pool().available_slots() == 32);
+
+    // Restore counterfactual capacity
+    store.counterfactual_pool().set_capacity(32);
+
+    // Clean retry succeeds
+    assert(store.receive_exec(env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+  }
+
+  // Test Case 5: Proposal buffer reservation exhaustion leaves replay WAL uncommitted
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    // Exhaust proposal pool
+    store.proposal_pool().set_capacity(0);
+
+    AdmitReservationToken token;
+    assert(store.prepare_admission(env, 5'000'000, token, receipt, true) ==
+           ReceivingStore::Outcome::kResourceLimit);
+    assert(!token.is_valid());
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+    assert(participant.cancels == 1);
+    assert(store.window_pool().allocated_bytes() == 0);
+    assert(store.traversal_pool().available_slots() == 32);
+    assert(store.counterfactual_pool().available_slots() == 32);
+
+    // Restore proposal capacity
+    store.proposal_pool().set_capacity(32);
+
+    // Clean retry succeeds
+    assert(store.receive_exec(env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+  }
+
+  // Test Case 6: Scope-exit RAII cancellation rolls back all 7 resources
+  {
+    TempDir dir;
+    ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+    auto env = make_signed_exec(1, trusted_keys);
+    LocalV2Replay replay;
+    std::string error;
+    assert(replay.open(dir.file("replay.bin"), kBoot, 5'000'000, error));
+    EvidenceArchive archive({dir.file("archive.bin"), 1 << 20, 16, 65536});
+    RetainedState retained(retained_config());
+    Participant participant;
+    ReceivingStore store(replay, archive, retained, trusted_keys, participant);
+    ReceivingStore::Receipt receipt{};
+
+    {
+      AdmitReservationToken token;
+      assert(store.prepare_admission(env, 5'000'000, token, receipt, true) ==
+             ReceivingStore::Outcome::kAccepted);
+      assert(token.is_valid());
+      assert(store.window_pool().allocated_bytes() > 0);
+      assert(store.traversal_pool().available_slots() == 31);
+      assert(store.counterfactual_pool().available_slots() == 31);
+      assert(store.proposal_pool().available_slots() == 31);
+      // token goes out of scope here: RAII destructor must rollback all resources
+    }
+
+    assert(replay.pending_count() == 0);
+    assert(!replay.history_uncertain());
+    assert(store.window_pool().allocated_bytes() == 0);
+    assert(store.traversal_pool().available_slots() == 32);
+    assert(store.counterfactual_pool().available_slots() == 32);
+    assert(store.proposal_pool().available_slots() == 32);
+    assert(participant.cancels == 1);
+    assert(archive.live_records() == 0);
+    assert(retained.live_revisions() == 0);
+
+    // Re-submission succeeds
+    assert(store.receive_exec(env, 5'000'001, receipt) == ReceivingStore::Outcome::kAccepted);
+    assert(archive.live_records() == 1);
+    assert(retained.live_revisions() == 1);
+  }
+}
+
 int main() {
+  test_admit_reservation_token_move_and_cancellation();
+  test_f7_complete_all_resource_admit_reservation_token();
+  test_independent_resource_exhaustion_and_recovery();
+  test_prior_admission_confirmation_is_required();
+  test_replay_commit_without_receiving_witness_is_not_admission();
   test_reservation_failure_does_not_consume_replay_identity();
   test_post_pending_participant_failure_is_unknown();
   test_replay_commit_failure_cancels_private_participant_work();
