@@ -1,8 +1,11 @@
 // Ordered v2 replay state: component proof only, no receipt/admission claim.
 #include "kargus/assess/local_v2_replay.hpp"
+#include "kargus/assess/crdt.hpp"
+#include "blake3.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <vector>
 #include <csignal>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -11,6 +14,77 @@ using Guard=kargus::assess::LocalV2Replay;
 #define CHECK(x) do{if(!(x)){std::cerr<<"FAILED " #x <<" line "<<__LINE__<<'\n';return 1;}}while(false)
 int main(){
  char pattern[]="/tmp/kargus-v2-replay-XXXXXX";char*made=mkdtemp(pattern);CHECK(made);const std::string root(made),boot="12345678-1234-1234-1234-123456789abc";std::string error;Guard::Digest signer{},payload{};signer[0]=1;payload[0]=9;
+ {
+  Guard::Snapshot snapshot{};Guard unopened;
+  CHECK(unopened.inspect(snapshot)==Guard::InspectionStatus::Unavailable);
+  Guard guard;CHECK(guard.open(root+"/inspection",boot,1000,error));
+  auto bytes=[&](){std::ifstream f(root+"/inspection",std::ios::binary);return std::vector<char>(std::istreambuf_iterator<char>(f),{});};
+  auto before=bytes();CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok);
+  CHECK(snapshot.used_domains==0 && snapshot.validated_time_floor==1000 && !snapshot.history_incomplete);
+  CHECK(std::string(snapshot.boot.data(),snapshot.boot.size())==boot && bytes()==before);
+  auto pending=guard.prepare(signer,boot,4,1,payload,1001);CHECK(pending.ticket);
+  before=bytes();CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok && bytes()==before);
+  CHECK(snapshot.used_domains==1 && snapshot.watermarks[0].signer==signer);
+  CHECK(snapshot.watermarks[0].epoch==4 && snapshot.watermarks[0].sequence==1);
+  CHECK(!snapshot.watermarks[0].committed && snapshot.watermarks[0].pending_records==1);
+  CHECK(guard.commit(*pending.ticket));
+  CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok);
+  CHECK(snapshot.watermarks[0].committed && snapshot.watermarks[0].payload==payload && snapshot.watermarks[0].pending_records==0);
+  for(uint64_t i=2;i<=70;++i){auto p=guard.prepare(signer,boot,4,i,payload,1000+i);CHECK(p.ticket && guard.commit(*p.ticket));}
+  CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok);
+  CHECK(snapshot.watermarks[0].generation==70 && snapshot.watermarks[0].sequence==70);
+  auto unchanged=snapshot;before=bytes();CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok && snapshot==unchanged && bytes()==before);
+  auto different=payload;different[0]^=1;
+  CHECK(guard.inspect_receipt(signer,4,7,payload)==Guard::ReceiptInspection::Committed);
+  CHECK(guard.inspect_receipt(signer,4,7,different)==Guard::ReceiptInspection::Conflict);
+  CHECK(guard.inspect_receipt(signer,4,1,payload)==Guard::ReceiptInspection::NotRetained);
+  CHECK(guard.inspect_receipt(signer,4,70,payload)==Guard::ReceiptInspection::Committed);
+  CHECK(guard.inspect_receipt(signer,4,71,payload)==Guard::ReceiptInspection::NotRetained);
+  CHECK(guard.inspect_receipt(signer,0,1,payload)==Guard::ReceiptInspection::Invalid);
+  CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok&&snapshot==unchanged&&bytes()==before);
+  auto unfinished=guard.prepare(signer,boot,4,71,payload,1071);CHECK(unfinished.ticket);
+  CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok);unchanged=snapshot;before=bytes();
+  CHECK(guard.inspect_receipt(signer,4,71,payload)==Guard::ReceiptInspection::Pending);
+  CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Ok&&snapshot==unchanged&&bytes()==before);
+  // Independently damage the on-disk shared mapping, without using replay APIs.
+  {std::fstream file(root+"/inspection",std::ios::in|std::ios::out|std::ios::binary);file.seekp(Guard::header_bytes+6*Guard::record_bytes+40);file.put('X');}
+  before=bytes();CHECK(guard.inspect(snapshot)==Guard::InspectionStatus::Corrupt);
+  CHECK(snapshot==Guard::Snapshot{} && bytes()==before);
+  CHECK(guard.inspect_receipt(signer,4,70,payload)==Guard::ReceiptInspection::Corrupt&&bytes()==before);
+ }
+ {
+  const auto first=Guard::producer_replica_id(boot,"verified-key",1);
+  const auto restarted=Guard::producer_replica_id(boot,"verified-key",2);
+  const auto rekeyed=Guard::producer_replica_id(boot,"another-verified-key",1);
+  CHECK(first && restarted && rekeyed && *first!=*restarted && *first!=*rekeyed);
+  CHECK(Guard::producer_replica_id(boot,"verified-key",1)==first);
+  CHECK(Guard::producer_replica_id("22345678-1234-1234-1234-123456789abc","verified-key",1)!=first);
+  CHECK(!Guard::producer_replica_id("00000000-0000-0000-0000-000000000000","verified-key",1));
+  CHECK(!Guard::producer_replica_id("12345678_1234-1234-1234-123456789abc","verified-key",1));
+  CHECK(!Guard::producer_replica_id(boot,"",1));CHECK(!Guard::producer_replica_id(boot,"verified-key",0));
+  kargus::assess::EpistemicMultiValueRegister state;
+  state.update("same-lifetime","MALICIOUS",0.8,100,*first,1);
+  state.update("same-lifetime","BENIGN",0.8,101,*restarted,1);
+  CHECK(state.siblings().size()==2 && state.is_shield_triggered());
+  CHECK(state.siblings()[0].dot!=state.siblings()[1].dot);
+  uint64_t encoded{};
+  CHECK(state.checkpoint_bytes(65536,encoded)==kargus::assess::EpistemicMultiValueRegister::CheckpointStatus::kOk);
+  const auto maximum=Guard::producer_replica_id(boot,"verified-key",UINT64_MAX);CHECK(maximum);
+  // Independent byte transcript, including the domain terminator and epoch bits.
+  Guard::Digest key_digest{},digest{};blake3_hasher hasher;blake3_hasher_init(&hasher);
+  const std::string key="verified-key";blake3_hasher_update(&hasher,key.data(),key.size());
+  blake3_hasher_finalize(&hasher,key_digest.data(),key_digest.size());
+  static constexpr char domain[]="kargus.local-producer-stream.v2";
+  std::vector<uint8_t> transcript(domain,domain+sizeof(domain));
+  transcript.insert(transcript.end(),boot.begin(),boot.end());
+  transcript.insert(transcript.end(),key_digest.begin(),key_digest.end());
+  transcript.insert(transcript.end(),8,255);
+  blake3_hasher_init(&hasher);blake3_hasher_update(&hasher,transcript.data(),transcript.size());
+  blake3_hasher_finalize(&hasher,digest.data(),digest.size());
+  const char hex[]="0123456789abcdef";std::string expected="producer:v2:";
+  for(const auto byte:digest){expected.push_back(hex[byte>>4]);expected.push_back(hex[byte&15]);}
+  CHECK(*maximum==expected);
+ }
  {
   Guard guard;CHECK(guard.open(root+"/state",boot,100,error));
   CHECK(!guard.lookup(signer,boot,1,1,payload,100));CHECK(guard.pending_count()==0);

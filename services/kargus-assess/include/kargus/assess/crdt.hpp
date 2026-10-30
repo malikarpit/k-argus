@@ -13,8 +13,19 @@
 #include <iostream>
 #include <cmath>
 #include <optional>
+#include <span>
 
 namespace kargus::assess {
+
+/**
+ * Typed CRDT operation status (F6).
+ */
+enum class CRDTStatus : uint8_t {
+    Success = 0,
+    CapacityExhausted = 1,
+    InvalidReplicaId = 2,
+    MalformedDot = 3
+};
 
 /**
  * Causal Dot d = (replica_id, sequence).
@@ -44,16 +55,19 @@ struct CausalDotHash {
  */
 class DottedVersionVector {
 public:
+    static constexpr size_t MAX_VECTOR_CLOCK_ENTRIES = 256;
+    static constexpr size_t MAX_DETACHED_DOTS = 1024;
+
     DottedVersionVector() = default;
 
     /// Checks if dot d is causally dominated by this context: n <= V[replica] or d in detached_dots
     [[nodiscard]] bool contains(const CausalDot& dot) const noexcept;
 
     /// Adds a dot into the causal context, updating the vector clock contiguous frontier
-    void add_dot(const CausalDot& dot);
+    CRDTStatus add_dot(const CausalDot& dot);
 
     /// Computes context union D' = D1 \cup D2 (commutative, associative, idempotent)
-    [[nodiscard]] DottedVersionVector union_with(const DottedVersionVector& other) const;
+    DottedVersionVector union_with(const DottedVersionVector& other, CRDTStatus* status = nullptr) const;
 
     [[nodiscard]] const std::unordered_map<std::string, uint64_t>& vector_clock() const noexcept {
         return vector_clock_;
@@ -64,6 +78,8 @@ public:
     }
 
 private:
+    friend class EpistemicMultiValueRegister;
+
     std::unordered_map<std::string, uint64_t> vector_clock_;
     std::unordered_set<CausalDot, CausalDotHash> detached_dots_;
 };
@@ -105,21 +121,40 @@ struct StateClaim {
  */
 class EpistemicMultiValueRegister {
 public:
+    using CheckpointWrite = bool (*)(void*, std::span<const uint8_t>);
+    using CheckpointRead = bool (*)(void*, std::span<uint8_t>);
+
+    enum class CheckpointStatus : uint8_t {
+        kOk,
+        kInvalid,
+        kCorrupt,
+        kResourceLimit,
+        kAllocationFailure,
+    };
+
     static constexpr size_t K_MAX_SIBLINGS = 8;
     static constexpr double SHIELD_THRESHOLD = 0.50;
+    static constexpr size_t MAX_VECTOR_CLOCK_ENTRIES = 256;
+    static constexpr size_t MAX_DETACHED_DOTS = 1024;
+    static constexpr size_t MAX_REPLICA_ID_BYTES = 128;
+    static constexpr size_t MAX_ASSERTION_BYTES = 256;
+    static constexpr size_t MAX_TARGET_BYTES = 512;
 
     EpistemicMultiValueRegister() = default;
 
     /// Injects a new local mutation, advancing the causal context
-    void update(const std::string& target,
-                const std::string& assertion,
-                double confidence,
-                uint64_t timestamp_ns,
-                const std::string& replica_id,
-                uint64_t sequence);
+    CRDTStatus update(
+        const std::string& target,
+        const std::string& assertion,
+        double confidence,
+        uint64_t timestamp_ns,
+        const std::string& replica_id,
+        uint64_t sequence);
 
     /// Merges another replica state using semilattice operator (⊔_delta-EMVR)
-    [[nodiscard]] EpistemicMultiValueRegister join(const EpistemicMultiValueRegister& other) const;
+    [[nodiscard]] EpistemicMultiValueRegister join(
+        const EpistemicMultiValueRegister& other,
+        CRDTStatus* status = nullptr) const;
 
     [[nodiscard]] const std::vector<StateClaim>& siblings() const noexcept { return siblings_; }
     [[nodiscard]] const DottedVersionVector& causal_context() const noexcept { return causal_context_; }
@@ -135,6 +170,17 @@ public:
 
     /// Reconstructs register state from protobuf wire format bytes
     [[nodiscard]] static std::optional<EpistemicMultiValueRegister> from_proto_bytes(const uint8_t* data, size_t len);
+
+    /// Encodes exact receiver-private state; this format is not mesh wire data.
+    [[nodiscard]] CheckpointStatus checkpoint_bytes(uint64_t encoded_limit,
+                                                    uint64_t& bytes) const noexcept;
+    [[nodiscard]] CheckpointStatus write_checkpoint(CheckpointWrite callback, void* context,
+                                                    uint64_t encoded_limit) const;
+    /// Imports exact private state only into a pristine, unpublished register.
+    /// Any failure leaves this register semantically empty.
+    [[nodiscard]] CheckpointStatus restore_checkpoint(CheckpointRead callback, void* context,
+                                                      uint64_t exact_encoded_bytes,
+                                                      uint64_t validated_now_boottime_ns);
 
     /// Returns true if acute contradiction requires fail-closed SAFE_HOLD (E0)
     [[nodiscard]] bool is_shield_triggered() const noexcept {

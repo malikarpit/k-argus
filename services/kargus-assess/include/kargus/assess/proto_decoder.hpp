@@ -59,6 +59,42 @@ struct ParsedProcessExec {
 };
 
 /**
+ * Parsed memory mapping observation extracted from the canonical
+ * ObservationEvent (MmapMemoryEvent) wire contract (C05-B04, REQ-OBS-001).
+ */
+struct ParsedMmap {
+    std::string event_id;
+    uint64_t kernel_sequence{0};
+    uint32_t syscall_type{0};
+
+    // 5-Tuple Process Anchor (ADR-0017)
+    std::string host_boot_uuid;
+    std::string cgroup_uuid;
+    uint64_t birth_time_ns{0};
+    uint32_t host_pid{0};
+    uint64_t mnt_ns_id{0};
+    uint32_t uid{0};
+    uint32_t gid{0};
+    std::string comm;
+
+    // 5-Point Temporal Coordinate (Section 0.3)
+    uint64_t event_time_ns{0};
+    uint64_t observed_time_ns{0};
+    uint64_t receive_time_ns{0};
+    uint64_t process_time_ns{0};
+    uint64_t validity_time_ns{0};
+    uint32_t clock_dispersion_ns{0};
+
+    // Mmap Attributes
+    std::string backing_path;
+    uint32_t prot{0};
+    uint32_t flags{0};
+    uint32_t mmap_flags{0};
+    uint64_t addr{0};
+    uint64_t len{0};
+};
+
+/**
  * In-toto DSSE signature entry.
  */
 struct ParsedSignature {
@@ -68,7 +104,7 @@ struct ParsedSignature {
 
 /**
  * Fully parsed EvidenceObject (O2).
- * Holds exactly one typed payload (exec_payload, connect_payload, file_payload, or lifecycle_payload).
+ * Holds exactly one typed payload (exec_payload, connect_payload, file_payload, lifecycle_payload, or mmap_payload).
  */
 struct ParsedEvidence {
     // Selected by successful enrolled-key verification, never by signature order.
@@ -84,6 +120,7 @@ struct ParsedEvidence {
     std::optional<ParsedSocketConnect> connect_payload;
     std::optional<ParsedFileOpen> file_payload;
     std::optional<ParsedLifecycle> lifecycle_payload;
+    std::optional<ParsedMmap> mmap_payload;
 };
 
 /** A parsed evidence object that passed enrolled-key DSSE verification. */
@@ -145,6 +182,11 @@ public:
      */
     static DagNode to_dag_node(const ParsedLifecycle& lifecycle);
 
+    /**
+     * Converts a ParsedMmap into a CausalDagEngine DagNode.
+     */
+    static DagNode to_dag_node(const ParsedMmap& mmap);
+
 private:
     static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
     static bool verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
@@ -158,6 +200,7 @@ private:
     static bool parse_connect_event(const uint8_t* data, size_t len, ParsedSocketConnect& out);
     static bool parse_file_event(const uint8_t* data, size_t len, ParsedFileOpen& out);
     static bool parse_lifecycle_event(const uint8_t* data, size_t len, ParsedLifecycle& out);
+    static bool parse_mmap_event(const uint8_t* data, size_t len, ParsedMmap& out);
     static bool parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out);
 };
 

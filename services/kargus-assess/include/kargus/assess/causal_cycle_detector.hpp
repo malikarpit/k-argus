@@ -121,7 +121,8 @@ public:
                         return GraphValidationResult::MONOTONICITY_VIOLATION;
                     }
 
-                    if (--in_degrees[successor_id - min_id] == 0) {
+                    const size_t idx = successor_id - min_id;
+                    if (in_degrees[idx] > 0 && --in_degrees[idx] == 0) {
                         zero_in_degree_queue.push_back(successor_id);
                     }
                 }
@@ -174,7 +175,7 @@ public:
 
                     auto deg_it = in_degrees.find(successor_id);
                     if (deg_it != in_degrees.end()) {
-                        if (--deg_it->second == 0) {
+                        if (deg_it->second > 0 && --deg_it->second == 0) {
                             zero_in_degree_queue.push_back(successor_id);
                         }
                     }

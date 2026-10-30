@@ -8,6 +8,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -292,6 +294,13 @@ void test_packed_metadata_digest_matches_legacy_streaming_transcript() {
     changed_node = node;
     changed_node.traversal_uncertainty = false;
     assert_metadata_digest_matches_legacy(process, changed_node, baseline);
+    for (unsigned bit = 0; bit < 64; ++bit) {
+        auto full_width = process;
+        full_width.birth_boottime_ns = uint64_t{1} << bit;
+        full_width.mount_namespace_id = ~full_width.birth_boottime_ns;
+        const auto packed = CausalDagEngineMetadataTestAccess::digest(engine, full_width, node);
+        assert(packed == legacy_streaming_metadata_digest(full_width, node));
+    }
 }
 
 void test_projection_duplicate_conflict_and_time_validation() {
@@ -1106,6 +1115,314 @@ void test_projection_retirement_reuses_capacity_for_distinct_anchors() {
     }
 }
 
+void test_storage_accounting_tracks_categories_and_pending_reservations() {
+    CausalDagEngine dag;
+    auto usage = dag.storage_accounting();
+    assert(!usage.overflow);
+    assert(usage.fixed_engine_bytes == sizeof(CausalDagEngine));
+    assert(usage.fixed_metadata_scratch_bytes > 0);
+    assert(usage.fixed_metadata_scratch_bytes <= usage.fixed_engine_bytes);
+    assert(usage.pending.item_count == 0);
+
+    const auto process = identity();
+    auto event = execution(process, "storage-pending-event", "/bin/storage", 200);
+    ExecProjectionReservation reservation{};
+    assert(dag.prepare_current_exec(process, event, local_revision_id(event.id), 200, 250,
+        reservation) == ExecProjectionStatus::kAdded);
+    const auto during = dag.storage_accounting();
+    assert(!during.overflow && during.pending.item_count == 1);
+    assert(during.pending.string_payload_bytes > 0);
+    assert(during.pending.map_entries > 0);
+    assert(dag.node_count() == 0 && dag.edge_count() == 0);
+    dag.cancel_current_exec(reservation);
+    const auto cancelled = dag.storage_accounting();
+    assert(!cancelled.overflow && cancelled.pending.item_count == 0);
+    assert(cancelled.pending.string_payload_bytes == 0);
+    assert(cancelled.pending.vector_reported_capacity_bytes == 0);
+    assert(dag.node_count() == 0 && dag.edge_count() == 0);
+
+    assert(dag.project_current_exec(process, event, local_revision_id(event.id), 200, 250) ==
+           ExecProjectionStatus::kAdded);
+    const auto first = dag.storage_accounting();
+    for (std::uint64_t i = 1; i <= 256; ++i) {
+        const auto event_id = "storage-reexec-" + std::to_string(i);
+        auto reexec = execution(process, event_id, "/bin/storage", 200 + i);
+        assert(dag.project_current_exec(process, reexec, local_revision_id(reexec.id),
+            200 + i, 1000) == ExecProjectionStatus::kUpdated);
+    }
+    const auto after_reexec = dag.storage_accounting();
+    assert(!after_reexec.overflow);
+    assert(after_reexec.nodes.item_count == 1);
+    assert(after_reexec.process_state.map_entries == first.process_state.map_entries);
+    assert(after_reexec.process_state.vector_size_bytes == first.process_state.vector_size_bytes);
+    assert(after_reexec.process_state.vector_reported_capacity_bytes ==
+           first.process_state.vector_reported_capacity_bytes);
+
+    auto large_node = DagNode{};
+    large_node.id = "large-node-" + std::string(1000, 'n');
+    large_node.label.assign(CausalDagEngine::MAX_EXEC_LABEL_BYTES, 'l');
+    large_node.binary_path.assign(CausalDagEngine::MAX_EXEC_BINARY_PATH_BYTES, 'p');
+    assert(dag.add_node(large_node));
+    auto second_node = DagNode{};
+    second_node.id = "second-node-" + std::string(1000, 's');
+    assert(dag.add_node(second_node));
+    assert(dag.add_edge(large_node.id, second_node.id, 1.0, EdgeType::Transition));
+
+    auto file = file_observation(process);
+    file.event_id = "large-file-history-1";
+    file.file_path.assign(2000, 'f');
+    assert(dag.record_file_open(file));
+    file.event_id = "large-file-history-2";
+    file.file_path.assign(3000, 'g');
+    file.inode = 2;
+    assert(dag.record_file_open(file));
+
+    const auto populated = dag.storage_accounting();
+    assert(!populated.overflow);
+    assert(populated.nodes.string_payload_bytes >=
+        large_node.id.size() * 2 + large_node.label.size() + large_node.binary_path.size());
+    assert(populated.edges.item_count == dag.edge_count());
+    assert(populated.edges.vector_size_bytes == dag.edge_count() * sizeof(DagEdge));
+    assert(populated.edges.string_payload_bytes >= large_node.id.size() + second_node.id.size());
+    assert(populated.legacy_history.item_count >= 2);
+    assert(populated.legacy_history.vector_size_bytes >= 2 * sizeof(ParsedFileOpen));
+    assert(populated.legacy_history.string_payload_bytes >=
+        file.file_path.size() + file.event_id.size());
+    assert(populated.estimated_bucket_pointer_bytes > 0);
+    assert(populated.estimated_map_link_bytes > 0);
+}
+
+void test_boundary_contract_4096_byte_assertions() {
+    CausalDagEngine dag;
+    const auto process = identity();
+
+    // 1. Exact 4,096-byte boundary: label and binary_path succeed at 4096
+    DagNode exact_node{};
+    exact_node.id = "exact-4096-node";
+    exact_node.label.assign(CausalDagEngine::MAX_EXEC_LABEL_BYTES, 'L');
+    exact_node.binary_path.assign(CausalDagEngine::MAX_EXEC_BINARY_PATH_BYTES, 'P');
+    assert(exact_node.label.size() == 4096);
+    assert(exact_node.binary_path.size() == 4096);
+    assert(dag.add_node(exact_node));
+    assert(dag.has_node(exact_node.id));
+
+    // Label length 4097 rejected with ResourceLimit
+    DagNode over_label_node{};
+    over_label_node.id = "over-label-node";
+    over_label_node.label.assign(CausalDagEngine::MAX_EXEC_LABEL_BYTES + 1, 'L');
+    over_label_node.binary_path = "/bin/ls";
+    assert(over_label_node.label.size() == 4097);
+    assert(!dag.add_node(over_label_node));
+    assert(dag.last_observation_failure() == ObservationAdmissionFailure::ResourceLimit);
+
+    // Binary path length 4097 rejected with ResourceLimit
+    DagNode over_path_node{};
+    over_path_node.id = "over-path-node";
+    over_path_node.label = "ls";
+    over_path_node.binary_path.assign(CausalDagEngine::MAX_EXEC_BINARY_PATH_BYTES + 1, 'P');
+    assert(over_path_node.binary_path.size() == 4097);
+    assert(!dag.add_node(over_path_node));
+    assert(dag.last_observation_failure() == ObservationAdmissionFailure::ResourceLimit);
+
+    // Parent node ID length 4097 rejected with ResourceLimit
+    DagNode over_parent_node{};
+    over_parent_node.id = "over-parent-node";
+    over_parent_node.parent_node_id.assign(CausalDagEngine::MAX_EXEC_PARENT_ID_BYTES + 1, 'X');
+    assert(!dag.add_node(over_parent_node));
+    assert(dag.last_observation_failure() == ObservationAdmissionFailure::ResourceLimit);
+
+    // 2. prepare_current_exec exact boundary tests (4096 pass, 4097 fail with kResourceLimit)
+    auto exact_event = execution(process, "prep-exact-4096", std::string(4096, 'x'), 300);
+    ExecProjectionReservation res{};
+    assert(dag.prepare_current_exec(process, exact_event, local_revision_id(exact_event.id), 300, 350, res) == ExecProjectionStatus::kAdded);
+    dag.cancel_current_exec(res);
+
+    auto over_event = execution(process, "prep-over-4097", std::string(4097, 'x'), 300);
+    ExecProjectionReservation res_over{};
+    assert(dag.prepare_current_exec(process, over_event, local_revision_id(over_event.id), 300, 350, res_over) == ExecProjectionStatus::kResourceLimit);
+
+    // 3. project_current_exec exact boundary tests (4096 pass, 4097 fail with kResourceLimit)
+    assert(dag.project_current_exec(process, exact_event, local_revision_id(exact_event.id), 300, 350) == ExecProjectionStatus::kAdded);
+    assert(dag.project_current_exec(process, over_event, local_revision_id(over_event.id), 301, 350) == ExecProjectionStatus::kResourceLimit);
+}
+
+struct GraphSnapshotBuffer {
+    std::vector<uint8_t> bytes;
+    std::size_t position{};
+    bool throw_on_transfer{};
+};
+bool graph_snapshot_write(void* raw, std::span<const uint8_t> bytes) {
+    auto& buffer=*static_cast<GraphSnapshotBuffer*>(raw);
+    if(buffer.throw_on_transfer)throw std::runtime_error("checkpoint write fault");
+    buffer.bytes.insert(buffer.bytes.end(),bytes.begin(),bytes.end());return true;
+}
+bool graph_snapshot_read(void* raw, std::span<uint8_t> bytes) {
+    auto& buffer=*static_cast<GraphSnapshotBuffer*>(raw);
+    if(buffer.throw_on_transfer)throw std::runtime_error("checkpoint read fault");
+    if(buffer.position>buffer.bytes.size() || bytes.size()>buffer.bytes.size()-buffer.position)return false;
+    std::copy_n(buffer.bytes.begin()+static_cast<std::ptrdiff_t>(buffer.position),bytes.size(),bytes.begin());
+    buffer.position+=bytes.size();return true;
+}
+void test_graph_checkpoint_preserves_exact_current_and_causal_context() {
+    using Status=CausalDagEngine::CheckpointStatus;
+    CausalDagEngine graph;
+    const auto parent=identity();const auto child=identity(42,101,7);
+    auto first=execution(parent,"checkpoint-parent","/bin/parent",200);
+    first.parent_pid=0;first.parent_node_id.clear();first.risk_state=StateRisk::Compromised;first.is_critical_service=true;
+    assert(graph.project_current_exec(parent,first,local_revision_id(first.id),200,250)==ExecProjectionStatus::kAdded);
+    auto event=execution(child,"checkpoint-child","/bin/child",210);
+    event.parent_pid=parent.host_pid;event.parent_node_id=graph.get_current_exec(parent)->process_entity_id;
+    assert(graph.project_current_exec(child,event,local_revision_id(event.id),210,250)==ExecProjectionStatus::kAdded);
+    const auto old_revision=local_revision_id(event.id);
+    event.id="checkpoint-child-second";event.binary_path="/bin/changed";event.traversal_uncertainty=true;
+    assert(graph.project_current_exec(child,event,local_revision_id(event.id),220,250)==ExecProjectionStatus::kUpdated);
+    auto file=file_observation(child);ExecProjectionReservation reservation;
+    assert(graph.prepare_observation(file,250,reservation)==ExecProjectionStatus::kAdded);
+    assert(graph.commit_observation(reservation)==ExecProjectionStatus::kAdded);
+    record_verified_exit(graph,child,400);
+    const auto next=identity(43,102,7);auto pending=execution(next,"checkpoint-cancel","/bin/cancel",500);
+    pending.parent_pid=0;pending.parent_node_id.clear();
+    assert(graph.prepare_current_exec(next,pending,local_revision_id(pending.id),500,1000,reservation)==ExecProjectionStatus::kAdded);
+    const auto consumed_token=reservation.token;
+    GraphSnapshotBuffer blocked;
+    assert(graph.write_checkpoint(graph_snapshot_write,&blocked,1<<20)==Status::kBusy && blocked.bytes.empty());
+    graph.cancel_current_exec(reservation);
+    uint64_t bytes{};assert(graph.checkpoint_bytes(1<<20,bytes)==Status::kOk);
+    GraphSnapshotBuffer buffer;assert(graph.write_checkpoint(graph_snapshot_write,&buffer,1<<20)==Status::kOk);
+    assert(buffer.bytes.size()==bytes);
+    CausalDagEngine restored;
+    assert(restored.restore_checkpoint(graph_snapshot_read,&buffer,bytes,1000)==Status::kOk);
+    assert(restored.node_count()==graph.node_count() && restored.edge_count()==graph.edge_count());
+    const auto current=restored.get_current_exec(child);assert(current);
+    const auto node=restored.get_node(current->process_entity_id);assert(node);
+    assert(node->binary_path=="/bin/changed" && node->exit_time_ns==400 && node->traversal_uncertainty);
+    assert(node->host_pid==child.host_pid && node->birth_boottime_ns==child.birth_boottime_ns && node->mnt_ns_id==child.mount_namespace_id);
+    assert(node->host_boot_uuid==child.host_boot_uuid && node->cgroup_uuid==child.cgroup_uuid);
+    assert(node->parent_node_id==event.parent_node_id && node->parent_pid==parent.host_pid);
+    const auto parent_node=restored.get_node(restored.get_current_exec(parent)->process_entity_id);assert(parent_node);
+    assert(parent_node->risk_state==StateRisk::Compromised && parent_node->is_critical_service);
+    CurrentExecRef lookup;
+    assert(restored.lookup_exec_revision(child,old_revision,lookup)==ExecProjectionLookupStatus::kNotMaterialized);
+    assert(!restored.get_node(old_revision) && !restored.get_node(current->immutable_revision_id));
+    assert(restored.observation_history_status()==graph.observation_history_status());
+    assert(restored.prepare_current_exec(next,pending,local_revision_id(pending.id),500,1000,reservation)==ExecProjectionStatus::kAdded);
+    assert(reservation.token>consumed_token);restored.cancel_current_exec(reservation);
+    GraphSnapshotBuffer rewritten;assert(restored.write_checkpoint(graph_snapshot_write,&rewritten,1<<20)==Status::kOk);
+}
+void test_graph_checkpoint_rejects_legacy_corruption_limits_and_future_state() {
+    using Status=CausalDagEngine::CheckpointStatus;
+    const auto process=identity();CausalDagEngine graph;
+    auto event=execution(process,"checkpoint-control","/bin/control",200);event.parent_pid=0;event.parent_node_id.clear();
+    assert(graph.project_current_exec(process,event,local_revision_id(event.id),200,250)==ExecProjectionStatus::kAdded);
+    GraphSnapshotBuffer buffer;
+    assert(graph.write_checkpoint(graph_snapshot_write,&buffer,1)==Status::kResourceLimit && buffer.bytes.empty());
+    assert(graph.write_checkpoint(graph_snapshot_write,&buffer,1<<20)==Status::kOk);
+    auto corrupted=buffer;corrupted.bytes[corrupted.bytes.size()-1]^=1;CausalDagEngine bad;
+    assert(bad.restore_checkpoint(graph_snapshot_read,&corrupted,corrupted.bytes.size(),1000)==Status::kCorrupt);
+    assert(bad.node_count()==0 && bad.edge_count()==0 && !bad.get_current_exec(process));
+    assert(bad.project_current_exec(process,event,local_revision_id(event.id),200,250)==ExecProjectionStatus::kAdded);
+    auto future=buffer;CausalDagEngine clock;
+    assert(clock.restore_checkpoint(graph_snapshot_read,&future,future.bytes.size(),150)!=Status::kOk && clock.node_count()==0);
+    auto truncated=buffer;truncated.bytes.pop_back();CausalDagEngine short_input;
+    assert(short_input.restore_checkpoint(graph_snapshot_read,&truncated,truncated.bytes.size(),1000)!=Status::kOk && short_input.node_count()==0);
+    auto trailing=buffer;trailing.bytes.push_back(0);CausalDagEngine extra;
+    assert(extra.restore_checkpoint(graph_snapshot_read,&trailing,trailing.bytes.size(),1000)!=Status::kOk && extra.node_count()==0);
+    CausalDagEngine legacy;assert(legacy.record_file_open(file_observation(process)));
+    GraphSnapshotBuffer unsupported;
+    assert(legacy.write_checkpoint(graph_snapshot_write,&unsupported,1<<20)==Status::kUnsupportedHistory);
+
+    GraphSnapshotBuffer write_fault;write_fault.throw_on_transfer=true;
+    assert(graph.write_checkpoint(graph_snapshot_write,&write_fault,1<<20)==Status::kCorrupt);
+    auto read_fault=buffer;read_fault.throw_on_transfer=true;CausalDagEngine failed_read;
+    assert(failed_read.restore_checkpoint(graph_snapshot_read,&read_fault,read_fault.bytes.size(),1000)==Status::kCorrupt);
+    assert(failed_read.node_count()==0 && failed_read.edge_count()==0);
+    auto allocation_fault=buffer;CausalDagEngine failed_allocation;
+    allocation_failure_countdown.store(0,std::memory_order_relaxed);
+    const auto allocation_status=failed_allocation.restore_checkpoint(graph_snapshot_read,&allocation_fault,allocation_fault.bytes.size(),1000);
+    allocation_failure_countdown.store(-1,std::memory_order_relaxed);
+    assert(allocation_status==Status::kAllocationFailure && failed_allocation.node_count()==0);
+    assert(failed_allocation.project_current_exec(process,event,local_revision_id(event.id),200,250)==ExecProjectionStatus::kAdded);
+}
+
+void test_graph_checkpoint_checks_semantics_with_valid_checksum() {
+    using Status=CausalDagEngine::CheckpointStatus;
+    CausalDagEngine graph;
+    for(const auto* id:{"graph-a","graph-b","graph-c"}){
+        DagNode node;node.id=id;node.label=id;assert(graph.add_node(node));
+    }
+    assert(graph.add_edge("graph-a","graph-b",1.0,EdgeType::Transition));
+    assert(graph.add_edge("graph-b","graph-c",1.0,EdgeType::Transition));
+    GraphSnapshotBuffer original;
+    assert(graph.write_checkpoint(graph_snapshot_write,&original,1<<20)==Status::kOk);
+    auto read_u64=[](const auto& bytes,std::size_t at){
+        assert(at+8<=bytes.size());uint64_t out{};
+        for(std::size_t i=0;i<8;++i)out|=uint64_t(bytes[at+i])<<(8*i);
+        return out;
+    };
+    auto skip_string=[&](const auto& bytes,std::size_t& at){
+        const auto length=read_u64(bytes,at);at+=8;
+        assert(length<=bytes.size()-at);at+=static_cast<std::size_t>(length);
+    };
+    auto rehash=[](auto& buffer){
+        const auto body=buffer.bytes.size()-32;std::array<uint8_t,32> digest{};
+        blake3_hasher hasher;blake3_hasher_init(&hasher);
+        blake3_hasher_update(&hasher,buffer.bytes.data(),body);
+        blake3_hasher_finalize(&hasher,digest.data(),digest.size());
+        std::copy(digest.begin(),digest.end(),buffer.bytes.begin()+static_cast<std::ptrdiff_t>(body));
+    };
+    auto refuses=[&](auto buffer){
+        rehash(buffer);CausalDagEngine target;
+        assert(target.restore_checkpoint(graph_snapshot_read,&buffer,buffer.bytes.size(),1000)==Status::kCorrupt);
+        assert(target.node_count()==0 && target.edge_count()==0);
+        DagNode control;control.id="fresh-control";assert(target.add_node(control));
+    };
+    std::array<std::size_t,3> id_start{},risk_start{};
+    std::size_t at=66;
+    for(std::size_t i=0;i<3;++i){
+        id_start[i]=at+8;
+        for(std::size_t field=0;field<6;++field)skip_string(original.bytes,at);
+        risk_start[i]=at+48;at+=51;
+    }
+    auto duplicate=original;
+    std::copy_n(duplicate.bytes.begin()+static_cast<std::ptrdiff_t>(id_start[0]),7,
+                duplicate.bytes.begin()+static_cast<std::ptrdiff_t>(id_start[1]));refuses(duplicate);
+    auto risk=original;risk.bytes[risk_start[0]]=255;refuses(risk);
+    auto flag=original;flag.bytes[risk_start[0]+1]=2;refuses(flag);
+    auto length=original;
+    std::fill_n(length.bytes.begin()+66,8,255);refuses(length);
+    skip_string(original.bytes,at);skip_string(original.bytes,at);at+=9;
+    skip_string(original.bytes,at);
+    const auto second_target=at+8;
+    auto cycle=original;
+    std::copy_n(cycle.bytes.begin()+static_cast<std::ptrdiff_t>(id_start[0]),7,
+                cycle.bytes.begin()+static_cast<std::ptrdiff_t>(second_target));refuses(cycle);
+    skip_string(original.bytes,at);at+=8;
+    auto lineage=original;lineage.bytes[at]=static_cast<uint8_t>(EdgeType::Lineage);refuses(lineage);
+}
+
+void test_full_width_process_key_bytes_match_existing_contract() {
+    CausalDagEngine graph;
+    const auto maximum=std::numeric_limits<std::uint64_t>::max();
+    std::array<ProcessIdentity,3> processes{
+        identity(1,1,1),
+        identity(std::numeric_limits<std::uint32_t>::max(),maximum-1,maximum),
+        identity(std::numeric_limits<std::uint32_t>::max(),maximum-1,maximum-1)};
+    processes[1].cgroup_uuid=std::to_string(maximum);
+    processes[2].cgroup_uuid=std::to_string(maximum);
+    for(std::size_t i=0;i<processes.size();++i){
+        const auto& process=processes[i];
+        auto event=execution(process,"full-width-key-"+std::to_string(i),"/bin/key",process.birth_boottime_ns);
+        event.parent_pid=0;event.parent_node_id.clear();
+        const auto expected="proc:v1:"+process.host_boot_uuid+":"+process.cgroup_uuid+":"+
+            std::to_string(process.birth_boottime_ns)+":"+std::to_string(process.host_pid)+":"+
+            std::to_string(process.mount_namespace_id);
+        assert(graph.project_current_exec(process,event,local_revision_id(event.id),process.birth_boottime_ns,maximum)==ExecProjectionStatus::kAdded);
+        const auto current=graph.get_current_exec(process);assert(current && current->process_entity_id==expected);
+        const auto node=graph.get_node(expected);assert(node && node->host_pid==process.host_pid && node->mnt_ns_id==process.mount_namespace_id);
+    }
+    assert(graph.node_count()==processes.size());
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1124,6 +1441,8 @@ int main(int argc, char** argv) {
         test_projection_rejects_revision_id_equal_to_mutable_entity_id();
     if (selected == "all" || selected == "identity")
         test_projection_refuses_inconsistent_entity_at_canonical_key();
+    if (selected == "all" || selected == "identity")
+        test_full_width_process_key_bytes_match_existing_contract();
     if (selected == "all" || selected == "alias")
         test_projection_revision_ids_cannot_alias_dag_nodes();
     if (selected == "all" || selected == "lifecycle")
@@ -1146,14 +1465,23 @@ int main(int argc, char** argv) {
         test_projection_retirement_refuses_dependencies_and_critical_closure();
     if (selected == "all" || selected == "retirement_capacity")
         test_projection_retirement_reuses_capacity_for_distinct_anchors();
+    if (selected == "all" || selected == "storage")
+        test_storage_accounting_tracks_categories_and_pending_reservations();
+    if (selected == "all" || selected == "validation" || selected == "storage" || selected == "boundary")
+        test_boundary_contract_4096_byte_assertions();
+    if (selected == "all" || selected == "checkpoint") {
+        test_graph_checkpoint_preserves_exact_current_and_causal_context();
+        test_graph_checkpoint_rejects_legacy_corruption_limits_and_future_state();
+        test_graph_checkpoint_checks_semantics_with_valid_checksum();
+    }
     if (selected != "all" && selected != "reexec" && selected != "digest" &&
-        selected != "validation" &&
+        selected != "validation" && selected != "boundary" &&
         selected != "edges" && selected != "risk" && selected != "alias" &&
         selected != "identity" && selected != "lifecycle" && selected != "capacity" &&
         selected != "transaction" && selected != "allocation" && selected != "observations" &&
         selected != "lifecycle_observation" && selected != "initial_fork" &&
         selected != "retirement" && selected != "retirement_safety" &&
-        selected != "retirement_capacity") {
+        selected != "retirement_capacity" && selected != "storage" && selected != "checkpoint") {
         std::cerr << "unknown process projection test case: " << selected << '\n';
         return 2;
     }

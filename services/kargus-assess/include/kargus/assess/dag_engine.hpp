@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <optional>
+#include <span>
 #include <queue>
 #include <atomic>
 #include <functional>
@@ -134,6 +135,38 @@ enum class ProjectionRetirementStatus : uint8_t {
 // ownership still pins the lifetime. It must be read-only with respect to DAG.
 using CanonicalHistoryGuard = bool (*)(void*, const ProcessIdentity&, uint64_t);
 
+// Logical capacity inventory. String capacities include one terminator byte;
+// vector capacities count reserved element slots. These are exact logical
+// values from the active standard library, not allocator-resident byte counts.
+// Map value object bytes are exact sizeof(value_type) totals. Bucket/link bytes
+// below are estimates; allocator metadata and alignment are implementation-defined.
+// Category fields are intentionally separate and must not be summed as RSS:
+// string SSO storage can overlap the containing map/vector value object.
+struct StorageCategoryAccounting {
+    uint64_t item_count{0}; // Primary entries: e.g. nodes, edges, events, or reservations.
+    uint64_t string_payload_bytes{0};
+    uint64_t string_reported_capacity_bytes{0};
+    uint64_t vector_size_bytes{0};
+    uint64_t vector_reported_capacity_bytes{0};
+    uint64_t map_entries{0};
+    uint64_t map_value_object_bytes{0};
+    uint64_t map_bucket_count{0};
+};
+
+struct StorageAccounting {
+    StorageCategoryAccounting process_state;
+    StorageCategoryAccounting nodes;
+    StorageCategoryAccounting edges;
+    StorageCategoryAccounting adjacency;
+    StorageCategoryAccounting legacy_history;
+    StorageCategoryAccounting pending;
+    uint64_t fixed_engine_bytes{0}; // Exact sizeof(CausalDagEngine); includes scratch.
+    uint64_t fixed_metadata_scratch_bytes{0}; // Exact subset of fixed_engine_bytes.
+    uint64_t estimated_bucket_pointer_bytes{0};
+    uint64_t estimated_map_link_bytes{0};
+    bool overflow{false};
+};
+
 /**
  * Typed classification of causal graph edges across separate architectural views (ADR-0014, C04-B03).
  */
@@ -163,11 +196,47 @@ struct DagEdge {
  */
 enum class ObservationAdmissionFailure { None, ResourceLimit, InvalidCausality };
 
+/// Transparent hash for zero-allocation std::string_view lookup in std::unordered_map (F5).
+struct TransparentStringHash {
+    using is_transparent = void;
+    [[nodiscard]] size_t operator()(std::string_view sv) const noexcept {
+        return std::hash<std::string_view>{}(sv);
+    }
+};
+
+/// Caller-owned pre-allocated scratch arena for zero-heap graph traversals (F5).
+struct TraversalScratchArena {
+    std::span<std::string_view> queue_scratch{};                         ///< Buffer for BFS/Kahn queue (capacity >= node count)
+    std::span<std::pair<std::string_view, size_t>> in_degree_scratch{};   ///< Buffer for tracking in-degrees / visit flags (capacity >= node count)
+    std::span<std::string_view> visited_scratch{};                       ///< Buffer for tracking visited nodes in containment
+
+    // Backward-compatibility spans for callers providing NodeId buffers
+    std::span<NodeId> node_queue_scratch{};
+    std::span<std::pair<NodeId, size_t>> node_in_degree_scratch{};
+    std::span<NodeId> node_visited_scratch{};
+
+    constexpr TraversalScratchArena() = default;
+
+    constexpr TraversalScratchArena(
+        std::span<std::string_view> q,
+        std::span<std::pair<std::string_view, size_t>> in_deg,
+        std::span<std::string_view> v = {})
+        : queue_scratch(q), in_degree_scratch(in_deg), visited_scratch(v) {}
+
+    constexpr TraversalScratchArena(
+        std::span<NodeId> q,
+        std::span<std::pair<NodeId, size_t>> in_deg,
+        std::span<NodeId> v = {})
+        : node_queue_scratch(q), node_in_degree_scratch(in_deg), node_visited_scratch(v) {}
+};
+
 class CausalDagEngine {
 public:
     [[nodiscard]] ObservationAdmissionFailure last_observation_failure() const noexcept { return last_observation_failure_; }
 
     static constexpr size_t MAX_NODE_CAPACITY = 10000;
+    static constexpr size_t MAX_EDGE_CAPACITY = 20000;
+    static constexpr size_t MAX_ADJACENCY_PER_NODE = 1000;
     static constexpr uint64_t RETENTION_WINDOW_NS = 60000000000ULL; // 60 seconds
     static constexpr size_t MAX_EXEC_EVENT_ID_BYTES = 512;
     static constexpr size_t MAX_EXEC_REVISION_ID_BYTES = 529;
@@ -240,6 +309,10 @@ public:
     [[nodiscard]] ProjectionRetirementStatus retire_archived_exit(
         const ProcessIdentity& identity, uint64_t expected_verified_exit_ns,
         CanonicalHistoryGuard canonical_history_guard, void* guard_context);
+    [[nodiscard]] ProjectionRetirementStatus retire_archived_exit_by_id(
+        const NodeId& entity_id,
+        CanonicalHistoryGuard canonical_history_guard,
+        void* guard_context);
 
     /**
      * Add a directed causal edge from source (parent) to target (child).
@@ -276,11 +349,68 @@ public:
      */
     [[nodiscard]] std::vector<NodeId> topological_sort() const;
 
+    /// Zero-allocation topological sort using caller-provided scratch buffers (F5).
+    /// Returns true on success; returns false with explicit refusal if scratch or out_order is too small,
+    /// or if a cycle is detected.
+    bool query_topological_sort(
+        std::span<std::string_view> out_order,
+        size_t& out_count,
+        const TraversalScratchArena& scratch,
+        size_t* out_needed = nullptr) const;
+
+    /// Compatibility overload accepting std::span<NodeId> for out_order.
+    bool query_topological_sort(
+        std::span<NodeId> out_order,
+        size_t& out_count,
+        const TraversalScratchArena& scratch,
+        size_t* out_needed = nullptr) const;
+
+    /// Caller-owned scratch overload for topological sorting without pre-allocated arena.
+    bool query_topological_sort(
+        std::span<NodeId> out_order,
+        size_t& out_count,
+        size_t* out_needed = nullptr) const;
+
+    bool query_topological_sort(
+        std::span<std::string_view> out_order,
+        size_t& out_count,
+        size_t* out_needed = nullptr) const;
+
     /**
      * Simulates counterfactual intervention do(A = Contain(target_node)).
      * Returns the full Blast Radius B(target_node) = {target_node} U Reach+(target_node).
      */
     [[nodiscard]] std::vector<NodeId> simulate_consequence_containment(const NodeId& target_node) const;
+
+    /// Zero-allocation consequence containment traversal using caller-provided scratch buffers (F5).
+    /// Returns true on success; returns false with explicit refusal if scratch or out_blast_radius is too small.
+    bool query_consequence_containment(
+        std::string_view target_node,
+        std::span<std::string_view> out_blast_radius,
+        size_t& out_count,
+        const TraversalScratchArena& scratch,
+        size_t* out_needed = nullptr) const;
+
+    /// Compatibility overload accepting std::span<NodeId> for out_blast_radius.
+    bool query_consequence_containment(
+        std::string_view target_node,
+        std::span<NodeId> out_blast_radius,
+        size_t& out_count,
+        const TraversalScratchArena& scratch,
+        size_t* out_needed = nullptr) const;
+
+    /// Caller-owned scratch overload for consequence blast radius containment traversal without pre-allocated arena.
+    bool query_consequence_containment(
+        std::string_view target_node,
+        std::span<NodeId> out_blast_radius,
+        size_t& out_count,
+        size_t* out_needed = nullptr) const;
+
+    bool query_consequence_containment(
+        std::string_view target_node,
+        std::span<std::string_view> out_blast_radius,
+        size_t& out_count,
+        size_t* out_needed = nullptr) const;
 
     /**
      * Evaluates if any node in the candidate blast radius is a protected critical service.
@@ -395,6 +525,26 @@ public:
     [[nodiscard]] size_t node_count() const noexcept { return nodes_.size(); }
     [[nodiscard]] size_t edge_count() const noexcept { return edges_.size(); }
     [[nodiscard]] const std::vector<DagEdge>& get_edges() const noexcept { return edges_; }
+    [[nodiscard]] StorageAccounting storage_accounting() const noexcept;
+
+    using CheckpointWrite = bool (*)(void*, std::span<const uint8_t>);
+    using CheckpointRead = bool (*)(void*, std::span<uint8_t>);
+    enum class CheckpointStatus {
+        kOk, kBusy, kUnsupportedHistory, kInvalid, kCorrupt,
+        kResourceLimit, kAllocationFailure,
+    };
+    // Private local state, never evidence or authority. The byte ceiling bounds
+    // encoded data/cold scratch, not allocator overhead or whole-node RSS.
+    [[nodiscard]] CheckpointStatus checkpoint_bytes(uint64_t encoded_byte_limit,
+        uint64_t& bytes) const noexcept;
+    [[nodiscard]] CheckpointStatus write_checkpoint(CheckpointWrite, void*,
+        uint64_t encoded_byte_limit) const;
+    // Only a pristine unpublished target may import. Failure resets semantic
+    // state; the coordinator discards it unless the complete restore succeeds.
+    // The caller bounds the section by its frozen profile and supplies its
+    // exact encoded length; a shorter/longer declared length is rejected.
+    [[nodiscard]] CheckpointStatus restore_checkpoint(CheckpointRead, void*,
+        uint64_t encoded_bytes, uint64_t trusted_now_boottime_ns);
 
     void clear() noexcept;
 
@@ -413,6 +563,8 @@ private:
         std::array<uint8_t, 32> source_metadata_digest{};
     };
     struct PendingProjection {
+        // Keep construction explicit for optional trait checks on Clang/libstdc++.
+        PendingProjection() {}
         ExecProjectionReservation reservation;
         ExecProjectionStatus result{ExecProjectionStatus::kResourceLimit};
         bool replace_existing_node{false};
@@ -475,11 +627,11 @@ private:
     // Bounded by MAX_NODE_CAPACITY. Exact anchors isolate PID reuse; historical
     // revisions remain distinct nodes and are never redirected to a newer exec.
     std::unordered_map<NodeId, std::vector<NodeId>> process_revision_ids_;
-    std::unordered_map<NodeId, DagNode> nodes_;
+    std::unordered_map<NodeId, DagNode, TransparentStringHash, std::equal_to<>> nodes_;
     std::vector<DagEdge> edges_;
-    std::unordered_map<NodeId, std::vector<NodeId>> adj_;     // from -> [to]
-    std::unordered_map<NodeId, std::vector<NodeId>> rev_adj_; // to -> [from]
-    std::unordered_map<NodeId, size_t> in_degree_;
+    std::unordered_map<NodeId, std::vector<NodeId>, TransparentStringHash, std::equal_to<>> adj_;     // from -> [to]
+    std::unordered_map<NodeId, std::vector<NodeId>, TransparentStringHash, std::equal_to<>> rev_adj_; // to -> [from]
+    std::unordered_map<NodeId, size_t, TransparentStringHash, std::equal_to<>> in_degree_;
     std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
     std::unordered_map<NodeId, std::vector<ParsedFileOpen>> file_opens_;
     std::unordered_map<NodeId, std::vector<ParsedLifecycle>> lifecycles_;

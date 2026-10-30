@@ -11,6 +11,142 @@ namespace {
 
 constexpr std::uint32_t kEmpty = 0;
 constexpr std::uint32_t kTombstone = std::numeric_limits<std::uint32_t>::max();
+constexpr std::array<std::uint8_t, 8> kCheckpointMagic{'K','R','S','T','A','T','E','1'};
+constexpr std::uint32_t kCheckpointVersion = 1;
+
+void encode_u16(std::uint16_t value, std::array<std::uint8_t, 2>& bytes) {
+  bytes[0] = static_cast<std::uint8_t>(value);
+  bytes[1] = static_cast<std::uint8_t>(value >> 8);
+}
+
+void encode_u32(std::uint32_t value, std::array<std::uint8_t, 4>& bytes) {
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    bytes[i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+
+void encode_u64(std::uint64_t value, std::array<std::uint8_t, 8>& bytes) {
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    bytes[i] = static_cast<std::uint8_t>(value >> (8 * i));
+}
+
+std::uint16_t decode_u16(std::span<const std::uint8_t, 2> bytes) {
+  return static_cast<std::uint16_t>(bytes[0]) |
+      static_cast<std::uint16_t>(static_cast<std::uint16_t>(bytes[1]) << 8);
+}
+
+std::uint32_t decode_u32(std::span<const std::uint8_t, 4> bytes) {
+  std::uint32_t value{};
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    value |= static_cast<std::uint32_t>(bytes[i]) << (8 * i);
+  return value;
+}
+
+std::uint64_t decode_u64(std::span<const std::uint8_t, 8> bytes) {
+  std::uint64_t value{};
+  for (std::size_t i = 0; i < bytes.size(); ++i)
+    value |= static_cast<std::uint64_t>(bytes[i]) << (8 * i);
+  return value;
+}
+
+struct CheckpointWriter {
+  RetainedState::CheckpointWrite callback{};
+  void* context{};
+  blake3_hasher hasher{};
+  bool ok{true};
+
+  explicit CheckpointWriter(RetainedState::CheckpointWrite write, void* opaque)
+      : callback(write), context(opaque) {
+    blake3_hasher_init(&hasher);
+  }
+  bool bytes(std::span<const std::uint8_t> data) {
+    if (!ok || !callback) return ok = false;
+    try {
+      if (!callback(context, data)) return ok = false;
+    } catch (...) {
+      return ok = false;
+    }
+    blake3_hasher_update(&hasher, data.data(), data.size());
+    return true;
+  }
+  bool u8(std::uint8_t value) { return bytes(std::span(&value, 1)); }
+  bool u16(std::uint16_t value) {
+    std::array<std::uint8_t, 2> encoded{}; encode_u16(value, encoded); return bytes(encoded);
+  }
+  bool u32(std::uint32_t value) {
+    std::array<std::uint8_t, 4> encoded{}; encode_u32(value, encoded); return bytes(encoded);
+  }
+  bool u64(std::uint64_t value) {
+    std::array<std::uint8_t, 8> encoded{}; encode_u64(value, encoded); return bytes(encoded);
+  }
+  bool finish(std::span<std::uint8_t, 32> digest) {
+    if (!ok || !callback) return false;
+    blake3_hasher_finalize(&hasher, digest.data(), digest.size());
+    try {
+      return callback(context, digest);
+    } catch (...) {
+      return false;
+    }
+  }
+};
+
+struct CheckpointReader {
+  RetainedState::CheckpointRead callback{};
+  void* context{};
+  blake3_hasher hasher{};
+  bool ok{true};
+
+  explicit CheckpointReader(RetainedState::CheckpointRead read, void* opaque)
+      : callback(read), context(opaque) {
+    blake3_hasher_init(&hasher);
+  }
+  bool bytes(std::span<std::uint8_t> data) {
+    if (!ok || !callback) return ok = false;
+    try {
+      if (!callback(context, data)) return ok = false;
+    } catch (...) {
+      return ok = false;
+    }
+    blake3_hasher_update(&hasher, data.data(), data.size());
+    return true;
+  }
+  bool u8(std::uint8_t& value) { return bytes(std::span(&value, 1)); }
+  bool u16(std::uint16_t& value) {
+    std::array<std::uint8_t, 2> encoded{};
+    if (!bytes(encoded)) return false;
+    value = decode_u16(encoded);
+    return true;
+  }
+  bool u32(std::uint32_t& value) {
+    std::array<std::uint8_t, 4> encoded{};
+    if (!bytes(encoded)) return false;
+    value = decode_u32(encoded);
+    return true;
+  }
+  bool u64(std::uint64_t& value) {
+    std::array<std::uint8_t, 8> encoded{};
+    if (!bytes(encoded)) return false;
+    value = decode_u64(encoded);
+    return true;
+  }
+  bool finish(std::span<std::uint8_t, 32> expected) {
+    if (!ok || !callback) return false;
+    try {
+      if (!callback(context, expected)) return false;
+    } catch (...) {
+      return false;
+    }
+    std::array<std::uint8_t, 32> actual{};
+    blake3_hasher_finalize(&hasher, actual.data(), actual.size());
+    return std::equal(actual.begin(), actual.end(), expected.begin());
+  }
+};
+
+bool checkpoint_add_size(std::size_t& total, std::size_t count, std::size_t item_size) {
+  if (item_size != 0 && count > (std::numeric_limits<std::size_t>::max() - total) / item_size)
+    return false;
+  total += count * item_size;
+  return true;
+}
 
 std::size_t table_size(std::size_t capacity) {
   if (capacity == 0 || capacity > std::numeric_limits<std::uint32_t>::max() - 1 ||
@@ -346,10 +482,559 @@ struct RetainedState::Impl {
       if (pins[i] != 0) return true;
     return false;
   }
+
+  void reset_pristine() noexcept {
+    std::fill_n(lifetimes.get(), config.lifetime_capacity, Lifetime{});
+    std::fill_n(revisions.get(), config.revision_capacity, Revision{});
+    std::fill_n(resources.get(), config.resource_capacity, Resource{});
+    std::fill_n(signers.get(), config.signer_capacity, Signer{});
+    std::fill_n(anchor_index.get(), anchor_index_size, 0U);
+    std::fill_n(evidence_index.get(), evidence_index_size, 0U);
+    std::fill_n(resource_index.get(), resource_index_size, 0U);
+    std::fill_n(signer_index.get(), signer_index_size, 0U);
+    for (std::uint32_t i = 0; i < config.lifetime_capacity; ++i) free_lifetime_slots[i] = i;
+    for (std::uint32_t i = 0; i < config.revision_capacity; ++i) free_revision_slots[i] = i;
+    for (std::uint32_t i = 0; i < config.resource_capacity; ++i) free_resource_slots[i] = i;
+    for (std::uint32_t i = 0; i < config.signer_capacity; ++i) free_signer_slots[i] = i;
+    live_lifetime_count = 0;
+    live_revision_count = 0;
+    available_lifetime_slots = config.lifetime_capacity;
+    available_revision_slots = config.revision_capacity;
+    available_resource_slots = config.resource_capacity;
+    available_signer_slots = config.signer_capacity;
+    reclaim_cursor = 0;
+    reclaim_lifetime_slot = kTombstone;
+    last_revision_work = 0;
+    next_generation = 1;
+    next_token = 1;
+    last_boottime = 0;
+    last_reclaim_boottime = 0;
+    reclaim_status = Status::kOk;
+    pending = {};
+  }
 };
 
 RetainedState::RetainedState(const Config& config) : impl_(std::make_unique<Impl>(config)) {}
 RetainedState::~RetainedState() = default;
+
+std::optional<std::size_t> RetainedState::required_allocation_bytes(
+    const Config& config) noexcept {
+  const auto maximum = static_cast<std::size_t>(
+      (static_cast<std::uint64_t>(std::numeric_limits<std::uint32_t>::max()) + 1) / 4);
+  const bool boot_id_present = std::any_of(config.local_boot_id.begin(), config.local_boot_id.end(),
+                                           [](std::uint8_t byte) { return byte != 0; });
+  const bool zero_key = std::all_of(config.index_hash_key.begin(), config.index_hash_key.end(),
+                                    [](std::uint8_t byte) { return byte == 0; });
+  if (config.lifetime_capacity == 0 || config.revision_capacity == 0 ||
+      config.resource_capacity == 0 || config.lifetime_capacity > maximum ||
+      config.revision_capacity > maximum || config.resource_capacity > maximum ||
+      config.signer_capacity == 0 || config.signer_capacity > kMaxSignerDomains ||
+      !boot_id_present || config.reclaim_scan_budget == 0 ||
+      config.reclaim_revision_budget == 0 ||
+      config.lifetime_capacity > std::numeric_limits<std::size_t>::max() / 2 ||
+      config.revision_capacity > std::numeric_limits<std::size_t>::max() / 2 ||
+      config.resource_capacity > std::numeric_limits<std::size_t>::max() / 2 ||
+      config.signer_capacity > std::numeric_limits<std::size_t>::max() / 2 ||
+      (zero_key && !config.test_only_allow_zero_index_key)) return std::nullopt;
+
+  const auto anchor_index_size = table_size(config.lifetime_capacity);
+  const auto evidence_index_size = table_size(config.revision_capacity);
+  const auto resource_index_size = table_size(config.resource_capacity);
+  const auto signer_index_size = table_size(config.signer_capacity);
+  if (anchor_index_size == 0 || evidence_index_size == 0 || resource_index_size == 0 ||
+      signer_index_size == 0) return std::nullopt;
+
+  std::size_t total = sizeof(RetainedState);
+  if (!checkpoint_add_size(total, 1, sizeof(Impl)) ||
+      !checkpoint_add_size(total, config.lifetime_capacity, sizeof(Impl::Lifetime)) ||
+      !checkpoint_add_size(total, config.revision_capacity, sizeof(Impl::Revision)) ||
+      !checkpoint_add_size(total, config.resource_capacity, sizeof(Impl::Resource)) ||
+      !checkpoint_add_size(total, config.signer_capacity, sizeof(Impl::Signer)) ||
+      !checkpoint_add_size(total, config.lifetime_capacity, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, config.revision_capacity, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, config.resource_capacity, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, config.signer_capacity, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, anchor_index_size, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, evidence_index_size, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, resource_index_size, sizeof(std::uint32_t)) ||
+      !checkpoint_add_size(total, signer_index_size, sizeof(std::uint32_t)))
+    return std::nullopt;
+  return total;
+}
+
+std::size_t RetainedState::checkpoint_bytes() const noexcept {
+  const auto& state = *impl_;
+  std::size_t total = 8 + 4 + 8 + kBootIdBytes + 6 * 8 + 13 * 8 + 1 + 32;
+  if (!checkpoint_add_size(total, state.config.lifetime_capacity, 90) ||
+      !checkpoint_add_size(total, state.config.revision_capacity, 112) ||
+      !checkpoint_add_size(total, state.config.resource_capacity, 519) ||
+      !checkpoint_add_size(total, state.config.signer_capacity, 37) ||
+      !checkpoint_add_size(total, state.config.lifetime_capacity, 4) ||
+      !checkpoint_add_size(total, state.config.revision_capacity, 4) ||
+      !checkpoint_add_size(total, state.config.resource_capacity, 4) ||
+      !checkpoint_add_size(total, state.config.signer_capacity, 4)) return 0;
+  return total;
+}
+
+RetainedState::Status RetainedState::write_checkpoint(CheckpointWrite callback,
+                                                       void* context) const {
+  const auto& state = *impl_;
+  if (!callback) return Status::kIncomplete;
+  if (state.pending.active) return Status::kIncomplete;
+  const auto total_bytes = checkpoint_bytes();
+  if (total_bytes == 0) return Status::kResourceLimit;
+  CheckpointWriter writer(callback, context);
+  if (!writer.bytes(kCheckpointMagic) || !writer.u32(kCheckpointVersion) ||
+      !writer.u64(total_bytes) || !writer.bytes(state.config.local_boot_id) ||
+      !writer.u64(state.config.lifetime_capacity) ||
+      !writer.u64(state.config.revision_capacity) ||
+      !writer.u64(state.config.resource_capacity) ||
+      !writer.u64(state.config.signer_capacity) ||
+      !writer.u64(state.config.reclaim_scan_budget) ||
+      !writer.u64(state.config.reclaim_revision_budget) ||
+      !writer.u64(state.available_lifetime_slots) ||
+      !writer.u64(state.available_revision_slots) ||
+      !writer.u64(state.available_resource_slots) ||
+      !writer.u64(state.available_signer_slots) ||
+      !writer.u64(state.live_lifetime_count) || !writer.u64(state.live_revision_count) ||
+      !writer.u64(state.reclaim_cursor) || !writer.u64(state.reclaim_lifetime_slot) ||
+      !writer.u64(state.last_revision_work) || !writer.u64(state.next_generation) ||
+      !writer.u64(state.next_token) || !writer.u64(state.last_boottime) ||
+      !writer.u64(state.last_reclaim_boottime) ||
+      !writer.u8(static_cast<std::uint8_t>(state.reclaim_status)))
+    return Status::kIncomplete;
+
+  for (std::size_t i = 0; i < state.config.lifetime_capacity; ++i) {
+    const auto& item = state.lifetimes[i];
+    const auto occupied = static_cast<std::uint8_t>(item.occupied);
+    if (!writer.u8(occupied) || !writer.bytes(item.anchor.host_boot_id) ||
+        !writer.bytes(item.anchor.cgroup_id) || !writer.u64(item.anchor.birth_boottime_ns) ||
+        !writer.u32(item.anchor.host_pid) || !writer.u64(item.anchor.mount_namespace_id) ||
+        !writer.u64(item.generation) || !writer.u64(item.exit_ns) ||
+        !writer.u64(item.latest_observed_ns) || !writer.u32(item.latest_revision))
+      return Status::kIncomplete;
+    for (const auto pin : item.pins) if (!writer.u16(pin)) return Status::kIncomplete;
+    if (!writer.u8(static_cast<std::uint8_t>(item.has_verified_exit)) ||
+        !writer.u8(static_cast<std::uint8_t>(item.reclaiming)) ||
+        !writer.u8(static_cast<std::uint8_t>(item.context_incomplete)))
+      return Status::kIncomplete;
+  }
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i) {
+    const auto& item = state.revisions[i];
+    if (!writer.u8(static_cast<std::uint8_t>(item.occupied)) ||
+        !writer.u64(item.evidence.append_log_offset) ||
+        !writer.u64(item.evidence.archive_generation) || !writer.u32(item.evidence.length) ||
+        !writer.u32(item.evidence.reserved) || !writer.u64(item.evidence.producer_epoch) ||
+        !writer.u64(item.evidence.sequence) || !writer.bytes(item.evidence.digest) ||
+        !writer.u64(item.generation) || !writer.u64(item.observed_ns) ||
+        !writer.u32(item.owner_slot) || !writer.u32(item.previous_revision) ||
+        !writer.u32(item.signer_slot) || !writer.u32(item.resource_slot))
+      return Status::kIncomplete;
+    for (const auto pin : item.pins) if (!writer.u16(pin)) return Status::kIncomplete;
+    if (!writer.u8(static_cast<std::uint8_t>(item.archive_reference_owned)))
+      return Status::kIncomplete;
+  }
+  for (std::size_t i = 0; i < state.config.resource_capacity; ++i) {
+    const auto& item = state.resources[i];
+    if (!writer.u8(static_cast<std::uint8_t>(item.occupied)) || !writer.u16(item.length) ||
+        !writer.bytes(item.bytes) || !writer.u32(item.refs)) return Status::kIncomplete;
+  }
+  for (std::size_t i = 0; i < state.config.signer_capacity; ++i) {
+    const auto& item = state.signers[i];
+    if (!writer.u8(static_cast<std::uint8_t>(item.occupied)) || !writer.bytes(item.id) ||
+        !writer.u32(item.refs)) return Status::kIncomplete;
+  }
+  for (std::size_t i = 0; i < state.config.lifetime_capacity; ++i)
+    if (!writer.u32(state.free_lifetime_slots[i])) return Status::kIncomplete;
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i)
+    if (!writer.u32(state.free_revision_slots[i])) return Status::kIncomplete;
+  for (std::size_t i = 0; i < state.config.resource_capacity; ++i)
+    if (!writer.u32(state.free_resource_slots[i])) return Status::kIncomplete;
+  for (std::size_t i = 0; i < state.config.signer_capacity; ++i)
+    if (!writer.u32(state.free_signer_slots[i])) return Status::kIncomplete;
+  std::array<std::uint8_t, 32> checksum{};
+  return writer.finish(checksum) ? Status::kOk : Status::kIncomplete;
+}
+
+std::uint64_t RetainedState::recovery_time_floor() const noexcept {
+  return std::max(impl_->last_boottime, impl_->last_reclaim_boottime);
+}
+
+RetainedState::Status RetainedState::restore_checkpoint(CheckpointRead callback,
+                                                         void* context) {
+  auto& state = *impl_;
+  if (!callback || state.pending.active || state.live_lifetime_count != 0 ||
+      state.live_revision_count != 0 || state.next_generation != 1 ||
+      state.next_token != 1 || state.reclaim_cursor != 0 ||
+      state.reclaim_lifetime_slot != kTombstone || state.last_revision_work != 0 ||
+      state.reclaim_status != Status::kOk ||
+      state.last_boottime != 0 || state.last_reclaim_boottime != 0 ||
+      state.available_lifetime_slots != state.config.lifetime_capacity ||
+      state.available_revision_slots != state.config.revision_capacity ||
+      state.available_resource_slots != state.config.resource_capacity ||
+      state.available_signer_slots != state.config.signer_capacity)
+    return Status::kIncomplete;
+
+  auto fail = [&](Status status) {
+    state.reset_pristine();
+    return status;
+  };
+  CheckpointReader reader(callback, context);
+  std::array<std::uint8_t, 8> magic{};
+  std::uint32_t version{};
+  std::uint64_t byte_count{};
+  std::array<std::uint8_t, kBootIdBytes> boot{};
+  std::uint64_t capacities[6]{};
+  std::uint64_t metadata[13]{};
+  std::uint8_t reclaim_status{};
+  if (!reader.bytes(magic) || !reader.u32(version) || !reader.u64(byte_count) ||
+      !reader.bytes(boot) ||
+      !reader.u64(capacities[0]) || !reader.u64(capacities[1]) ||
+      !reader.u64(capacities[2]) || !reader.u64(capacities[3]) ||
+      !reader.u64(capacities[4]) || !reader.u64(capacities[5]))
+    return Status::kIncomplete;
+  if (magic != kCheckpointMagic || version != kCheckpointVersion)
+    return Status::kIncomplete;
+  if (boot != state.config.local_boot_id) return Status::kWrongBoot;
+  const std::uint64_t expected_capacities[] = {
+      state.config.lifetime_capacity, state.config.revision_capacity,
+      state.config.resource_capacity, state.config.signer_capacity,
+      state.config.reclaim_scan_budget, state.config.reclaim_revision_budget};
+  if (!std::equal(capacities, capacities + 6, expected_capacities))
+    return Status::kResourceLimit;
+  if (byte_count != checkpoint_bytes()) return Status::kIncomplete;
+  for (auto& value : metadata) if (!reader.u64(value)) return Status::kIncomplete;
+  if (!reader.u8(reclaim_status)) return Status::kIncomplete;
+  if (metadata[0] > state.config.lifetime_capacity ||
+      metadata[1] > state.config.revision_capacity ||
+      metadata[2] > state.config.resource_capacity ||
+      metadata[3] > state.config.signer_capacity ||
+      metadata[4] > state.config.lifetime_capacity ||
+      metadata[5] > state.config.revision_capacity ||
+      metadata[6] >= state.config.lifetime_capacity ||
+      metadata[8] > state.config.reclaim_revision_budget || metadata[9] == 0 ||
+      metadata[10] == 0 ||
+      reclaim_status > static_cast<std::uint8_t>(Status::kConflict))
+    return Status::kIncomplete;
+
+  state.available_lifetime_slots = static_cast<std::size_t>(metadata[0]);
+  state.available_revision_slots = static_cast<std::size_t>(metadata[1]);
+  state.available_resource_slots = static_cast<std::size_t>(metadata[2]);
+  state.available_signer_slots = static_cast<std::size_t>(metadata[3]);
+  state.live_lifetime_count = static_cast<std::size_t>(metadata[4]);
+  state.live_revision_count = static_cast<std::size_t>(metadata[5]);
+  state.reclaim_cursor = static_cast<std::size_t>(metadata[6]);
+  if (metadata[7] != kTombstone && metadata[7] >= state.config.lifetime_capacity)
+    return fail(Status::kIncomplete);
+  state.reclaim_lifetime_slot = static_cast<std::uint32_t>(metadata[7]);
+  state.last_revision_work = static_cast<std::size_t>(metadata[8]);
+  state.next_generation = metadata[9];
+  state.next_token = metadata[10];
+  state.last_boottime = metadata[11];
+  state.last_reclaim_boottime = metadata[12];
+  state.reclaim_status = static_cast<Status>(reclaim_status);
+
+  auto read_bool = [&](bool& value) {
+    std::uint8_t encoded{};
+    if (!reader.u8(encoded) || encoded > 1) return false;
+    value = encoded != 0;
+    return true;
+  };
+  std::size_t lifetime_count{};
+  std::size_t revision_count{};
+  std::size_t resource_count{};
+  std::size_t signer_count{};
+  for (std::size_t i = 0; i < state.config.lifetime_capacity; ++i) {
+    auto& item = state.lifetimes[i];
+    item = {};
+    if (!read_bool(item.occupied) || !reader.bytes(item.anchor.host_boot_id) ||
+        !reader.bytes(item.anchor.cgroup_id) || !reader.u64(item.anchor.birth_boottime_ns) ||
+        !reader.u32(item.anchor.host_pid) || !reader.u64(item.anchor.mount_namespace_id) ||
+        !reader.u64(item.generation) || !reader.u64(item.exit_ns) ||
+        !reader.u64(item.latest_observed_ns) || !reader.u32(item.latest_revision))
+      return fail(Status::kIncomplete);
+    for (auto& pin : item.pins) if (!reader.u16(pin)) return fail(Status::kIncomplete);
+    if (!read_bool(item.has_verified_exit) || !read_bool(item.reclaiming) ||
+        !read_bool(item.context_incomplete)) return fail(Status::kIncomplete);
+    if (item.occupied) ++lifetime_count;
+  }
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i) {
+    auto& item = state.revisions[i];
+    item = {};
+    if (!read_bool(item.occupied) || !reader.u64(item.evidence.append_log_offset) ||
+        !reader.u64(item.evidence.archive_generation) || !reader.u32(item.evidence.length) ||
+        !reader.u32(item.evidence.reserved) || !reader.u64(item.evidence.producer_epoch) ||
+        !reader.u64(item.evidence.sequence) || !reader.bytes(item.evidence.digest) ||
+        !reader.u64(item.generation) || !reader.u64(item.observed_ns) ||
+        !reader.u32(item.owner_slot) || !reader.u32(item.previous_revision) ||
+        !reader.u32(item.signer_slot) || !reader.u32(item.resource_slot))
+      return fail(Status::kIncomplete);
+    for (auto& pin : item.pins) if (!reader.u16(pin)) return fail(Status::kIncomplete);
+    if (!read_bool(item.archive_reference_owned)) return fail(Status::kIncomplete);
+    if (item.occupied) ++revision_count;
+  }
+  for (std::size_t i = 0; i < state.config.resource_capacity; ++i) {
+    auto& item = state.resources[i];
+    item = {};
+    std::uint32_t expected_refs{};
+    if (!read_bool(item.occupied) || !reader.u16(item.length) ||
+        !reader.bytes(item.bytes) || !reader.u32(expected_refs)) return fail(Status::kIncomplete);
+    item.refs = expected_refs;
+    if (item.occupied) ++resource_count;
+  }
+  for (std::size_t i = 0; i < state.config.signer_capacity; ++i) {
+    auto& item = state.signers[i];
+    item = {};
+    std::uint32_t expected_refs{};
+    if (!read_bool(item.occupied) || !reader.bytes(item.id) || !reader.u32(expected_refs))
+      return fail(Status::kIncomplete);
+    item.refs = expected_refs;
+    if (item.occupied) ++signer_count;
+  }
+  for (std::size_t i = 0; i < state.config.lifetime_capacity; ++i)
+    if (!reader.u32(state.free_lifetime_slots[i])) return fail(Status::kIncomplete);
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i)
+    if (!reader.u32(state.free_revision_slots[i])) return fail(Status::kIncomplete);
+  for (std::size_t i = 0; i < state.config.resource_capacity; ++i)
+    if (!reader.u32(state.free_resource_slots[i])) return fail(Status::kIncomplete);
+  for (std::size_t i = 0; i < state.config.signer_capacity; ++i)
+    if (!reader.u32(state.free_signer_slots[i])) return fail(Status::kIncomplete);
+  std::array<std::uint8_t, 32> checksum{};
+  if (!reader.finish(checksum)) return fail(Status::kIncomplete);
+
+  if (lifetime_count != state.live_lifetime_count || revision_count != state.live_revision_count ||
+      lifetime_count + state.available_lifetime_slots != state.config.lifetime_capacity ||
+      revision_count + state.available_revision_slots != state.config.revision_capacity ||
+      resource_count + state.available_resource_slots != state.config.resource_capacity ||
+      signer_count + state.available_signer_slots != state.config.signer_capacity ||
+      state.reclaim_cursor >= state.config.lifetime_capacity ||
+      (state.reclaim_lifetime_slot != kTombstone &&
+       !state.lifetimes[state.reclaim_lifetime_slot].reclaiming))
+    return fail(Status::kIncomplete);
+
+  // Validate exact free-stack order and use the preallocated index tables as
+  // temporary per-slot counters. These arrays are cleared before hash indexes
+  // are rebuilt with this instance's private index key.
+  std::fill_n(state.anchor_index.get(), state.anchor_index_size, 0U);
+  std::fill_n(state.evidence_index.get(), state.evidence_index_size, 0U);
+  std::fill_n(state.resource_index.get(), state.resource_index_size, 0U);
+  std::fill_n(state.signer_index.get(), state.signer_index_size, 0U);
+  auto validate_free = [&](const std::uint32_t* free_slots, std::size_t available,
+                           std::size_t capacity, const auto& records,
+                           std::uint32_t* scratch, std::size_t scratch_size) {
+    if (capacity > scratch_size) return false;
+    std::fill_n(scratch, scratch_size, 0U);
+    for (std::size_t i = 0; i < available; ++i) {
+      const auto slot = free_slots[i];
+      if (slot >= capacity || records[slot].occupied || scratch[slot] != 0)
+        return false;
+      scratch[slot] = slot + 1;
+    }
+    std::size_t free_count{};
+    for (std::size_t i = 0; i < capacity; ++i) if (!records[i].occupied) ++free_count;
+    return free_count == available;
+  };
+  if (!validate_free(state.free_lifetime_slots.get(), state.available_lifetime_slots,
+                     state.config.lifetime_capacity, state.lifetimes,
+                     state.anchor_index.get(), state.anchor_index_size) ||
+      !validate_free(state.free_revision_slots.get(), state.available_revision_slots,
+                     state.config.revision_capacity, state.revisions,
+                     state.evidence_index.get(), state.evidence_index_size) ||
+      !validate_free(state.free_resource_slots.get(), state.available_resource_slots,
+                     state.config.resource_capacity, state.resources,
+                     state.resource_index.get(), state.resource_index_size) ||
+      !validate_free(state.free_signer_slots.get(), state.available_signer_slots,
+                     state.config.signer_capacity, state.signers,
+                     state.signer_index.get(), state.signer_index_size))
+    return fail(Status::kIncomplete);
+
+  std::fill_n(state.anchor_index.get(), state.anchor_index_size, 0U);
+  std::fill_n(state.evidence_index.get(), state.evidence_index_size, 0U);
+  std::fill_n(state.resource_index.get(), state.resource_index_size, 0U);
+  std::fill_n(state.signer_index.get(), state.signer_index_size, 0U);
+  std::size_t visited_revisions{};
+  std::size_t reclaiming_lifetimes{};
+  for (std::size_t i = 0; i < state.config.lifetime_capacity; ++i) {
+    auto& life = state.lifetimes[i];
+    if (!life.occupied) {
+      if (life.anchor != Anchor{} || life.generation != 0 || life.exit_ns != 0 ||
+          life.latest_observed_ns != 0 || life.latest_revision != 0 ||
+          life.has_verified_exit || life.reclaiming || life.context_incomplete ||
+          Impl::pinned(life.pins)) return fail(Status::kIncomplete);
+      continue;
+    }
+    const bool cgroup = std::any_of(life.anchor.cgroup_id.begin(), life.anchor.cgroup_id.end(),
+        [](std::uint8_t byte) { return byte != 0; });
+    if (life.anchor.host_boot_id != state.config.local_boot_id || !cgroup ||
+        life.anchor.birth_boottime_ns == 0 || life.anchor.host_pid == 0 ||
+        life.anchor.mount_namespace_id == 0 || life.generation == 0 ||
+        life.generation >= state.next_generation ||
+        life.latest_observed_ns < life.anchor.birth_boottime_ns ||
+        life.latest_observed_ns > state.last_boottime ||
+        life.has_verified_exit != (life.exit_ns != 0) ||
+        (life.has_verified_exit && (life.exit_ns < life.latest_observed_ns ||
+                                    life.exit_ns > state.last_boottime)) ||
+        (!life.has_verified_exit && life.reclaiming) ||
+        (life.latest_revision == 0 && !life.context_incomplete) ||
+        life.latest_revision > state.config.revision_capacity)
+      return fail(Status::kIncomplete);
+    if (life.reclaiming) {
+      ++reclaiming_lifetimes;
+      if (state.reclaim_lifetime_slot != i) return fail(Status::kIncomplete);
+    }
+
+    auto link = life.latest_revision;
+    std::size_t chain_length{};
+    std::uint32_t pin_totals[3]{};
+    while (link != 0) {
+      if (link > state.config.revision_capacity || ++chain_length > state.config.revision_capacity)
+        return fail(Status::kIncomplete);
+      const auto& revision = state.revisions[link - 1];
+      if (!revision.occupied || revision.owner_slot != i ||
+          (link == life.latest_revision && revision.observed_ns > life.latest_observed_ns) ||
+          (revision.previous_revision != 0 &&
+           (revision.previous_revision > state.config.revision_capacity ||
+            !state.revisions[revision.previous_revision - 1].occupied ||
+            state.revisions[revision.previous_revision - 1].generation >= revision.generation ||
+            state.revisions[revision.previous_revision - 1].observed_ns > revision.observed_ns)))
+        return fail(Status::kIncomplete);
+      for (std::size_t pin = 0; pin < 3; ++pin) {
+        if (revision.pins[pin] > std::numeric_limits<std::uint16_t>::max() - pin_totals[pin])
+          return fail(Status::kIncomplete);
+        pin_totals[pin] += revision.pins[pin];
+      }
+      ++visited_revisions;
+      link = revision.previous_revision;
+    }
+    for (std::size_t pin = 0; pin < 3; ++pin)
+      if (pin_totals[pin] != life.pins[pin]) return fail(Status::kIncomplete);
+  }
+  if (visited_revisions != revision_count ||
+      reclaiming_lifetimes != (state.reclaim_lifetime_slot == kTombstone ? 0U : 1U))
+    return fail(Status::kIncomplete);
+
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i) {
+    const auto& revision = state.revisions[i];
+    if (!revision.occupied) {
+      if (revision.generation != 0 || revision.observed_ns != 0 || revision.owner_slot != 0 ||
+          revision.previous_revision != 0 || revision.signer_slot != 0 ||
+          revision.resource_slot != 0 || revision.archive_reference_owned ||
+          revision.evidence.append_log_offset != 0 || revision.evidence.archive_generation != 0 ||
+          revision.evidence.length != 0 || revision.evidence.reserved != 0 ||
+          revision.evidence.producer_epoch != 0 || revision.evidence.sequence != 0 ||
+          std::any_of(revision.evidence.digest.begin(), revision.evidence.digest.end(),
+                      [](std::uint8_t byte) { return byte != 0; }) || Impl::pinned(revision.pins))
+        return fail(Status::kIncomplete);
+      continue;
+    }
+    if (revision.generation == 0 || revision.generation >= state.next_generation ||
+        revision.observed_ns == 0 || revision.observed_ns > state.last_boottime ||
+        revision.owner_slot >= state.config.lifetime_capacity ||
+        !state.lifetimes[revision.owner_slot].occupied ||
+        revision.signer_slot >= state.config.signer_capacity ||
+        !state.signers[revision.signer_slot].occupied ||
+        revision.resource_slot >= state.config.resource_capacity ||
+        !state.resources[revision.resource_slot].occupied || revision.evidence.length == 0 ||
+        revision.evidence.archive_generation == 0 || revision.evidence.reserved != 0 ||
+        revision.evidence.append_log_offset >
+            std::numeric_limits<std::uint64_t>::max() - revision.evidence.length ||
+        revision.evidence.producer_epoch == 0 || revision.evidence.sequence == 0)
+      return fail(Status::kIncomplete);
+  }
+  std::fill_n(state.resource_index.get(), state.resource_index_size, 0U);
+  std::fill_n(state.signer_index.get(), state.signer_index_size, 0U);
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i) {
+    const auto& revision = state.revisions[i];
+    if (!revision.occupied) continue;
+    if (state.resource_index[revision.resource_slot] == std::numeric_limits<std::uint32_t>::max() ||
+        state.signer_index[revision.signer_slot] == std::numeric_limits<std::uint32_t>::max())
+      return fail(Status::kIncomplete);
+    ++state.resource_index[revision.resource_slot];
+    ++state.signer_index[revision.signer_slot];
+  }
+  for (std::size_t i = 0; i < state.config.resource_capacity; ++i) {
+    auto& resource = state.resources[i];
+    if (!resource.occupied) {
+      if (resource.length != 0 || resource.hash != 0 || resource.refs != 0 ||
+          std::any_of(resource.bytes.begin(), resource.bytes.end(),
+                      [](std::uint8_t byte) { return byte != 0; }))
+        return fail(Status::kIncomplete);
+      continue;
+    }
+    if (resource.length == 0 || resource.length > kMaxResourceBytes || resource.refs == 0 ||
+        resource.refs != state.resource_index[i] ||
+        std::any_of(resource.bytes.begin() + resource.length, resource.bytes.end(),
+                    [](std::uint8_t byte) { return byte != 0; }))
+      return fail(Status::kIncomplete);
+    resource.hash = state.hash_resource(resource.bytes.data(), resource.length);
+  }
+  for (std::size_t i = 0; i < state.config.signer_capacity; ++i) {
+    auto& signer = state.signers[i];
+    if (!signer.occupied) {
+      if (signer.hash != 0 || signer.refs != 0 ||
+          std::any_of(signer.id.begin(), signer.id.end(),
+                      [](std::uint8_t byte) { return byte != 0; }))
+        return fail(Status::kIncomplete);
+      continue;
+    }
+    if (signer.refs == 0 || signer.refs != state.signer_index[i] ||
+        std::none_of(signer.id.begin(), signer.id.end(),
+                     [](std::uint8_t byte) { return byte != 0; }))
+      return fail(Status::kIncomplete);
+    signer.hash = state.hash_signer(signer.id);
+  }
+
+  std::fill_n(state.anchor_index.get(), state.anchor_index_size, 0U);
+  std::fill_n(state.evidence_index.get(), state.evidence_index_size, 0U);
+  std::fill_n(state.resource_index.get(), state.resource_index_size, 0U);
+  std::fill_n(state.signer_index.get(), state.signer_index_size, 0U);
+  for (std::uint32_t i = 0; i < state.config.lifetime_capacity; ++i) {
+    auto& item = state.lifetimes[i];
+    if (!item.occupied) continue;
+    if (state.find_anchor(item.anchor).kind != Impl::LookupKind::kNotFound)
+      return fail(Status::kIncomplete);
+    const auto bucket = state.insert_bucket(state.anchor_index.get(), state.anchor_index_size,
+                                             state.hash_anchor(item.anchor));
+    if (bucket == kTombstone) return fail(Status::kResourceLimit);
+    item.anchor_index_slot = bucket;
+    Impl::insert_at(state.anchor_index.get(), bucket, i);
+  }
+  for (std::uint32_t i = 0; i < state.config.resource_capacity; ++i) {
+    auto& item = state.resources[i];
+    if (!item.occupied) continue;
+    if (state.find_resource(item.bytes.data(), item.length).kind != Impl::LookupKind::kNotFound)
+      return fail(Status::kIncomplete);
+    const auto bucket = state.insert_bucket(state.resource_index.get(), state.resource_index_size,
+                                             item.hash);
+    if (bucket == kTombstone) return fail(Status::kResourceLimit);
+    item.index_slot = bucket;
+    Impl::insert_at(state.resource_index.get(), bucket, i);
+  }
+  for (std::uint32_t i = 0; i < state.config.signer_capacity; ++i) {
+    auto& item = state.signers[i];
+    if (!item.occupied) continue;
+    if (state.find_signer(item.id).kind != Impl::LookupKind::kNotFound)
+      return fail(Status::kIncomplete);
+    const auto bucket = state.insert_bucket(state.signer_index.get(), state.signer_index_size,
+                                             item.hash);
+    if (bucket == kTombstone) return fail(Status::kResourceLimit);
+    item.index_slot = bucket;
+    Impl::insert_at(state.signer_index.get(), bucket, i);
+  }
+  for (std::uint32_t i = 0; i < state.config.revision_capacity; ++i) {
+    auto& item = state.revisions[i];
+    if (!item.occupied) continue;
+    const auto& signer = state.signers[item.signer_slot];
+    if (state.find_evidence(item.evidence, signer.id).kind != Impl::LookupKind::kNotFound)
+      return fail(Status::kIncomplete);
+    const auto bucket = state.insert_bucket(state.evidence_index.get(), state.evidence_index_size,
+        state.hash_evidence(item.evidence, signer.id));
+    if (bucket == kTombstone) return fail(Status::kResourceLimit);
+    item.evidence_index_slot = bucket;
+    Impl::insert_at(state.evidence_index.get(), bucket, i);
+  }
+  return Status::kOk;
+}
 
 RetainedState::Status RetainedState::prepare_exec(
     const ExecInput& input, std::uint64_t trusted_now_boottime_ns, Reservation& out) {
@@ -894,6 +1579,17 @@ std::size_t RetainedState::reclaim(std::uint64_t now_boottime_ns) {
 
 std::size_t RetainedState::reclaim(std::uint64_t now_boottime_ns,
     EvidenceReleaseCallback release_evidence, void* context) {
+  return reclaim_impl(now_boottime_ns, release_evidence, nullptr, context);
+}
+
+std::size_t RetainedState::reclaim_owned(std::uint64_t now_boottime_ns,
+    OwnedEvidenceReleaseCallback release_evidence, void* context) {
+  return reclaim_impl(now_boottime_ns, nullptr, release_evidence, context);
+}
+
+std::size_t RetainedState::reclaim_impl(std::uint64_t now_boottime_ns,
+    EvidenceReleaseCallback release_evidence,
+    OwnedEvidenceReleaseCallback release_owned_evidence, void* context) {
   auto& state = *impl_;
   if (state.pending.active) {
     state.reclaim_status = Status::kIncomplete;
@@ -937,7 +1633,11 @@ std::size_t RetainedState::reclaim(std::uint64_t now_boottime_ns,
       const auto revision_slot = lifetime.latest_revision - 1;
       auto& revision = state.revisions[revision_slot];
       if (revision.archive_reference_owned &&
-          (release_evidence == nullptr || !release_evidence(context, revision.evidence))) {
+          ((release_owned_evidence != nullptr &&
+            !release_owned_evidence(context,
+                RevisionRef{revision_slot, 0, revision.generation}, revision.evidence)) ||
+           (release_owned_evidence == nullptr &&
+            (release_evidence == nullptr || !release_evidence(context, revision.evidence))))) {
         lifetime.reclaiming = false;
         state.reclaim_lifetime_slot = kTombstone;
         state.reclaim_status = Status::kIncomplete;
@@ -975,6 +1675,25 @@ std::size_t RetainedState::reclaim(std::uint64_t now_boottime_ns,
   return reclaimed;
 }
 
+RetainedState::Status RetainedState::visit_owned_revisions(
+    OwnedRevisionVisitor visitor, void* context) const {
+  const auto& state = *impl_;
+  if (visitor == nullptr || state.pending.active) return Status::kIncomplete;
+  for (std::size_t i = 0; i < state.config.revision_capacity; ++i) {
+    const auto& revision = state.revisions[i];
+    if (!revision.occupied) continue;
+    const RevisionRef ref{static_cast<std::uint32_t>(i), 0, revision.generation};
+    OwnedRevisionView view{};
+    view.ref = ref;
+    view.archive_reference_owned = revision.archive_reference_owned;
+    view.reclaiming = state.lifetimes[revision.owner_slot].reclaiming;
+    const auto resolved = resolve(ref, view.revision);
+    if (resolved != Status::kOk) return Status::kIncomplete;
+    if (!visitor(context, view)) return Status::kIncomplete;
+  }
+  return Status::kOk;
+}
+
 RetainedState::Status RetainedState::last_reclaim_status() const noexcept {
   return impl_->reclaim_status;
 }
@@ -984,19 +1703,7 @@ std::size_t RetainedState::last_reclaim_revision_work() const noexcept {
 }
 
 std::size_t RetainedState::allocated_bytes() const noexcept {
-  const auto& state = *impl_;
-  return sizeof(*this) + sizeof(Impl) + state.config.lifetime_capacity * sizeof(Impl::Lifetime) +
-      state.config.revision_capacity * sizeof(Impl::Revision) +
-      state.config.resource_capacity * sizeof(Impl::Resource) +
-      state.config.signer_capacity * sizeof(Impl::Signer) +
-      state.config.lifetime_capacity * sizeof(std::uint32_t) +
-      state.config.revision_capacity * sizeof(std::uint32_t) +
-      state.config.resource_capacity * sizeof(std::uint32_t) +
-      state.config.signer_capacity * sizeof(std::uint32_t) +
-      state.anchor_index_size * sizeof(std::uint32_t) +
-      state.evidence_index_size * sizeof(std::uint32_t) +
-      state.resource_index_size * sizeof(std::uint32_t) +
-      state.signer_index_size * sizeof(std::uint32_t);
+  return required_allocation_bytes(impl_->config).value_or(0);
 }
 std::size_t RetainedState::live_lifetimes() const noexcept { return impl_->live_lifetime_count; }
 std::size_t RetainedState::live_revisions() const noexcept { return impl_->live_revision_count; }

@@ -36,6 +36,8 @@ inline void hash_u64(blake3_hasher* hasher, uint64_t val) {
 }
 
 inline void hash_f64(blake3_hasher* hasher, double val) {
+    // Canonicalize IEEE 754 negative zero to positive zero (SEC-ZONE3-FLOAT-001).
+    if (val == 0.0) val = 0.0;
     uint64_t bits;
     std::memcpy(&bits, &val, sizeof(bits));
     hash_u64(hasher, bits);

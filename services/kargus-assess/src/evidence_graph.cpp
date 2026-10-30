@@ -186,10 +186,17 @@ bool IncrementalEvidenceGraph::tombstone_node(NodeHandle handle) {
 
     slot.is_tombstone = true;
     slot.handle.generation++; // Invalidate existing NodeHandles
+    constexpr size_t MAX_TOMBSTONES = 4096;
+    if (tombstoned_message_ids_.size() >= MAX_TOMBSTONES) {
+        tombstoned_message_ids_.erase(tombstoned_message_ids_.begin());
+    }
     tombstoned_message_ids_.insert(slot.message_id); // Prevent re-addition/resurrection of tombstoned evidence
     message_id_to_handle_.erase(slot.message_id); // Clean up lookup map
     if (!slot.payload_digest.empty()) {
         const std::string d_hex = digest_to_hex_str(slot.payload_digest);
+        if (tombstoned_digests_.size() >= MAX_TOMBSTONES) {
+            tombstoned_digests_.erase(tombstoned_digests_.begin());
+        }
         tombstoned_digests_.insert(d_hex);
         digest_to_handle_.erase(d_hex);
     }

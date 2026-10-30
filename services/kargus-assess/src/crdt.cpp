@@ -2,6 +2,12 @@
 // Copyright (c) 2026 Arpit. All rights reserved.
 
 #include "kargus/assess/crdt.hpp"
+#include <array>
+#include <bit>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <type_traits>
 
 namespace kargus::assess {
 
@@ -13,10 +19,16 @@ bool DottedVersionVector::contains(const CausalDot& dot) const noexcept {
     return detached_dots_.find(dot) != detached_dots_.end();
 }
 
-void DottedVersionVector::add_dot(const CausalDot& dot) {
-    if (dot.sequence == 0) return;
+CRDTStatus DottedVersionVector::add_dot(const CausalDot& dot) {
+    if (dot.sequence == 0) return CRDTStatus::MalformedDot;
+    if (dot.replica_id.empty() || dot.replica_id.size() > EpistemicMultiValueRegister::MAX_REPLICA_ID_BYTES) {
+        return CRDTStatus::InvalidReplicaId;
+    }
 
     auto it = vector_clock_.find(dot.replica_id);
+    if (it == vector_clock_.end() && vector_clock_.size() >= MAX_VECTOR_CLOCK_ENTRIES) {
+        return CRDTStatus::CapacityExhausted;
+    }
     uint64_t current_seq = (it != vector_clock_.end()) ? it->second : 0;
 
     if (dot.sequence == current_seq + 1) {
@@ -33,37 +45,64 @@ void DottedVersionVector::add_dot(const CausalDot& dot) {
             }
         }
     } else if (dot.sequence > current_seq + 1) {
+        if (detached_dots_.size() >= MAX_DETACHED_DOTS) {
+            return CRDTStatus::CapacityExhausted;
+        }
         detached_dots_.insert(dot);
     }
+    return CRDTStatus::Success;
 }
 
-DottedVersionVector DottedVersionVector::union_with(const DottedVersionVector& other) const {
+DottedVersionVector DottedVersionVector::union_with(const DottedVersionVector& other, CRDTStatus* status) const {
     DottedVersionVector result;
+    bool capacity_exhausted = false;
 
     // Merge contiguous vector clocks taking component-wise maximum
     for (const auto& [rep, seq] : vector_clock_) {
-        result.vector_clock_[rep] = seq;
+        if (result.vector_clock_.size() < MAX_VECTOR_CLOCK_ENTRIES) {
+            result.vector_clock_[rep] = seq;
+        } else {
+            capacity_exhausted = true;
+        }
     }
     for (const auto& [rep, seq] : other.vector_clock_) {
-        result.vector_clock_[rep] = std::max(result.vector_clock_[rep], seq);
+        auto it = result.vector_clock_.find(rep);
+        if (it != result.vector_clock_.end()) {
+            it->second = std::max(it->second, seq);
+        } else if (result.vector_clock_.size() < MAX_VECTOR_CLOCK_ENTRIES) {
+            result.vector_clock_[rep] = seq;
+        } else {
+            capacity_exhausted = true;
+        }
     }
 
     // Merge detached dots that are not dominated by the merged vector clock
     for (const auto& dot : detached_dots_) {
         if (!result.contains(dot)) {
-            result.detached_dots_.insert(dot);
+            if (result.detached_dots_.size() < MAX_DETACHED_DOTS) {
+                result.detached_dots_.insert(dot);
+            } else {
+                capacity_exhausted = true;
+            }
         }
     }
     for (const auto& dot : other.detached_dots_) {
         if (!result.contains(dot)) {
-            result.detached_dots_.insert(dot);
+            if (result.detached_dots_.size() < MAX_DETACHED_DOTS) {
+                result.detached_dots_.insert(dot);
+            } else {
+                capacity_exhausted = true;
+            }
         }
     }
 
+    if (status) {
+        *status = capacity_exhausted ? CRDTStatus::CapacityExhausted : CRDTStatus::Success;
+    }
     return result;
 }
 
-void EpistemicMultiValueRegister::update(
+CRDTStatus EpistemicMultiValueRegister::update(
     const std::string& target,
     const std::string& assertion,
     double confidence,
@@ -71,8 +110,29 @@ void EpistemicMultiValueRegister::update(
     const std::string& replica_id,
     uint64_t sequence) {
 
+    if (replica_id.empty() || replica_id.size() > MAX_REPLICA_ID_BYTES) {
+        status_ = EpistemicStatus::DEGRADED_UNRESOLVED;
+        conflict_mass_ = 1.0;
+        return CRDTStatus::InvalidReplicaId;
+    }
+    if (sequence == 0) {
+        status_ = EpistemicStatus::DEGRADED_UNRESOLVED;
+        conflict_mass_ = 1.0;
+        return CRDTStatus::MalformedDot;
+    }
+    if (target.size() > MAX_TARGET_BYTES || assertion.size() > MAX_ASSERTION_BYTES) {
+        status_ = EpistemicStatus::DEGRADED_UNRESOLVED;
+        conflict_mass_ = 1.0;
+        return CRDTStatus::CapacityExhausted;
+    }
+
     CausalDot dot{replica_id, sequence};
-    causal_context_.add_dot(dot);
+    const CRDTStatus dot_status = causal_context_.add_dot(dot);
+    if (dot_status != CRDTStatus::Success) {
+        status_ = EpistemicStatus::DEGRADED_UNRESOLVED;
+        conflict_mass_ = 1.0;
+        return dot_status;
+    }
 
     StateClaim new_claim{target, assertion, confidence, timestamp_ns, dot};
 
@@ -88,14 +148,23 @@ void EpistemicMultiValueRegister::update(
     siblings_ = std::move(retained);
 
     recompute_conflict_mass();
+    return CRDTStatus::Success;
 }
 
 EpistemicMultiValueRegister EpistemicMultiValueRegister::join(
-    const EpistemicMultiValueRegister& other) const {
+    const EpistemicMultiValueRegister& other,
+    CRDTStatus* status) const {
 
     EpistemicMultiValueRegister result;
+    CRDTStatus union_status = CRDTStatus::Success;
     // 1. Union causal contexts
-    result.causal_context_ = causal_context_.union_with(other.causal_context_);
+    result.causal_context_ = causal_context_.union_with(other.causal_context_, &union_status);
+    if (union_status == CRDTStatus::CapacityExhausted) {
+        result.status_ = EpistemicStatus::DEGRADED_UNRESOLVED;
+        result.conflict_mass_ = 1.0;
+        if (status) *status = CRDTStatus::CapacityExhausted;
+        return result;
+    }
 
     // 2. Filter causally dominated claims (Problem 6 §7.4.4)
     // S_1 claims survive if dot not in D_2 or present in S_2
@@ -134,6 +203,7 @@ EpistemicMultiValueRegister EpistemicMultiValueRegister::join(
     });
 
     result.recompute_conflict_mass();
+    if (status) *status = CRDTStatus::Success;
     return result;
 }
 
@@ -381,7 +451,7 @@ bool parse_causal_context(const uint8_t* ptr, size_t len, DottedVersionVector& c
             }
             if (!rep.empty() && seq > 0) {
                 for (uint64_t s = 1; s <= seq; ++s) {
-                    ctx.add_dot(CausalDot{rep, s});
+                    if (ctx.add_dot(CausalDot{rep, s}) == CRDTStatus::CapacityExhausted) return false;
                 }
             }
         } else if (tag == 2 && wire == 2) { // detached dot
@@ -389,7 +459,7 @@ bool parse_causal_context(const uint8_t* ptr, size_t len, DottedVersionVector& c
             if (!read_length_delimited(ptr, end, s, sl)) return false;
             CausalDot dot;
             if (!parse_dot(s, sl, dot)) return false;
-            ctx.add_dot(dot);
+            if (ctx.add_dot(dot) == CRDTStatus::CapacityExhausted) return false;
         } else {
             if (!skip_field(ptr, end, wire)) return false;
         }
@@ -486,6 +556,424 @@ std::optional<EpistemicMultiValueRegister> EpistemicMultiValueRegister::from_pro
 
     reg.recompute_conflict_mass();
     return reg;
+}
+
+} // namespace kargus::assess
+
+namespace kargus::assess {
+
+namespace {
+
+constexpr std::array<uint8_t, 8> kRegisterCheckpointMagic{'K', 'A', 'R', 'G', 'C', 'R', 'D', '1'};
+constexpr uint64_t kRegisterCheckpointVersion = 1;
+constexpr uint64_t kRegisterCheckpointBaseBytes = 57 + 32;
+
+bool add_bounded(uint64_t& total, uint64_t amount, uint64_t limit) noexcept {
+    if (amount > UINT64_MAX - total || total + amount > limit) return false;
+    total += amount;
+    return true;
+}
+
+bool fits_size(uint64_t count, size_t item_size) noexcept {
+    return item_size == 0 || count <= std::numeric_limits<size_t>::max() / item_size;
+}
+
+bool valid_status_mass(EpistemicStatus status, double mass, const std::vector<StateClaim>& claims) noexcept {
+    if (!std::isfinite(mass) || mass < 0.0 || mass > 1.0) return false;
+    if (status == EpistemicStatus::DEGRADED_UNRESOLVED) {
+        return mass == 1.0 && claims.size() <= EpistemicMultiValueRegister::K_MAX_SIBLINGS;
+    }
+    if (claims.size() > EpistemicMultiValueRegister::K_MAX_SIBLINGS) return false;
+
+    EpistemicStatus expected_status = EpistemicStatus::RESOLVED;
+    double expected_mass = 0.0;
+    if (claims.size() > 1) {
+        bool disagreement = false;
+        for (size_t i = 1; i < claims.size(); ++i) {
+            if (claims[i].assertion != claims[0].assertion) {
+                disagreement = true;
+                break;
+            }
+        }
+        if (disagreement) {
+            expected_status = EpistemicStatus::CONTESTED;
+            const double sibling_factor = static_cast<double>(claims.size() - 1) /
+                static_cast<double>(EpistemicMultiValueRegister::K_MAX_SIBLINGS - 1);
+            expected_mass = std::min(1.0, 0.50 + 0.50 * sibling_factor);
+        }
+    }
+    return status == expected_status && mass == expected_mass;
+}
+
+bool valid_context(const DottedVersionVector& context) noexcept {
+    for (const auto& [replica, sequence] : context.vector_clock()) {
+        if (replica.empty() || sequence == 0) return false;
+    }
+    for (const auto& dot : context.detached_dots()) {
+        if (dot.replica_id.empty() || dot.sequence == 0) return false;
+        const auto it = context.vector_clock().find(dot.replica_id);
+        if (it != context.vector_clock().end() && dot.sequence <= it->second) return false;
+    }
+    return true;
+}
+
+bool valid_claims(const std::vector<StateClaim>& claims, const DottedVersionVector& context,
+                  uint64_t now, bool validate_time) noexcept {
+    for (size_t i = 0; i < claims.size(); ++i) {
+        const auto& claim = claims[i];
+        if (!std::isfinite(claim.confidence) || claim.confidence < 0.0 || claim.confidence > 1.0 ||
+            claim.dot.replica_id.empty() || claim.dot.sequence == 0 ||
+            (validate_time && claim.timestamp_ns > now) || !context.contains(claim.dot)) {
+            return false;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (claims[j].dot == claim.dot) return false;
+        }
+    }
+    return true;
+}
+
+class RegisterCheckpointWriter {
+public:
+    RegisterCheckpointWriter(EpistemicMultiValueRegister::CheckpointWrite callback, void* context)
+        : callback_(callback), context_(context) {
+        blake3_hasher_init(&hasher_);
+    }
+
+    bool raw(std::span<const uint8_t> bytes) {
+        try {
+            if (!callback_(context_, bytes)) return false;
+        } catch (...) {
+            return false;
+        }
+        blake3_hasher_update(&hasher_, bytes.data(), bytes.size());
+        return true;
+    }
+
+    bool u8(uint8_t value) {
+        return raw(std::span<const uint8_t>(&value, 1));
+    }
+
+    bool u64(uint64_t value) {
+        std::array<uint8_t, 8> bytes{};
+        for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(value >> (i * 8));
+        return raw(bytes);
+    }
+
+    bool string(const std::string& value) {
+        return u64(static_cast<uint64_t>(value.size())) &&
+            raw(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(value.data()), value.size()));
+    }
+
+    bool finish() {
+        std::array<uint8_t, 32> digest{};
+        blake3_hasher_finalize(&hasher_, digest.data(), digest.size());
+        try {
+            return callback_(context_, digest);
+        } catch (...) {
+            return false;
+        }
+    }
+
+private:
+    EpistemicMultiValueRegister::CheckpointWrite callback_;
+    void* context_;
+    blake3_hasher hasher_{};
+};
+
+class RegisterCheckpointReader {
+public:
+    RegisterCheckpointReader(EpistemicMultiValueRegister::CheckpointRead callback, void* context,
+                             uint64_t encoded_bytes)
+        : callback_(callback), context_(context), payload_end_(encoded_bytes - 32) {
+        blake3_hasher_init(&hasher_);
+    }
+
+    bool raw(std::span<uint8_t> bytes) {
+        if (position_ > payload_end_ || bytes.size() > payload_end_ - position_) return false;
+        try {
+            if (!callback_(context_, bytes)) return false;
+        } catch (...) {
+            return false;
+        }
+        position_ += bytes.size();
+        blake3_hasher_update(&hasher_, bytes.data(), bytes.size());
+        return true;
+    }
+
+    bool u8(uint8_t& value) {
+        return raw(std::span<uint8_t>(&value, 1));
+    }
+
+    bool u64(uint64_t& value) {
+        std::array<uint8_t, 8> bytes{};
+        if (!raw(bytes)) return false;
+        value = 0;
+        for (size_t i = 0; i < bytes.size(); ++i) value |= static_cast<uint64_t>(bytes[i]) << (i * 8);
+        return true;
+    }
+
+    bool string(std::string& value) {
+        uint64_t length = 0;
+        if (!u64(length) || position_ > payload_end_ || length > payload_end_ - position_ ||
+            length > std::numeric_limits<size_t>::max() || length > value.max_size()) {
+            return false;
+        }
+        value.resize(static_cast<size_t>(length));
+        return raw(std::span<uint8_t>(reinterpret_cast<uint8_t*>(value.data()), value.size()));
+    }
+
+    bool finish() {
+        if (position_ != payload_end_) return false;
+        std::array<uint8_t, 32> expected{};
+        std::array<uint8_t, 32> actual{};
+        try {
+            if (!callback_(context_, expected)) return false;
+        } catch (...) {
+            return false;
+        }
+        blake3_hasher_finalize(&hasher_, actual.data(), actual.size());
+        return std::equal(actual.begin(), actual.end(), expected.begin());
+    }
+
+    uint64_t payload_remaining() const noexcept {
+        return payload_end_ - position_;
+    }
+
+private:
+    EpistemicMultiValueRegister::CheckpointRead callback_;
+    void* context_;
+    uint64_t payload_end_;
+    uint64_t position_{0};
+    blake3_hasher hasher_{};
+};
+
+} // namespace
+
+EpistemicMultiValueRegister::CheckpointStatus EpistemicMultiValueRegister::checkpoint_bytes(
+    uint64_t encoded_limit, uint64_t& bytes) const noexcept {
+    bytes = 0;
+    if (siblings_.size() > K_MAX_SIBLINGS ||
+        static_cast<uint8_t>(status_) > static_cast<uint8_t>(EpistemicStatus::DEGRADED_UNRESOLVED) ||
+        !valid_status_mass(status_, conflict_mass_, siblings_) || !valid_context(causal_context_) ||
+        !valid_claims(siblings_, causal_context_, 0, false)) {
+        return CheckpointStatus::kInvalid;
+    }
+
+    uint64_t total = kRegisterCheckpointBaseBytes;
+    if (total > encoded_limit) return CheckpointStatus::kResourceLimit;
+    auto add = [&](uint64_t amount) { return add_bounded(total, amount, encoded_limit); };
+    for (const auto& claim : siblings_) {
+        if (claim.target_entity.size() > UINT64_MAX || claim.assertion.size() > UINT64_MAX ||
+            claim.dot.replica_id.size() > UINT64_MAX || !add(48) ||
+            !add(static_cast<uint64_t>(claim.target_entity.size())) ||
+            !add(static_cast<uint64_t>(claim.assertion.size())) ||
+            !add(static_cast<uint64_t>(claim.dot.replica_id.size()))) {
+            return CheckpointStatus::kResourceLimit;
+        }
+    }
+    for (const auto& [replica, sequence] : causal_context_.vector_clock()) {
+        (void)sequence;
+        if (replica.size() > UINT64_MAX || !add(16) || !add(static_cast<uint64_t>(replica.size()))) {
+            return CheckpointStatus::kResourceLimit;
+        }
+    }
+    for (const auto& dot : causal_context_.detached_dots()) {
+        if (dot.replica_id.size() > UINT64_MAX || !add(16) || !add(static_cast<uint64_t>(dot.replica_id.size()))) {
+            return CheckpointStatus::kResourceLimit;
+        }
+    }
+    bytes = total;
+    return CheckpointStatus::kOk;
+}
+
+EpistemicMultiValueRegister::CheckpointStatus EpistemicMultiValueRegister::write_checkpoint(
+    CheckpointWrite callback, void* context, uint64_t encoded_limit) const {
+    if (!callback) return CheckpointStatus::kInvalid;
+    uint64_t encoded_bytes = 0;
+    const auto sized = checkpoint_bytes(encoded_limit, encoded_bytes);
+    if (sized != CheckpointStatus::kOk) return sized;
+
+    try {
+        using ClockMap = std::remove_cvref_t<decltype(causal_context_.vector_clock())>;
+        std::vector<const typename ClockMap::value_type*> clocks;
+        std::vector<const CausalDot*> detached;
+        if (!fits_size(causal_context_.vector_clock().size(), sizeof(const typename ClockMap::value_type*)) ||
+            !fits_size(causal_context_.detached_dots().size(), sizeof(const CausalDot*))) {
+            return CheckpointStatus::kResourceLimit;
+        }
+        const uint64_t clock_scratch = static_cast<uint64_t>(causal_context_.vector_clock().size()) *
+            sizeof(const typename ClockMap::value_type*);
+        const uint64_t detached_scratch = static_cast<uint64_t>(causal_context_.detached_dots().size()) *
+            sizeof(const CausalDot*);
+        if (clock_scratch > UINT64_MAX - detached_scratch ||
+            clock_scratch + detached_scratch > encoded_limit) {
+            return CheckpointStatus::kResourceLimit;
+        }
+        clocks.reserve(causal_context_.vector_clock().size());
+        detached.reserve(causal_context_.detached_dots().size());
+        for (const auto& entry : causal_context_.vector_clock()) clocks.push_back(&entry);
+        for (const auto& dot : causal_context_.detached_dots()) detached.push_back(&dot);
+        std::sort(clocks.begin(), clocks.end(), [](const auto* a, const auto* b) {
+            return a->first < b->first;
+        });
+        std::sort(detached.begin(), detached.end(), [](const auto* a, const auto* b) {
+            if (a->replica_id != b->replica_id) return a->replica_id < b->replica_id;
+            return a->sequence < b->sequence;
+        });
+
+        RegisterCheckpointWriter writer(callback, context);
+        const uint8_t encoded_status = static_cast<uint8_t>(status_);
+        if (!writer.raw(kRegisterCheckpointMagic) || !writer.u64(kRegisterCheckpointVersion) ||
+            !writer.u64(encoded_bytes) || !writer.u64(static_cast<uint64_t>(siblings_.size())) ||
+            !writer.u64(static_cast<uint64_t>(clocks.size())) ||
+            !writer.u64(static_cast<uint64_t>(detached.size())) || !writer.u8(encoded_status) ||
+            !writer.u64(std::bit_cast<uint64_t>(conflict_mass_))) {
+            return CheckpointStatus::kCorrupt;
+        }
+        for (const auto& claim : siblings_) {
+            if (!writer.string(claim.target_entity) || !writer.string(claim.assertion) ||
+                !writer.u64(std::bit_cast<uint64_t>(claim.confidence)) ||
+                !writer.u64(claim.timestamp_ns) || !writer.string(claim.dot.replica_id) ||
+                !writer.u64(claim.dot.sequence)) {
+                return CheckpointStatus::kCorrupt;
+            }
+        }
+        for (const auto* entry : clocks) {
+            if (!writer.string(entry->first) || !writer.u64(entry->second)) {
+                return CheckpointStatus::kCorrupt;
+            }
+        }
+        for (const auto* dot : detached) {
+            if (!writer.string(dot->replica_id) || !writer.u64(dot->sequence)) {
+                return CheckpointStatus::kCorrupt;
+            }
+        }
+        return writer.finish() ? CheckpointStatus::kOk : CheckpointStatus::kCorrupt;
+    } catch (const std::bad_alloc&) {
+        return CheckpointStatus::kAllocationFailure;
+    } catch (...) {
+        return CheckpointStatus::kCorrupt;
+    }
+}
+
+EpistemicMultiValueRegister::CheckpointStatus EpistemicMultiValueRegister::restore_checkpoint(
+    CheckpointRead callback, void* context, uint64_t exact_encoded_bytes,
+    uint64_t validated_now_boottime_ns) {
+    const auto clear_semantic_state = [&]() noexcept {
+        siblings_.clear();
+        causal_context_.vector_clock_.clear();
+        causal_context_.detached_dots_.clear();
+        conflict_mass_ = 0.0;
+        status_ = EpistemicStatus::RESOLVED;
+    };
+    const auto fail = [&](CheckpointStatus status) noexcept {
+        clear_semantic_state();
+        return status;
+    };
+
+    // A misuse attempt must not erase a live published register. The reset-on-
+    // failure rule applies only after importing into a pristine destination.
+    if (!siblings_.empty() || !causal_context_.vector_clock_.empty() ||
+        !causal_context_.detached_dots_.empty() || conflict_mass_ != 0.0 ||
+        status_ != EpistemicStatus::RESOLVED) {
+        return CheckpointStatus::kInvalid;
+    }
+    if (!callback || exact_encoded_bytes < kRegisterCheckpointBaseBytes ||
+        exact_encoded_bytes > std::numeric_limits<size_t>::max() || validated_now_boottime_ns == 0) {
+        return fail(CheckpointStatus::kInvalid);
+    }
+
+    try {
+        RegisterCheckpointReader reader(callback, context, exact_encoded_bytes);
+        std::array<uint8_t, 8> magic{};
+        uint64_t version = 0;
+        uint64_t declared_bytes = 0;
+        uint64_t claim_count = 0;
+        uint64_t clock_count = 0;
+        uint64_t detached_count = 0;
+        uint8_t encoded_status = 0;
+        uint64_t mass_bits = 0;
+        if (!reader.raw(magic) || !reader.u64(version) || !reader.u64(declared_bytes) ||
+            !reader.u64(claim_count) || !reader.u64(clock_count) || !reader.u64(detached_count) ||
+            !reader.u8(encoded_status) || !reader.u64(mass_bits)) {
+            return fail(CheckpointStatus::kCorrupt);
+        }
+        if (magic != kRegisterCheckpointMagic || version != kRegisterCheckpointVersion ||
+            declared_bytes != exact_encoded_bytes ||
+            encoded_status > static_cast<uint8_t>(EpistemicStatus::DEGRADED_UNRESOLVED)) {
+            return fail(CheckpointStatus::kCorrupt);
+        }
+        if (claim_count > K_MAX_SIBLINGS) return fail(CheckpointStatus::kCorrupt);
+
+        const uint64_t remaining = reader.payload_remaining();
+        if (!fits_size(claim_count, sizeof(StateClaim)) ||
+            !fits_size(clock_count, sizeof(std::pair<const std::string, uint64_t>)) ||
+            !fits_size(detached_count, sizeof(CausalDot)) ||
+            claim_count > remaining / 48 ||
+            clock_count > remaining / 16 || detached_count > remaining / 16) {
+            return fail(CheckpointStatus::kCorrupt);
+        }
+        const uint64_t min_claim_bytes = claim_count * 48;
+        const uint64_t min_clock_bytes = clock_count * 16;
+        const uint64_t min_detached_bytes = detached_count * 16;
+        if (min_claim_bytes > remaining || min_clock_bytes > remaining - min_claim_bytes ||
+            min_detached_bytes > remaining - min_claim_bytes - min_clock_bytes) {
+            return fail(CheckpointStatus::kCorrupt);
+        }
+
+        EpistemicMultiValueRegister staged;
+        staged.siblings_.reserve(static_cast<size_t>(claim_count));
+        staged.causal_context_.vector_clock_.reserve(static_cast<size_t>(clock_count));
+        staged.causal_context_.detached_dots_.reserve(static_cast<size_t>(detached_count));
+        staged.status_ = static_cast<EpistemicStatus>(encoded_status);
+        staged.conflict_mass_ = std::bit_cast<double>(mass_bits);
+
+        for (uint64_t i = 0; i < claim_count; ++i) {
+            StateClaim claim;
+            uint64_t confidence_bits = 0;
+            if (!reader.string(claim.target_entity) || !reader.string(claim.assertion) ||
+                !reader.u64(confidence_bits) || !reader.u64(claim.timestamp_ns) ||
+                !reader.string(claim.dot.replica_id) || !reader.u64(claim.dot.sequence)) {
+                return fail(CheckpointStatus::kCorrupt);
+            }
+            claim.confidence = std::bit_cast<double>(confidence_bits);
+            staged.siblings_.push_back(std::move(claim));
+        }
+        for (uint64_t i = 0; i < clock_count; ++i) {
+            std::string replica;
+            uint64_t sequence = 0;
+            if (!reader.string(replica) || !reader.u64(sequence) || replica.empty() || sequence == 0 ||
+                !staged.causal_context_.vector_clock_.emplace(std::move(replica), sequence).second) {
+                return fail(CheckpointStatus::kCorrupt);
+            }
+        }
+        for (uint64_t i = 0; i < detached_count; ++i) {
+            CausalDot dot;
+            if (!reader.string(dot.replica_id) || !reader.u64(dot.sequence) ||
+                !staged.causal_context_.detached_dots_.insert(std::move(dot)).second) {
+                return fail(CheckpointStatus::kCorrupt);
+            }
+        }
+        if (!reader.finish() || !valid_context(staged.causal_context_) ||
+            !valid_claims(staged.siblings_, staged.causal_context_, validated_now_boottime_ns, true) ||
+            !valid_status_mass(staged.status_, staged.conflict_mass_, staged.siblings_)) {
+            return fail(CheckpointStatus::kCorrupt);
+        }
+
+        siblings_.swap(staged.siblings_);
+        causal_context_.vector_clock_.swap(staged.causal_context_.vector_clock_);
+        causal_context_.detached_dots_.swap(staged.causal_context_.detached_dots_);
+        conflict_mass_ = staged.conflict_mass_;
+        status_ = staged.status_;
+        return CheckpointStatus::kOk;
+    } catch (const std::bad_alloc&) {
+        return fail(CheckpointStatus::kAllocationFailure);
+    } catch (const std::length_error&) {
+        return fail(CheckpointStatus::kResourceLimit);
+    } catch (...) {
+        return fail(CheckpointStatus::kCorrupt);
+    }
 }
 
 } // namespace kargus::assess

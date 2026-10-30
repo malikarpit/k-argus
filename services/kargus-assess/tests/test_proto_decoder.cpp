@@ -3,6 +3,7 @@
 
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/dag_engine.hpp"
+#include "kargus/assess/historical_verification.hpp"
 #include "blake3.h"
 #include <openssl/evp.h>
 #include <cassert>
@@ -189,6 +190,30 @@ void test_parse_observation_event_payload() {
     assert(v2_result->get().producer_epoch==7&&v2_result->get().producer_sequence==1);
     assert(v2_result->get().clock_domain==1&&v2_result->get().entry_kind==1);
     assert(!v2_result->get().verified_signer_key_id.empty());
+    // A retained public verification key is distinct from current enrollment.
+    using Catalog = kargus::assess::HistoricalVerificationCatalog;
+    Catalog::Config historical_config{};
+    historical_config.boot[0] = 7;
+    historical_config.domain_capacity = 32;
+    historical_config.key_id_byte_capacity = 1024;
+    Catalog historical(historical_config);
+    Catalog::Digest policy{}; policy[0] = 1;
+    const auto signer = v2_result->get().verified_signer_key_id;
+    const auto public_key = trusted_keys.at(signer);
+    assert(historical.remember(signer, public_key, policy, 100) == Catalog::Status::Ok);
+    const kargus::assess::ProtoDecoder::TrustedEvidenceKeys revoked;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        v2_frame.data(), v2_frame.size(), revoked));
+    auto archived = historical.verify_archived(v2_frame, signer);
+    assert(archived && archived->get().raw_payload == v2_result->get().raw_payload);
+    assert(archived->get().verified_signer_key_id == signer && revoked.empty());
+    auto changed_public_key = public_key; changed_public_key[0] ^= 1;
+    assert(historical.remember(signer, changed_public_key, policy, 101) == Catalog::Status::Conflict);
+    assert(!historical.verify_archived(v2_frame, "unknown-historical-signer"));
+    auto damaged_archive = v2_frame; damaged_archive.back() ^= 1;
+    assert(!historical.verify_archived(damaged_archive, signer));
+    assert(kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        v2_frame.data(), v2_frame.size(), trusted_keys));
     // An unenrolled signature may precede the actual verified signature. Neither
     // replay nor analytical attribution may treat that first entry as origin.
     std::vector<uint8_t> unknown_signature;
@@ -1414,6 +1439,82 @@ void test_v2_canonical_process_identity_contract() {
     assert(accepted(observation("42", 1, false, anchor("42", false)), false, false));
 }
 
+void test_parse_mmap_payload() {
+    std::cout << "[TEST] Running test_parse_mmap_payload...\n";
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys trusted_keys;
+
+    std::vector<uint8_t> anchor_bytes;
+    encode_string_field(1, "11111111-2222-3333-4444-555555555555", anchor_bytes);
+    encode_string_field(2, "5001", anchor_bytes);
+    encode_varint_field(3, 1000000000ULL, anchor_bytes); // birth_time_ns
+    encode_varint_field(4, 3000ULL, anchor_bytes);       // host_pid
+    encode_varint_field(5, 4026531840ULL, anchor_bytes); // mnt_ns_id
+    encode_varint_field(6, 1000ULL, anchor_bytes);       // uid
+
+    std::vector<uint8_t> temporal_bytes;
+    encode_varint_field(1, 1000000005ULL, temporal_bytes); // event_time_ns
+    encode_varint_field(2, 1000000010ULL, temporal_bytes); // observed_time_ns
+    encode_varint_field(3, 1000000015ULL, temporal_bytes); // receive_time_ns
+    encode_varint_field(4, 1000000020ULL, temporal_bytes); // process_time_ns
+    encode_varint_field(5, 2000000000ULL, temporal_bytes); // validity_time_ns
+
+    std::vector<uint8_t> mmap_bytes;
+    encode_tag(1, 2, mmap_bytes); // tag 1: anchor
+    encode_varint(anchor_bytes.size(), mmap_bytes);
+    mmap_bytes.insert(mmap_bytes.end(), anchor_bytes.begin(), anchor_bytes.end());
+    encode_string_field(2, "/lib/x86_64-linux-gnu/libc.so.6", mmap_bytes); // backing_path
+    encode_varint_field(3, 7ULL, mmap_bytes);                              // prot = PROT_READ|PROT_WRITE|PROT_EXEC
+    encode_varint_field(4, 2ULL, mmap_bytes);                              // flags
+    encode_varint_field(5, 0x22ULL, mmap_bytes);                           // mmap_flags
+    encode_varint_field(6, 0x7fff0000ULL, mmap_bytes);                     // addr
+    encode_varint_field(7, 4096ULL, mmap_bytes);                           // len
+
+    std::vector<uint8_t> obs_bytes;
+    encode_string_field(1, "evt-mmap-001", obs_bytes);
+    encode_tag(2, 2, obs_bytes);
+    encode_varint(temporal_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), temporal_bytes.begin(), temporal_bytes.end());
+    encode_varint_field(3, 5ULL, obs_bytes);   // SyscallType::Mmap (5)
+    encode_varint_field(4, 501ULL, obs_bytes); // kernel_sequence
+    encode_tag(9, 2, obs_bytes);               // tag 9: mmap
+    encode_varint(mmap_bytes.size(), obs_bytes);
+    obs_bytes.insert(obs_bytes.end(), mmap_bytes.begin(), mmap_bytes.end());
+
+    const auto env = sign_observation_envelope(obs_bytes, trusted_keys);
+    auto res = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        env.data(), env.size(), trusted_keys);
+    assert(res.has_value());
+    const auto& ev = res->get();
+    assert(!ev.exec_payload.has_value());
+    assert(!ev.connect_payload.has_value());
+    assert(!ev.file_payload.has_value());
+    assert(!ev.lifecycle_payload.has_value());
+    assert(ev.mmap_payload.has_value());
+
+    const auto& mmap = ev.mmap_payload.value();
+    assert(mmap.event_id == "evt-mmap-001");
+    assert(mmap.syscall_type == 5);
+    assert(mmap.kernel_sequence == 501);
+    assert(mmap.host_boot_uuid == "11111111-2222-3333-4444-555555555555");
+    assert(mmap.cgroup_uuid == "5001");
+    assert(mmap.birth_time_ns == 1000000000ULL);
+    assert(mmap.host_pid == 3000);
+    assert(mmap.mnt_ns_id == 4026531840ULL);
+    assert(mmap.backing_path == "/lib/x86_64-linux-gnu/libc.so.6");
+    assert(mmap.prot == 7);
+    assert(mmap.addr == 0x7fff0000ULL);
+    assert(mmap.len == 4096ULL);
+
+    auto dag_node = kargus::assess::ProtoDecoder::to_dag_node(mmap);
+    assert(dag_node.id == "proc:v1:11111111-2222-3333-4444-555555555555:5001:1000000000:3000:4026531840");
+    assert(dag_node.label == "mmap:/lib/x86_64-linux-gnu/libc.so.6");
+
+    kargus::assess::ParsedMmap anon_mmap = mmap;
+    anon_mmap.backing_path.clear();
+    auto anon_node = kargus::assess::ProtoDecoder::to_dag_node(anon_mmap);
+    assert(anon_node.label == "mmap:anon");
+}
+
 int main() {
     std::cout << "=== K-ARGUS ProtoDecoder Unit Test Suite ===\n";
     test_reject_legacy_process_exec_payload();
@@ -1426,6 +1527,7 @@ int main() {
     test_parse_socket_connect_payload();
     test_parse_file_open_payload();
     test_parse_lifecycle_payload();
+    test_parse_mmap_payload();
     test_v2_canonical_process_identity_contract();
     std::cout << "✔ All ProtoDecoder tests passed successfully.\n";
     return 0;

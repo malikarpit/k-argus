@@ -9,17 +9,22 @@
 #include <memory>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 
 namespace kargus::assess {
 
 /// Mathematical Helpers for Division-by-Zero and Conflict Mass Bounds
 inline double safe_score(double numerator, double denominator) noexcept {
-    if (denominator <= 1e-9) return 0.0;
+    if (std::isnan(numerator) || std::isnan(denominator) ||
+        !std::isfinite(numerator) || !std::isfinite(denominator) ||
+        denominator <= 1e-9) return 0.0;
     return numerator / denominator;
 }
 
 inline double compute_conflict_mass(double pos_weight, double neg_weight) noexcept {
-    if (pos_weight <= 0.0 || neg_weight <= 0.0) return 0.0;
+    if (std::isnan(pos_weight) || std::isnan(neg_weight) ||
+        !std::isfinite(pos_weight) || !std::isfinite(neg_weight) ||
+        pos_weight <= 0.0 || neg_weight <= 0.0) return 0.0;
     const double total = pos_weight + neg_weight;
     if (total <= 1e-9) return 0.0;
     return std::clamp((2.0 * std::min(pos_weight, neg_weight)) / total, 0.0, 1.0);

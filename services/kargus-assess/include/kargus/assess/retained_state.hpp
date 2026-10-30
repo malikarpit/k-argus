@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -21,6 +22,8 @@ class RetainedState {
   static constexpr std::size_t kMaxIndexProbes = 64;
   static constexpr std::uint64_t kRequiredRetentionNs = 60'000'000'000ULL;
   using SignerId = std::array<std::uint8_t, 32>;
+  using CheckpointWrite = bool (*)(void* context, std::span<const std::uint8_t> bytes);
+  using CheckpointRead = bool (*)(void* context, std::span<std::uint8_t> bytes);
 
   struct Anchor {
     std::array<std::uint8_t, kBootIdBytes> host_boot_id{};
@@ -131,6 +134,17 @@ class RetainedState {
     std::uint64_t generation{};
   };
 
+  struct OwnedRevisionView {
+    RevisionRef ref{};
+    RevisionView revision{};
+    bool archive_reference_owned{};
+    bool reclaiming{};
+  };
+  using OwnedRevisionVisitor = bool (*)(void* context,
+                                        const OwnedRevisionView& revision) noexcept;
+  using OwnedEvidenceReleaseCallback = bool (*)(void* context, RevisionRef revision,
+                                                const EvidenceRef& evidence) noexcept;
+
   // Read-only snapshot copied from one fixed lifetime slot. Pin counts are
   // lifetime aggregates, so the coordinator can gate redundant projection
   // retirement without adding persistent per-lifetime state.
@@ -149,6 +163,9 @@ class RetainedState {
 
   explicit RetainedState(const Config& config);
   ~RetainedState();
+  // Returns the exact arena/index allocation profile without allocating.
+  // Invalid configurations or size arithmetic overflow return no value.
+  static std::optional<std::size_t> required_allocation_bytes(const Config& config) noexcept;
   RetainedState(const RetainedState&) = delete;
   RetainedState& operator=(const RetainedState&) = delete;
 
@@ -178,6 +195,15 @@ class RetainedState {
   // state. Known non-exec lifetimes return kOk with context_incomplete set and
   // has_latest_revision false; no synthetic execution revision is created.
   Status inspect_lifetime(const Anchor& anchor, LifetimeView& out) const;
+  // Versioned canonical little-endian streaming snapshot. Callbacks must copy
+  // exactly the requested bytes. Checkpoints contain no index hash key; lookup
+  // indexes are rebuilt under this instance's key during restore.
+  Status write_checkpoint(CheckpointWrite write, void* context) const;
+  Status restore_checkpoint(CheckpointRead read, void* context);
+  std::size_t checkpoint_bytes() const noexcept;
+  // Cold coordinator check: decoded observations and exits are bounded by the
+  // internal observation floor; reclamation has a separate monotonic floor.
+  std::uint64_t recovery_time_floor() const noexcept;
   // Exit preparation reserves the single transaction slot without publishing an
   // exit. The coordinator commits only after all lifecycle participants prepare.
   Status prepare_exit(const Anchor& anchor, std::uint64_t verified_exit_boottime_ns,
@@ -199,6 +225,15 @@ class RetainedState {
   // Missing or failed release callbacks veto that revision's reclamation.
   std::size_t reclaim(std::uint64_t now_boottime_ns,
                       EvidenceReleaseCallback release_evidence, void* context);
+  // Bounded read-only enumeration includes revisions in a partial reclaiming
+  // chain. The visitor receives exact slot/generation identity and whether the
+  // retained revision owns an external archive reference.
+  Status visit_owned_revisions(OwnedRevisionVisitor visitor, void* context) const;
+  // Compatible exact-reference variant for owner ledgers. A failed/missing
+  // release callback vetoes reclamation of that revision.
+  std::size_t reclaim_owned(std::uint64_t now_boottime_ns,
+                            OwnedEvidenceReleaseCallback release_evidence,
+                            void* context);
   Status last_reclaim_status() const noexcept;
   std::size_t last_reclaim_revision_work() const noexcept;
 
@@ -207,6 +242,10 @@ class RetainedState {
   std::size_t live_revisions() const noexcept;
 
  private:
+  std::size_t reclaim_impl(std::uint64_t now_boottime_ns,
+                           EvidenceReleaseCallback release_evidence,
+                           OwnedEvidenceReleaseCallback release_owned_evidence,
+                           void* context);
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

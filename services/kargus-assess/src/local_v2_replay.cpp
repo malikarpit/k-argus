@@ -22,6 +22,32 @@ bool valid_boot(std::string_view boot){if(boot.size()!=36||boot=="00000000-0000-
 bool checked(const uint8_t*p){const auto d=hash(p,96);return std::equal(d.begin(),d.end(),p+96);}
 void seal(uint8_t*p){const auto d=hash(p,96);std::copy(d.begin(),d.end(),p+96);}
 }
+std::optional<std::string> LocalV2Replay::producer_replica_id(
+    std::string_view boot, std::string_view verified_signer_key_id, uint64_t producer_epoch) {
+    if (!valid_boot(boot) || verified_signer_key_id.empty() || producer_epoch == 0)
+        return std::nullopt;
+    const auto signer = hash(reinterpret_cast<const uint8_t*>(verified_signer_key_id.data()),
+                             verified_signer_key_id.size());
+    static constexpr char domain[] = "kargus.local-producer-stream.v2";
+    std::array<uint8_t, 8> epoch{};
+    put64(epoch.data(), producer_epoch);
+    Digest digest{};
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    blake3_hasher_update(&hasher, domain, sizeof(domain));
+    blake3_hasher_update(&hasher, boot.data(), boot.size());
+    blake3_hasher_update(&hasher, signer.data(), signer.size());
+    blake3_hasher_update(&hasher, epoch.data(), epoch.size());
+    blake3_hasher_finalize(&hasher, digest.data(), digest.size());
+    std::string replica = "producer:v2:";
+    replica.reserve(replica.size() + 2 * digest.size());
+    constexpr char hex[] = "0123456789abcdef";
+    for (const auto byte : digest) {
+        replica.push_back(hex[byte >> 4]);
+        replica.push_back(hex[byte & 15]);
+    }
+    return replica;
+}
 LocalV2Replay::~LocalV2Replay(){if(mapping_)::munmap(mapping_,mapping_bytes);if(fd_>=0)::close(fd_);}
 uint8_t* LocalV2Replay::record(size_t domain,size_t position)const{return mapping_+header_bytes+(domain*recent+position)*record_bytes;}
 bool LocalV2Replay::open(const std::string& path,const std::string& boot,uint64_t now,std::string& error){
@@ -119,4 +145,89 @@ void LocalV2Replay::mark_history_uncertain(){
 }
 bool LocalV2Replay::history_uncertain()const{return ready_&&get64(mapping_+52)==1;}
 size_t LocalV2Replay::pending_count()const{size_t count=0;if(!ready_)return count;for(size_t d=0;d<domains;d++)for(size_t i=0;i<recent;i++){const auto state=get64(record(d,i));if(state&&!(state&1))count++;}return count;}
+LocalV2Replay::InspectionStatus LocalV2Replay::inspect(Snapshot& out) const noexcept {
+    out = {};
+    if (!ready_ || !mapping_ || fd_ < 0) return InspectionStatus::Unavailable;
+    struct stat info{};
+    if (::fstat(fd_, &info) != 0) return InspectionStatus::Unavailable;
+    if (info.st_size != static_cast<off_t>(mapping_bytes) || !S_ISREG(info.st_mode) ||
+        info.st_uid != ::geteuid() || (info.st_mode & 07777) != 0600 || info.st_nlink != 1)
+        return InspectionStatus::Corrupt;
+    if (!std::equal(magic.begin(), magic.end(), mapping_) || get64(mapping_ + 8) != domains ||
+        !valid_boot(boot_) || std::memcmp(mapping_ + 16, boot_.data(), 36) != 0 ||
+        get64(mapping_ + 52) > 1 || !zero(mapping_ + 60, 36) || !checked(mapping_))
+        return InspectionStatus::Corrupt;
+    Snapshot candidate{};
+    std::copy_n(boot_.data(), candidate.boot.size(), candidate.boot.begin());
+    candidate.validated_time_floor = last_now_;
+    candidate.history_incomplete = get64(mapping_ + 52) != 0;
+    for (size_t d = 0; d < domains; ++d) {
+        const auto& state = state_[d];
+        auto& watermark = candidate.watermarks[d];
+        size_t count = 0;
+        for (size_t i = 0; i < recent; ++i) {
+            const auto* entry = record(d, i);
+            if (zero(entry, record_bytes)) continue;
+            const auto generation = get64(entry) >> 1;
+            if (!state.used || !checked(entry) || generation == 0 || generation % recent != i ||
+                generation > state.generation || state.generation - generation >= recent ||
+                get64(entry + 8) == 0 || get64(entry + 16) == 0 ||
+                get64(entry + 24) == 0 || get64(entry + 24) > last_now_ ||
+                !std::equal(state.signer.begin(), state.signer.end(), entry + 64))
+                return InspectionStatus::Corrupt;
+            ++count;
+            if (!(get64(entry) & 1)) ++watermark.pending_records;
+            if (generation == state.generation) {
+                if (get64(entry + 8) != state.epoch || get64(entry + 16) != state.sequence)
+                    return InspectionStatus::Corrupt;
+                std::copy_n(entry + 32, 32, watermark.payload.begin());
+                watermark.committed = (get64(entry) & 1) != 0;
+            }
+            const auto oldest = state.generation > recent ? state.generation - recent + 1 : 1;
+            if (generation > oldest) {
+                const auto* previous = record(d, (generation - 1) % recent);
+                if ((get64(previous) >> 1) != generation - 1 || !checked(previous) ||
+                    get64(previous + 24) > get64(entry + 24) ||
+                    get64(previous + 8) > get64(entry + 8) ||
+                    (get64(previous + 8) == get64(entry + 8) &&
+                     get64(previous + 16) >= get64(entry + 16)))
+                    return InspectionStatus::Corrupt;
+            }
+        }
+        if (state.used) {
+            if (state.generation == 0 || count != std::min<uint64_t>(state.generation, recent))
+                return InspectionStatus::Corrupt;
+            for (size_t earlier = 0; earlier < d; ++earlier)
+                if (state_[earlier].used && state_[earlier].signer == state.signer)
+                    return InspectionStatus::Corrupt;
+            watermark.used = true;
+            watermark.signer = state.signer;
+            watermark.epoch = state.epoch;
+            watermark.sequence = state.sequence;
+            watermark.generation = state.generation;
+            ++candidate.used_domains;
+        } else if (count != 0) return InspectionStatus::Corrupt;
+    }
+    candidate.mapping_digest = hash(mapping_, mapping_bytes);
+    candidate.records_digest = hash(mapping_ + header_bytes, mapping_bytes - header_bytes);
+    out = candidate;
+    return InspectionStatus::Ok;
+}
+LocalV2Replay::ReceiptInspection LocalV2Replay::inspect_receipt(const Digest& signer,
+    uint64_t epoch,uint64_t sequence,const Digest& payload)const noexcept {
+    if(!epoch||!sequence)return ReceiptInspection::Invalid;
+    Snapshot snapshot{};const auto checked_snapshot=inspect(snapshot);
+    if(checked_snapshot==InspectionStatus::Unavailable)return ReceiptInspection::Unavailable;
+    if(checked_snapshot!=InspectionStatus::Ok)return ReceiptInspection::Corrupt;
+    for(size_t domain=0;domain<domains;++domain){
+        if(!snapshot.watermarks[domain].used||snapshot.watermarks[domain].signer!=signer)continue;
+        for(size_t i=0;i<recent;++i){
+            const auto* entry=record(domain,i);
+            if(!get64(entry)||get64(entry+8)!=epoch||get64(entry+16)!=sequence)continue;
+            if(!std::equal(payload.begin(),payload.end(),entry+32))return ReceiptInspection::Conflict;
+            return (get64(entry)&1)?ReceiptInspection::Committed:ReceiptInspection::Pending;
+        }
+    }
+    return ReceiptInspection::NotRetained;
+}
 } // namespace kargus::assess

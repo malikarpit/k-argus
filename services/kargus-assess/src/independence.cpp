@@ -356,7 +356,7 @@ double CandidateIndependenceModel::compute_sparse_n_eff_low(
     if (denominator < sum_sq) {
         denominator = sum_sq;
     }
-    if (denominator <= 1e-12) return 0.0;
+    if (std::isnan(denominator) || std::isinf(denominator) || denominator <= 1e-12) return 1.0;
 
     const double n_eff_low = (s * s) / denominator;
     return std::clamp(n_eff_low, 1.0, static_cast<double>(n));
@@ -398,7 +398,7 @@ double CandidateIndependenceModel::compute_sparse_n_eff_low(
     if (denominator < sum_sq) {
         denominator = sum_sq;
     }
-    if (denominator <= 1e-12) return 0.0;
+    if (std::isnan(denominator) || std::isinf(denominator) || denominator <= 1e-12) return 1.0;
 
     const double n_eff_low = (s * s) / denominator;
     return std::clamp(n_eff_low, 1.0, static_cast<double>(n));
@@ -466,6 +466,13 @@ SubjectiveOpinion CandidateIndependenceModel::to_opinion(
     double r = item.is_malicious_claim ? effective_weight : 0.0;
     double s = (!item.is_malicious_claim) ? effective_weight : 0.0;
     const double total = r + s + dirichlet_prior_w;
+    if (total <= 1e-9) {
+        op.belief = 0.0;
+        op.disbelief = 0.0;
+        op.uncertainty = 1.0;
+        op.base_rate = 0.5;
+        return op;
+    }
 
     op.belief = r / total;
     op.disbelief = s / total;

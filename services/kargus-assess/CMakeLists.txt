@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.28)
 project(kargus_assess VERSION 1.0.0 LANGUAGES CXX C)
 
+if(APPLE AND NOT OPENSSL_ROOT_DIR)
+    if(EXISTS "/opt/homebrew/opt/openssl@3")
+        set(OPENSSL_ROOT_DIR "/opt/homebrew/opt/openssl@3")
+    elseif(EXISTS "/usr/local/opt/openssl@3")
+        set(OPENSSL_ROOT_DIR "/usr/local/opt/openssl@3")
+    endif()
+endif()
+
 find_package(Threads REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 
@@ -57,6 +65,24 @@ endif()
 
 # Include directories
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../crates/kargus-crypto/include)
+
+find_library(KARGUS_CRYPTO_LIB
+    NAMES kargus_crypto
+    PATHS
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../target/release
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug
+    NO_DEFAULT_PATH
+)
+if(NOT KARGUS_CRYPTO_LIB)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/libkargus_crypto.a")
+        set(KARGUS_CRYPTO_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/libkargus_crypto.a")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/libkargus_crypto.a")
+        set(KARGUS_CRYPTO_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../../target/debug/libkargus_crypto.a")
+    else()
+        message(FATAL_ERROR "libkargus_crypto.a not found in target/release or target/debug")
+    endif()
+endif()
 
 # Core analytical library
 add_library(kargus_assess_core STATIC
@@ -83,9 +109,10 @@ add_library(kargus_assess_core STATIC
 )
 target_include_directories(kargus_assess_core PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../../crates/kargus-crypto/include>
     $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(kargus_assess_core PUBLIC Threads::Threads OpenSSL::Crypto)
+target_link_libraries(kargus_assess_core PUBLIC Threads::Threads OpenSSL::Crypto ${KARGUS_CRYPTO_LIB})
 
 # Zone 2 Daemon Executable (Unprivileged nobody worker)
 add_executable(kargus-assess
@@ -409,6 +436,12 @@ foreach(case
     exit_preflight_rejects_unverified_unknown_wrong_clock_and_order
     lifetime_pair_reservation_is_atomic_and_has_no_fake_revision
     lifetime_view_reports_exact_exit_pins_and_missing_revision_without_allocation
+    checkpoint_round_trip_preserves_slots_pins_clock_and_revision_identity
+    checkpoint_rejects_corruption_truncation_wrong_boot_capacity_and_pending
+    checkpoint_restore_handles_asymmetric_pool_capacities
+    required_allocation_bytes_matches_small_and_high_capacity_arenas_without_allocating
+    owned_revision_iteration_includes_exact_owned_reference
+    reclaim_owned_passes_exact_revision_and_refusal_preserves_record
     more_than_sixty_thousand_lifetimes_and_bounded_accounting
     full_width_namespace_signer_scope_and_resource_limit
     resource_key_accepts_full_contract_length
@@ -439,12 +472,24 @@ target_compile_options(kargus_receiving_store_tests PRIVATE
     -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
 add_test(NAME kargus_receiving_store_tests COMMAND kargus_receiving_store_tests)
 
+add_executable(kargus_f7_empirical_adversarial_tests tests/test_f7_empirical_adversarial.cpp)
+target_link_libraries(kargus_f7_empirical_adversarial_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_f7_empirical_adversarial_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_f7_empirical_adversarial_tests COMMAND kargus_f7_empirical_adversarial_tests)
+
+add_executable(kargus_f7_adversarial_stress tests/test_f7_adversarial_stress.cpp)
+target_link_libraries(kargus_f7_adversarial_stress PRIVATE kargus_assess_core)
+target_compile_options(kargus_f7_adversarial_stress PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_f7_adversarial_stress COMMAND kargus_f7_adversarial_stress)
+
 # Canonical current process projection; immutable history remains separate.
 add_executable(kargus_process_projection_tests tests/test_process_projection.cpp)
 target_link_libraries(kargus_process_projection_tests PRIVATE kargus_assess_core)
 target_compile_options(kargus_process_projection_tests PRIVATE
     -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
-foreach(case reexec validation edges risk alias identity lifecycle capacity transaction allocation observations lifecycle_observation initial_fork digest retirement retirement_safety retirement_capacity)
+foreach(case reexec validation edges risk alias identity lifecycle capacity transaction allocation observations lifecycle_observation initial_fork digest retirement retirement_safety retirement_capacity storage checkpoint)
     add_test(NAME kargus_process_projection_${case}
         COMMAND kargus_process_projection_tests ${case})
 endforeach()
@@ -456,3 +501,85 @@ target_link_libraries(kargus_runtime_receiving_tests PRIVATE kargus_assess_core)
 target_compile_options(kargus_runtime_receiving_tests PRIVATE
     -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
 add_test(NAME kargus_runtime_receiving_tests COMMAND kargus_runtime_receiving_tests)
+
+# Receiver-private transition journal. Runtime recovery requires all owners and
+# analytic context to be restored; this component alone does not enable it.
+target_sources(kargus_assess_core PRIVATE src/receiving_journal.cpp)
+add_executable(kargus_receiving_journal_tests tests/test_receiving_journal.cpp)
+target_link_libraries(kargus_receiving_journal_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiving_journal_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiving_journal_tests COMMAND kargus_receiving_journal_tests)
+
+add_executable(kargus_receiving_checkpoint_tests tests/test_receiving_checkpoint.cpp)
+target_link_libraries(kargus_receiving_checkpoint_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiving_checkpoint_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiving_checkpoint_tests COMMAND kargus_receiving_checkpoint_tests)
+
+target_sources(kargus_assess_core PRIVATE src/receiving_owners.cpp)
+add_executable(kargus_receiving_owners_tests tests/test_receiving_owners.cpp)
+target_link_libraries(kargus_receiving_owners_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiving_owners_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiving_owners_tests COMMAND kargus_receiving_owners_tests)
+
+target_sources(kargus_assess_core PRIVATE src/local_analytical_checkpoint.cpp)
+add_executable(kargus_local_analytical_checkpoint_tests tests/test_local_analytical_checkpoint.cpp)
+target_link_libraries(kargus_local_analytical_checkpoint_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_local_analytical_checkpoint_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_local_analytical_checkpoint_tests COMMAND kargus_local_analytical_checkpoint_tests)
+
+target_sources(kargus_assess_core PRIVATE src/receiver_recovery.cpp)
+add_executable(kargus_receiver_recovery_tests tests/test_receiver_recovery.cpp)
+target_link_libraries(kargus_receiver_recovery_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiver_recovery_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiver_recovery_tests COMMAND kargus_receiver_recovery_tests)
+
+target_sources(kargus_assess_core PRIVATE src/historical_verification.cpp)
+add_executable(kargus_historical_verification_tests tests/test_historical_verification.cpp)
+target_link_libraries(kargus_historical_verification_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_historical_verification_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_historical_verification_tests COMMAND kargus_historical_verification_tests)
+
+target_sources(kargus_assess_core PRIVATE src/receiver_checkpoint.cpp src/durable_receiving.cpp src/receiver_admission_recovery.cpp)
+add_executable(kargus_receiver_checkpoint_tests tests/test_receiver_checkpoint.cpp)
+target_link_libraries(kargus_receiver_checkpoint_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_receiver_checkpoint_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_receiver_checkpoint_tests COMMAND kargus_receiver_checkpoint_tests)
+# New combined-completion cases; all original checkpoint cases remain unchanged above.
+add_test(NAME kargus_receiving_completion_checkpoint_tests COMMAND kargus_receiver_checkpoint_tests --completion-checkpoint)
+
+# One observation contributes one causal risk mutation while retaining all rule outputs.
+add_executable(kargus_observation_claim_tests tests/test_observation_claim.cpp)
+target_link_libraries(kargus_observation_claim_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_observation_claim_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_observation_claim_tests COMMAND kargus_observation_claim_tests)
+
+target_sources(kargus_assess_core PRIVATE src/assessment_record.cpp src/assessment_completion_log.cpp src/assessment_publication.cpp)
+add_executable(kargus_assessment_record_tests tests/test_assessment_record.cpp)
+target_link_libraries(kargus_assessment_record_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_assessment_record_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_assessment_record_tests COMMAND kargus_assessment_record_tests)
+
+# Admission input and result-commit order are distinct under the full v2 window.
+add_test(NAME kargus_completion_input_batch_tests COMMAND kargus_receiver_checkpoint_tests --completion-input-batch)
+add_test(NAME kargus_completion_input_fifo_tests COMMAND kargus_receiver_checkpoint_tests --completion-input-fifo)
+add_test(NAME kargus_completion_input_recovery_tests COMMAND kargus_receiver_checkpoint_tests --completion-input-recovery)
+
+# New receiver completion transaction cases; original input/recovery cases stay unchanged.
+add_test(NAME kargus_receiver_completion_tests COMMAND kargus_receiver_checkpoint_tests --receiver-completion)
+
+# D07: Cryptographic Datapath FFI & Assessor Ingress Adversarial Stress Test (Milestone 3 Challenge)
+add_executable(kargus_d07_adversarial_stress tests/test_d07_adversarial_stress.cpp)
+target_link_libraries(kargus_d07_adversarial_stress PRIVATE kargus_assess_core)
+target_compile_options(kargus_d07_adversarial_stress PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_d07_adversarial_stress COMMAND kargus_d07_adversarial_stress)
+

@@ -4,9 +4,14 @@
 #include <algorithm>
 #include <charconv>
 #include <ctime>
+#include <cstring>
 #include <thread>
 #include <mutex>
 #include <new>
+#include <limits>
+#include <bit>
+#include <cmath>
+#include <stdexcept>
 
 namespace kargus::assess {
 
@@ -15,9 +20,21 @@ NodeId canonical_process_key(const std::string& host_boot_uuid,
                              const std::string& cgroup_uuid,
                              uint64_t birth_time_ns, uint32_t host_pid,
                              uint64_t mnt_ns_id) {
-    return "proc:v1:" + host_boot_uuid + ":" + cgroup_uuid + ":" +
-        std::to_string(birth_time_ns) + ":" + std::to_string(host_pid) + ":" +
-        std::to_string(mnt_ns_id);
+    NodeId key;
+    constexpr std::size_t overhead = 8 + 4 + 3 * 20;
+    if (host_boot_uuid.size() > key.max_size() - overhead ||
+        cgroup_uuid.size() > key.max_size() - overhead - host_boot_uuid.size())
+        throw std::length_error("process identity key exceeds string capacity");
+    key.reserve(overhead + host_boot_uuid.size() + cgroup_uuid.size());
+    key.append("proc:v1:").append(host_boot_uuid).push_back(':');
+    key.append(cgroup_uuid);
+    std::array<char, 20> digits{};
+    for (const auto value : {birth_time_ns, static_cast<uint64_t>(host_pid), mnt_ns_id}) {
+        key.push_back(':');
+        const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
+        key.append(digits.data(), static_cast<std::size_t>(converted.ptr - digits.data()));
+    }
+    return key;
 }
 
 bool valid_process_identity(const ProcessIdentity& identity) {
@@ -98,15 +115,16 @@ bool projection_metadata_digest(blake3_hasher& hasher,
     std::size_t offset = 0;
     const auto append = [&](const uint8_t* data, std::size_t length) {
         if (length > bytes.size() - offset) return false;
-        for (std::size_t i = 0; i < length; ++i) bytes[offset + i] = data[i];
+        if (length != 0) std::memcpy(bytes.data() + offset, data, length);
         offset += length;
         return true;
     };
     const auto append_u64 = [&](uint64_t value) {
-        std::array<uint8_t, sizeof(value)> encoded{};
-        for (std::size_t i = 0; i < encoded.size(); ++i)
-            encoded[i] = static_cast<uint8_t>(value >> (i * 8));
-        return append(encoded.data(), encoded.size());
+        if (sizeof(value) > bytes.size() - offset) return false;
+        for (std::size_t i = 0; i < sizeof(value); ++i)
+            bytes[offset + i] = static_cast<uint8_t>(value >> (i * 8));
+        offset += sizeof(value);
+        return true;
     };
     const auto append_string = [&](std::string_view value) {
         return append_u64(value.size()) &&
@@ -161,6 +179,94 @@ NodeId process_key(const DagNode& node) {
         node.birth_boottime_ns, node.host_pid, node.mnt_ns_id);
 }
 
+void account_add(uint64_t& total, uint64_t value, bool& overflow) noexcept {
+    if (value > std::numeric_limits<uint64_t>::max() - total) {
+        total = std::numeric_limits<uint64_t>::max();
+        overflow = true;
+        return;
+    }
+    total += value;
+}
+
+uint64_t account_product(uint64_t count, uint64_t width, bool& overflow) noexcept {
+    if (width != 0 && count > std::numeric_limits<uint64_t>::max() / width) {
+        overflow = true;
+        return std::numeric_limits<uint64_t>::max();
+    }
+    return count * width;
+}
+
+void account_string(StorageCategoryAccounting& category, const std::string& value,
+                    bool& overflow) noexcept {
+    account_add(category.string_payload_bytes, static_cast<uint64_t>(value.size()), overflow);
+    const auto capacity = static_cast<uint64_t>(value.capacity());
+    account_add(category.string_reported_capacity_bytes, capacity, overflow);
+    account_add(category.string_reported_capacity_bytes, 1, overflow);
+}
+
+template <typename T>
+void account_vector(StorageCategoryAccounting& category, const std::vector<T>& value,
+                    bool& overflow) noexcept {
+    account_add(category.vector_size_bytes,
+        account_product(static_cast<uint64_t>(value.size()), sizeof(T), overflow), overflow);
+    account_add(category.vector_reported_capacity_bytes,
+        account_product(static_cast<uint64_t>(value.capacity()), sizeof(T), overflow), overflow);
+}
+
+template <typename Map>
+void account_map(StorageCategoryAccounting& category, const Map& value,
+                 StorageAccounting& total) noexcept {
+    const auto entries = static_cast<uint64_t>(value.size());
+    const auto buckets = static_cast<uint64_t>(value.bucket_count());
+    account_add(category.map_entries, entries, total.overflow);
+    account_add(category.map_bucket_count, buckets, total.overflow);
+    account_add(category.map_value_object_bytes,
+        account_product(entries, sizeof(typename Map::value_type), total.overflow), total.overflow);
+    account_add(total.estimated_bucket_pointer_bytes,
+        account_product(buckets, sizeof(void*), total.overflow), total.overflow);
+    account_add(total.estimated_map_link_bytes,
+        account_product(entries, sizeof(void*), total.overflow), total.overflow);
+}
+
+void account_node_strings(StorageCategoryAccounting& category, const DagNode& node,
+                          bool& overflow) noexcept {
+    account_string(category, node.id, overflow);
+    account_string(category, node.label, overflow);
+    account_string(category, node.binary_path, overflow);
+    account_string(category, node.parent_node_id, overflow);
+    account_string(category, node.host_boot_uuid, overflow);
+    account_string(category, node.cgroup_uuid, overflow);
+}
+
+void account_socket_strings(StorageCategoryAccounting& category,
+                            const ParsedSocketConnect& event, bool& overflow) noexcept {
+    account_string(category, event.event_id, overflow);
+    account_string(category, event.host_boot_uuid, overflow);
+    account_string(category, event.cgroup_uuid, overflow);
+    account_string(category, event.comm, overflow);
+    account_string(category, event.remote_ip, overflow);
+    account_string(category, event.unix_path, overflow);
+}
+
+void account_file_strings(StorageCategoryAccounting& category,
+                          const ParsedFileOpen& event, bool& overflow) noexcept {
+    account_string(category, event.event_id, overflow);
+    account_string(category, event.host_boot_uuid, overflow);
+    account_string(category, event.cgroup_uuid, overflow);
+    account_string(category, event.comm, overflow);
+    account_string(category, event.file_path, overflow);
+}
+
+void account_lifecycle_strings(StorageCategoryAccounting& category,
+                               const ParsedLifecycle& event, bool& overflow) noexcept {
+    account_string(category, event.event_id, overflow);
+    account_string(category, event.host_boot_uuid, overflow);
+    account_string(category, event.cgroup_uuid, overflow);
+    account_string(category, event.comm, overflow);
+    account_string(category, event.child_host_boot_uuid, overflow);
+    account_string(category, event.child_cgroup_uuid, overflow);
+}
+
 }
 
 bool CausalDagEngine::has_capacity_for_entities(const NodeId& process, const NodeId& resource) const {
@@ -184,6 +290,13 @@ bool CausalDagEngine::has_node_capacity_for(const ParsedLifecycle& lifecycle) co
 bool CausalDagEngine::add_node(const DagNode& node) {
     if (pending_projection_) return false;
     if (std::string_view(node.id).starts_with(EXEC_REVISION_ID_PREFIX)) return false;
+    if (node.id.empty() || node.id.size() > MAX_EXEC_BINARY_PATH_BYTES ||
+        node.label.size() > MAX_EXEC_LABEL_BYTES ||
+        node.binary_path.size() > MAX_EXEC_BINARY_PATH_BYTES ||
+        node.parent_node_id.size() > MAX_EXEC_PARENT_ID_BYTES) {
+        last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+        return false;
+    }
     if (nodes_.find(node.id) != nodes_.end()) {
         return false;
     }
@@ -205,6 +318,7 @@ bool CausalDagEngine::add_node(const DagNode& node) {
         }
         prune_expired_nodes(now_estimate, RETENTION_WINDOW_NS);
         if (nodes_.size() >= MAX_NODE_CAPACITY) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
             return false; // Hard capacity ceiling reached, reject to protect memory SLA
         }
     }
@@ -559,6 +673,114 @@ ExecProjectionLookupStatus CausalDagEngine::lookup_exec_revision(
     return ExecProjectionLookupStatus::kCurrent;
 }
 
+StorageAccounting CausalDagEngine::storage_accounting() const noexcept {
+    StorageAccounting result{};
+    result.fixed_engine_bytes = static_cast<uint64_t>(sizeof(*this));
+    result.fixed_metadata_scratch_bytes =
+        static_cast<uint64_t>(sizeof(projection_digest_hasher_) + sizeof(projection_digest_bytes_));
+
+    const auto add_key = [&](StorageCategoryAccounting& category, const NodeId& key) {
+        account_string(category, key, result.overflow);
+    };
+    const auto add_node_map = [&](const auto& nodes, StorageCategoryAccounting& category) {
+        account_map(category, nodes, result);
+        for (const auto& [key, node] : nodes) {
+            add_key(category, key);
+            account_node_strings(category, node, result.overflow);
+        }
+    };
+    const auto add_id_vector_map = [&](const auto& values, StorageCategoryAccounting& category) {
+        account_map(category, values, result);
+        for (const auto& [key, ids] : values) {
+            add_key(category, key);
+            account_vector(category, ids, result.overflow);
+            for (const auto& id : ids) account_string(category, id, result.overflow);
+        }
+    };
+
+    account_map(result.process_state, current_exec_by_process_, result);
+    account_add(result.process_state.item_count,
+        static_cast<uint64_t>(current_exec_by_process_.size()), result.overflow);
+    for (const auto& [key, state] : current_exec_by_process_) {
+        add_key(result.process_state, key);
+        account_string(result.process_state, state.immutable_revision_id, result.overflow);
+    }
+    add_id_vector_map(process_revision_ids_, result.process_state);
+    account_add(result.process_state.item_count,
+        static_cast<uint64_t>(process_revision_ids_.size()), result.overflow);
+
+    add_node_map(nodes_, result.nodes);
+    result.nodes.item_count = static_cast<uint64_t>(nodes_.size());
+
+    account_vector(result.edges, edges_, result.overflow);
+    result.edges.item_count = static_cast<uint64_t>(edges_.size());
+    for (const auto& edge : edges_) {
+        account_string(result.edges, edge.source, result.overflow);
+        account_string(result.edges, edge.target, result.overflow);
+    }
+
+    add_id_vector_map(adj_, result.adjacency);
+    add_id_vector_map(rev_adj_, result.adjacency);
+    account_map(result.adjacency, in_degree_, result);
+    result.adjacency.item_count = result.adjacency.map_entries;
+    for (const auto& [key, unused] : in_degree_) {
+        (void)unused;
+        add_key(result.adjacency, key);
+    }
+
+    const auto account_history_map = [&](const auto& values, const auto& account_event) {
+        account_map(result.legacy_history, values, result);
+        for (const auto& [key, events] : values) {
+            add_key(result.legacy_history, key);
+            account_vector(result.legacy_history, events, result.overflow);
+            account_add(result.legacy_history.item_count,
+                static_cast<uint64_t>(events.size()), result.overflow);
+            for (const auto& event : events)
+                account_event(result.legacy_history, event, result.overflow);
+        }
+    };
+    account_history_map(socket_connects_, account_socket_strings);
+    account_history_map(file_opens_, account_file_strings);
+    account_history_map(lifecycles_, account_lifecycle_strings);
+
+    if (pending_projection_) {
+        const auto& pending = *pending_projection_;
+        result.pending.item_count = 1;
+        account_string(result.pending, pending.entity_id, result.overflow);
+        account_node_strings(result.pending, pending.replacement_node, result.overflow);
+        account_string(result.pending, pending.updated_label, result.overflow);
+        account_string(result.pending, pending.updated_binary_path, result.overflow);
+        account_string(result.pending, pending.updated_parent_node_id, result.overflow);
+        account_string(result.pending, pending.current_state.immutable_revision_id, result.overflow);
+        account_string(result.pending, pending.edge.source, result.overflow);
+        account_string(result.pending, pending.edge.target, result.overflow);
+        account_string(result.pending, pending.adjacency_target, result.overflow);
+        account_string(result.pending, pending.reverse_adjacency_source, result.overflow);
+        account_string(result.pending, pending.lifecycle_node_id, result.overflow);
+        account_string(result.pending, pending.lifecycle_parent_node_id, result.overflow);
+        for (const auto& key : pending.revision_append_keys)
+            account_string(result.pending, key, result.overflow);
+        for (const auto& id : pending.revision_append_ids)
+            account_string(result.pending, id, result.overflow);
+
+        add_node_map(pending.nodes, result.pending);
+        account_map(result.pending, pending.current, result);
+        for (const auto& [key, state] : pending.current) {
+            add_key(result.pending, key);
+            account_string(result.pending, state.immutable_revision_id, result.overflow);
+        }
+        add_id_vector_map(pending.revisions, result.pending);
+        add_id_vector_map(pending.adj, result.pending);
+        add_id_vector_map(pending.rev_adj, result.pending);
+        account_map(result.pending, pending.in_degree, result);
+        for (const auto& [key, unused] : pending.in_degree) {
+            (void)unused;
+            add_key(result.pending, key);
+        }
+    }
+    return result;
+}
+
 ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
     const ProcessIdentity& identity, uint64_t expected_verified_exit_ns,
     CanonicalHistoryGuard canonical_history_guard, void* guard_context) {
@@ -690,6 +912,7 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
             nodes_.erase(resource);
         }
     }
+    const std::string parent_to_recheck = entity->second.parent_node_id;
     current_exec_by_process_.erase(entity_id);
     process_revision_ids_.erase(entity_id);
     socket_connects_.erase(entity_id);
@@ -700,7 +923,30 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
     in_degree_.erase(entity_id);
     nodes_.erase(entity);
     projected_history_incomplete_ = true;
+
+    if (!parent_to_recheck.empty()) {
+        (void)retire_archived_exit_by_id(parent_to_recheck, canonical_history_guard, guard_context);
+    }
     return ProjectionRetirementStatus::kRetired;
+}
+
+ProjectionRetirementStatus CausalDagEngine::retire_archived_exit_by_id(
+    const NodeId& entity_id,
+    CanonicalHistoryGuard canonical_history_guard,
+    void* guard_context) {
+    if (pending_projection_) return ProjectionRetirementStatus::kBusy;
+    const auto it = nodes_.find(entity_id);
+    if (it == nodes_.end()) return ProjectionRetirementStatus::kInvalidCausality;
+    if (it->second.exit_time_ns == 0) return ProjectionRetirementStatus::kPinnedOrDependent;
+
+    const ProcessIdentity identity{
+        it->second.host_boot_uuid,
+        it->second.cgroup_uuid,
+        it->second.birth_boottime_ns,
+        it->second.host_pid,
+        it->second.mnt_ns_id
+    };
+    return retire_archived_exit(identity, it->second.exit_time_ns, canonical_history_guard, guard_context);
 }
 
 ExecProjectionStatus CausalDagEngine::prepare_observation_plan(
@@ -712,7 +958,6 @@ ExecProjectionStatus CausalDagEngine::prepare_observation_plan(
     if (next_projection_token_ == 0) return ExecProjectionStatus::kResourceLimit;
 
     std::size_t new_nodes = 0;
-    std::size_t new_process_nodes = 0;
     std::array<bool, 2> is_new{};
     for (std::size_t i = 0; i < plan.node_count; ++i) {
         const auto& candidate = plan.nodes[i];
@@ -733,7 +978,6 @@ ExecProjectionStatus CausalDagEngine::prepare_observation_plan(
         if (found == nodes_.end()) {
             is_new[i] = true;
             ++new_nodes;
-            if (plan.process_nodes[i]) ++new_process_nodes;
         } else {
             if (plan.process_nodes[i] && !same_process_identity(found->second,
                     ProcessIdentity{candidate.host_boot_uuid, candidate.cgroup_uuid,
@@ -1086,66 +1330,364 @@ bool CausalDagEngine::has_cycle() const {
     return sorted.size() != nodes_.size();
 }
 
-std::vector<NodeId> CausalDagEngine::topological_sort() const {
-    if (nodes_.empty()) return {};
+namespace {
 
-    std::unordered_map<NodeId, size_t> temp_in_degree = in_degree_;
-    std::queue<NodeId> zero_deg_queue;
-
-    for (const auto& [id, deg] : temp_in_degree) {
-        if (deg == 0) zero_deg_queue.push(id);
+template <typename StringType, typename OutSpan, typename MapType, typename AdjMapType, typename InDegMapType>
+bool query_topological_sort_impl(
+    const MapType& nodes,
+    const AdjMapType& adj,
+    const InDegMapType& in_degree,
+    OutSpan out_order,
+    size_t& out_count,
+    std::span<StringType> queue_scratch,
+    std::span<std::pair<StringType, size_t>> in_degree_scratch,
+    size_t* out_needed) {
+    const size_t total_nodes = nodes.size();
+    if (out_needed) {
+        *out_needed = total_nodes;
+    }
+    if (total_nodes == 0) {
+        out_count = 0;
+        return true;
+    }
+    if (out_order.size() < total_nodes ||
+        queue_scratch.size() < total_nodes ||
+        in_degree_scratch.size() < total_nodes) {
+        out_count = 0;
+        return false; // Insufficient buffer capacity
     }
 
-    std::vector<NodeId> result;
-    result.reserve(nodes_.size());
+    // Step 1: Copy in-degree mappings into caller scratch buffer
+    size_t in_deg_count = 0;
+    for (const auto& [id, deg] : in_degree) {
+        if constexpr (std::is_same_v<StringType, std::string_view>) {
+            in_degree_scratch[in_deg_count++] = {std::string_view{id}, deg};
+        } else {
+            in_degree_scratch[in_deg_count].first = id;
+            in_degree_scratch[in_deg_count].second = deg;
+            ++in_deg_count;
+        }
+    }
+    // Sort scratch array in-place by NodeId/string_view for O(log N) lookup without heap allocation
+    std::sort(in_degree_scratch.begin(), in_degree_scratch.begin() + in_deg_count,
+              [](const std::pair<StringType, size_t>& a, const std::pair<StringType, size_t>& b) noexcept {
+                  return a.first < b.first;
+              });
 
-    while (!zero_deg_queue.empty()) {
-        NodeId curr = zero_deg_queue.front();
-        zero_deg_queue.pop();
-        result.push_back(curr);
+    // Step 2: Push zero in-degree nodes into queue_scratch
+    size_t q_head = 0;
+    size_t q_tail = 0;
+    for (size_t i = 0; i < in_deg_count; ++i) {
+        if (in_degree_scratch[i].second == 0) {
+            queue_scratch[q_tail++] = in_degree_scratch[i].first;
+        }
+    }
 
-        auto it = adj_.find(curr);
-        if (it != adj_.end()) {
+    // Step 3: Kahn's BFS loop
+    out_count = 0;
+    while (q_head < q_tail) {
+        const auto& curr = queue_scratch[q_head++];
+        out_order[out_count++] = curr;
+
+        const auto it = adj.find(curr);
+        if (it != adj.end()) {
             for (const auto& neighbor : it->second) {
-                if (--temp_in_degree[neighbor] == 0) {
-                    zero_deg_queue.push(neighbor);
+                // Binary search lookup in in_degree_scratch
+                auto entry_it = std::lower_bound(
+                    in_degree_scratch.begin(),
+                    in_degree_scratch.begin() + in_deg_count,
+                    neighbor,
+                    [](const std::pair<StringType, size_t>& item, const auto& val) noexcept {
+                        return item.first < val;
+                    });
+                if (entry_it != in_degree_scratch.begin() + in_deg_count &&
+                    entry_it->first == neighbor) {
+                    if (--entry_it->second == 0) {
+                        queue_scratch[q_tail++] = entry_it->first;
+                    }
                 }
             }
         }
     }
 
-    if (result.size() != nodes_.size()) return {};
+    if (out_count != total_nodes) {
+        out_count = 0;
+        return false; // Cycle detected
+    }
+    return true;
+}
+
+template <typename StringType, typename OutSpan, typename MapType, typename AdjMapType>
+bool query_consequence_containment_impl(
+    const MapType& nodes,
+    const AdjMapType& adj,
+    std::string_view target_node,
+    OutSpan out_blast_radius,
+    size_t& out_count,
+    std::span<StringType> queue_scratch,
+    std::span<std::pair<StringType, size_t>> in_degree_scratch,
+    std::span<StringType> visited_scratch,
+    size_t* out_needed) {
+    if (nodes.find(target_node) == nodes.end()) {
+        out_count = 0;
+        if (out_needed) *out_needed = 0;
+        return true;
+    }
+    const size_t total_nodes = nodes.size();
+    if (queue_scratch.size() < total_nodes ||
+        in_degree_scratch.size() < total_nodes ||
+        visited_scratch.size() < total_nodes) {
+        out_count = 0;
+        return false; // Insufficient scratch arena
+    }
+
+    // Initialize visited tracker in in_degree_scratch: (node_id, 0 = unvisited)
+    size_t node_idx = 0;
+    for (const auto& [id, _] : nodes) {
+        if constexpr (std::is_same_v<StringType, std::string_view>) {
+            in_degree_scratch[node_idx++] = {std::string_view{id}, 0};
+        } else {
+            in_degree_scratch[node_idx].first = id;
+            in_degree_scratch[node_idx].second = 0;
+            ++node_idx;
+        }
+    }
+    std::sort(in_degree_scratch.begin(), in_degree_scratch.begin() + node_idx,
+              [](const std::pair<StringType, size_t>& a, const std::pair<StringType, size_t>& b) noexcept {
+                  return a.first < b.first;
+              });
+
+    auto mark_visited = [&](auto&& id) noexcept -> bool {
+        auto entry_it = std::lower_bound(
+            in_degree_scratch.begin(),
+            in_degree_scratch.begin() + node_idx,
+            id,
+            [](const std::pair<StringType, size_t>& item, const auto& val) noexcept {
+                return item.first < val;
+            });
+        if (entry_it != in_degree_scratch.begin() + node_idx && entry_it->first == id) {
+            if (entry_it->second == 0) {
+                entry_it->second = 1;
+                return true; // Newly visited
+            }
+            return false; // Already visited
+        }
+        return false;
+    };
+
+    size_t q_head = 0;
+    size_t q_tail = 0;
+    size_t total_reachable = 0;
+
+    mark_visited(target_node);
+    if constexpr (std::is_same_v<StringType, std::string_view>) {
+        queue_scratch[q_tail++] = target_node;
+        visited_scratch[total_reachable++] = target_node;
+    } else {
+        queue_scratch[q_tail++] = std::string(target_node);
+        visited_scratch[total_reachable++] = std::string(target_node);
+    }
+
+    while (q_head < q_tail) {
+        const auto& curr = queue_scratch[q_head++];
+        const auto it = adj.find(curr);
+        if (it != adj.end()) {
+            for (const auto& neighbor : it->second) {
+                if (mark_visited(neighbor)) {
+                    if constexpr (std::is_same_v<StringType, std::string_view>) {
+                        visited_scratch[total_reachable++] = std::string_view{neighbor};
+                        queue_scratch[q_tail++] = std::string_view{neighbor};
+                    } else {
+                        visited_scratch[total_reachable++] = neighbor;
+                        queue_scratch[q_tail++] = neighbor;
+                    }
+                }
+            }
+        }
+    }
+
+    if (out_needed) {
+        *out_needed = total_reachable;
+    }
+    if (out_blast_radius.size() < total_reachable) {
+        out_count = out_blast_radius.size();
+        for (size_t i = 0; i < out_count; ++i) {
+            out_blast_radius[i] = visited_scratch[i];
+        }
+        return false; // Explicit insufficient-space refusal
+    }
+
+    for (size_t i = 0; i < total_reachable; ++i) {
+        out_blast_radius[i] = visited_scratch[i];
+    }
+    out_count = total_reachable;
+    return true;
+}
+
+} // namespace
+
+bool CausalDagEngine::query_topological_sort(
+    std::span<std::string_view> out_order,
+    size_t& out_count,
+    const TraversalScratchArena& scratch,
+    size_t* out_needed) const {
+    if (!scratch.queue_scratch.empty() || !scratch.in_degree_scratch.empty() || nodes_.empty()) {
+        return query_topological_sort_impl<std::string_view>(
+            nodes_, adj_, in_degree_, out_order, out_count,
+            scratch.queue_scratch, scratch.in_degree_scratch, out_needed);
+    }
+    return query_topological_sort_impl<NodeId>(
+        nodes_, adj_, in_degree_, out_order, out_count,
+        scratch.node_queue_scratch, scratch.node_in_degree_scratch, out_needed);
+}
+
+bool CausalDagEngine::query_topological_sort(
+    std::span<NodeId> out_order,
+    size_t& out_count,
+    const TraversalScratchArena& scratch,
+    size_t* out_needed) const {
+    if (!scratch.queue_scratch.empty() || !scratch.in_degree_scratch.empty() || nodes_.empty()) {
+        return query_topological_sort_impl<std::string_view>(
+            nodes_, adj_, in_degree_, out_order, out_count,
+            scratch.queue_scratch, scratch.in_degree_scratch, out_needed);
+    }
+    return query_topological_sort_impl<NodeId>(
+        nodes_, adj_, in_degree_, out_order, out_count,
+        scratch.node_queue_scratch, scratch.node_in_degree_scratch, out_needed);
+}
+
+bool CausalDagEngine::query_topological_sort(
+    std::span<NodeId> out_order,
+    size_t& out_count,
+    size_t* out_needed) const {
+    const size_t total_nodes = nodes_.size();
+    if (out_needed) {
+        *out_needed = total_nodes;
+    }
+    if (total_nodes == 0) {
+        out_count = 0;
+        return true;
+    }
+    if (out_order.size() < total_nodes) {
+        out_count = 0;
+        return false;
+    }
+    std::vector<std::string_view> queue_buf(total_nodes);
+    std::vector<std::pair<std::string_view, size_t>> in_deg_buf(total_nodes);
+    TraversalScratchArena scratch(queue_buf, in_deg_buf);
+    return query_topological_sort(out_order, out_count, scratch, out_needed);
+}
+
+bool CausalDagEngine::query_topological_sort(
+    std::span<std::string_view> out_order,
+    size_t& out_count,
+    size_t* out_needed) const {
+    const size_t total_nodes = nodes_.size();
+    if (out_needed) {
+        *out_needed = total_nodes;
+    }
+    if (total_nodes == 0) {
+        out_count = 0;
+        return true;
+    }
+    if (out_order.size() < total_nodes) {
+        out_count = 0;
+        return false;
+    }
+    std::vector<std::string_view> queue_buf(total_nodes);
+    std::vector<std::pair<std::string_view, size_t>> in_deg_buf(total_nodes);
+    TraversalScratchArena scratch(queue_buf, in_deg_buf);
+    return query_topological_sort(out_order, out_count, scratch, out_needed);
+}
+
+std::vector<NodeId> CausalDagEngine::topological_sort() const {
+    if (nodes_.empty()) return {};
+    std::vector<NodeId> result(nodes_.size());
+    size_t out_count = 0;
+    if (!query_topological_sort(std::span<NodeId>{result}, out_count)) {
+        return {};
+    }
+    result.resize(out_count);
     return result;
 }
 
-std::vector<NodeId> CausalDagEngine::simulate_consequence_containment(const NodeId& target_node) const {
-    if (nodes_.find(target_node) == nodes_.end()) return {};
-
-    std::vector<NodeId> blast_radius;
-    std::unordered_set<NodeId> visited;
-    std::queue<NodeId> q;
-
-    q.push(target_node);
-    visited.insert(target_node);
-    blast_radius.push_back(target_node);
-
-    while (!q.empty()) {
-        NodeId curr = q.front();
-        q.pop();
-
-        auto it = adj_.find(curr);
-        if (it != adj_.end()) {
-            for (const auto& neighbor : it->second) {
-                if (visited.find(neighbor) == visited.end()) {
-                    visited.insert(neighbor);
-                    blast_radius.push_back(neighbor);
-                    q.push(neighbor);
-                }
-            }
-        }
+bool CausalDagEngine::query_consequence_containment(
+    std::string_view target_node,
+    std::span<std::string_view> out_blast_radius,
+    size_t& out_count,
+    const TraversalScratchArena& scratch,
+    size_t* out_needed) const {
+    if (!scratch.queue_scratch.empty() || !scratch.in_degree_scratch.empty() || nodes_.empty()) {
+        return query_consequence_containment_impl<std::string_view>(
+            nodes_, adj_, target_node, out_blast_radius, out_count,
+            scratch.queue_scratch, scratch.in_degree_scratch, scratch.visited_scratch, out_needed);
     }
+    return query_consequence_containment_impl<NodeId>(
+        nodes_, adj_, target_node, out_blast_radius, out_count,
+        scratch.node_queue_scratch, scratch.node_in_degree_scratch, scratch.node_visited_scratch, out_needed);
+}
 
-    return blast_radius;
+bool CausalDagEngine::query_consequence_containment(
+    std::string_view target_node,
+    std::span<NodeId> out_blast_radius,
+    size_t& out_count,
+    const TraversalScratchArena& scratch,
+    size_t* out_needed) const {
+    if (!scratch.queue_scratch.empty() || !scratch.in_degree_scratch.empty() || nodes_.empty()) {
+        return query_consequence_containment_impl<std::string_view>(
+            nodes_, adj_, target_node, out_blast_radius, out_count,
+            scratch.queue_scratch, scratch.in_degree_scratch, scratch.visited_scratch, out_needed);
+    }
+    return query_consequence_containment_impl<NodeId>(
+        nodes_, adj_, target_node, out_blast_radius, out_count,
+        scratch.node_queue_scratch, scratch.node_in_degree_scratch, scratch.node_visited_scratch, out_needed);
+}
+
+bool CausalDagEngine::query_consequence_containment(
+    std::string_view target_node,
+    std::span<NodeId> out_blast_radius,
+    size_t& out_count,
+    size_t* out_needed) const {
+    if (nodes_.find(target_node) == nodes_.end()) {
+        out_count = 0;
+        if (out_needed) *out_needed = 0;
+        return true;
+    }
+    const size_t total_nodes = nodes_.size();
+    std::vector<std::string_view> queue_buf(total_nodes);
+    std::vector<std::pair<std::string_view, size_t>> in_deg_buf(total_nodes);
+    std::vector<std::string_view> visited_buf(total_nodes);
+    TraversalScratchArena scratch(queue_buf, in_deg_buf, visited_buf);
+    return query_consequence_containment(target_node, out_blast_radius, out_count, scratch, out_needed);
+}
+
+bool CausalDagEngine::query_consequence_containment(
+    std::string_view target_node,
+    std::span<std::string_view> out_blast_radius,
+    size_t& out_count,
+    size_t* out_needed) const {
+    if (nodes_.find(target_node) == nodes_.end()) {
+        out_count = 0;
+        if (out_needed) *out_needed = 0;
+        return true;
+    }
+    const size_t total_nodes = nodes_.size();
+    std::vector<std::string_view> queue_buf(total_nodes);
+    std::vector<std::pair<std::string_view, size_t>> in_deg_buf(total_nodes);
+    std::vector<std::string_view> visited_buf(total_nodes);
+    TraversalScratchArena scratch(queue_buf, in_deg_buf, visited_buf);
+    return query_consequence_containment(target_node, out_blast_radius, out_count, scratch, out_needed);
+}
+
+std::vector<NodeId> CausalDagEngine::simulate_consequence_containment(const NodeId& target_node) const {
+    size_t count = 0;
+    size_t needed = 0;
+    query_consequence_containment(target_node, std::span<NodeId>{}, count, &needed);
+    if (needed == 0) return {};
+    std::vector<NodeId> result(needed);
+    query_consequence_containment(target_node, std::span<NodeId>{result}, count);
+    result.resize(count);
+    return result;
 }
 
 bool CausalDagEngine::contains_critical_service(const std::vector<NodeId>& blast_radius) const {
@@ -1579,6 +2121,173 @@ std::vector<ParsedLifecycle> CausalDagEngine::query_lifecycles(std::optional<uin
         }
     }
     return results;
+}
+
+
+namespace {
+constexpr std::array<uint8_t,8> kGraphCheckpointMagic{'K','A','R','G','G','0','0','1'};
+constexpr uint64_t kGraphCheckpointBase=98; // 66-byte header and 32-byte digest.
+struct GraphCheckpointWriter {
+    CausalDagEngine::CheckpointWrite callback;void* context;blake3_hasher hasher{};
+    GraphCheckpointWriter(CausalDagEngine::CheckpointWrite cb,void* ctx):callback(cb),context(ctx){blake3_hasher_init(&hasher);}
+    bool raw(std::span<const uint8_t> bytes){
+        try{if(!callback(context,bytes))return false;}catch(...){return false;}
+        blake3_hasher_update(&hasher,bytes.data(),bytes.size());return true;
+    }
+    bool u8(uint8_t value){return raw(std::span(&value,1));}
+    bool u64(uint64_t value){std::array<uint8_t,8> bytes{};for(size_t i=0;i<8;++i)bytes[i]=uint8_t(value>>(8*i));return raw(bytes);}
+    bool string(const std::string& value){return u64(value.size()) && raw(std::span(reinterpret_cast<const uint8_t*>(value.data()),value.size()));}
+    bool finish(){std::array<uint8_t,32> hash{};blake3_hasher_finalize(&hasher,hash.data(),hash.size());try{return callback(context,hash);}catch(...){return false;}}
+};
+struct GraphCheckpointReader {
+    CausalDagEngine::CheckpointRead callback;void* context;uint64_t end,position{};blake3_hasher hasher{};
+    GraphCheckpointReader(CausalDagEngine::CheckpointRead cb,void* ctx,uint64_t length):callback(cb),context(ctx),end(length-32){blake3_hasher_init(&hasher);}
+    bool raw(std::span<uint8_t> bytes){
+        if(position>end || bytes.size()>end-position)return false;
+        try{if(!callback(context,bytes))return false;}catch(...){return false;}
+        position+=bytes.size();blake3_hasher_update(&hasher,bytes.data(),bytes.size());return true;
+    }
+    bool u8(uint8_t& value){return raw(std::span(&value,1));}
+    bool flag(bool& value){uint8_t encoded{};if(!u8(encoded)||encoded>1)return false;value=encoded!=0;return true;}
+    bool u64(uint64_t& value){std::array<uint8_t,8> bytes{};if(!raw(bytes))return false;value=0;for(size_t i=0;i<8;++i)value|=uint64_t(bytes[i])<<(8*i);return true;}
+    bool u32(uint32_t& value){uint64_t wide{};if(!u64(wide)||wide>UINT32_MAX)return false;value=static_cast<uint32_t>(wide);return true;}
+    bool string(std::string& value){uint64_t length{};if(!u64(length)||position>end||length>end-position||length>std::numeric_limits<size_t>::max())return false;value.resize(static_cast<size_t>(length));return raw(std::span(reinterpret_cast<uint8_t*>(value.data()),value.size()));}
+    bool finish(){
+        if(position!=end)return false;
+        std::array<uint8_t,32> expected{},actual{};
+        try{if(!callback(context,expected))return false;}catch(...){return false;}
+        blake3_hasher_finalize(&hasher,actual.data(),actual.size());return actual==expected;
+    }
+};
+template<typename Map> auto graph_checkpoint_ordered(const Map& map){
+    std::vector<const typename Map::value_type*> rows;rows.reserve(map.size());
+    for(const auto& row:map)rows.push_back(&row);
+    std::sort(rows.begin(),rows.end(),[](auto* a,auto* b){return a->first<b->first;});return rows;
+}
+bool graph_checkpoint_add(uint64_t& total,uint64_t value,uint64_t limit){
+    if(total>limit||value>limit-total)return false;
+    total+=value;
+    return true;
+}
+} // namespace
+
+CausalDagEngine::CheckpointStatus CausalDagEngine::checkpoint_bytes(uint64_t limit,uint64_t& bytes) const noexcept {
+    bytes=0;
+    if(pending_projection_)return CheckpointStatus::kBusy;
+    if(!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty())return CheckpointStatus::kUnsupportedHistory;
+    if(nodes_.size()>MAX_NODE_CAPACITY || current_exec_by_process_.size()>nodes_.size() || process_revision_ids_.size()>nodes_.size() || !next_projection_token_)
+        return CheckpointStatus::kInvalid;
+    uint64_t total=kGraphCheckpointBase;
+    if(total>limit)return CheckpointStatus::kResourceLimit;
+    auto add=[&](uint64_t value){return graph_checkpoint_add(total,value,limit);};
+    auto string=[&](const std::string& value){return add(8)&&add(value.size());};
+    for(const auto& [key,node]:nodes_){
+        if(key!=node.id || node.id.empty() || std::string_view(node.id).starts_with(EXEC_REVISION_ID_PREFIX))return CheckpointStatus::kInvalid;
+        if(!add(51)||!string(node.id)||!string(node.label)||!string(node.binary_path)||!string(node.parent_node_id)||!string(node.host_boot_uuid)||!string(node.cgroup_uuid))return CheckpointStatus::kResourceLimit;
+    }
+    for(const auto& edge:edges_)
+        if(!add(9)||!string(edge.source)||!string(edge.target))return CheckpointStatus::kResourceLimit;
+    for(const auto& [key,state]:current_exec_by_process_)
+        if(!add(40)||!string(key)||!string(state.immutable_revision_id))return CheckpointStatus::kResourceLimit;
+    uint64_t references{};
+    for(const auto& [key,ids]:process_revision_ids_){
+        if(ids.empty()||ids.size()>nodes_.size()-references)return CheckpointStatus::kInvalid;
+        references+=ids.size();
+        if(!string(key)||!add(8))return CheckpointStatus::kResourceLimit;
+        for(const auto& id:ids)if(!string(id))return CheckpointStatus::kResourceLimit;
+    }
+    bytes=total;return CheckpointStatus::kOk;
+}
+
+CausalDagEngine::CheckpointStatus CausalDagEngine::write_checkpoint(CheckpointWrite callback,void* context,uint64_t limit) const {
+    if(!callback)return CheckpointStatus::kInvalid;
+    uint64_t bytes{};const auto sized=checkpoint_bytes(limit,bytes);if(sized!=CheckpointStatus::kOk)return sized;
+    try {
+        const auto nodes=graph_checkpoint_ordered(nodes_);
+        const auto current=graph_checkpoint_ordered(current_exec_by_process_);
+        const auto revisions=graph_checkpoint_ordered(process_revision_ids_);
+        GraphCheckpointWriter writer(callback,context);
+        if(!writer.raw(kGraphCheckpointMagic)||!writer.u64(1)||!writer.u64(bytes)||!writer.u64(nodes.size())||!writer.u64(edges_.size())||!writer.u64(current.size())||!writer.u64(revisions.size())||!writer.u64(next_projection_token_)||!writer.u8(projected_history_incomplete_)||!writer.u8(static_cast<uint8_t>(last_observation_failure_)))return CheckpointStatus::kCorrupt;
+        for(const auto* row:nodes){const auto& node=row->second;
+            if(!writer.string(node.id)||!writer.string(node.label)||!writer.string(node.binary_path)||!writer.string(node.parent_node_id)||!writer.string(node.host_boot_uuid)||!writer.string(node.cgroup_uuid)||!writer.u64(node.birth_boottime_ns)||!writer.u64(node.exit_time_ns)||!writer.u64(node.host_pid)||!writer.u64(node.uid)||!writer.u64(node.parent_pid)||!writer.u64(node.mnt_ns_id)||!writer.u8(static_cast<uint8_t>(node.risk_state))||!writer.u8(node.is_critical_service)||!writer.u8(node.traversal_uncertainty))return CheckpointStatus::kCorrupt;
+        }
+        for(const auto& edge:edges_)
+            if(!writer.string(edge.source)||!writer.string(edge.target)||!writer.u64(std::bit_cast<uint64_t>(edge.weight))||!writer.u8(static_cast<uint8_t>(edge.edge_type)))return CheckpointStatus::kCorrupt;
+        for(const auto* row:current)
+            if(!writer.string(row->first)||!writer.string(row->second.immutable_revision_id)||!writer.u64(row->second.revision_time_ns)||!writer.raw(row->second.source_metadata_digest))return CheckpointStatus::kCorrupt;
+        for(const auto* row:revisions){
+            if(!writer.string(row->first)||!writer.u64(row->second.size()))return CheckpointStatus::kCorrupt;
+            for(const auto& id:row->second)if(!writer.string(id))return CheckpointStatus::kCorrupt;
+        }
+        return writer.finish()?CheckpointStatus::kOk:CheckpointStatus::kCorrupt;
+    }catch(const std::bad_alloc&){return CheckpointStatus::kAllocationFailure;}
+}
+
+CausalDagEngine::CheckpointStatus CausalDagEngine::restore_checkpoint(CheckpointRead callback,void* context,uint64_t bytes,uint64_t now) {
+    if(pending_projection_)return CheckpointStatus::kBusy;
+    if(!callback||bytes<kGraphCheckpointBase||bytes>std::numeric_limits<size_t>::max()||!now||!nodes_.empty()||!edges_.empty()||!current_exec_by_process_.empty()||!process_revision_ids_.empty()||!adj_.empty()||!rev_adj_.empty()||!in_degree_.empty()||!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty()||next_projection_token_!=1||projected_history_incomplete_||last_observation_failure_!=ObservationAdmissionFailure::None)return CheckpointStatus::kInvalid;
+    auto fail=[&](CheckpointStatus status){clear();next_projection_token_=1;return status;};
+    try {
+        GraphCheckpointReader reader(callback,context,bytes);
+        std::array<uint8_t,8> magic{};uint64_t version{},declared{},node_count{},edge_count{},current_count{},revision_count{},token{};uint8_t failure{};
+        if(!reader.raw(magic)||!reader.u64(version)||!reader.u64(declared)||!reader.u64(node_count)||!reader.u64(edge_count)||!reader.u64(current_count)||!reader.u64(revision_count)||!reader.u64(token)||!reader.flag(projected_history_incomplete_)||!reader.u8(failure))return fail(CheckpointStatus::kCorrupt);
+        if(magic!=kGraphCheckpointMagic||version!=1||declared!=bytes||node_count>MAX_NODE_CAPACITY||current_count>node_count||revision_count>node_count||edge_count>(bytes-kGraphCheckpointBase)/25||node_count>(bytes-kGraphCheckpointBase)/99||!token||failure>static_cast<uint8_t>(ObservationAdmissionFailure::InvalidCausality))return fail(CheckpointStatus::kCorrupt);
+        // These are encoded bounds, not an allocator/RSS ceiling. Destination
+        // state remains unpublished, and allocation failure discards the import.
+        nodes_.reserve(static_cast<size_t>(node_count));current_exec_by_process_.reserve(static_cast<size_t>(current_count));process_revision_ids_.reserve(static_cast<size_t>(revision_count));edges_.reserve(static_cast<size_t>(edge_count));
+        next_projection_token_=token;last_observation_failure_=static_cast<ObservationAdmissionFailure>(failure);
+        for(uint64_t i=0;i<node_count;++i){
+            DagNode node;uint8_t risk{};
+            if(!reader.string(node.id)||!reader.string(node.label)||!reader.string(node.binary_path)||!reader.string(node.parent_node_id)||!reader.string(node.host_boot_uuid)||!reader.string(node.cgroup_uuid)||!reader.u64(node.birth_boottime_ns)||!reader.u64(node.exit_time_ns)||!reader.u32(node.host_pid)||!reader.u32(node.uid)||!reader.u32(node.parent_pid)||!reader.u64(node.mnt_ns_id)||!reader.u8(risk)||!reader.flag(node.is_critical_service)||!reader.flag(node.traversal_uncertainty)||risk>static_cast<uint8_t>(StateRisk::Unassessed))return fail(CheckpointStatus::kCorrupt);
+            node.risk_state=static_cast<StateRisk>(risk);
+            if(node.id.empty()||std::string_view(node.id).starts_with(EXEC_REVISION_ID_PREFIX)||node.parent_node_id==node.id)return fail(CheckpointStatus::kCorrupt);
+            const bool process=!node.host_boot_uuid.empty()||!node.cgroup_uuid.empty()||node.birth_boottime_ns||node.host_pid||node.mnt_ns_id;
+            if(process){const ProcessIdentity identity{node.host_boot_uuid,node.cgroup_uuid,node.birth_boottime_ns,node.host_pid,node.mnt_ns_id};
+                if(!valid_process_identity(identity)||!canonical_key_matches(node.id,identity)||node.birth_boottime_ns>now||node.exit_time_ns>now||(node.exit_time_ns&&node.exit_time_ns<node.birth_boottime_ns))return fail(CheckpointStatus::kCorrupt);
+            }
+            const auto key=node.id;if(!nodes_.emplace(key,std::move(node)).second)return fail(CheckpointStatus::kCorrupt);
+            adj_.try_emplace(key);rev_adj_.try_emplace(key);in_degree_.emplace(key,0);
+        }
+        for(uint64_t i=0;i<edge_count;++i){
+            DagEdge edge;uint64_t weight{};uint8_t type{};
+            if(!reader.string(edge.source)||!reader.string(edge.target)||!reader.u64(weight)||!reader.u8(type)||type>static_cast<uint8_t>(EdgeType::Assurance))return fail(CheckpointStatus::kCorrupt);
+            edge.weight=std::bit_cast<double>(weight);edge.edge_type=static_cast<EdgeType>(type);
+            if(!std::isfinite(edge.weight)||edge.source==edge.target||!nodes_.contains(edge.source)||!nodes_.contains(edge.target))return fail(CheckpointStatus::kCorrupt);
+            if(edge.edge_type==EdgeType::Lineage){
+                const auto& parent=nodes_.at(edge.source);const auto& child=nodes_.at(edge.target);
+                if(child.parent_node_id!=edge.source||!parent.host_pid||!child.host_pid||parent.host_boot_uuid!=child.host_boot_uuid||parent.birth_boottime_ns>child.birth_boottime_ns||(child.parent_pid&&child.parent_pid!=parent.host_pid))return fail(CheckpointStatus::kCorrupt);
+                for(const auto& earlier:edges_)if(earlier.target==edge.target&&earlier.edge_type==EdgeType::Lineage)return fail(CheckpointStatus::kCorrupt);
+            }
+            adj_.at(edge.source).push_back(edge.target);rev_adj_.at(edge.target).push_back(edge.source);++in_degree_.at(edge.target);edges_.push_back(std::move(edge));
+        }
+        for(uint64_t i=0;i<current_count;++i){
+            std::string key;CurrentExecState state;
+            if(!reader.string(key)||!reader.string(state.immutable_revision_id)||!reader.u64(state.revision_time_ns)||!reader.raw(state.source_metadata_digest))return fail(CheckpointStatus::kCorrupt);
+            const auto node=nodes_.find(key);
+            if(node==nodes_.end()||node->second.host_boot_uuid.empty()||process_key(node->second)!=key||state.immutable_revision_id.size()<=EXEC_REVISION_ID_PREFIX.size()||state.immutable_revision_id.size()>MAX_EXEC_REVISION_ID_BYTES||!std::string_view(state.immutable_revision_id).starts_with(EXEC_REVISION_ID_PREFIX)||state.revision_time_ns<node->second.birth_boottime_ns||state.revision_time_ns>now||(node->second.exit_time_ns&&state.revision_time_ns>node->second.exit_time_ns)||!current_exec_by_process_.emplace(key,std::move(state)).second)return fail(CheckpointStatus::kCorrupt);
+        }
+        uint64_t indexed{};
+        for(uint64_t i=0;i<revision_count;++i){
+            std::string key;uint64_t count{};
+            if(!reader.string(key)||!reader.u64(count)||!count||count>node_count-indexed||!process_revision_ids_.try_emplace(key).second)return fail(CheckpointStatus::kCorrupt);
+            indexed+=count;auto& ids=process_revision_ids_.at(key);ids.reserve(static_cast<size_t>(count));
+            for(uint64_t j=0;j<count;++j){std::string id;if(!reader.string(id))return fail(CheckpointStatus::kCorrupt);const auto node=nodes_.find(id);
+                if(node==nodes_.end()||process_key(node->second)!=key||std::find(ids.begin(),ids.end(),id)!=ids.end())return fail(CheckpointStatus::kCorrupt);
+                ids.push_back(std::move(id));
+            }
+        }
+        if(!reader.finish()||topological_sort().size()!=nodes_.size())return fail(CheckpointStatus::kCorrupt);
+        for(const auto& [key,node]:nodes_){
+            const auto process=process_key(node);
+            if(!process.empty()){
+                const auto index=process_revision_ids_.find(process);
+                if(index==process_revision_ids_.end()||std::find(index->second.begin(),index->second.end(),key)==index->second.end())return fail(CheckpointStatus::kCorrupt);
+            }
+            if(!node.parent_node_id.empty()&&!nodes_.contains(node.parent_node_id)&&!node.traversal_uncertainty)return fail(CheckpointStatus::kCorrupt);
+        }
+        return CheckpointStatus::kOk;
+    }catch(const std::bad_alloc&){return fail(CheckpointStatus::kAllocationFailure);}
+    catch(...){return fail(CheckpointStatus::kCorrupt);}
 }
 
 void CausalDagEngine::clear() noexcept {

@@ -13,9 +13,39 @@ namespace kargus::assess {
 class LocalV2Replay {
 public:
     using Digest = std::array<uint8_t,32>;
+    // Analytical dot namespace for an already-verified local producer stream.
+    // This verifies no signature, grants no trust and changes no replay state.
+    static std::optional<std::string> producer_replica_id(std::string_view boot,
+        std::string_view verified_signer_key_id, uint64_t producer_epoch);
     static constexpr size_t domains=32, recent=64, header_bytes=128, record_bytes=128;
     static constexpr size_t mapping_bytes=header_bytes+domains*recent*record_bytes;
+    enum class InspectionStatus { Ok, Unavailable, Corrupt };
+    struct Watermark {
+        Digest signer{}, payload{};
+        uint64_t epoch{}, sequence{}, generation{};
+        uint32_t pending_records{};
+        bool used{}, committed{};
+        friend bool operator==(const Watermark&, const Watermark&) = default;
+    };
+    struct Snapshot {
+        std::array<char,36> boot{};
+        std::array<Watermark,domains> watermarks{};
+        Digest mapping_digest{}, records_digest{};
+        uint64_t validated_time_floor{};
+        uint32_t used_domains{};
+        bool history_incomplete{};
+        friend bool operator==(const Snapshot&, const Snapshot&) = default;
+    };
+    // Cold recovery inspection only: no clock advance, identity consumption,
+    // uncertainty clearing or storage writes. Output is cleared on refusal.
+    InspectionStatus inspect(Snapshot& out) const noexcept;
     enum class Status { Prepared, AlreadyCommitted, Replayed, Conflict, Unknown, WrongBoot, Invalid, ResourceLimit, Unavailable };
+    enum class ReceiptInspection { Committed, Pending, Conflict, NotRetained, Invalid, Unavailable, Corrupt };
+    // Cold read-only cross-journal consistency check. No clock/replay mutation;
+    // NotRetained does not establish either a new or a committed admission.
+    ReceiptInspection inspect_receipt(const Digest& signer,uint64_t epoch,
+        uint64_t sequence,const Digest& payload) const noexcept;
+
     class Ticket {
         friend class LocalV2Replay;
         size_t domain_{0},position_{0};uint64_t generation_{0};

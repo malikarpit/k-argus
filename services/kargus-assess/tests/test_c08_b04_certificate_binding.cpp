@@ -85,7 +85,9 @@ int main() {
         evaluator.scm().register_node_properties(isolated_props);
 
         auto res = evaluator.evaluate_candidate_actions(
-            dag, "proc-isolated", 0.95, now_ns, ComputationBudget{}, anchor, evidence_ids
+            dag, "proc-isolated", 0.95, now_ns,
+            ComputationBudget(AssessmentDeadlineClass::DEFERRED_BATCH_50MS, 10'000'000),
+            anchor, evidence_ids
         );
 
         assert(res.selected_action.has_value());

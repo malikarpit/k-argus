@@ -2,10 +2,12 @@
 #include "blake3.h"
 
 #include <array>
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <new>
 #include <span>
 #include <string>
@@ -119,6 +121,43 @@ std::size_t resource_bucket_for_test(std::string_view resource) {
   blake3_hasher_update(&hasher, resource.data(), resource.size());
   blake3_hasher_finalize(&hasher, digest.data(), digest.size());
   return digest[0];
+}
+
+struct CheckpointBuffer {
+  std::vector<std::uint8_t> bytes;
+  std::size_t position{};
+  std::size_t fail_after{std::numeric_limits<std::size_t>::max()};
+  std::size_t throw_after{std::numeric_limits<std::size_t>::max()};
+};
+
+bool checkpoint_write(void* context, std::span<const std::uint8_t> bytes) {
+  auto& buffer = *static_cast<CheckpointBuffer*>(context);
+  if (buffer.bytes.size() > buffer.fail_after ||
+      bytes.size() > buffer.fail_after - buffer.bytes.size()) return false;
+  buffer.bytes.insert(buffer.bytes.end(), bytes.begin(), bytes.end());
+  return true;
+}
+
+bool checkpoint_read(void* context, std::span<std::uint8_t> bytes) {
+  auto& buffer = *static_cast<CheckpointBuffer*>(context);
+  if (buffer.position + bytes.size() > buffer.throw_after)
+    throw std::runtime_error("checkpoint read callback failure");
+  if (buffer.position > buffer.bytes.size() ||
+      bytes.size() > buffer.bytes.size() - buffer.position ||
+      buffer.position > buffer.fail_after ||
+      bytes.size() > buffer.fail_after - buffer.position) return false;
+  std::copy_n(buffer.bytes.begin() + static_cast<std::ptrdiff_t>(buffer.position),
+              bytes.size(), bytes.begin());
+  buffer.position += bytes.size();
+  return true;
+}
+
+void checkpoint_rehash(CheckpointBuffer& buffer) {
+  assert(buffer.bytes.size() >= 32);
+  blake3_hasher hasher{};
+  blake3_hasher_init(&hasher);
+  blake3_hasher_update(&hasher, buffer.bytes.data(), buffer.bytes.size() - 32);
+  blake3_hasher_finalize(&hasher, buffer.bytes.data() + buffer.bytes.size() - 32, 32);
 }
 
 void test_reservation_duplicate_and_references() {
@@ -313,6 +352,241 @@ void test_lifetime_view_reports_exact_exit_pins_and_missing_revision_without_all
   auto wrong_boot = process;
   wrong_boot.host_boot_id[1] = 1;
   assert(state.inspect_lifetime(wrong_boot, view) == RetainedState::Status::kWrongBoot);
+}
+
+void test_checkpoint_round_trip_preserves_slots_pins_clock_and_revision_identity() {
+  RetainedState original(config(4, 8, 4));
+  const auto process = anchor(32);
+  auto first_input = input(process, 32, 200);
+  first_input.resource_key = "/bin/first";
+  RetainedState::Reservation exec{};
+  RetainedState::RevisionRef first{};
+  assert(prepare(original, first_input, exec) == RetainedState::Status::kOk);
+  assert(original.commit_exec(exec, first) == RetainedState::Status::kOk);
+  auto second_input = input(process, 33, 220);
+  second_input.resource_key = "/bin/second";
+  RetainedState::RevisionRef second{};
+  assert(prepare(original, second_input, exec) == RetainedState::Status::kOk);
+  assert(original.commit_exec(exec, second) == RetainedState::Status::kOk);
+  assert(original.pin(first, RetainedState::PinKind::kConflict) == RetainedState::Status::kOk);
+  assert(original.pin(second, RetainedState::PinKind::kDependency) == RetainedState::Status::kOk);
+  assert(original.mark_exit(process, 240, 250, true) == RetainedState::Status::kOk);
+
+  const auto child = anchor(33, 230);
+  RetainedState::LifetimeObservation fork_pair[]{{process, 240}, {child, 240}};
+  RetainedState::LifetimeReservation lifetime_reservation{};
+  bool context_incomplete{};
+  assert(original.prepare_lifetimes(fork_pair, 250, context_incomplete,
+                                   lifetime_reservation) == RetainedState::Status::kIncomplete);
+  // The process is already exited, so reserve the verified fork child alone as
+  // a non-exec lifetime and preserve its explicit missing-history marker.
+  RetainedState::LifetimeObservation nonexec{child, 240};
+  assert(original.prepare_lifetimes(std::span(&nonexec, 1), 250, context_incomplete,
+                                   lifetime_reservation) == RetainedState::Status::kOk);
+  assert(context_incomplete);
+  assert(original.commit_lifetimes(lifetime_reservation) == RetainedState::Status::kOk);
+
+  CheckpointBuffer checkpoint{};
+  assert(original.write_checkpoint(&checkpoint_write, &checkpoint) == RetainedState::Status::kOk);
+  assert(checkpoint.bytes.size() == original.checkpoint_bytes());
+
+  RetainedState restored(config(4, 8, 4));
+  assert(restored.restore_checkpoint(&checkpoint_read, &checkpoint) == RetainedState::Status::kOk);
+  assert(checkpoint.position == checkpoint.bytes.size());
+  assert(restored.live_lifetimes() == original.live_lifetimes() &&
+         restored.live_revisions() == original.live_revisions());
+  RetainedState::RevisionView view{};
+  assert(restored.resolve(first, view) == RetainedState::Status::kOk);
+  assert(view.resource_key == "/bin/first" && view.evidence.sequence == 32);
+  assert(restored.resolve(second, view) == RetainedState::Status::kOk);
+  assert(view.resource_key == "/bin/second" && view.evidence.sequence == 33);
+  RetainedState::LifetimeView lifetime{};
+  assert(restored.inspect_lifetime(process, lifetime) == RetainedState::Status::kOk);
+  assert(lifetime.has_verified_exit && lifetime.verified_exit_boottime_ns == 240 &&
+         lifetime.latest_revision.generation == second.generation &&
+         lifetime.pin_counts[static_cast<std::size_t>(RetainedState::PinKind::kConflict)] == 1 &&
+         lifetime.pin_counts[static_cast<std::size_t>(RetainedState::PinKind::kDependency)] == 1);
+  assert(restored.inspect_lifetime(child, lifetime) == RetainedState::Status::kOk);
+  assert(lifetime.context_incomplete && !lifetime.has_latest_revision);
+
+  CheckpointBuffer rewritten{};
+  assert(restored.write_checkpoint(&checkpoint_write, &rewritten) == RetainedState::Status::kOk);
+  assert(rewritten.bytes == checkpoint.bytes);
+  assert(restored.release(first, RetainedState::PinKind::kConflict) == RetainedState::Status::kOk);
+  assert(restored.release(second, RetainedState::PinKind::kDependency) == RetainedState::Status::kOk);
+  const auto reclaimed_at = 240 + RetainedState::kRequiredRetentionNs;
+  while (restored.live_lifetimes() > 1) (void)restored.reclaim(reclaimed_at);
+  assert(restored.live_lifetimes() == 1 && restored.live_revisions() == 0);
+  assert(restored.resolve(first, view) == RetainedState::Status::kStaleReference);
+  RetainedState::Reservation replacement_reservation{};
+  RetainedState::RevisionRef replacement{};
+  const auto replacement_anchor = anchor(32, reclaimed_at + 1);
+  assert(prepare(restored, input(replacement_anchor, 34, reclaimed_at + 2),
+                 replacement_reservation) == RetainedState::Status::kOk);
+  assert(restored.commit_exec(replacement_reservation, replacement) == RetainedState::Status::kOk);
+  assert(replacement.generation > second.generation);
+  assert(restored.resolve(first, view) == RetainedState::Status::kStaleReference);
+}
+
+void test_checkpoint_rejects_corruption_truncation_wrong_boot_capacity_and_pending() {
+  RetainedState source(config(2, 4, 2));
+  RetainedState::Reservation pending{};
+  assert(prepare(source, input(anchor(35), 35), pending) == RetainedState::Status::kOk);
+  CheckpointBuffer checkpoint{};
+  assert(source.write_checkpoint(&checkpoint_write, &checkpoint) == RetainedState::Status::kIncomplete);
+  assert(source.cancel_exec(pending) == RetainedState::Status::kOk);
+  assert(prepare(source, input(anchor(35), 35), pending) == RetainedState::Status::kOk);
+  RetainedState::RevisionRef revision{};
+  assert(source.commit_exec(pending, revision) == RetainedState::Status::kOk);
+  assert(source.write_checkpoint(&checkpoint_write, &checkpoint) == RetainedState::Status::kOk);
+
+  auto corrupted = checkpoint;
+  corrupted.bytes[corrupted.bytes.size() / 2] ^= 0x40;
+  RetainedState corrupt_target(config(2, 4, 2));
+  assert(corrupt_target.restore_checkpoint(&checkpoint_read, &corrupted) ==
+         RetainedState::Status::kIncomplete);
+  assert(corrupt_target.live_lifetimes() == 0 && corrupt_target.live_revisions() == 0);
+  assert(prepare(corrupt_target, input(anchor(36), 36), pending) == RetainedState::Status::kOk);
+  assert(corrupt_target.cancel_exec(pending) == RetainedState::Status::kOk);
+
+  auto truncated = checkpoint;
+  truncated.bytes.pop_back();
+  RetainedState truncated_target(config(2, 4, 2));
+  assert(truncated_target.restore_checkpoint(&checkpoint_read, &truncated) ==
+         RetainedState::Status::kIncomplete);
+  assert(truncated_target.live_lifetimes() == 0 && truncated_target.live_revisions() == 0);
+
+  RetainedState::Config wrong_boot_config = config(2, 4, 2);
+  wrong_boot_config.local_boot_id[1] = 0x42;
+  RetainedState wrong_boot(wrong_boot_config);
+  CheckpointBuffer wrong_boot_stream = checkpoint;
+  assert(wrong_boot.restore_checkpoint(&checkpoint_read, &wrong_boot_stream) ==
+         RetainedState::Status::kWrongBoot);
+  assert(wrong_boot.live_lifetimes() == 0);
+
+  RetainedState wrong_capacity(config(3, 4, 2));
+  CheckpointBuffer wrong_capacity_stream = checkpoint;
+  assert(wrong_capacity.restore_checkpoint(&checkpoint_read, &wrong_capacity_stream) ==
+         RetainedState::Status::kResourceLimit);
+  assert(wrong_capacity.live_lifetimes() == 0);
+
+  RetainedState pending_target(config(2, 4, 2));
+  assert(prepare(pending_target, input(anchor(37), 37), pending) == RetainedState::Status::kOk);
+  CheckpointBuffer pending_stream = checkpoint;
+  assert(pending_target.restore_checkpoint(&checkpoint_read, &pending_stream) ==
+         RetainedState::Status::kIncomplete);
+  assert(pending_target.cancel_exec(pending) == RetainedState::Status::kOk);
+
+  CheckpointBuffer failed_write{};
+  failed_write.fail_after = 64;
+  assert(source.write_checkpoint(&checkpoint_write, &failed_write) ==
+         RetainedState::Status::kIncomplete);
+  CheckpointBuffer failed_read = checkpoint;
+  failed_read.fail_after = 80;
+  RetainedState failed_read_target(config(2, 4, 2));
+  assert(failed_read_target.restore_checkpoint(&checkpoint_read, &failed_read) ==
+         RetainedState::Status::kIncomplete);
+  assert(failed_read_target.live_lifetimes() == 0 && failed_read_target.live_revisions() == 0);
+  RetainedState::Reservation fresh{};
+  assert(prepare(failed_read_target, input(anchor(38), 38), fresh) == RetainedState::Status::kOk);
+  assert(failed_read_target.cancel_exec(fresh) == RetainedState::Status::kOk);
+
+  CheckpointBuffer throwing_read = checkpoint;
+  throwing_read.throw_after = 350;
+  RetainedState throwing_target(config(2, 4, 2));
+  assert(throwing_target.restore_checkpoint(&checkpoint_read, &throwing_read) ==
+         RetainedState::Status::kIncomplete);
+  assert(throwing_target.live_lifetimes() == 0 && throwing_target.live_revisions() == 0);
+  assert(prepare(throwing_target, input(anchor(39), 39), fresh) == RetainedState::Status::kOk);
+  assert(throwing_target.cancel_exec(fresh) == RetainedState::Status::kOk);
+
+  CheckpointBuffer valid_digest_bad_stack = checkpoint;
+  const std::size_t free_stacks = 189 + 2 * 90 + 4 * 112 + 2 * 519 + 32 * 37;
+  const std::size_t revision_stack = free_stacks + 2 * 4;
+  assert(valid_digest_bad_stack.bytes[revision_stack + 4] == 1);
+  assert(valid_digest_bad_stack.bytes[revision_stack + 5] == 0);
+  assert(valid_digest_bad_stack.bytes[revision_stack + 6] == 0);
+  assert(valid_digest_bad_stack.bytes[revision_stack + 7] == 0);
+  std::copy_n(valid_digest_bad_stack.bytes.begin() +
+                  static_cast<std::ptrdiff_t>(revision_stack),
+              4, valid_digest_bad_stack.bytes.begin() +
+                     static_cast<std::ptrdiff_t>(revision_stack + 4));
+  checkpoint_rehash(valid_digest_bad_stack);
+  RetainedState semantic_target(config(2, 4, 2));
+  assert(semantic_target.restore_checkpoint(&checkpoint_read, &valid_digest_bad_stack) ==
+         RetainedState::Status::kIncomplete);
+  assert(semantic_target.live_lifetimes() == 0 && semantic_target.live_revisions() == 0);
+}
+
+void test_checkpoint_restore_handles_asymmetric_pool_capacities() {
+  RetainedState::Config many_lifetimes_config = config(128, 256, 2);
+  RetainedState many_lifetimes(many_lifetimes_config);
+  for (std::uint64_t i = 1; i <= 8; ++i) {
+    RetainedState::Reservation reservation{};
+    RetainedState::RevisionRef revision{};
+    assert(prepare(many_lifetimes,
+                   input(anchor(static_cast<std::uint32_t>(100 + i)), i, 200 + i),
+                   reservation) == RetainedState::Status::kOk);
+    assert(many_lifetimes.commit_exec(reservation, revision) == RetainedState::Status::kOk);
+  }
+  CheckpointBuffer lifetime_snapshot{};
+  assert(many_lifetimes.write_checkpoint(&checkpoint_write, &lifetime_snapshot) ==
+         RetainedState::Status::kOk);
+  RetainedState many_lifetimes_restored(many_lifetimes_config);
+  assert(many_lifetimes_restored.restore_checkpoint(&checkpoint_read, &lifetime_snapshot) ==
+         RetainedState::Status::kOk);
+  assert(many_lifetimes_restored.live_lifetimes() == 8 &&
+         many_lifetimes_restored.live_revisions() == 8);
+
+  RetainedState::Config many_revisions_config = config(2, 128, 64);
+  RetainedState many_revisions(many_revisions_config);
+  RetainedState::Reservation reservation{};
+  RetainedState::RevisionRef revision{};
+  assert(prepare(many_revisions, input(anchor(109), 9), reservation) ==
+         RetainedState::Status::kOk);
+  assert(many_revisions.commit_exec(reservation, revision) == RetainedState::Status::kOk);
+  CheckpointBuffer revision_snapshot{};
+  assert(many_revisions.write_checkpoint(&checkpoint_write, &revision_snapshot) ==
+         RetainedState::Status::kOk);
+  RetainedState many_revisions_restored(many_revisions_config);
+  assert(many_revisions_restored.restore_checkpoint(&checkpoint_read, &revision_snapshot) ==
+         RetainedState::Status::kOk);
+  assert(many_revisions_restored.live_lifetimes() == 1 &&
+         many_revisions_restored.live_revisions() == 1);
+}
+
+void test_required_allocation_bytes_matches_small_and_high_capacity_arenas_without_allocating() {
+  auto small_config = config(4, 8, 4);
+  const auto allocation_count = retained_test_allocation::allocations;
+  retained_test_allocation::count_allocations = true;
+  const auto small_required = RetainedState::required_allocation_bytes(small_config);
+  auto missing_key = small_config;
+  missing_key.test_only_allow_zero_index_key = false;
+  const auto missing_key_required = RetainedState::required_allocation_bytes(missing_key);
+  auto invalid_capacity = small_config;
+  invalid_capacity.resource_capacity = 0;
+  const auto invalid_capacity_required =
+      RetainedState::required_allocation_bytes(invalid_capacity);
+  retained_test_allocation::count_allocations = false;
+  assert(retained_test_allocation::allocations == allocation_count);
+  assert(small_required.has_value() && !missing_key_required.has_value() &&
+         !invalid_capacity_required.has_value());
+  RetainedState small(small_config);
+  assert(small.allocated_bytes() == *small_required);
+
+  auto high_capacity_config = config(60'001, 60'001, 64);
+  const auto high_capacity_required =
+      RetainedState::required_allocation_bytes(high_capacity_config);
+  assert(high_capacity_required.has_value());
+  RetainedState high_capacity(high_capacity_config);
+  assert(high_capacity.allocated_bytes() == *high_capacity_required);
+
+  if constexpr (sizeof(std::size_t) == 4) {
+    auto overflow_config = small_config;
+    overflow_config.lifetime_capacity =
+        (static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()) + 1) / 4;
+    assert(!RetainedState::required_allocation_bytes(overflow_config).has_value());
+  }
 }
 
 void test_exit_preflight_rejects_unverified_unknown_wrong_clock_and_order() {
@@ -660,6 +934,107 @@ void test_lifetime_pair_reservation_is_atomic_and_has_no_fake_revision() {
   assert(exit_state.commit_exit(exit_reservation) == RetainedState::Status::kOk);
 }
 
+struct OwnedRevisionCapture {
+  std::vector<RetainedState::OwnedRevisionView> revisions;
+  bool release_ok{};
+  RetainedState::RevisionRef released_ref{};
+  RetainedState::EvidenceRef released_evidence{};
+};
+
+bool capture_owned_revision(void* context,
+                            const RetainedState::OwnedRevisionView& revision) noexcept {
+  static_cast<OwnedRevisionCapture*>(context)->revisions.push_back(revision);
+  return true;
+}
+
+bool release_owned_revision(void* context, RetainedState::RevisionRef revision,
+                            const RetainedState::EvidenceRef& evidence_ref) noexcept {
+  auto& capture = *static_cast<OwnedRevisionCapture*>(context);
+  capture.released_ref = revision;
+  capture.released_evidence = evidence_ref;
+  return capture.release_ok;
+}
+
+void test_owned_revision_iteration_includes_exact_owned_reference() {
+  auto profile = config(2, 4);
+  profile.reclaim_revision_budget = 1;
+  RetainedState state(profile);
+  auto event = input(anchor(501), 3, 200);
+  event.archive_reference_owned = true;
+  RetainedState::Reservation reservation{};
+  RetainedState::RevisionRef ref{};
+  assert(prepare(state, event, reservation) == RetainedState::Status::kOk);
+  assert(state.commit_exec(reservation, ref) == RetainedState::Status::kOk);
+
+  OwnedRevisionCapture capture{};
+  capture.revisions.reserve(1);
+  assert(state.visit_owned_revisions(capture_owned_revision, &capture) ==
+         RetainedState::Status::kOk);
+  assert(capture.revisions.size() == 1);
+  assert(capture.revisions[0].ref.slot == ref.slot);
+  assert(capture.revisions[0].ref.generation == ref.generation);
+  assert(capture.revisions[0].archive_reference_owned);
+  assert(!capture.revisions[0].reclaiming);
+  assert(capture.revisions[0].revision.evidence.append_log_offset ==
+         event.evidence.append_log_offset);
+  assert(capture.revisions[0].revision.evidence.archive_generation ==
+         event.evidence.archive_generation);
+
+  auto second = input(event.anchor, 4, 210);
+  second.archive_reference_owned = true;
+  RetainedState::RevisionRef second_ref{};
+  assert(prepare(state, second, reservation) == RetainedState::Status::kOk);
+  assert(state.commit_exec(reservation, second_ref) == RetainedState::Status::kOk);
+  assert(mark_exit(state, event.anchor, 300, true) == RetainedState::Status::kOk);
+  capture.release_ok = true;
+  assert(state.reclaim_owned(300 + RetainedState::kRequiredRetentionNs,
+                            release_owned_revision, &capture) == 0);
+  assert(state.live_revisions() == 1);
+  assert(capture.released_ref.slot == second_ref.slot &&
+         capture.released_ref.generation == second_ref.generation);
+  capture.revisions.clear();
+  assert(state.visit_owned_revisions(capture_owned_revision, &capture) ==
+         RetainedState::Status::kOk);
+  assert(capture.revisions.size() == 1 && capture.revisions[0].reclaiming);
+  assert(capture.revisions[0].ref.slot == ref.slot &&
+         capture.revisions[0].ref.generation == ref.generation);
+  assert(capture.revisions[0].revision.evidence.digest == event.evidence.digest);
+}
+
+void test_reclaim_owned_passes_exact_revision_and_refusal_preserves_record() {
+  RetainedState state(config(2, 4));
+  auto event = input(anchor(502), 4, 200);
+  event.archive_reference_owned = true;
+  RetainedState::Reservation reservation{};
+  RetainedState::RevisionRef ref{};
+  assert(prepare(state, event, reservation) == RetainedState::Status::kOk);
+  assert(state.commit_exec(reservation, ref) == RetainedState::Status::kOk);
+  assert(mark_exit(state, event.anchor, 300, true) == RetainedState::Status::kOk);
+
+  OwnedRevisionCapture capture{};
+  capture.revisions.reserve(1);
+  const auto eligible_now = 300 + RetainedState::kRequiredRetentionNs;
+  assert(state.reclaim_owned(eligible_now, release_owned_revision, &capture) == 0);
+  assert(state.last_reclaim_status() == RetainedState::Status::kIncomplete);
+  assert(capture.released_ref.slot == ref.slot &&
+         capture.released_ref.generation == ref.generation);
+  assert(capture.released_evidence.append_log_offset == event.evidence.append_log_offset);
+  assert(capture.released_evidence.archive_generation == event.evidence.archive_generation);
+  assert(capture.released_evidence.length == event.evidence.length);
+  assert(capture.released_evidence.reserved == event.evidence.reserved);
+  assert(capture.released_evidence.producer_epoch == event.evidence.producer_epoch);
+  assert(capture.released_evidence.sequence == event.evidence.sequence);
+  assert(capture.released_evidence.digest == event.evidence.digest);
+  assert(state.live_revisions() == 1);
+
+  capture.release_ok = true;
+  assert(state.reclaim_owned(eligible_now, release_owned_revision, &capture) == 1);
+  assert(state.live_revisions() == 0);
+  assert(state.live_lifetimes() == 0);
+  assert(capture.released_ref.slot == ref.slot &&
+         capture.released_ref.generation == ref.generation);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -668,6 +1043,10 @@ int main(int argc, char** argv) {
     {"test_immutable_revisions_pinning_and_reclaim", test_immutable_revisions_pinning_and_reclaim},
     {"test_exit_reservation_is_transactional_and_latest_revision_is_exact", test_exit_reservation_is_transactional_and_latest_revision_is_exact},
     {"test_lifetime_view_reports_exact_exit_pins_and_missing_revision_without_allocation", test_lifetime_view_reports_exact_exit_pins_and_missing_revision_without_allocation},
+    {"test_checkpoint_round_trip_preserves_slots_pins_clock_and_revision_identity", test_checkpoint_round_trip_preserves_slots_pins_clock_and_revision_identity},
+    {"test_checkpoint_rejects_corruption_truncation_wrong_boot_capacity_and_pending", test_checkpoint_rejects_corruption_truncation_wrong_boot_capacity_and_pending},
+    {"test_checkpoint_restore_handles_asymmetric_pool_capacities", test_checkpoint_restore_handles_asymmetric_pool_capacities},
+    {"test_required_allocation_bytes_matches_small_and_high_capacity_arenas_without_allocating", test_required_allocation_bytes_matches_small_and_high_capacity_arenas_without_allocating},
     {"test_exit_preflight_rejects_unverified_unknown_wrong_clock_and_order", test_exit_preflight_rejects_unverified_unknown_wrong_clock_and_order},
     {"test_more_than_sixty_thousand_lifetimes_and_bounded_accounting", test_more_than_sixty_thousand_lifetimes_and_bounded_accounting},
     {"test_full_width_namespace_signer_scope_and_resource_limit", test_full_width_namespace_signer_scope_and_resource_limit},
@@ -679,6 +1058,8 @@ int main(int argc, char** argv) {
     {"test_revision_reclaim_work_is_bounded_for_one_long_lifetime", test_revision_reclaim_work_is_bounded_for_one_long_lifetime},
     {"test_index_probe_budget_refuses_without_duplicate_aliasing", test_index_probe_budget_refuses_without_duplicate_aliasing},
     {"test_lifetime_pair_reservation_is_atomic_and_has_no_fake_revision", test_lifetime_pair_reservation_is_atomic_and_has_no_fake_revision},
+    {"test_owned_revision_iteration_includes_exact_owned_reference", test_owned_revision_iteration_includes_exact_owned_reference},
+    {"test_reclaim_owned_passes_exact_revision_and_refusal_preserves_record", test_reclaim_owned_passes_exact_revision_and_refusal_preserves_record},
   };
   bool ran = false;
   for (const auto& [name, run] : cases) {

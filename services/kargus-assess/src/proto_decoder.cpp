@@ -3,6 +3,7 @@
 
 #include "kargus/assess/proto_decoder.hpp"
 #include "blake3.h"
+#include "kargus_crypto.h"
 #include <openssl/evp.h>
 #include <algorithm>
 #include <charconv>
@@ -614,15 +615,66 @@ bool ProtoDecoder::parse_lifecycle_event(const uint8_t* data, size_t len, Parsed
     return true;
 }
 
-bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out) {
+bool ProtoDecoder::parse_mmap_event(const uint8_t* data, size_t len, ParsedMmap& out) {
     if (data == nullptr || len == 0) return false;
     const uint8_t* ptr = data;
     const uint8_t* end = data + len;
     uint8_t seen = 0;
+
+    while (ptr < end) {
+        uint32_t tag = 0, wire = 0;
+        if (!read_tag(ptr, end, tag, wire)) return false;
+
+        const bool known = (tag == 1 || tag == 2) ? (wire == 2) :
+                           ((tag >= 3 && tag <= 7) ? (wire == 0) : false);
+        if (tag >= 1 && tag <= 7 && known) {
+            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+            if ((seen & bit) != 0) return false;
+            seen |= bit;
+        }
+
+        if (tag == 1 && wire == 2) { // anchor (ProcessAnchor)
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_process_anchor(s_ptr, s_len, out)) return false;
+        } else if (tag == 2 && wire == 2) { // backing_path
+            if (!read_utf8_string(ptr, end, out.backing_path, 4096)) return false;
+        } else if (tag == 3 && wire == 0) { // prot
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.prot = static_cast<uint32_t>(val);
+        } else if (tag == 4 && wire == 0) { // flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.flags = static_cast<uint32_t>(val);
+        } else if (tag == 5 && wire == 0) { // mmap_flags
+            uint64_t val = 0;
+            if (!read_varint(ptr, end, val) || val > std::numeric_limits<uint32_t>::max()) return false;
+            out.mmap_flags = static_cast<uint32_t>(val);
+        } else if (tag == 6 && wire == 0) { // addr
+            if (!read_varint(ptr, end, out.addr)) return false;
+        } else if (tag == 7 && wire == 0) { // len
+            if (!read_varint(ptr, end, out.len)) return false;
+        } else {
+            if (!skip_field(wire, ptr, end)) return false;
+        }
+    }
+
+    if ((seen & 0x01) == 0) return false; // Process anchor is required
+    return true;
+}
+
+bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, ParsedEvidence& out) {
+    if (data == nullptr || len == 0) return false;
+    const uint8_t* ptr = data;
+    const uint8_t* end = data + len;
+    uint32_t seen = 0;
     bool exec_payload_seen = false;
     bool connect_payload_seen = false;
     bool file_payload_seen = false;
     bool lifecycle_payload_seen = false;
+    bool mmap_payload_seen = false;
 
     std::string event_id;
     uint32_t syscall_type = 0;
@@ -634,16 +686,17 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
     ParsedSocketConnect connect_parsed;
     ParsedFileOpen file_parsed;
     ParsedLifecycle lifecycle_parsed;
+    ParsedMmap mmap_parsed;
 
     while (ptr < end) {
         uint32_t tag = 0, wire = 0;
         if (!read_tag(ptr, end, tag, wire)) return false;
 
-        const bool known_field = (tag == 1 || tag == 2 || tag == 5 || tag == 6 || tag == 7 || tag == 8) ? wire == 2 :
+        const bool known_field = (tag == 1 || tag == 2 || tag == 5 || tag == 6 || tag == 7 || tag == 8 || tag == 9) ? wire == 2 :
                                  ((tag == 3 || tag == 4) ? wire == 0 : false);
-        if (tag >= 1 && tag <= 8 && known_field) {
-            const bool is_payload = (tag == 5 || tag == 6 || tag == 7 || tag == 8);
-            const uint8_t bit = static_cast<uint8_t>(1u << (tag - 1));
+        if (tag >= 1 && tag <= 9 && known_field) {
+            const bool is_payload = (tag == 5 || tag == 6 || tag == 7 || tag == 8 || tag == 9);
+            const uint32_t bit = (1u << (tag - 1));
             if (!is_payload && (seen & bit) != 0) return false;
             seen |= bit;
         }
@@ -654,52 +707,59 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
             if (!read_length_delimited(ptr, end, temporal_ptr, temporal_len)) return false;
         } else if (tag == 3 && wire == 0) { // syscall_type
             uint64_t value = 0;
-            if (!read_varint(ptr, end, value) || value > 4) return false;
+            if (!read_varint(ptr, end, value) || value > 5) return false;
             syscall_type = static_cast<uint32_t>(value);
         } else if (tag == 4 && wire == 0) { // kernel_sequence
             if (!read_varint(ptr, end, kernel_sequence)) return false;
         } else if (tag == 5 && wire == 2) { // exec (ProcessExecutionEvent)
-            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen || mmap_payload_seen) return false;
             exec_payload_seen = true;
             const uint8_t* s_ptr = nullptr;
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_exec_event(s_ptr, s_len, exec_parsed)) return false;
         } else if (tag == 6 && wire == 2) { // connect (SocketConnectEvent)
-            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen || mmap_payload_seen) return false;
             connect_payload_seen = true;
             const uint8_t* s_ptr = nullptr;
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_connect_event(s_ptr, s_len, connect_parsed)) return false;
         } else if (tag == 7 && wire == 2) { // file (FileOpenEvent)
-            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen || mmap_payload_seen) return false;
             file_payload_seen = true;
             const uint8_t* s_ptr = nullptr;
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_file_event(s_ptr, s_len, file_parsed)) return false;
         } else if (tag == 8 && wire == 2) { // lifecycle (ProcessLifecycleEvent)
-            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen) return false;
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen || mmap_payload_seen) return false;
             lifecycle_payload_seen = true;
             const uint8_t* s_ptr = nullptr;
             size_t s_len = 0;
             if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
             if (!parse_lifecycle_event(s_ptr, s_len, lifecycle_parsed)) return false;
+        } else if (tag == 9 && wire == 2) { // mmap (MmapMemoryEvent)
+            if (exec_payload_seen || connect_payload_seen || file_payload_seen || lifecycle_payload_seen || mmap_payload_seen) return false;
+            mmap_payload_seen = true;
+            const uint8_t* s_ptr = nullptr;
+            size_t s_len = 0;
+            if (!read_length_delimited(ptr, end, s_ptr, s_len)) return false;
+            if (!parse_mmap_event(s_ptr, s_len, mmap_parsed)) return false;
         } else {
             if (!skip_field(wire, ptr, end)) return false;
         }
     }
 
-    constexpr uint8_t required_headers = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3);
+    constexpr uint32_t required_headers = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3);
     if ((seen & required_headers) != required_headers || event_id.empty() || temporal_ptr == nullptr || kernel_sequence == 0) {
         return false;
     }
 
-    if (!exec_payload_seen && !connect_payload_seen && !file_payload_seen && !lifecycle_payload_seen) {
+    if (!exec_payload_seen && !connect_payload_seen && !file_payload_seen && !lifecycle_payload_seen && !mmap_payload_seen) {
         return false;
     }
-    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0) + (file_payload_seen ? 1 : 0) + (lifecycle_payload_seen ? 1 : 0);
+    const int payload_count = (exec_payload_seen ? 1 : 0) + (connect_payload_seen ? 1 : 0) + (file_payload_seen ? 1 : 0) + (lifecycle_payload_seen ? 1 : 0) + (mmap_payload_seen ? 1 : 0);
     if (payload_count != 1) {
         return false;
     }
@@ -740,6 +800,15 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
         lifecycle_parsed.syscall_type = syscall_type;
         lifecycle_parsed.kernel_sequence = kernel_sequence;
         out.lifecycle_payload = std::move(lifecycle_parsed);
+        return true;
+    }
+
+    if (mmap_payload_seen) {
+        if (!parse_temporal(temporal_ptr, temporal_len, mmap_parsed)) return false;
+        mmap_parsed.event_id = std::move(event_id);
+        mmap_parsed.syscall_type = syscall_type;
+        mmap_parsed.kernel_sequence = kernel_sequence;
+        out.mmap_payload = std::move(mmap_parsed);
         return true;
     }
 
@@ -820,32 +889,49 @@ bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKe
         return false;
     }
 
-    std::string pae = "DSSEv1 ";
-    append_decimal(pae, evidence.payload_type.size());
-    pae.push_back(' ');
-    pae.append(evidence.payload_type);
-    pae.push_back(' ');
-    append_decimal(pae, evidence.raw_payload.size());
-    pae.push_back(' ');
-    pae.append(reinterpret_cast<const char*>(evidence.raw_payload.data()), evidence.raw_payload.size());
+    // Build DSSE PAE prefix into a stack buffer without allocating on the heap:
+    // Format: "DSSEv1 <len(type)> <type> <len(payload)> "
+    char pae_prefix[128];
+    size_t pae_len = 0;
+    std::memcpy(pae_prefix + pae_len, "DSSEv1 ", 7);
+    pae_len += 7;
+
+    const auto res1 = std::to_chars(pae_prefix + pae_len, pae_prefix + sizeof(pae_prefix), evidence.payload_type.size());
+    if (res1.ec != std::errc()) return false;
+    pae_len = static_cast<size_t>(res1.ptr - pae_prefix);
+    pae_prefix[pae_len++] = ' ';
+
+    if (pae_len + evidence.payload_type.size() + 1 >= sizeof(pae_prefix)) return false;
+    std::memcpy(pae_prefix + pae_len, evidence.payload_type.data(), evidence.payload_type.size());
+    pae_len += evidence.payload_type.size();
+    pae_prefix[pae_len++] = ' ';
+
+    const auto res2 = std::to_chars(pae_prefix + pae_len, pae_prefix + sizeof(pae_prefix), evidence.raw_payload.size());
+    if (res2.ec != std::errc()) return false;
+    pae_len = static_cast<size_t>(res2.ptr - pae_prefix);
+    pae_prefix[pae_len++] = ' ';
 
     for (const auto& signature : evidence.signatures) {
         const auto key_it = trusted_keys.find(signature.key_id);
         if (key_it == trusted_keys.end()) continue;
         if (signature.sig.size() != 64) return false;
+        if (key_it->second.size() != 32) return false;
 
-        using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
-        using MdCtxPtr = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
-        PkeyPtr public_key(EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
-                                                       key_it->second.data(), key_it->second.size()),
-                           EVP_PKEY_free);
-        MdCtxPtr context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-        if (!public_key || !context) return false;
-        if (EVP_DigestVerifyInit(context.get(), nullptr, nullptr, nullptr, public_key.get()) != 1) return false;
-        const int verify_result = EVP_DigestVerify(context.get(), signature.sig.data(), signature.sig.size(),
-                                                   reinterpret_cast<const unsigned char*>(pae.data()), pae.size());
-        if (verify_result == 1) {
-            evidence.verified_signer_key_id=signature.key_id;
+        void* vk = kargus_verifying_key_create(key_it->second.data());
+        if (!vk) return false;
+
+        const int32_t rc = kargus_verify_dsse_chunked(
+            vk,
+            signature.sig.data(),
+            reinterpret_cast<const uint8_t*>(pae_prefix),
+            pae_len,
+            evidence.raw_payload.data(),
+            evidence.raw_payload.size()
+        );
+        kargus_verifying_key_destroy(vk);
+
+        if (rc == KARGUS_VERIFY_OK) {
+            evidence.verified_signer_key_id = signature.key_id;
             return true;
         }
     }
@@ -908,7 +994,9 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
     if(verified_envelope.payload_type==v2_payload_type) {
         const uint64_t sequence=verified_envelope.exec_payload ? verified_envelope.exec_payload->kernel_sequence :
             verified_envelope.file_payload ? verified_envelope.file_payload->kernel_sequence :
-            verified_envelope.connect_payload ? verified_envelope.connect_payload->kernel_sequence : verified_envelope.lifecycle_payload->kernel_sequence;
+            verified_envelope.connect_payload ? verified_envelope.connect_payload->kernel_sequence :
+            verified_envelope.mmap_payload ? verified_envelope.mmap_payload->kernel_sequence :
+            verified_envelope.lifecycle_payload ? verified_envelope.lifecycle_payload->kernel_sequence : 0;
         if(sequence!=verified_envelope.producer_sequence||verified_envelope.entry_kind!=(verified_envelope.lifecycle_payload ? 2u:1u)) return std::nullopt;
         // V2 uses these identities across numeric compact storage and textual
         // graph keys. Require one representation in this version, while keeping
@@ -951,7 +1039,7 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
             if (!valid_target(*verified_envelope.connect_payload, 2)) return std::nullopt;
         } else if (verified_envelope.file_payload) {
             if (!valid_target(*verified_envelope.file_payload, 3)) return std::nullopt;
-        } else {
+        } else if (verified_envelope.lifecycle_payload) {
             const auto& event = *verified_envelope.lifecycle_payload;
             if (!valid_target(event, 4) || (!event.is_fork() && !event.is_exit() && !event.is_cred()) ||
                 (event.is_fork() && !event.has_child_anchor)) return std::nullopt;
@@ -960,6 +1048,10 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
                     event.child_birth_time_ns, event.child_host_pid, event.child_mnt_ns_id) ||
                  event.child_host_boot_uuid != event.host_boot_uuid ||
                  event.child_host_pid != event.child_pid)) return std::nullopt;
+        } else if (verified_envelope.mmap_payload) {
+            if (!valid_target(*verified_envelope.mmap_payload, 5)) return std::nullopt;
+        } else {
+            return std::nullopt;
         }
     }
     failure = EvidenceVerificationFailure::None;
@@ -1086,6 +1178,35 @@ DagNode ProtoDecoder::to_dag_node(const ParsedLifecycle& lifecycle) {
     node.host_boot_uuid = lifecycle.host_boot_uuid;
     node.cgroup_uuid = lifecycle.cgroup_uuid;
     node.mnt_ns_id = lifecycle.mnt_ns_id;
+    return node;
+}
+
+DagNode ProtoDecoder::to_dag_node(const ParsedMmap& mmap) {
+    DagNode node;
+    node.id = "proc:v1:" + mmap.host_boot_uuid + ":" + mmap.cgroup_uuid + ":";
+    append_decimal(node.id, mmap.birth_time_ns);
+    node.id.push_back(':');
+    append_decimal(node.id, mmap.host_pid);
+    node.id.push_back(':');
+    append_decimal(node.id, mmap.mnt_ns_id);
+
+    if (!mmap.backing_path.empty()) {
+        node.label = "mmap:" + mmap.backing_path;
+    } else {
+        node.label = "mmap:anon";
+    }
+
+    node.risk_state = StateRisk::Unassessed;
+    node.birth_boottime_ns = mmap.birth_time_ns;
+    node.host_pid = mmap.host_pid;
+    node.uid = mmap.uid;
+    node.binary_path = "";
+    node.is_critical_service = false;
+    node.traversal_uncertainty = false;
+    node.parent_pid = 0;
+    node.host_boot_uuid = mmap.host_boot_uuid;
+    node.cgroup_uuid = mmap.cgroup_uuid;
+    node.mnt_ns_id = mmap.mnt_ns_id;
     return node;
 }
 
