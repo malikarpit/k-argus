@@ -1,0 +1,19 @@
+[package]
+name = "kargus-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+ed25519-dalek = { workspace = true, features = ["hazmat", "batch"] }
+blake3 = { workspace = true }
+thiserror = { workspace = true }
+sha2 = "0.10"
+libc = { workspace = true }
+
+[dev-dependencies]
+rand = "0.8"
+
