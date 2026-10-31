@@ -678,3 +678,112 @@ fn test_journal_crash_consistency_and_reload() {
 
     let _ = fs::remove_dir_all(&journal_dir);
 }
+
+// =============================================================================
+// Test 10: Journal Corrupted/Malformed Line Fails Closed (ADR-0024)
+// =============================================================================
+#[test]
+fn test_journal_malformed_line_fails_closed() {
+    let journal_dir =
+        std::env::temp_dir().join(format!("kargus_corrupt_journal_{}", std::process::id()));
+    let _ = fs::create_dir_all(&journal_dir);
+    let journal_path = journal_dir.join("containment_leases.wal");
+
+    // Write a valid line followed by a malformed/corrupted line
+    let valid_line = r#"{"lease_id":"lease-valid","cgroup_id":100,"cgroup_path":"/cg/1","target_pid":10,"admitted_action":1,"authorized_undo_action":2,"created_at_unix_ns":100,"lease_valid_until_unix_ns":200,"pep_pid":1,"pep_incarnation_epoch":1,"state":"Active","failure_reason":null}"#;
+    let corrupted_line = r#"{"lease_id":"lease-corrupted", TRUNCATED_OR_INVALID_JSON"#;
+
+    fs::write(
+        &journal_path,
+        format!("{}\n{}\n", valid_line, corrupted_line),
+    )
+    .expect("write journal with corruption");
+
+    // Opening the journal MUST fail closed with InvalidData
+    let res = DurableContainmentJournal::open(&journal_path);
+    assert!(
+        res.is_err(),
+        "DurableContainmentJournal must fail closed on malformed line"
+    );
+    assert_eq!(
+        res.err().unwrap().kind(),
+        std::io::ErrorKind::InvalidData,
+        "Error kind must be InvalidData"
+    );
+
+    let _ = fs::remove_dir_all(&journal_dir);
+}
+
+// =============================================================================
+// Test 11: Cross-Clock-Domain Expiry Handling (Boottime vs Unix Epoch)
+// =============================================================================
+#[test]
+fn test_clock_domain_cross_evaluation() {
+    let now_wall = kargus_common::try_wall_clock_now_ns().unwrap_or(1_700_000_000_000_000_000);
+    let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(10_000_000_000);
+
+    // Lease 1: stored with Unix wall-clock timestamp (~1.7e18 ns), expired 1s ago
+    let expired_unix_lease = ContainmentLeaseRecord {
+        lease_id: "lease-unix-exp".to_string(),
+        cgroup_id: 1,
+        cgroup_path: "/cg/exp".to_string(),
+        target_pid: 1,
+        admitted_action: 1,
+        authorized_undo_action: 2,
+        created_at_unix_ns: now_wall.saturating_sub(2_000_000_000),
+        lease_valid_until_unix_ns: now_wall.saturating_sub(1_000_000_000),
+        pep_pid: std::process::id(),
+        pep_incarnation_epoch: 1,
+        state: LeaseState::Active,
+        failure_reason: None,
+    };
+
+    // Lease 2: stored with Unix wall-clock timestamp, valid for 60s in the future
+    let active_unix_lease = ContainmentLeaseRecord {
+        lease_id: "lease-unix-act".to_string(),
+        cgroup_id: 2,
+        cgroup_path: "/cg/act".to_string(),
+        target_pid: 2,
+        admitted_action: 1,
+        authorized_undo_action: 2,
+        created_at_unix_ns: now_wall,
+        lease_valid_until_unix_ns: now_wall + 60_000_000_000,
+        pep_pid: std::process::id(),
+        pep_incarnation_epoch: 1,
+        state: LeaseState::Active,
+        failure_reason: None,
+    };
+
+    // Even when the background watchdog passes a boottime clock value (~10^10 ns),
+    // CgroupRecoverySupervisor::is_lease_expired correctly detects Unix lease expiration!
+    assert!(
+        CgroupRecoverySupervisor::is_lease_expired(&expired_unix_lease, now_boot),
+        "Expired Unix lease must be detected as expired even when caller provides boottime"
+    );
+    assert!(
+        !CgroupRecoverySupervisor::is_lease_expired(&active_unix_lease, now_boot),
+        "Active Unix lease must not be prematurely expired by boottime comparison"
+    );
+
+    // Lease 3: stored with boottime timestamp, expired 1s ago in boottime
+    let expired_boot_lease = ContainmentLeaseRecord {
+        lease_id: "lease-boot-exp".to_string(),
+        cgroup_id: 3,
+        cgroup_path: "/cg/boot-exp".to_string(),
+        target_pid: 3,
+        admitted_action: 1,
+        authorized_undo_action: 2,
+        created_at_unix_ns: now_boot.saturating_sub(2_000_000_000),
+        lease_valid_until_unix_ns: now_boot.saturating_sub(1_000_000_000),
+        pep_pid: std::process::id(),
+        pep_incarnation_epoch: 1,
+        state: LeaseState::Active,
+        failure_reason: None,
+    };
+
+    // When evaluated with Unix wall-clock time, it correctly queries boottime and expires!
+    assert!(
+        CgroupRecoverySupervisor::is_lease_expired(&expired_boot_lease, now_wall),
+        "Expired boottime lease must be detected as expired even when caller provides wall time"
+    );
+}

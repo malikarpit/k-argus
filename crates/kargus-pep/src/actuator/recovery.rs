@@ -87,15 +87,19 @@ impl DurableContainmentJournal {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Ok(record) = serde_json::from_str::<ContainmentLeaseRecord>(trimmed) {
-                if let Some(existing) = leases
-                    .iter_mut()
-                    .find(|l: &&mut ContainmentLeaseRecord| l.lease_id == record.lease_id)
-                {
-                    *existing = record;
-                } else {
-                    leases.push(record);
-                }
+            let record: ContainmentLeaseRecord = serde_json::from_str(trimmed).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("malformed containment journal line in {:?}: {}", path, e),
+                )
+            })?;
+            if let Some(existing) = leases
+                .iter_mut()
+                .find(|l: &&mut ContainmentLeaseRecord| l.lease_id == record.lease_id)
+            {
+                *existing = record;
+            } else {
+                leases.push(record);
             }
         }
 
@@ -135,28 +139,29 @@ impl DurableContainmentJournal {
         new_state: LeaseState,
         failure_reason: Option<String>,
     ) -> io::Result<bool> {
-        let mut updated = None;
-        if let Some(lease) = self.leases.iter_mut().find(|l| l.lease_id == lease_id) {
-            lease.state = new_state;
-            lease.failure_reason = failure_reason;
-            updated = Some(lease.clone());
-        }
+        let idx = match self.leases.iter().position(|l| l.lease_id == lease_id) {
+            Some(i) => i,
+            None => return Ok(false),
+        };
 
-        if let Some(record) = updated {
-            let serialized = serde_json::to_string(&record).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("serialize updated lease: {}", e),
-                )
-            })?;
+        let mut record = self.leases[idx].clone();
+        record.state = new_state;
+        record.failure_reason = failure_reason;
 
-            writeln!(self.file, "{}", serialized)?;
-            self.file.flush()?;
-            self.file.sync_all()?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        let serialized = serde_json::to_string(&record).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("serialize updated lease: {}", e),
+            )
+        })?;
+
+        // Write and sync to WAL before mutating in-memory state
+        writeln!(self.file, "{}", serialized)?;
+        self.file.flush()?;
+        self.file.sync_all()?;
+
+        self.leases[idx] = record;
+        Ok(true)
     }
 
     /// Returns references to all leases currently in `Active` state.
@@ -269,6 +274,32 @@ impl CgroupRecoverySupervisor {
         ))
     }
 
+    /// Evaluates whether a containment lease is expired, robustly handling both
+    /// Unix wall-clock timestamps (> 1e18 ns) and CLOCK_BOOTTIME / monotonic timestamps.
+    pub fn is_lease_expired(lease: &ContainmentLeaseRecord, current_time_ns: u64) -> bool {
+        const UNIX_EPOCH_THRESHOLD_NS: u64 = 1_000_000_000_000_000_000;
+        let lease_is_unix = lease.lease_valid_until_unix_ns >= UNIX_EPOCH_THRESHOLD_NS;
+        let current_is_unix = current_time_ns >= UNIX_EPOCH_THRESHOLD_NS;
+
+        if lease_is_unix == current_is_unix {
+            current_time_ns >= lease.lease_valid_until_unix_ns
+        } else if lease_is_unix {
+            // Lease is in Unix wall-clock domain, but caller provided a boottime timestamp
+            if let Ok(wall_now) = kargus_common::try_wall_clock_now_ns() {
+                wall_now >= lease.lease_valid_until_unix_ns
+            } else {
+                false
+            }
+        } else {
+            // Lease is in boottime domain, but caller provided a Unix wall-clock timestamp
+            if let Ok(boot_now) = kargus_common::try_boottime_now_ns() {
+                boot_now >= lease.lease_valid_until_unix_ns
+            } else {
+                false
+            }
+        }
+    }
+
     /// Evaluates all active leases in the journal and releases those whose validity period has expired.
     pub fn recover_expired_leases<F>(
         journal: &mut DurableContainmentJournal,
@@ -283,7 +314,7 @@ impl CgroupRecoverySupervisor {
             .leases
             .iter()
             .filter(|l| {
-                l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns
+                l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns)
             })
             .map(|l| (l.lease_id.clone(), l.cgroup_path.clone(), l.cgroup_id))
             .collect();
@@ -294,28 +325,43 @@ impl CgroupRecoverySupervisor {
             match handle_resolver(&path, cgroup_id) {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::RecoveredOnExpiry,
                             None,
-                        );
-                        results.push((lease_id, ThawOutcome::FullyThawed));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::FullyThawed)),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::LeafThawedAncestorFrozen { reason }) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
-                        );
-                        results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason }));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::TimedOut) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::RecoveryFailed,
                             Some("timed out waiting for frozen 0".to_string()),
-                        );
-                        results.push((lease_id, ThawOutcome::TimedOut));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::TimedOut)),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::Failed(err)) => {
                         let _ = journal.update_lease_state(
@@ -373,28 +419,43 @@ impl CgroupRecoverySupervisor {
             match handle_resolver(&path, cgroup_id) {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::RecoveredAfterCrash,
                             None,
-                        );
-                        results.push((lease_id, ThawOutcome::FullyThawed));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::FullyThawed)),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::LeafThawedAncestorFrozen { reason }) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
-                        );
-                        results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason }));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::TimedOut) => {
-                        let _ = journal.update_lease_state(
+                        match journal.update_lease_state(
                             &lease_id,
                             LeaseState::RecoveryFailed,
                             Some("timed out during crash recovery".to_string()),
-                        );
-                        results.push((lease_id, ThawOutcome::TimedOut));
+                        ) {
+                            Ok(_) => results.push((lease_id, ThawOutcome::TimedOut)),
+                            Err(e) => results.push((
+                                lease_id,
+                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                            )),
+                        }
                     }
                     Ok(ThawOutcome::Failed(err)) => {
                         let _ = journal.update_lease_state(
@@ -470,15 +531,19 @@ impl DurableNetworkLeaseJournal {
             if trimmed.is_empty() {
                 continue;
             }
-            if let Ok(record) = serde_json::from_str::<NetworkContainmentLeaseRecord>(trimmed) {
-                if let Some(existing) = leases
-                    .iter_mut()
-                    .find(|l: &&mut NetworkContainmentLeaseRecord| l.lease_id == record.lease_id)
-                {
-                    *existing = record;
-                } else {
-                    leases.push(record);
-                }
+            let record: NetworkContainmentLeaseRecord = serde_json::from_str(trimmed).map_err(|e| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("malformed network lease journal line in {:?}: {}", path, e),
+                )
+            })?;
+            if let Some(existing) = leases
+                .iter_mut()
+                .find(|l: &&mut NetworkContainmentLeaseRecord| l.lease_id == record.lease_id)
+            {
+                *existing = record;
+            } else {
+                leases.push(record);
             }
         }
 
@@ -518,28 +583,29 @@ impl DurableNetworkLeaseJournal {
         new_state: LeaseState,
         failure_reason: Option<String>,
     ) -> io::Result<bool> {
-        let mut updated = None;
-        if let Some(lease) = self.leases.iter_mut().find(|l| l.lease_id == lease_id) {
-            lease.state = new_state;
-            lease.failure_reason = failure_reason;
-            updated = Some(lease.clone());
-        }
+        let idx = match self.leases.iter().position(|l| l.lease_id == lease_id) {
+            Some(i) => i,
+            None => return Ok(false),
+        };
 
-        if let Some(record) = updated {
-            let serialized = serde_json::to_string(&record).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("serialize updated lease: {}", e),
-                )
-            })?;
+        let mut record = self.leases[idx].clone();
+        record.state = new_state;
+        record.failure_reason = failure_reason;
 
-            writeln!(self.file, "{}", serialized)?;
-            self.file.flush()?;
-            self.file.sync_all()?;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
+        let serialized = serde_json::to_string(&record).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("serialize updated lease: {}", e),
+            )
+        })?;
+
+        // Write and sync to WAL before mutating in-memory state
+        writeln!(self.file, "{}", serialized)?;
+        self.file.flush()?;
+        self.file.sync_all()?;
+
+        self.leases[idx] = record;
+        Ok(true)
     }
 
     /// Returns references to all network leases currently in `Active` state.
@@ -580,6 +646,30 @@ impl NetworkRecoverySupervisor {
         ))
     }
 
+    /// Evaluates whether a network containment lease is expired, robustly handling both
+    /// Unix wall-clock timestamps (> 1e18 ns) and CLOCK_BOOTTIME / monotonic timestamps.
+    pub fn is_lease_expired(lease: &NetworkContainmentLeaseRecord, current_time_ns: u64) -> bool {
+        const UNIX_EPOCH_THRESHOLD_NS: u64 = 1_000_000_000_000_000_000;
+        let lease_is_unix = lease.lease_valid_until_unix_ns >= UNIX_EPOCH_THRESHOLD_NS;
+        let current_is_unix = current_time_ns >= UNIX_EPOCH_THRESHOLD_NS;
+
+        if lease_is_unix == current_is_unix {
+            current_time_ns >= lease.lease_valid_until_unix_ns
+        } else if lease_is_unix {
+            if let Ok(wall_now) = kargus_common::try_wall_clock_now_ns() {
+                wall_now >= lease.lease_valid_until_unix_ns
+            } else {
+                false
+            }
+        } else {
+            if let Ok(boot_now) = kargus_common::try_boottime_now_ns() {
+                boot_now >= lease.lease_valid_until_unix_ns
+            } else {
+                false
+            }
+        }
+    }
+
     /// Evaluates all active network leases in the journal and releases those whose validity period has expired.
     /// Removes ONLY the exact admitted CIDR rule.
     pub fn recover_expired_leases<F>(
@@ -594,7 +684,7 @@ impl NetworkRecoverySupervisor {
             .leases
             .iter()
             .filter(|l| {
-                l.state == LeaseState::Active && current_time_ns >= l.lease_valid_until_unix_ns
+                l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns)
             })
             .map(|l| (l.lease_id.clone(), l.target_cidr.clone()))
             .collect();
@@ -604,9 +694,13 @@ impl NetworkRecoverySupervisor {
         for (lease_id, cidr) in expired_ids {
             match unblock_exact(&cidr) {
                 Ok(_) => {
-                    let _ =
-                        journal.update_lease_state(&lease_id, LeaseState::RecoveredOnExpiry, None);
-                    results.push((lease_id, Ok(())));
+                    match journal.update_lease_state(&lease_id, LeaseState::RecoveredOnExpiry, None) {
+                        Ok(_) => results.push((lease_id, Ok(()))),
+                        Err(e) => results.push((
+                            lease_id,
+                            Err(format!("failed to persist network lease state update: {}", e)),
+                        )),
+                    }
                 }
                 Err(e) => {
                     let _ = journal.update_lease_state(
@@ -643,12 +737,17 @@ impl NetworkRecoverySupervisor {
         for (lease_id, cidr) in orphaned_ids {
             match unblock_exact(&cidr) {
                 Ok(_) => {
-                    let _ = journal.update_lease_state(
+                    match journal.update_lease_state(
                         &lease_id,
                         LeaseState::RecoveredAfterCrash,
                         None,
-                    );
-                    results.push((lease_id, Ok(())));
+                    ) {
+                        Ok(_) => results.push((lease_id, Ok(()))),
+                        Err(e) => results.push((
+                            lease_id,
+                            Err(format!("failed to persist network crash recovery state update: {}", e)),
+                        )),
+                    }
                 }
                 Err(e) => {
                     let _ = journal.update_lease_state(

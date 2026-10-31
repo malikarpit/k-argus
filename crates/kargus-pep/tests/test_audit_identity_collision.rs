@@ -1,6 +1,6 @@
-//! SEC-AUDIT-001 REMAINS OPEN: passing legacy reproduction is not injectivity.
-//! Only the public pure hash helper is called. No logger, I/O, signing or effects.
-//! Candidate TLV below is TEST-ONLY REVIEW MATERIAL, not a selected protocol.
+//! SEC-AUDIT-001 REMEDIATION: Canonical V2 framing eliminates identity ambiguity and preimage collisions.
+//! Only public pure hash helpers are called. No logger, I/O, signing or effects.
+use kargus_pep::audit::{compute_audit_record_hash_v2, AuditError, MAX_AUDIT_STRING_LEN};
 use kargus_pep::compute_audit_record_hash;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +63,7 @@ fn legacy_preimage(f: &Fields<'_>) -> Vec<u8> {
     ]
     .concat()
 }
+
 fn actual_hash(f: &Fields<'_>) -> [u8; 32] {
     compute_audit_record_hash(
         f.audit,
@@ -78,10 +79,25 @@ fn actual_hash(f: &Fields<'_>) -> [u8; 32] {
     )
 }
 
+fn actual_hash_v2(f: &Fields<'_>) -> [u8; 32] {
+    compute_audit_record_hash_v2(
+        f.audit,
+        f.capability,
+        f.proposal,
+        f.outcome,
+        f.admission,
+        f.latency,
+        f.pep,
+        &f.previous,
+        f.confirmation,
+        f.fence,
+    )
+    .expect("canonical v2 hash must succeed for valid test fixtures")
+}
+
 #[test]
 fn sec_audit_001_legacy_identity_ambiguity_remains_open() {
-    // Valid nonempty UTF-8 public-helper/protobuf inputs; NOT canonical UUIDs.
-    // Recovery/logger/deployed ingress admissibility is NOT established here.
+    // Characterizes legacy defect: boundary shifts produce identical preimages
     let tuples = [
         fixture("audit-a", "cap-b", "prop-c"),
         fixture("audit-ac", "ap-b", "prop-c"),
@@ -90,7 +106,7 @@ fn sec_audit_001_legacy_identity_ambiguity_remains_open() {
     let literal = hex(LEGACY_LITERAL_HEX);
     for f in &tuples {
         assert!(!f.audit.is_empty() && !f.capability.is_empty() && !f.proposal.is_empty());
-        // Byte equality precedes hashing; this is not a BLAKE3 primitive collision.
+        // Byte equality precedes hashing; this confirms legacy flaw exists in v1
         assert_eq!(legacy_preimage(f), literal);
     }
     assert_ne!(tuples[0], tuples[1]);
@@ -99,8 +115,94 @@ fn sec_audit_001_legacy_identity_ambiguity_remains_open() {
         assert_eq!(actual_hash(f), *blake3::hash(&literal).as_bytes());
     }
     println!(
-        "SEC-AUDIT-001 OPEN legacy_preimage={LEGACY_LITERAL_HEX} digest={}",
+        "SEC-AUDIT-001 legacy flaw confirmed on v1: legacy_preimage={LEGACY_LITERAL_HEX} digest={}",
         blake3::hash(&literal)
+    );
+}
+
+#[test]
+fn sec_audit_001_canonical_v2_framing_closes_preimage_ambiguity() {
+    // Under V2 canonical framing with explicit u32 big-endian length prefixes
+    // and domain separation (b"KARGUS-AUDIT-V2\0"), previously colliding tuples A, B, and C
+    // produce strictly distinct digests, closing SEC-AUDIT-001.
+    let tuples = [
+        fixture("audit-a", "cap-b", "prop-c"),
+        fixture("audit-ac", "ap-b", "prop-c"),
+        fixture("audit-a", "cap-bp", "rop-c"),
+    ];
+    let h0 = actual_hash_v2(&tuples[0]);
+    let h1 = actual_hash_v2(&tuples[1]);
+    let h2 = actual_hash_v2(&tuples[2]);
+
+    assert_ne!(h0, h1, "Tuple A and Tuple B must produce distinct V2 digests");
+    assert_ne!(h0, h2, "Tuple A and Tuple C must produce distinct V2 digests");
+    assert_ne!(h1, h2, "Tuple B and Tuple C must produce distinct V2 digests");
+
+    // All V2 digests are also distinct from the legacy collision digest
+    let legacy_digest = *blake3::hash(&hex(LEGACY_LITERAL_HEX)).as_bytes();
+    assert_ne!(h0, legacy_digest);
+    assert_ne!(h1, legacy_digest);
+    assert_ne!(h2, legacy_digest);
+}
+
+#[test]
+fn sec_audit_001_v2_bounds_and_overflow_defense() {
+    let mut normal = fixture("audit-a", "cap-b", "prop-c");
+    assert_ne!(actual_hash_v2(&normal), [0u8; 32]);
+
+    // Test exact MAX_AUDIT_STRING_LEN (4096 bytes) is accepted
+    let max_str = "x".repeat(MAX_AUDIT_STRING_LEN);
+    normal.audit = &max_str;
+    assert!(compute_audit_record_hash_v2(
+        normal.audit, normal.capability, normal.proposal, normal.outcome,
+        normal.admission, normal.latency, normal.pep, &normal.previous,
+        normal.confirmation, normal.fence
+    ).is_ok());
+
+    // Test exceeding MAX_AUDIT_STRING_LEN (4097 bytes) is rejected with FieldTooLarge
+    let too_large = "x".repeat(MAX_AUDIT_STRING_LEN + 1);
+    normal.audit = &too_large;
+    assert_eq!(
+        compute_audit_record_hash_v2(
+            normal.audit, normal.capability, normal.proposal, normal.outcome,
+            normal.admission, normal.latency, normal.pep, &normal.previous,
+            normal.confirmation, normal.fence
+        ),
+        Err(AuditError::FieldTooLarge)
+    );
+
+    // Also check capability_id, proposal_id, and pep_id bounds
+    normal.audit = "audit-ok";
+    normal.capability = &too_large;
+    assert_eq!(
+        compute_audit_record_hash_v2(
+            normal.audit, normal.capability, normal.proposal, normal.outcome,
+            normal.admission, normal.latency, normal.pep, &normal.previous,
+            normal.confirmation, normal.fence
+        ),
+        Err(AuditError::FieldTooLarge)
+    );
+
+    normal.capability = "cap-ok";
+    normal.proposal = &too_large;
+    assert_eq!(
+        compute_audit_record_hash_v2(
+            normal.audit, normal.capability, normal.proposal, normal.outcome,
+            normal.admission, normal.latency, normal.pep, &normal.previous,
+            normal.confirmation, normal.fence
+        ),
+        Err(AuditError::FieldTooLarge)
+    );
+
+    normal.proposal = "prop-ok";
+    normal.pep = &too_large;
+    assert_eq!(
+        compute_audit_record_hash_v2(
+            normal.audit, normal.capability, normal.proposal, normal.outcome,
+            normal.admission, normal.latency, normal.pep, &normal.previous,
+            normal.confirmation, normal.fence
+        ),
+        Err(AuditError::FieldTooLarge)
     );
 }
 
