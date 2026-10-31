@@ -66,6 +66,25 @@ struct CheckedDot<'a> {
     detected_timestamp_ns: u64,
 }
 
+/// Already authenticated/semantically validated admission. This gate supplies
+/// replay ordering only; constructing this value does not authenticate a frame.
+pub struct AuthenticatedAdmission<'a> {
+    pub peer_id: &'a str,
+    pub slot: u64,
+    pub content_digest: [u8; 32],
+    pub replay_digest: [u8; 32],
+    pub message: &'a MeshEvidenceMessage,
+    pub detected_timestamp_ns: u64,
+}
+
+/// A durable owner may remember authenticated evidence beyond the transport
+/// window. Such a replay must not publish a new dot or masquerade as an I/O
+/// failure. This is an internal extension; the public I/O callback stays intact.
+pub(crate) enum WorkCommitOutcome {
+    Committed,
+    RetainedReplay,
+}
+
 #[derive(Debug)]
 #[expect(
     clippy::large_enum_variant,
@@ -174,12 +193,15 @@ impl AntiEquivocationTracker {
         detected_timestamp_ns: u64,
     ) -> Result<(), EquivocationError> {
         self.observe_inner(
-            peer_id,
-            slot,
-            content_digest,
-            message,
-            detected_timestamp_ns,
-            None,
+            CheckedDot {
+                peer_id,
+                slot,
+                content_digest,
+                message,
+                detected_timestamp_ns,
+                replay_digest: None,
+            },
+            || Ok(WorkCommitOutcome::Committed),
         )
     }
 
@@ -200,13 +222,102 @@ impl AntiEquivocationTracker {
         detected_timestamp_ns: u64,
     ) -> Result<(), EquivocationError> {
         self.observe_inner(
-            peer_id,
-            slot,
-            content_digest,
-            message,
-            detected_timestamp_ns,
-            Some(replay_digest),
+            CheckedDot {
+                peer_id,
+                slot,
+                content_digest,
+                message,
+                detected_timestamp_ns,
+                replay_digest: Some(replay_digest),
+            },
+            || Ok(WorkCommitOutcome::Committed),
         )
+    }
+
+    /// Holds exclusive replay ownership across check, durable work commitment
+    /// and replay materialization. The callback must durably bind exact work
+    /// and identity, must not reenter this tracker, and must preserve uncertain
+    /// writes for recovery. This gate never clears accepted replay history.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve existing inline proof API"
+    )]
+    pub fn observe_authenticated_with_commit(
+        &self,
+        admission: AuthenticatedAdmission<'_>,
+        commit_work: impl FnOnce() -> io::Result<()>,
+    ) -> Result<(), EquivocationError> {
+        self.observe_authenticated_with_retained_commit(admission, || {
+            commit_work().map(|()| WorkCommitOutcome::Committed)
+        })
+    }
+
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve existing inline proof API"
+    )]
+    pub(crate) fn observe_authenticated_with_retained_commit(
+        &self,
+        admission: AuthenticatedAdmission<'_>,
+        commit_work: impl FnOnce() -> io::Result<WorkCommitOutcome>,
+    ) -> Result<(), EquivocationError> {
+        self.observe_inner(
+            CheckedDot {
+                peer_id: admission.peer_id,
+                slot: admission.slot,
+                content_digest: admission.content_digest,
+                replay_digest: Some(admission.replay_digest),
+                message: admission.message,
+                detected_timestamp_ns: admission.detected_timestamp_ns,
+            },
+            commit_work,
+        )
+    }
+
+    /// Cold startup only, before opening the listener. A reauthenticated record
+    /// in the admission/work journal is an ownership certificate, not a new
+    /// network retry. Rebuild missing materialized replay state without erasing
+    /// legacy history or accepting a conflicting known dot.
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the existing inline error API"
+    )]
+    pub(crate) fn reconcile_owned(
+        &self,
+        admission: AuthenticatedAdmission<'_>,
+    ) -> Result<(), EquivocationError> {
+        if !self.durable_backend_ready() {
+            return Err(EquivocationError::PersistenceUnavailable);
+        }
+        {
+            let peers = self.peers.read().unwrap();
+            if let Some(state) = peers.get(admission.peer_id) {
+                if state.digests.get(&admission.slot) == Some(&admission.content_digest)
+                    && state.replay_digests.get(&admission.replay_digest) == Some(&admission.slot)
+                {
+                    return Ok(());
+                }
+                // Older certified admissions remain rejected by the unchanged
+                // high watermark; do not reinsert them into the live window.
+                if admission.slot < state.high_watermark.saturating_sub(self.window_size) {
+                    return Ok(());
+                }
+            }
+        }
+        self.observe_authenticated_with_commit(admission, || Ok(()))
+    }
+
+    /// Rolls back an uncommitted or refused observation sequence dot across in-memory state
+    /// and persistent WAL. Used when downstream storage refusal (e.g. outbox spool write failure)
+    /// prevents retention of admitted evidence, allowing subsequent peer retry to succeed.
+    /// The behavior described above belonged to an unsafe repair candidate.
+    /// Compatibility entrypoint now refuses: committed history is immutable.
+    /// Delivery recovery must retain exact work before acceptance instead.
+    pub fn rollback(&self, _peer_id: &str, _slot: u64) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "committed replay history cannot be rolled back after delivery failure",
+        ))
     }
 
     #[expect(
@@ -215,13 +326,17 @@ impl AntiEquivocationTracker {
     )]
     fn observe_inner(
         &self,
-        peer_id: &str,
-        slot: u64,
-        content_digest: [u8; 32],
-        message: &MeshEvidenceMessage,
-        detected_timestamp_ns: u64,
-        replay_digest: Option<[u8; 32]>,
+        dot: CheckedDot<'_>,
+        commit_work: impl FnOnce() -> io::Result<WorkCommitOutcome>,
     ) -> Result<(), EquivocationError> {
+        let CheckedDot {
+            peer_id,
+            slot,
+            content_digest,
+            message,
+            detected_timestamp_ns,
+            replay_digest,
+        } = dot;
         if slot == 0 {
             return Err(EquivocationError::InvalidSequence);
         }
@@ -248,7 +363,8 @@ impl AntiEquivocationTracker {
             }
             None => None,
         };
-        if !map.contains_key(peer_id) && map.len() >= MAX_TRACKED_PEERS {
+        let new_peer = !map.contains_key(peer_id);
+        if new_peer && map.len() >= MAX_TRACKED_PEERS {
             return Err(EquivocationError::PeerCapacityExceeded {
                 max_peers: MAX_TRACKED_PEERS,
             });
@@ -269,6 +385,20 @@ impl AntiEquivocationTracker {
             )?
         };
         if is_new_dot {
+            match commit_work() {
+                Ok(WorkCommitOutcome::Committed) => {}
+                refused => {
+                    if new_peer {
+                        map.remove(peer_id);
+                    }
+                    return Err(match refused {
+                        Ok(WorkCommitOutcome::RetainedReplay) => replay_digest
+                            .map(EquivocationError::ReplayDetected)
+                            .unwrap_or(EquivocationError::PersistenceUnavailable),
+                        _ => EquivocationError::PersistenceUnavailable,
+                    });
+                }
+            }
             if let Some(store) = durable_store.as_mut() {
                 if store
                     .append(peer_id, slot, content_digest, &map, message)

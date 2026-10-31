@@ -8,6 +8,8 @@ pub const MAX_FRAME_SIZE: usize = 65_536; // 64 KB wire ceiling (INV-E07)
 pub enum CodecError {
     #[error("Frame size {0} exceeds 64KB wire ceiling (INV-E07)")]
     FrameExceedsCeiling(usize),
+    #[error("Unexpected empty frame: zero-length frames are prohibited by Peer-Zero policy")]
+    UnexpectedEmptyFrame,
     #[error("IO error: {0}")]
     Io(String),
     #[error("Protobuf decode error: {0}")]
@@ -42,6 +44,10 @@ impl Decoder for MeshLengthPrefixedCodec {
         length_bytes.copy_from_slice(&src[..4]);
         let frame_len = u32::from_be_bytes(length_bytes) as usize;
 
+        if frame_len == 0 {
+            return Err(CodecError::UnexpectedEmptyFrame);
+        }
+
         if frame_len > MAX_FRAME_SIZE {
             return Err(CodecError::FrameExceedsCeiling(frame_len));
         }
@@ -62,6 +68,9 @@ impl Encoder<Vec<u8>> for MeshLengthPrefixedCodec {
     type Error = CodecError;
 
     fn encode(&mut self, item: Vec<u8>, dst: &mut BytesMut) -> Result<(), Self::Error> {
+        if item.is_empty() {
+            return Err(CodecError::UnexpectedEmptyFrame);
+        }
         if item.len() > MAX_FRAME_SIZE {
             return Err(CodecError::FrameExceedsCeiling(item.len()));
         }
@@ -69,5 +78,27 @@ impl Encoder<Vec<u8>> for MeshLengthPrefixedCodec {
         dst.put_u32(item.len() as u32);
         dst.put_slice(&item);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_peer_zero_empty_frame_decode_rejected() {
+        let mut codec = MeshLengthPrefixedCodec::new();
+        let mut buf = BytesMut::from(&[0x00, 0x00, 0x00, 0x00][..]);
+        let res = codec.decode(&mut buf);
+        assert_eq!(res, Err(CodecError::UnexpectedEmptyFrame));
+    }
+
+    #[test]
+    fn test_peer_zero_empty_frame_encode_rejected() {
+        let mut codec = MeshLengthPrefixedCodec::new();
+        let mut dst = BytesMut::new();
+        let res = codec.encode(Vec::new(), &mut dst);
+        assert_eq!(res, Err(CodecError::UnexpectedEmptyFrame));
+        assert!(dst.is_empty());
     }
 }

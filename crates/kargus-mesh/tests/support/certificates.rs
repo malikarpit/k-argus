@@ -3,6 +3,10 @@
 use std::os::unix::fs::PermissionsExt;
 
 pub fn generate_test_certs() -> tempfile::TempDir {
+    generate_test_certs_with_nodes(0)
+}
+
+pub fn generate_test_certs_with_nodes(node_count: usize) -> tempfile::TempDir {
     let owned = tempfile::Builder::new()
         .prefix("kargus-mesh-certs-")
         .permissions(std::fs::Permissions::from_mode(0o700))
@@ -10,12 +14,14 @@ pub fn generate_test_certs() -> tempfile::TempDir {
         .expect("create private certificate parent");
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tools/gen_test_spiffe_certs.py");
-    let output = std::process::Command::new("python3")
-        .arg(script)
+    let mut cmd = std::process::Command::new("python3");
+    cmd.arg(script)
         .arg("--output-dir")
-        .arg(owned.path().join("certs"))
-        .output()
-        .expect("run local certificate generator");
+        .arg(owned.path().join("certs"));
+    if node_count > 0 {
+        cmd.arg("--node-count").arg(node_count.to_string());
+    }
+    let output = cmd.output().expect("run local certificate generator");
     assert!(
         output.status.success(),
         "test certificate generation failed"

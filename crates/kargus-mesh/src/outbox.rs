@@ -60,7 +60,8 @@ fn acquire_spool_lock(spool_path: &Path) -> io::Result<File> {
     let res = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
     if res != 0 {
         let err = io::Error::last_os_error();
-        if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN) {
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN)
+        {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 format!(
@@ -339,9 +340,10 @@ impl DurableSpool {
         Ok(meta.len())
     }
 
-    /// Enqueues data without an explicit expiration timestamp (unlimited queue lifetime).
+    /// Enqueues data, extracting the signed envelope validity expiration ($t_v$) if present.
     pub fn enqueue(&mut self, data: &[u8]) -> io::Result<()> {
-        self.enqueue_with_expiry(data, 0)
+        let expiry = crate::validator::extract_payload_validity_ns(data);
+        self.enqueue_with_expiry(data, expiry)
     }
 
     /// Enqueues data with an explicit nanosecond expiration timestamp ($t_v$).
@@ -392,12 +394,14 @@ impl DurableSpool {
         Ok(())
     }
 
-    /// Drains enqueued records to a Unix Domain Socket using wall-clock time for expiration checks.
+    /// Drains enqueued records to a Unix Domain Socket using monotonic clock for expiration checks.
     pub async fn drain_to_socket(&mut self, socket_path: &str) -> io::Result<usize> {
-        let now_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
+        let now_ns = kargus_common::try_monotonic_now_ns().unwrap_or_else(|_| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0)
+        });
         self.drain_to_socket_with_time(socket_path, now_ns).await
     }
 

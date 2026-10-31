@@ -135,6 +135,52 @@ fn receive(v: &ReceiverValidator, msg: &MeshEvidenceMessage) -> ValidationOutcom
     outcome
 }
 
+#[test]
+fn validated_work_commit_runs_after_signature_and_replay_checks_before_publication() {
+    let store = private_store();
+    let validator = reopen(store.path());
+    let original = frame(F1, 1);
+    let called = std::cell::Cell::new(false);
+    let mut forged = original.clone();
+    forged.evidence.as_mut().unwrap().signatures[0].sig[0] ^= 1;
+    assert!(validator
+        .validate_frame_with_commit(&forged.encode_to_vec(), PEER, ARRIVAL, |_| {
+            called.set(true);
+            Ok(())
+        })
+        .is_rejected());
+    assert!(!called.get(), "unauthenticated frame invoked work commit");
+    let wal = store.path().join("mesh-replay.wal");
+    let before = fs::read(&wal).unwrap();
+    assert!(validator
+        .validate_frame_with_commit(&original.encode_to_vec(), PEER, ARRIVAL, |_| Err(
+            std::io::Error::other("storage refused")
+        ))
+        .is_rejected());
+    assert_eq!(fs::read(&wal).unwrap(), before);
+    let outcome = validator.validate_frame_with_commit(
+        &original.encode_to_vec(),
+        PEER,
+        ARRIVAL,
+        |validated| {
+            assert_eq!(validated.encode_to_vec(), original.encode_to_vec());
+            assert_eq!(fs::read(&wal).unwrap(), before);
+            called.set(true);
+            Ok(())
+        },
+    );
+    assert!(outcome.is_admitted());
+    assert!(called.get());
+    called.set(false);
+    assert!(validator
+        .validate_frame_with_commit(&original.encode_to_vec(), PEER, ARRIVAL, |_| {
+            called.set(true);
+            Ok(())
+        })
+        .is_rejected());
+    assert!(!called.get(), "duplicate invoked work commit");
+}
+
 fn admit(v: &ReceiverValidator, f: Fixture, dot: u64) {
     match receive(v, &frame(f, dot)) {
         ValidationOutcome::Admitted(actual) => assert_eq!(

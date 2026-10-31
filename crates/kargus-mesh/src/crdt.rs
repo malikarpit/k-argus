@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const K_MAX_SIBLINGS: usize = 8;
 pub const SHIELD_CONFLICT_THRESHOLD: f64 = 0.50;
+pub const MAX_DETACHED_DOTS: usize = 1024;
 
 /// Causal Dot d = (replica_id, sequence).
 /// Uniquely identifies a single discrete causal mutation in Plane 2 (Problem 6 §7.4.3).
@@ -69,7 +70,9 @@ impl DottedVersionVector {
                     break;
                 }
             }
-        } else if dot.sequence > current_seq + 1 {
+        } else if dot.sequence > current_seq + 1
+            && (self.detached_dots.contains(&dot) || self.detached_dots.len() < MAX_DETACHED_DOTS)
+        {
             self.detached_dots.insert(dot);
         }
     }
@@ -89,12 +92,12 @@ impl DottedVersionVector {
 
         // Merge detached dots that are not dominated by the merged vector clock
         for dot in &self.detached_dots {
-            if !result.contains(dot) {
+            if !result.contains(dot) && result.detached_dots.len() < MAX_DETACHED_DOTS {
                 result.detached_dots.insert(dot.clone());
             }
         }
         for dot in &other.detached_dots {
-            if !result.contains(dot) {
+            if !result.contains(dot) && result.detached_dots.len() < MAX_DETACHED_DOTS {
                 result.detached_dots.insert(dot.clone());
             }
         }
@@ -215,6 +218,14 @@ impl EpistemicMultiValueRegister {
 
         // Sibling explosion defense (ADR-0019, Problem 6 §7.4.4 Case C)
         if self.siblings.len() > K_MAX_SIBLINGS {
+            self.siblings.sort_by(|a, b| {
+                a.timestamp_ns
+                    .cmp(&b.timestamp_ns)
+                    .then_with(|| a.dot.replica_id.cmp(&b.dot.replica_id))
+                    .then_with(|| a.dot.sequence.cmp(&b.dot.sequence))
+                    .then_with(|| a.target_entity.cmp(&b.target_entity))
+                    .then_with(|| a.assertion.cmp(&b.assertion))
+            });
             self.siblings.truncate(K_MAX_SIBLINGS);
             self.conflict_mass = 1.0;
             self.status = EpistemicStatus::DegradedUnresolved;
@@ -251,8 +262,17 @@ impl EpistemicMultiValueRegister {
         &self,
         header: Option<crate::types::proto::MeshHeader>,
     ) -> crate::types::proto::MeshCrdtSyncMessage {
+        let mut sorted_siblings = self.siblings.clone();
+        sorted_siblings.sort_by(|a, b| {
+            a.timestamp_ns
+                .cmp(&b.timestamp_ns)
+                .then_with(|| a.dot.replica_id.cmp(&b.dot.replica_id))
+                .then_with(|| a.dot.sequence.cmp(&b.dot.sequence))
+                .then_with(|| a.target_entity.cmp(&b.target_entity))
+                .then_with(|| a.assertion.cmp(&b.assertion))
+        });
         let mut hasher = blake3::Hasher::new();
-        for s in &self.siblings {
+        for s in &sorted_siblings {
             hasher.update(s.target_entity.as_bytes());
             hasher.update(s.assertion.as_bytes());
             hasher.update(&s.confidence.to_le_bytes());
@@ -264,7 +284,7 @@ impl EpistemicMultiValueRegister {
 
         crate::types::proto::MeshCrdtSyncMessage {
             header,
-            claims: self.siblings.iter().map(|s| s.to_proto()).collect(),
+            claims: sorted_siblings.into_iter().map(|s| s.to_proto()).collect(),
             causal_context: Some(self.causal_context.to_proto()),
             conflict_mass: self.conflict_mass,
             state_digest,
@@ -449,5 +469,77 @@ mod tests {
         assert!((alpha_converged.conflict_mass - beta_converged.conflict_mass).abs() < 1e-6);
         assert!(alpha_converged.is_shield_triggered());
         assert!(beta_converged.is_shield_triggered());
+    }
+
+    #[test]
+    fn test_crdt_sibling_overflow_commutativity() {
+        // Node Alpha creates 6 concurrent siblings
+        let mut reg_alpha = EpistemicMultiValueRegister::new();
+        for i in 1..=6 {
+            reg_alpha.update(
+                "proc:target-overflow",
+                format!("CLAIM_A_{}", i),
+                0.80 + (i as f64) * 0.01,
+                1000 + i * 10,
+                format!("node-a-{}", i),
+                1,
+            );
+        }
+
+        // Node Beta creates 6 concurrent siblings
+        let mut reg_beta = EpistemicMultiValueRegister::new();
+        for i in 1..=6 {
+            reg_beta.update(
+                "proc:target-overflow",
+                format!("CLAIM_B_{}", i),
+                0.80 + (i as f64) * 0.01,
+                1000 + i * 10 + 5,
+                format!("node-b-{}", i),
+                1,
+            );
+        }
+
+        // Total concurrent claims = 12 > K_MAX_SIBLINGS (8)
+        let alpha_join_beta = reg_alpha.join(&reg_beta);
+        let beta_join_alpha = reg_beta.join(&reg_alpha);
+
+        assert_eq!(alpha_join_beta.siblings.len(), K_MAX_SIBLINGS);
+        assert_eq!(beta_join_alpha.siblings.len(), K_MAX_SIBLINGS);
+        assert_eq!(alpha_join_beta.siblings, beta_join_alpha.siblings);
+        assert_eq!(alpha_join_beta.conflict_mass, beta_join_alpha.conflict_mass);
+        assert_eq!(alpha_join_beta.status, EpistemicStatus::DegradedUnresolved);
+        assert_eq!(beta_join_alpha.status, EpistemicStatus::DegradedUnresolved);
+
+        // Wire representation digests must also match byte-for-byte
+        let proto_ab = alpha_join_beta.to_proto(None);
+        let proto_ba = beta_join_alpha.to_proto(None);
+        assert_eq!(proto_ab.state_digest, proto_ba.state_digest);
+    }
+
+    #[test]
+    fn test_crdt_proto_state_digest_deterministic() {
+        let mut reg_1 = EpistemicMultiValueRegister::new();
+        reg_1.update("target-x", "CLAIM_1", 0.9, 100, "node-1", 1);
+        reg_1.update("target-x", "CLAIM_2", 0.8, 200, "node-2", 1);
+
+        let mut reg_2 = EpistemicMultiValueRegister::new();
+        reg_2.update("target-x", "CLAIM_2", 0.8, 200, "node-2", 1);
+        reg_2.update("target-x", "CLAIM_1", 0.9, 100, "node-1", 1);
+
+        assert_eq!(
+            reg_1.to_proto(None).state_digest,
+            reg_2.to_proto(None).state_digest
+        );
+    }
+
+    #[test]
+    fn test_detached_dots_capacity_bound() {
+        let mut dvv = DottedVersionVector::new();
+        // Insert 2000 non-contiguous sequence dots
+        for seq in (10..=4000).step_by(2) {
+            dvv.add_dot(CausalDot::new("node-x", seq));
+        }
+
+        assert_eq!(dvv.detached_dots.len(), MAX_DETACHED_DOTS);
     }
 }

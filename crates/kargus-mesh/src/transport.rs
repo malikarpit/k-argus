@@ -1,4 +1,5 @@
 use crate::codec::{MeshLengthPrefixedCodec, MAX_FRAME_SIZE};
+use crate::inbound_work::InboundWorkOwner;
 use crate::tls::{create_server_config, parse_certificate, parse_private_key, SpiffeVerifier};
 use crate::types::proto::{MeshAckMessage, MeshStatus};
 use crate::types::AdmittedEvidence;
@@ -34,6 +35,7 @@ pub struct MeshServer {
     queue_memory_budget: Arc<Semaphore>,
     connection_budget: Arc<Semaphore>,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
+    inbound_owner: Option<Arc<InboundWorkOwner>>,
 }
 
 /// An admitted frame that retains its weighted queue-memory reservation until
@@ -48,6 +50,10 @@ enum ValidationDelivery {
     Admitted {
         message_id: String,
         sequence_dot: u64,
+    },
+    AlreadyOwned {
+        header: AckHeaderMetadata,
+        state: crate::admission_work::WorkState,
     },
     Rejected {
         error: ValidationError,
@@ -106,6 +112,7 @@ impl MeshServer {
                 queue_memory_budget: Arc::new(Semaphore::new(DEFAULT_MAX_QUEUE_BYTES)),
                 connection_budget: Arc::new(Semaphore::new(DEFAULT_MAX_CONNECTIONS)),
                 peer_budgets: Arc::new(Mutex::new(HashMap::new())),
+                inbound_owner: None,
             },
             queue_rx,
         ))
@@ -113,6 +120,13 @@ impl MeshServer {
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.listener.local_addr()
+    }
+
+    /// Production daemons install an already recovered owner before `run`.
+    /// The constructor without an owner remains a component-test interface.
+    pub fn with_inbound_owner(mut self, owner: Arc<InboundWorkOwner>) -> Self {
+        self.inbound_owner = Some(owner);
+        self
     }
 
     pub async fn run(self, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
@@ -138,6 +152,7 @@ impl MeshServer {
                     let queue_tx = self.queue_tx.clone();
                     let queue_memory_budget = Arc::clone(&self.queue_memory_budget);
                     let peer_budgets = Arc::clone(&self.peer_budgets);
+                    let inbound_owner = self.inbound_owner.clone();
                     let permit = match self.connection_budget.clone().try_acquire_owned() {
                         Ok(permit) => permit,
                         Err(_) => {
@@ -148,7 +163,7 @@ impl MeshServer {
 
                     tokio::spawn(async move {
                         if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx,
-                            ConnectionResources { queue_memory_budget, _connection_permit: permit, peer_budgets }).await {
+                            ConnectionResources { queue_memory_budget, _connection_permit: permit, peer_budgets, inbound_owner }).await {
                             eprintln!("[INFO] Peer connection ({}) closed: {}", peer_addr, e);
                         }
                     });
@@ -162,6 +177,7 @@ struct ConnectionResources {
     queue_memory_budget: Arc<Semaphore>,
     _connection_permit: OwnedSemaphorePermit,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
+    inbound_owner: Option<Arc<InboundWorkOwner>>,
 }
 
 async fn handle_connection(
@@ -176,6 +192,7 @@ async fn handle_connection(
         queue_memory_budget,
         _connection_permit,
         peer_budgets,
+        inbound_owner,
     } = resources;
     // Do not let unauthenticated slow handshakes hold one of the bounded
     // connection slots indefinitely.
@@ -284,8 +301,24 @@ async fn handle_connection(
 
         let validator = Arc::clone(&validator);
         let validation_peer = client_spiffe_id.clone();
+        let inbound_owner = inbound_owner.clone();
         let delivery = tokio::task::spawn_blocking(move || {
-            match validator.validate_frame(&raw_bytes, &validation_peer, current_time_ns) {
+            match validator.validate_frame_with_retained_commit(
+                &raw_bytes,
+                &validation_peer,
+                current_time_ns,
+                |message| {
+                    if let Some(owner) = &inbound_owner {
+                        return owner.commit(
+                            &validation_peer,
+                            current_time_ns,
+                            &raw_bytes,
+                            message,
+                        );
+                    }
+                    Ok(crate::equivocation::WorkCommitOutcome::Committed)
+                },
+            ) {
                 ValidationOutcome::Admitted(admitted) => {
                     let message_id = admitted.message_id.clone();
                     let sequence_dot = admitted.sequence_dot;
@@ -303,11 +336,26 @@ async fn handle_connection(
                     }
                 }
                 ValidationOutcome::Rejected {
-                    error,
+                    mut error,
                     authenticated_header,
                 } => {
                     drop(queue_permit);
                     drop(memory_permit);
+                    if matches!(error, ValidationError::ReplayDetected { .. }) {
+                        if let (Some(owner), Some(header)) = (&inbound_owner, &authenticated_header)
+                        {
+                            match owner.owned_state(&validation_peer, &raw_bytes) {
+                                Ok(Some(state)) => {
+                                    return ValidationDelivery::AlreadyOwned {
+                                        header: header.clone(),
+                                        state,
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(_) => error = ValidationError::ReplayStateUnavailable,
+                            }
+                        }
+                    }
                     ValidationDelivery::Rejected {
                         error,
                         authenticated_header,
@@ -321,6 +369,15 @@ async fn handle_connection(
         })?;
 
         let ack = match delivery {
+            ValidationDelivery::AlreadyOwned { header, state } => MeshAckMessage {
+                ack_message_id: header.message_id,
+                sequence_dot: header.sequence_dot,
+                status: MeshStatus::Accepted as i32,
+                error_detail: format!(
+                    "ALREADY_DURABLY_OWNED:{state:?}; historical receipt, no new delivery"
+                ),
+                receive_timestamp_ns: current_time_ns,
+            },
             ValidationDelivery::Admitted {
                 message_id,
                 sequence_dot,
@@ -468,6 +525,7 @@ mod resource_lifetime_tests {
             queue,
             ConnectionResources {
                 queue_memory_budget: Arc::new(Semaphore::new(DEFAULT_MAX_QUEUE_BYTES)),
+                inbound_owner: None,
                 _connection_permit: permit,
                 peer_budgets: Arc::new(Mutex::new(HashMap::new())),
             },

@@ -30,28 +30,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut cert_path = "/tmp/kargus-certs/node-a.crt".to_string();
     let mut key_path = "/tmp/kargus-certs/node-a.key".to_string();
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
-    let mut evidence_path: Option<String> = None;
+    let mut evidence_paths: Vec<String> = Vec::new();
     let mut evidence_key_path: Option<String> = None;
     let mut custom_payload_type: Option<String> = None;
-    let mut message_count: usize = 1;
+    let mut requested_count: Option<usize> = None;
     let mut start_dot: u64 = 1;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--count" if i + 1 < args.len() => {
-                message_count = args[i + 1]
+                let count = args[i + 1]
                     .parse::<usize>()
                     .map_err(|_| "--count must be an integer between 1 and 65536")?;
-                if !(1..=MAX_MESSAGE_COUNT).contains(&message_count) {
+                if !(1..=MAX_MESSAGE_COUNT).contains(&count) {
                     return Err("--count must be an integer between 1 and 65536".into());
+                }
+                if requested_count.replace(count).is_some() {
+                    return Err("--count may be specified only once".into());
                 }
                 i += 2;
             }
             "--sequence-dot" | "--start-dot" if i + 1 < args.len() => {
-                start_dot = args[i + 1]
-                    .parse::<u64>()
-                    .map_err(|_| "--sequence-dot must be an integer between 1 and 18446744073709551615")?;
+                start_dot = args[i + 1].parse::<u64>().map_err(|_| {
+                    "--sequence-dot must be an integer between 1 and 18446744073709551615"
+                })?;
                 if start_dot == 0 {
                     return Err("--sequence-dot must be nonzero".into());
                 }
@@ -82,9 +85,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--evidence-file" | "--evidence-fixture" if i + 1 < args.len() => {
-                if evidence_path.replace(args[i + 1].clone()).is_some() {
-                    return Err("Specify only one of --evidence-file or --evidence-fixture".into());
+                if evidence_paths.len() >= MAX_MESSAGE_COUNT {
+                    return Err("explicit input count exceeds 65536".into());
                 }
+                evidence_paths.push(args[i + 1].clone());
                 i += 2;
             }
             "--evidence-key" if i + 1 < args.len() => {
@@ -98,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--help" | "-h" => {
-                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--payload-type TYPE] [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536] [--sequence-dot DOT]");
+                eprintln!("Usage: kargus-mesh-send --evidence-file <PATH> [--evidence-file <PATH> ...] --evidence-key <0600-RAW-32-BYTE-ED25519-KEY> [--payload-type TYPE] [--target ADDR] [--spiffe-id ID] [--recipient-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--count 1..65536] [--sequence-dot DOT]");
                 return Ok(());
             }
             _ => {
@@ -107,8 +111,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
-    let evidence_path =
-        evidence_path.ok_or("--evidence-file is required; fixture substitution is disabled")?;
+    if evidence_paths.is_empty() {
+        return Err("--evidence-file is required; fixture substitution is disabled".into());
+    }
+    let message_count = requested_count.unwrap_or(evidence_paths.len());
+    if message_count != evidence_paths.len() {
+        return Err("--count must match the explicit input count; repeat --evidence-file for distinct observations".into());
+    }
+    start_dot
+        .checked_add((message_count - 1) as u64)
+        .ok_or("sequence dot overflow")?;
     let evidence_key_path = evidence_key_path
         .ok_or("--evidence-key is required; built-in signing keys are disabled")?;
 
@@ -120,7 +132,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     eprintln!("  Recipient SPIFFE:{}", recipient_spiffe_id);
     eprintln!("  Cert File:       {}", cert_path);
     eprintln!("  CA File:         {}", ca_path);
-    eprintln!("  Evidence File:  {}", evidence_path);
+    eprintln!("  Explicit Inputs: {}", evidence_paths.len());
 
     use std::fs::OpenOptions;
     use std::io::Read;
@@ -187,7 +199,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let cert_bytes = read_secure_file(&cert_path, false, 65536)?;
     let ca_bytes = read_secure_file(&ca_path, false, 65536)?;
-    let payload_bytes = read_secure_file(&evidence_path, false, MAX_EVIDENCE_PAYLOAD_BYTES)?;
+    let mut payloads = Vec::with_capacity(message_count);
+    let mut total_bytes = 0usize;
+    for path in &evidence_paths {
+        let payload = read_secure_file(path, false, MAX_EVIDENCE_PAYLOAD_BYTES)?;
+        total_bytes = total_bytes
+            .checked_add(payload.len())
+            .ok_or("batch size overflow")?;
+        if total_bytes > kargus_mesh::transport::DEFAULT_MAX_QUEUE_BYTES {
+            return Err("explicit evidence batch exceeds 16 MiB aggregate payload limit".into());
+        }
+        payloads.push(payload);
+    }
     let mut key_bytes = read_secure_file(&key_path, true, 8192)?;
 
     let key_der_result = parse_private_key(&key_bytes);
@@ -232,17 +255,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut framed = Framed::new(tls_stream, MeshLengthPrefixedCodec);
 
-    // Build signed evidence message
-    let payload_type = if let Some(ref pt) = custom_payload_type {
-        pt.as_str()
-    } else if payload_bytes.starts_with(b"{") {
-        "application/vnd.kargus.observation.v1+json"
-    } else {
-        "application/vnd.kargus.observation.v1+proto"
-    };
-    let pae = compute_dsse_pae(payload_type, &payload_bytes);
-    let sig = signing_key.sign(&pae);
-
     // Compute canonical 32-hex BLAKE3 key ID from Ed25519 public key bytes (matching Assessor & Obs)
     let verifying_key = signing_key.verifying_key();
     let pk_bytes = verifying_key.to_bytes();
@@ -253,20 +265,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let _ = write!(&mut hex_key_id, "{:02x}", b);
     }
 
-    let evidence = EvidenceObject {
-        payload_type: payload_type.to_string(),
-        payload: payload_bytes.clone(),
-        signatures: vec![SignatureEntry {
-            key_id: hex_key_id,
-            sig: sig.to_vec(),
-        }],
-    };
-
-    let payload_digest = blake3::hash(&payload_bytes).as_bytes().to_vec();
-
     let mut latencies = Vec::with_capacity(message_count);
 
-    for m_idx in 1..=message_count {
+    for (index, payload_bytes) in payloads.iter().enumerate() {
+        let m_idx = index + 1;
+        // Build signed evidence message
+        let payload_type = if let Some(ref pt) = custom_payload_type {
+            pt.as_str()
+        } else if payload_bytes.starts_with(b"{") {
+            "application/vnd.kargus.observation.v1+json"
+        } else {
+            "application/vnd.kargus.observation.v1+proto"
+        };
+        let pae = compute_dsse_pae(payload_type, payload_bytes);
+        let sig = signing_key.sign(&pae);
+
+        let evidence = EvidenceObject {
+            payload_type: payload_type.to_string(),
+            payload: payload_bytes.clone(),
+            signatures: vec![SignatureEntry {
+                key_id: hex_key_id.clone(),
+                sig: sig.to_vec(),
+            }],
+        };
+
+        let payload_digest = blake3::hash(payload_bytes).as_bytes().to_vec();
+
         let now_ns = kargus_common::try_monotonic_now_ns()?;
         let current_dot = start_dot
             .checked_add((m_idx - 1) as u64)
@@ -301,6 +325,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         latencies.push(l_dist);
 
         let ack = MeshAckMessage::decode(ack_bytes.as_slice())?;
+        if ack.ack_message_id != msg_id || ack.sequence_dot != current_dot {
+            return Err(format!("ACK binding mismatch for message #{}", m_idx).into());
+        }
         if ack.status != MeshStatus::Accepted as i32 {
             return Err(format!("Peer rejected message #{}: {}", m_idx, ack.error_detail).into());
         }

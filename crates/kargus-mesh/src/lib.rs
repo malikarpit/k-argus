@@ -1,7 +1,16 @@
+mod admission_head;
+pub mod admission_work;
+pub mod clock_sample;
 pub mod codec;
 pub mod crdt;
 pub mod equivocation;
+pub mod freshness;
+pub mod inbound_work;
 pub mod ingress;
+mod observation_context;
+pub mod observation_v2;
+pub mod outbound_attempt;
+pub mod outbound_work;
 pub mod outbox;
 pub mod tls;
 pub mod transport;

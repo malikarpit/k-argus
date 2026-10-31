@@ -1,0 +1,861 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+// Copyright (c) 2026 Arpit. All rights reserved.
+
+//! Peer admission ownership. The journal is authoritative; the legacy replay
+//! WAL is a materialized rejection index. A work commit may survive a failed
+//! replay-index update and is reconciled before opening the next listener.
+//! This does not qualify cross-host freshness, retention compaction or effects.
+
+use crate::admission_work::{
+    AdmissionJournal, AppendOutcome, Disposition, WorkIdentity, WorkState, MAX_CONTEXT_BYTES,
+};
+use crate::codec::MAX_FRAME_SIZE;
+use crate::equivocation::{mesh_content_digest, WorkCommitOutcome};
+use crate::outbox::DEFAULT_MAX_OUTBOX_BYTES;
+use crate::types::proto::MeshEvidenceMessage;
+use crate::validator::{ReceiverValidator, ValidationOutcome};
+use prost::Message;
+use std::collections::{HashSet, VecDeque};
+use std::io;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+const CONTEXT_MAGIC: &[u8; 8] = b"KGMINB01";
+const FIXED_CONTEXT: usize = 100;
+const MAX_PEER_BYTES: usize = 512;
+
+struct State {
+    journal: AdmissionJournal,
+    // Only current-receiver-boot work is runnable. Uncertain old-boot work
+    // remains Pending in the journal without occupying this delivery queue.
+    pending: VecDeque<[u8; 32]>,
+    // Exact-frame ownership and semantic replay have different identities.
+    // Keep peer-scoped content bindings for all retained admissions, including
+    // terminal/held history, after the bounded transport window advances.
+    retained_evidence: HashSet<[u8; 32]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InboundWorkCounts {
+    pub retained_pending: usize,
+    pub runnable: usize,
+    pub held_without_current_boot_proof: usize,
+}
+
+pub struct InboundWorkOwner {
+    state: Mutex<State>,
+    enrollment: [u8; 32],
+    destination: [u8; 32],
+    boot: [u8; 16],
+}
+
+#[derive(Debug)]
+pub struct InboundDelivery {
+    pub identity: [u8; 32],
+    pub envelope: Vec<u8>,
+    pub validity_time_ns: u64,
+}
+
+struct Context<'a> {
+    peer: &'a str,
+    arrival: u64,
+    boot: [u8; 16],
+}
+
+impl InboundWorkOwner {
+    /// All retained records, including terminal history, must authenticate and
+    /// reconcile before this owner is handed to a running listener. Configuration
+    /// changes requiring migration refuse startup and preserve original bytes.
+    pub fn open(
+        root: &Path,
+        validator: &ReceiverValidator,
+        destination_socket: Option<&str>,
+        destination_uid: u32,
+        boot: [u8; 16],
+    ) -> io::Result<Self> {
+        if boot == [0; 16] {
+            return Err(invalid("missing receiver boot identity"));
+        }
+        let binding = blake3::hash(validator.local_spiffe_id.as_bytes());
+        let journal = AdmissionJournal::open(root, *binding.as_bytes(), DEFAULT_MAX_OUTBOX_BYTES)?;
+        let mut destination = blake3::Hasher::new();
+        destination.update(b"mesh inbound assessor destination v1\0");
+        destination.update(&destination_uid.to_le_bytes());
+        if let Some(socket) = destination_socket {
+            destination.update(socket.as_bytes());
+        }
+        let owner = Self {
+            state: Mutex::new(State {
+                journal,
+                pending: VecDeque::new(),
+                retained_evidence: HashSet::new(),
+            }),
+            enrollment: validator.enrollment_binding(),
+            destination: *destination.finalize().as_bytes(),
+            boot,
+        };
+        let mut state = owner.lock()?;
+        let mut inventory = vec![
+            WorkIdentity {
+                identity: [0; 32],
+                state: WorkState::Pending
+            };
+            state.journal.entry_count()
+        ];
+        state.journal.inventory_into(&mut inventory)?;
+        // Replay recovery is ordered by the certified producer dot, not HashMap
+        // iteration. Interleaved peers have independent high watermarks.
+        let mut ordered = Vec::with_capacity(inventory.len());
+        state
+            .retained_evidence
+            .try_reserve(inventory.len())
+            .map_err(io::Error::other)?;
+        let mut runnable_count = 0;
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        let mut frame = vec![0; MAX_FRAME_SIZE];
+        for entry in inventory {
+            let read = state
+                .journal
+                .read_into(entry.identity, &mut context, &mut frame)?;
+            let parsed = owner.decode_context(&context[..read.context_len])?;
+            if entry.state == WorkState::Pending && parsed.boot == owner.boot {
+                runnable_count += 1;
+            }
+            if identity(parsed.peer, &frame[..read.frame_len]) != entry.identity {
+                return Err(invalid("inbound work exact-frame identity mismatch"));
+            }
+            let message =
+                MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?;
+            let dot = message
+                .header
+                .as_ref()
+                .ok_or_else(|| invalid("retained frame has no header"))?
+                .sequence_dot;
+            ordered.push((dot, retained_key(parsed.peer, &message)?, entry));
+        }
+        ordered.sort_unstable_by_key(|(dot, _, _)| *dot);
+        state
+            .pending
+            .try_reserve(runnable_count)
+            .map_err(io::Error::other)?;
+        for (_, key, entry) in ordered {
+            let read = state
+                .journal
+                .read_into(entry.identity, &mut context, &mut frame)?;
+            let parsed = owner.decode_context(&context[..read.context_len])?;
+            validator.reconcile_owned_frame(
+                &frame[..read.frame_len],
+                parsed.peer,
+                parsed.arrival,
+            )?;
+            state.retained_evidence.insert(key);
+            if entry.state == WorkState::Pending && parsed.boot == owner.boot {
+                state.pending.push_back(entry.identity);
+            }
+        }
+        drop(state);
+        Ok(owner)
+    }
+
+    /// Called only by the authenticated validator while it exclusively owns the
+    /// replay reservation. No socket I/O occurs under either transaction lock.
+    pub(crate) fn commit(
+        &self,
+        peer: &str,
+        arrival: u64,
+        frame: &[u8],
+        message: &MeshEvidenceMessage,
+    ) -> io::Result<WorkCommitOutcome> {
+        if peer.is_empty() || peer.len() > MAX_PEER_BYTES || arrival == 0 {
+            return Err(invalid("inbound admission context exceeds bounds"));
+        }
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        context[..8].copy_from_slice(CONTEXT_MAGIC);
+        context[8..10].copy_from_slice(&(peer.len() as u16).to_le_bytes());
+        // 10..12 reserved, explicit zero.
+        context[12..20].copy_from_slice(&arrival.to_le_bytes());
+        context[20..36].copy_from_slice(&self.boot);
+        context[36..68].copy_from_slice(&self.enrollment);
+        context[68..100].copy_from_slice(&self.destination);
+        context[FIXED_CONTEXT..FIXED_CONTEXT + peer.len()].copy_from_slice(peer.as_bytes());
+        let mut state = self.lock()?;
+        let key = retained_key(peer, message)?;
+        if state.retained_evidence.contains(&key) {
+            return Ok(WorkCommitOutcome::RetainedReplay);
+        }
+        state
+            .retained_evidence
+            .try_reserve(1)
+            .map_err(io::Error::other)?;
+        state.pending.try_reserve(1).map_err(io::Error::other)?;
+        let id = identity(peer, frame);
+        if state
+            .journal
+            .append(id, &context[..FIXED_CONTEXT + peer.len()], frame)?
+            == AppendOutcome::Committed
+        {
+            state.pending.push_back(id);
+        }
+        state.retained_evidence.insert(key);
+        Ok(WorkCommitOutcome::Committed)
+    }
+
+    /// Reauthenticate retained bytes outside the owner lock. Boot changes cannot
+    /// turn receiver-local monotonic metadata into a new live freshness proof.
+    /// Such work stays pending until the versioned cross-boot proof is integrated.
+    pub fn next_delivery(
+        &self,
+        validator: &ReceiverValidator,
+    ) -> io::Result<Option<InboundDelivery>> {
+        let mut state = self.lock()?;
+        let Some(&id) = state.pending.front() else {
+            return Ok(None);
+        };
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        let mut frame = vec![0; MAX_FRAME_SIZE];
+        let read = state.journal.read_into(id, &mut context, &mut frame)?;
+        drop(state);
+        let parsed = self.decode_context(&context[..read.context_len])?;
+        if parsed.boot != self.boot {
+            return Err(invalid(
+                "retained work has no current-boot freshness proof; bytes retained",
+            ));
+        }
+        let admitted = match validator.authenticate_retained_frame(
+            &frame[..read.frame_len],
+            parsed.peer,
+            parsed.arrival,
+        ) {
+            ValidationOutcome::Admitted(admitted) => admitted,
+            ValidationOutcome::Rejected { error, .. } => {
+                return Err(invalid(&format!(
+                    "pending work no longer authenticates: {error}"
+                )))
+            }
+        };
+        Ok(Some(InboundDelivery {
+            identity: id,
+            validity_time_ns: crate::validator::extract_payload_validity_ns(&admitted.payload),
+            envelope: admitted.dsse_envelope,
+        }))
+    }
+
+    pub fn retire(&self, identity: [u8; 32], disposition: Disposition) -> io::Result<()> {
+        let mut state = self.lock()?;
+        if state.pending.front() != Some(&identity) {
+            return Err(invalid(
+                "inbound work completion does not match the reserved head",
+            ));
+        }
+        state.journal.retire(identity, disposition)?;
+        state.pending.pop_front();
+        Ok(())
+    }
+
+    pub fn pending_count(&self) -> io::Result<usize> {
+        Ok(self.lock()?.journal.pending_count())
+    }
+
+    /// Operational accounting only, not a freshness or downstream-effect proof.
+    pub fn counts(&self) -> io::Result<InboundWorkCounts> {
+        let state = self.lock()?;
+        let retained_pending = state.journal.pending_count();
+        let runnable = state.pending.len();
+        let held_without_current_boot_proof = retained_pending
+            .checked_sub(runnable)
+            .ok_or_else(|| invalid("runnable work exceeds retained ownership"))?;
+        Ok(InboundWorkCounts {
+            retained_pending,
+            runnable,
+            held_without_current_boot_proof,
+        })
+    }
+
+    /// Only after the full authenticated receiving gate reports a replay.
+    /// This proves a historical exact attempt is owned; it neither admits new
+    /// evidence nor establishes present freshness or downstream completion.
+    pub(crate) fn owned_state(&self, peer: &str, raw: &[u8]) -> io::Result<Option<WorkState>> {
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        let mut frame = vec![0; MAX_FRAME_SIZE];
+        let read = self.lock()?.journal.read_optional_into(
+            identity(peer, raw),
+            &mut context,
+            &mut frame,
+        )?;
+        let Some(read) = read else {
+            return Ok(None);
+        };
+        let parsed = self.decode_context(&context[..read.context_len])?;
+        if parsed.peer != peer || &frame[..read.frame_len] != raw {
+            return Err(invalid(
+                "exact retry ownership proof mismatch; input retained",
+            ));
+        }
+        Ok(Some(read.state))
+    }
+
+    fn decode_context<'a>(&self, raw: &'a [u8]) -> io::Result<Context<'a>> {
+        if raw.len() < FIXED_CONTEXT
+            || &raw[..8] != CONTEXT_MAGIC
+            || raw[10..12] != [0; 2]
+            || raw[36..68] != self.enrollment
+            || raw[68..100] != self.destination
+        {
+            return Err(invalid(
+                "unsupported or changed inbound work context; migration required",
+            ));
+        }
+        let length = u16::from_le_bytes(raw[8..10].try_into().unwrap()) as usize;
+        if !(1..=MAX_PEER_BYTES).contains(&length) || raw.len() != FIXED_CONTEXT + length {
+            return Err(invalid("inbound work context length mismatch"));
+        }
+        let arrival = u64::from_le_bytes(raw[12..20].try_into().unwrap());
+        let boot = raw[20..36].try_into().unwrap();
+        if arrival == 0 || boot == [0; 16] {
+            return Err(invalid("inbound work lacks temporal context"));
+        }
+        Ok(Context {
+            peer: std::str::from_utf8(&raw[FIXED_CONTEXT..]).map_err(io::Error::other)?,
+            arrival,
+            boot,
+        })
+    }
+
+    fn lock(&self) -> io::Result<MutexGuard<'_, State>> {
+        self.state
+            .lock()
+            .map_err(|_| io::Error::other("inbound work owner lock poisoned"))
+    }
+}
+
+fn identity(peer: &str, frame: &[u8]) -> [u8; 32] {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"mesh inbound work exact frame v1\0");
+    hash.update(&(peer.len() as u64).to_le_bytes());
+    hash.update(peer.as_bytes());
+    hash.update(frame);
+    *hash.finalize().as_bytes()
+}
+
+fn retained_key(peer: &str, message: &MeshEvidenceMessage) -> io::Result<[u8; 32]> {
+    let evidence = message
+        .evidence
+        .as_ref()
+        .ok_or_else(|| invalid("retained evidence missing"))?;
+    let content = mesh_content_digest(&evidence.payload_type, &evidence.payload);
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"mesh retained peer evidence v1\0");
+    hash.update(&(peer.len() as u64).to_le_bytes());
+    hash.update(peer.as_bytes());
+    hash.update(&content);
+    Ok(*hash.finalize().as_bytes())
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+// Preserve the existing public path while sharing OS boot identity with the
+// clock sampler; no receiver/work ownership is needed to read that identity.
+pub use crate::clock_sample::current_boot_identity;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::equivocation::AntiEquivocationTracker;
+    use crate::types::{EvidenceObject, MeshHeader, SignatureEntry, TrustStatus};
+    use crate::validator::ValidationError;
+    use ed25519_dalek::VerifyingKey;
+    use std::collections::HashMap;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    const PEER: &str = "spiffe://kargus.mesh/node/remote-b";
+    const LOCAL: &str = "spiffe://kargus.mesh/node/local-a";
+    // Independently signed Python cryptography/OpenSSL fixture also used by
+    // test_persistent_receiver_restart. No production signer in this oracle.
+    const PAYLOAD: &str = r#"{"action_request":"NONE","event_time_ns":100,"grants_local_action_authority":false,"local_corroborated":false,"observe_time_ns":110,"receiver_context":"RemotePeer","source_origin":"Userspace","trust_status":"RemoteObservationOnly","validity_time_ns":500}"#;
+    fn hex(text: &str) -> Vec<u8> {
+        text.as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let digit = |byte: u8| (byte as char).to_digit(16).unwrap() as u8;
+                digit(pair[0]) * 16 + digit(pair[1])
+            })
+            .collect()
+    }
+    fn frame() -> Vec<u8> {
+        MeshEvidenceMessage {
+            header: Some(MeshHeader {
+                message_id: "01234567-89ab-4cde-8fab-0123456789ab".into(),
+                sender_spiffe_id: PEER.into(), recipient_spiffe_id: LOCAL.into(),
+                sequence_dot: 1, sender_incarnation: 7, send_timestamp_ns: 120,
+            }),
+            evidence: Some(EvidenceObject {
+                payload_type: "application/vnd.kargus.observation.v1+json".into(),
+                payload: PAYLOAD.as_bytes().to_vec(),
+                signatures: vec![SignatureEntry {
+                    key_id: PEER.into(),
+                    sig: hex("7cad33870057903d4048826a5c3ed25618794d24a8b9b72e351d52892c0a311d444052dd4fcc207210791131360ca9a5c738fc8908868e45d24189a10498fd05"),
+                }],
+            }),
+            payload_digest: blake3::hash(PAYLOAD.as_bytes()).as_bytes().to_vec(), trace_id: "independent-vector".into(),
+        }.encode_to_vec()
+    }
+    fn validator(path: &Path) -> ReceiverValidator {
+        ReceiverValidator::new_with_tracker(
+            LOCAL.into(),
+            HashMap::from([(
+                PEER.into(),
+                VerifyingKey::from_bytes(
+                    &hex("d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737")
+                        .try_into()
+                        .unwrap(),
+                )
+                .unwrap(),
+            )]),
+            50,
+            AntiEquivocationTracker::open_persistent(path).unwrap(),
+        )
+    }
+    fn private_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn replay_index_alone_cannot_prove_work_ownership_and_terminal_proof_does_not_renew_work() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let raw = frame();
+        assert!(matches!(
+            validator.validate_frame(&raw, PEER, 130),
+            ValidationOutcome::Admitted(_)
+        ));
+        let owner = open(work.path(), &validator, 1);
+        assert_eq!(
+            owner.owned_state(PEER, &raw).unwrap(),
+            None,
+            "legacy replay was treated as full work ownership"
+        );
+        drop(owner);
+        let fresh_replay = private_dir();
+        let fresh_work = private_dir();
+        let validator = self::validator(fresh_replay.path());
+        let owner = open(fresh_work.path(), &validator, 1);
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
+                .commit(PEER, 130, &raw, message)),
+            ValidationOutcome::Admitted(_)
+        ));
+        assert_eq!(
+            owner.owned_state(PEER, &raw).unwrap(),
+            Some(WorkState::Pending)
+        );
+        owner
+            .retire(identity(PEER, &raw), Disposition::Expired)
+            .unwrap();
+        let before = fs::read(fresh_work.path().join("admission-work.wal")).unwrap();
+        assert_eq!(
+            owner.owned_state(PEER, &raw).unwrap(),
+            Some(WorkState::Terminal(Disposition::Expired))
+        );
+        assert!(owner.next_delivery(&validator).unwrap().is_none());
+        assert_eq!(
+            fs::read(fresh_work.path().join("admission-work.wal")).unwrap(),
+            before
+        );
+    }
+    fn open(path: &Path, validator: &ReceiverValidator, boot: u8) -> InboundWorkOwner {
+        InboundWorkOwner::open(
+            path,
+            validator,
+            Some("/owned/assessor.sock"),
+            501,
+            [boot; 16],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn retained_evidence_cannot_be_reissued_after_the_transport_replay_window_advances() {
+        use crate::equivocation::{mesh_content_digest, mesh_replay_digest};
+        for terminal in [false, true] {
+            let replay = private_dir();
+            let work = private_dir();
+            let receiver = validator(replay.path());
+            let owner = open(work.path(), &receiver, 1);
+            let raw = frame();
+            assert!(matches!(
+                receiver.validate_frame_with_retained_commit(&raw, PEER, 130, |message| {
+                    owner.commit(PEER, 130, &raw, message)
+                }),
+                ValidationOutcome::Admitted(_)
+            ));
+            if terminal {
+                owner
+                    .retire(identity(PEER, &raw), Disposition::DownstreamOwned)
+                    .unwrap();
+            }
+            drop(owner);
+            drop(receiver);
+
+            // Synthetic, explicitly preauthenticated tracker inputs advance
+            // the actual durable window; they make no signature/E2E claim.
+            // The retained frame and the later fresh control below use the
+            // independent valid DSSE fixtures and the full receiving gate.
+            let tracker = AntiEquivocationTracker::open_persistent(replay.path()).unwrap();
+            for dot in [1_001_u64, 2_001, 2_051] {
+                let mut control = MeshEvidenceMessage::decode(raw.as_slice()).unwrap();
+                control.header.as_mut().unwrap().sequence_dot = dot;
+                let content = mesh_content_digest("synthetic-window-control", &dot.to_le_bytes());
+                tracker
+                    .observe_authenticated(
+                        PEER,
+                        dot,
+                        content,
+                        mesh_replay_digest(&content),
+                        &control,
+                        130,
+                    )
+                    .unwrap();
+            }
+            drop(tracker);
+
+            let mut candidate = MeshEvidenceMessage::decode(raw.as_slice()).unwrap();
+            let header = candidate.header.as_mut().unwrap();
+            header.sequence_dot = 2_052;
+            header.message_id = "11234567-89ab-4cde-8fab-0123456789ab".into();
+            let reissued = candidate.encode_to_vec();
+            let work_path = work.path().join("admission-work.wal");
+            let replay_path = replay.path().join("mesh-replay.wal");
+            let work_before = fs::read(&work_path).unwrap();
+            let replay_before = fs::read(&replay_path).unwrap();
+            for _ in 0..2 {
+                let receiver = validator(replay.path());
+                let owner = open(work.path(), &receiver, 1);
+                let before = owner.counts().unwrap();
+                let mut called = false;
+                let outcome =
+                    receiver.validate_frame_with_retained_commit(&reissued, PEER, 140, |message| {
+                        called = true;
+                        owner.commit(PEER, 140, &reissued, message)
+                    });
+                assert!(
+                    called,
+                    "control did not reach the durable retained-work gate"
+                );
+                assert!(
+                    matches!(
+                        outcome,
+                        ValidationOutcome::Rejected {
+                            error: ValidationError::ReplayDetected { .. },
+                            ..
+                        }
+                    ),
+                    "retained signed evidence was reissued as new work: {outcome:?}"
+                );
+                assert_eq!(owner.counts().unwrap(), before);
+                assert_eq!(fs::read(&work_path).unwrap(), work_before);
+                assert_eq!(fs::read(&replay_path).unwrap(), replay_before);
+            }
+
+            // The refused new dot remains available for genuinely new signed
+            // evidence; retaining history must not turn into blanket refusal.
+            let receiver = validator(replay.path());
+            let owner = open(work.path(), &receiver, 1);
+            let evidence = candidate.evidence.as_mut().unwrap();
+            evidence.payload = PAYLOAD.replace("\"NONE\"", "\"OBSERVE_NEXT\"").into_bytes();
+            evidence.signatures[0].sig = hex("a1cdfd34fb3778491040eabdaf37644728574f2f360c42e0ed9e27190d513ce3e413d1fbbdf25742b0029a48748c066cc1483a03ceab17b63f4dc6604135800f");
+            candidate.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
+            let fresh = candidate.encode_to_vec();
+            assert!(matches!(
+                receiver.validate_frame_with_retained_commit(&fresh, PEER, 140, |message| {
+                    owner.commit(PEER, 140, &fresh, message)
+                }),
+                ValidationOutcome::Admitted(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn held_and_runnable_ownership_counts_survive_completion_and_reopen() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let old = frame();
+        let owner = open(work.path(), &validator, 1);
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&old, PEER, 130, |message| owner
+                .commit(PEER, 130, &old, message)),
+            ValidationOutcome::Admitted(_)
+        ));
+        drop(owner);
+        let owner = open(work.path(), &validator, 2);
+        let mut message = MeshEvidenceMessage::decode(old.as_slice()).unwrap();
+        message.header.as_mut().unwrap().sequence_dot = 2;
+        let evidence = message.evidence.as_mut().unwrap();
+        evidence.payload = PAYLOAD.replace("\"NONE\"", "\"OBSERVE_NEXT\"").into_bytes();
+        // Second independent Python cryptography/OpenSSL signature from the
+        // established persistent-receiver fixture set, not a production signer.
+        evidence.signatures[0].sig = hex("a1cdfd34fb3778491040eabdaf37644728574f2f360c42e0ed9e27190d513ce3e413d1fbbdf25742b0029a48748c066cc1483a03ceab17b63f4dc6604135800f");
+        message.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
+        let expected = evidence.encode_to_vec();
+        let fresh = message.encode_to_vec();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&fresh, PEER, 140, |message| owner
+                .commit(PEER, 140, &fresh, message)),
+            ValidationOutcome::Admitted(_)
+        ));
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 2,
+                runnable: 1,
+                held_without_current_boot_proof: 1
+            }
+        );
+        let delivery = owner.next_delivery(&validator).unwrap().unwrap();
+        assert_eq!(delivery.envelope, expected);
+        assert_eq!(delivery.identity, identity(PEER, &fresh));
+        owner
+            .retire(delivery.identity, Disposition::DownstreamOwned)
+            .unwrap();
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 1,
+                runnable: 0,
+                held_without_current_boot_proof: 1
+            }
+        );
+        drop(owner);
+        let owner = open(work.path(), &validator, 2);
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 1,
+                runnable: 0,
+                held_without_current_boot_proof: 1
+            }
+        );
+        assert!(owner.next_delivery(&validator).unwrap().is_none());
+        assert_eq!(
+            owner.owned_state(PEER, &old).unwrap(),
+            Some(WorkState::Pending)
+        );
+        assert_eq!(
+            owner.owned_state(PEER, &fresh).unwrap(),
+            Some(WorkState::Terminal(Disposition::DownstreamOwned))
+        );
+    }
+
+    #[test]
+    fn old_boot_classification_cannot_bypass_recovery_authentication() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let mut message = MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        message.evidence.as_mut().unwrap().signatures[0].sig[0] ^= 1;
+        // Inject a checksummed storage fault: valid journal bytes,
+        // invalid origin signature. The recovery path must still reject it.
+        owner
+            .commit(PEER, 130, &message.encode_to_vec(), &message)
+            .unwrap();
+        let before_work = fs::read(work.path().join("admission-work.wal")).unwrap();
+        let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
+        drop(owner);
+        assert!(InboundWorkOwner::open(
+            work.path(),
+            &validator,
+            Some("/owned/assessor.sock"),
+            501,
+            [2; 16]
+        )
+        .is_err());
+        assert_eq!(
+            fs::read(work.path().join("admission-work.wal")).unwrap(),
+            before_work
+        );
+        assert_eq!(
+            fs::read(replay.path().join("mesh-replay.wal")).unwrap(),
+            before_replay
+        );
+    }
+
+    #[test]
+    fn committed_work_before_replay_failure_recovers_and_terminal_history_remains() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let raw = frame();
+        let before = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
+        let outcome = validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| {
+            owner.commit(PEER, 130, &raw, message)?;
+            // Deterministic cut after work sync, before any replay WAL append.
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "injected admission cut",
+            ))
+        });
+        assert!(matches!(
+            outcome,
+            ValidationOutcome::Rejected {
+                error: ValidationError::ReplayStateUnavailable,
+                ..
+            }
+        ));
+        assert_eq!(
+            fs::read(replay.path().join("mesh-replay.wal")).unwrap(),
+            before
+        );
+        assert_eq!(owner.pending_count().unwrap(), 1);
+        drop(owner);
+        drop(validator);
+        let validator = self::validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        assert!(
+            fs::metadata(replay.path().join("mesh-replay.wal"))
+                .unwrap()
+                .len()
+                > before.len() as u64
+        );
+        assert!(matches!(
+            validator.validate_frame(&raw, PEER, 140),
+            ValidationOutcome::Rejected {
+                error: ValidationError::ReplayDetected { .. },
+                ..
+            }
+        ));
+        let admitted = match validator.authenticate_retained_frame(&raw, PEER, 130) {
+            ValidationOutcome::Admitted(admitted) => admitted,
+            _ => panic!("retained signature failed"),
+        };
+        assert_eq!(admitted.trust_status, TrustStatus::RemoteObservationOnly);
+        assert!(!admitted.grants_local_action_authority);
+        let delivery = owner.next_delivery(&validator).unwrap().unwrap();
+        let expected = MeshEvidenceMessage::decode(raw.as_slice())
+            .unwrap()
+            .evidence
+            .unwrap()
+            .encode_to_vec();
+        assert_eq!(delivery.envelope, expected);
+        let pending_bytes = fs::read(work.path().join("admission-work.wal")).unwrap();
+        owner
+            .retire(delivery.identity, Disposition::DownstreamOwned)
+            .unwrap();
+        assert!(fs::read(work.path().join("admission-work.wal"))
+            .unwrap()
+            .starts_with(&pending_bytes));
+        drop(owner);
+        drop(validator);
+        let validator = self::validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        assert_eq!(owner.pending_count().unwrap(), 0);
+        assert!(owner.next_delivery(&validator).unwrap().is_none());
+        assert!(matches!(
+            validator.validate_frame(&raw, PEER, 150),
+            ValidationOutcome::Rejected {
+                error: ValidationError::ReplayDetected { .. },
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn work_storage_refusal_precedes_replay_and_retry_recovers() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let raw = frame();
+        let wal = work.path().join("admission-work.wal");
+        let before_work = fs::read(&wal).unwrap();
+        let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
+        fs::set_permissions(&wal, fs::Permissions::from_mode(0o400)).unwrap();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
+                .commit(PEER, 130, &raw, message)),
+            ValidationOutcome::Rejected {
+                error: ValidationError::ReplayStateUnavailable,
+                ..
+            }
+        ));
+        assert_eq!(fs::read(&wal).unwrap(), before_work);
+        assert_eq!(
+            fs::read(replay.path().join("mesh-replay.wal")).unwrap(),
+            before_replay
+        );
+        drop(owner);
+        fs::set_permissions(&wal, fs::Permissions::from_mode(0o600)).unwrap();
+        let owner = open(work.path(), &validator, 1);
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&raw, PEER, 140, |message| owner
+                .commit(PEER, 140, &raw, message)),
+            ValidationOutcome::Admitted(_)
+        ));
+        assert_eq!(owner.pending_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn reboot_and_destination_changes_cannot_renew_or_discard_pending_work() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let raw = frame();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
+                .commit(PEER, 130, &raw, message)),
+            ValidationOutcome::Admitted(_)
+        ));
+        let before = fs::read(work.path().join("admission-work.wal")).unwrap();
+        drop(owner);
+        let owner = open(work.path(), &validator, 2);
+        assert!(owner.next_delivery(&validator).unwrap().is_none());
+        assert_eq!(owner.pending_count().unwrap(), 1);
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 1,
+                runnable: 0,
+                held_without_current_boot_proof: 1,
+            }
+        );
+        assert!(
+            owner
+                .retire(identity(PEER, &raw), Disposition::Expired)
+                .is_err(),
+            "missing current-boot proof was treated as a terminal expiry"
+        );
+        assert_eq!(
+            owner.owned_state(PEER, &raw).unwrap(),
+            Some(WorkState::Pending)
+        );
+        drop(owner);
+        assert!(InboundWorkOwner::open(
+            work.path(),
+            &validator,
+            Some("/different/assessor.sock"),
+            501,
+            [1; 16]
+        )
+        .is_err());
+        assert!(InboundWorkOwner::open(
+            work.path(),
+            &validator,
+            Some("/owned/assessor.sock"),
+            502,
+            [1; 16]
+        )
+        .is_err());
+        assert_eq!(
+            fs::read(work.path().join("admission-work.wal")).unwrap(),
+            before
+        );
+    }
+}
