@@ -1,0 +1,48 @@
+syntax = "proto3";
+package kargus.v2;
+
+// Canonical v2 DSSE payload: application/vnd.kargus.observation.v2+proto.
+// Every field must be present exactly once, including explicit numeric zeros.
+// Use ascending fields, minimal varints and canonical lowercase boot UUIDs.
+// Unknown/duplicate/reordered fields and unsupported versions reject. This
+// canonical subset is stricter than generic Protobuf parsing. The full mesh
+// frame, including DSSE/transport overhead, remains bounded to 65,536 bytes.
+enum ObservationEncoding {
+  OBSERVATION_ENCODING_UNSPECIFIED = 0;
+  OBSERVATION_ENCODING_V1_PROTO = 1;
+  OBSERVATION_ENCODING_V1_JSON = 2;
+  OBSERVATION_ENCODING_LOCAL_V2_PROTO = 3;
+}
+
+enum OriginClockDomain {
+  ORIGIN_CLOCK_DOMAIN_UNSPECIFIED = 0;
+  ORIGIN_CLOCK_MONOTONIC = 1;
+  ORIGIN_CLOCK_BOOTTIME = 2;
+}
+
+enum ClockQuality {
+  CLOCK_QUALITY_UNSPECIFIED = 0;
+  CLOCK_QUALITY_SYNCHRONIZED = 1;
+}
+
+message ClockBindingV2 {
+  // Separate oneofs preserve scalar presence using ordinary proto3 constructs.
+  oneof origin_boot_uuid_presence { string origin_boot_uuid = 1; }
+  oneof origin_clock_domain_presence { OriginClockDomain origin_clock_domain = 2; }
+  oneof sample_origin_ns_presence { uint64 sample_origin_ns = 3; }
+  oneof sample_utc_ns_presence { uint64 sample_utc_ns = 4; }
+  oneof clock_uncertainty_ns_presence { uint64 clock_uncertainty_ns = 5; }
+  oneof sample_span_ns_presence { uint64 sample_span_ns = 6; }
+  oneof valid_until_utc_ns_presence { uint64 valid_until_utc_ns = 7; }
+  oneof clock_quality_presence { ClockQuality clock_quality = 8; }
+}
+
+message ObservationEnvelopeV2 {
+  oneof schema_version_presence { uint32 schema_version = 1; } // exactly 2
+  oneof observation_encoding_presence { ObservationEncoding observation_encoding = 2; }
+  // Exact original bytes. Local-v2 retains producer epoch/sequence/entry kind;
+  // its scoped clock value 1 means BOOTTIME, which maps to binding value 2.
+  // V1 MIME alone does not establish the original coordinate's clock domain.
+  oneof observation_presence { bytes observation = 3; }
+  ClockBindingV2 timing = 4;
+}
