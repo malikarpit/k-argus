@@ -59,10 +59,11 @@ An Architecture Decision Record (ADR) is mandatory for any modification affectin
 | **ADR-0024** | Reversible Containment Priority (cgroup.freeze) over Teardown | ACCEPTED | 2026-08-26 / 2026-10-08 | Tier E1 Shield, $< 2\text{ms}$ recovery | `deploy/systemd/kargus-pep.service`, `kargus-pep` |
 | **ADR-0025** | Transition-Centric Behavioral LSM over Static Signatures | ACCEPTED | 2026-10-08 | SPEC-OP-01, LOLBins & Fileless | `kernel/bpf/src/kargus_lsm_exec.bpf.c` |
 | **ADR-0026** | Strategic Adversary Adaptation with Anti-Flapping Hysteresis | ACCEPTED | 2026-10-08 | Problem 8, Stackelberg Game, $\tau_{\text{dwell}}$ | `specs/core-problems/08_Problem_8...` |
+| **ADR-0027** | Nominal Resource Targets with Per-Service Guardrails | ACCEPTED | 2026-10-31 | P12 measurement validity, G-PERF | `deploy/systemd/`, `specs/core-problems/12_Problem_12_Performance_and_Scalability.md` |
 
 ---
 
-## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0026)
+## 3. Granular Architecture Decision Records (ADR-0001 to ADR-0027)
 
 ---
 
@@ -642,34 +643,52 @@ Kernel hooks extract these fields directly from `task_struct`. The tuple is hash
 
 ---
 
-### ADR-0018: Hybrid Scoped Independence Model & Non-PSD Higham Rejection
+### ADR-0018: Scoped Semantic Redundancy Model, Non-PSD Higham Rejection & Theorem 1 Proof
 
-- **Status:** ACCEPTED
-- **Date Taken:** 2026-10-08 (Problem 2 v2.1 Freeze)
+- **Status:** ACCEPTED (Formally Amended 2026-10-28 per Core Problem 2 Theorem 1)
+- **Date Taken:** 2026-10-08 (Problem 2 v2.1 Freeze; Amended 2026-10-28)
 - **Decision Owners:** Mathematical Modeling Lead
 - **Related Requirements:** `REQ-ASSESS-001`, `INV-IND-01` through `INV-IND-11`
 - **Related Documents:** [`specs/core-problems/02_Problem_2_Independence_Definition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/05_Evidence_Independence_Formal_Model.md)
-- **Target Files Affected:** `specs/core-problems/02_Problem_2...`, `services/kargus-assess`
+- **Target Files Affected:** `specs/core-problems/02_Problem_2...`, `services/kargus-assess`, `specs/engineering-blueprint/03_DECISION_REGISTER.md`
 
 #### Context & Problem Statement
-Calculating the effective number of independent evidence sources ($N_{\text{eff}}$) requires constructing a correlation matrix $\mathbf{\Sigma}$. Under partial observation, Sybil attacks, or adversarial collusion, sample correlation matrices can fail to be positive semi-definite (non-PSD), yielding negative eigenvalues ($\lambda_{\min} < 0$). Standard numerical routines use Higham's nearest-PSD projection, which artificially clamps negative eigenvalues to positive values, inventing fictitious correlation and distorting true independence.
+Calculating the effective number of independent evidence sources ($N_{\text{eff}}$) evaluates evidentiary cross-coupling across multi-modal sensor streams. Early drafts erroneously modeled dependence via an empirical sample covariance matrix $\mathbf{\Sigma}$, suggesting that sample correlation matrices could fail positive semi-definiteness ($\lambda_{\min} < 0$) and requiring heuristic regularizers or fallback to $N_{\text{eff}} = 1.0$.
+
+Under K-ARGUS formal doctrine, the dependency structure is governed by an informational **semantic redundancy matrix** $R \in [0, 1]^{N \times N}$ ($R_{ii} = 1.0, R_{ij} \in [0, 1], R_{ij} = R_{ji}$ per `INV-IND-09`), **NOT** an empirical covariance matrix. $R_{ij}$ directly quantifies shared observation ancestry, cgroup co-location, or hardware overlap. Higham's nearest-PSD projection artificially clamps eigenvalues and redistributes matrix mass, inventing fictitious couplings and corrupting domain security ground truth (e.g., lowering verified cgroup sharing from $0.95$ to $0.72$ while inflating unrelated pairs).
+
+#### Theorem 1 (Non-Negative Quadratic Safety & Positive Definiteness on Non-Negative Orthant)
+**Theorem 1:** *Let $R \in \mathbb{R}^{N \times N}$ be any symmetric matrix with unit diagonal ($R_{ii} = 1.0$) and non-negative off-diagonal entries ($R_{ij} \in [0, 1]$ per `INV-IND-09`). Let $\mathbf{a} \in \mathbb{R}^N$ satisfy $a_i \ge 0$ for all $i$ with $\sum_{i=1}^N a_i > 0$ (non-negative orthant excluding the origin). Then:*
+$$\mathbf{a}^T R \mathbf{a} \ge \sum_{i=1}^N a_i^2 > 0$$
+*And consequently, for uniform weights $a_i = 1.0$:*
+$$1.0 \le N_{\text{eff}} = \frac{N^2}{\mathbf{1}^T R \mathbf{1}} = \frac{N^2}{N + 2 \sum_{i < j} R_{ij}} \le N$$
+
+**Proof:**  
+Expand the quadratic form:
+$$\mathbf{a}^T R \mathbf{a} = \sum_{i=1}^N \sum_{j=1}^N a_i R_{ij} a_j = \sum_{i=1}^N a_i^2 R_{ii} + 2 \sum_{i < j} a_i a_j R_{ij}$$
+Since $R_{ii} = 1.0$:
+$$\mathbf{a}^T R \mathbf{a} = \sum_{i=1}^N a_i^2 + 2 \sum_{i < j} a_i a_j R_{ij}$$
+Because $a_i \ge 0, a_j \ge 0$, and $R_{ij} \ge 0$, the sum $2 \sum_{i < j} a_i a_j R_{ij} \ge 0$.  
+Therefore, $\mathbf{a}^T R \mathbf{a} \ge \sum_{i=1}^N a_i^2$. Because $\sum_{i=1}^N a_i > 0$, at least one component $a_k > 0$, guaranteeing that $\sum_{i=1}^N a_i^2 > 0$. The denominator is strictly positive and bounded away from zero. $\blacksquare$
 
 #### Decision Drivers
-- Strict mathematical safety: Heuristics must not be masqueraded as theorems.
-- Robustness against Sybil attacks and colluding sensors.
-- Invariant preservation (`INV-IND-04` Non-PSD Safety Proof).
+- Strict mathematical safety: Heuristics and numerical regularizers must never rewrite observed physical reality.
+- Rejection of Higham PSD projection: Domain security couplings must remain authoritative.
+- Invariant preservation (`INV-IND-09` Bounded Redundancy Matrix Obligation, `INV-IND-04` Missingness Upper-Bounding, `INV-IND-11` Hypothesis Scoping).
+- Elimination of obsolete fallback: Because $\mathbf{a}^T R \mathbf{a} > 0$ on the non-negative orthant, fallback to $N_{\text{eff}} = 1.0$ due to negative eigenvalues is mathematically obsolete for valid redundancy matrices.
 
 #### Considered Options
-1. *Higham Nearest-PSD Projection:* Standard in Python/MATLAB, but manufactures false correlation matrices. (Strictly Rejected).
-2. *Authoritative Hybrid Model + Higham Rejection:* Qualitative semantic assurance combined with continuous $N_{\text{eff}}$; if $\lambda_{\min} < 0$, fail-closed to conservative bound ($N_{\text{eff}} = 1.0$). (Accepted).
+1. *Higham Nearest-PSD Projection:* Standard numerical routine, but distorts true domain cross-couplings and manufactures false correlations. (Strictly Rejected).
+2. *Empirical Covariance with Negative Eigenvalue Fallback:* Erroneously treats redundancy as statistical covariance $\mathbf{\Sigma}$ and clamps to $N_{\text{eff}} = 1.0$. (Rejected as mathematically flawed).
+3. *Authoritative Scoped Semantic Redundancy Model (Theorem 1):* Direct closed-form evaluation of $N_{\text{eff}} = N^2 / (\mathbf{1}^T R \mathbf{1})$ on bounded redundancy matrix $R \in [0, 1]^{N \times N}$ without Higham projection or PSD clipping. (Accepted).
 
 #### Explicit Decision Taken
-Adopted the Authoritative Hybrid Model. Independence is evaluated strictly scoped to a specific threat hypothesis: $\mathcal{E}(H, T, P, \Delta t)$. Higham projection is strictly rejected. If $\mathbf{\Sigma}$ has negative eigenvalues, the system rejects the projection and defaults to conservative fail-closed bounds.
+Adopted the Authoritative Scoped Semantic Redundancy Model. Independence is evaluated strictly scoped to a specific threat hypothesis: $\mathcal{E}(H, T, P, \Delta t)$ per `INV-IND-11`. Higham nearest-PSD projection is strictly rejected. Redundancy is computed directly via Theorem 1 without matrix regularization. Unresolved sensor pairs default to $R_{ij}^+ = 1.0$ per `INV-IND-04`.
 
 #### Effects & Changes Produced
 - Formalized 11 invariants (`INV-IND-01` to `INV-IND-11`) in `specs/core-problems/02_Problem_2...`.
 - Implemented Sybil collapse: 10 colluding sensors collapse to $N_{\text{eff}} < 1.3$.
-- Mapped to `crates/kargus-assess` analytical engine.
+- Mapped closed-form continuous support calculus to `services/kargus-assess` analytical engine without numerical PSD clamping.
 
 ---
 
@@ -933,6 +952,56 @@ Dynamic policy adaptation is governed by the formal Stackelberg game model:
 
 ---
 
+### ADR-0027: Nominal Resource Targets with Per-Service Guardrails
+
+- **Status:** ACCEPTED
+- **Date Taken:** 2026-10-31
+- **Decision Owners:** System Architecture & Performance Owners
+- **Related Requirements:** P12 (B0–B4), `G-PERF`, ADR-0007, ADR-0008
+- **Related Documents:** [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md), [`specs/core-problems/12_Problem_12_Performance_and_Scalability.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/12_Problem_12_Performance_and_Scalability.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md)
+- **Target Files Affected:** Performance and resource-budget documentation; systemd resource settings are recorded as inspected and are not changed by this decision.
+
+#### Context & Problem Statement
+Earlier project guidance treated aggregate host resident memory of $\le 32\text{ MB}$ and host CPU overhead of $\le 0.5\%$ at nominal throughput as hard ceilings. Applying a small RSS target directly as a cgroup kill limit conflates different measurements: cgroup v2 accounting can include charged memory such as file-backed pages and socket/network buffers, while process RSS is a different view. A tight `MemoryMax` can therefore terminate a service before the nominal RSS target is meaningfully assessed. Likewise, `CPUQuota` is a throttling control, not a measurement of host CPU overhead against an agreed workload baseline.
+
+The attached implementation plan proposed an aggregate `MemoryHigh` estimate of about 48 MB and an aggregate `MemoryMax` of 80 MB. Inspection of the current five unit files that declare all three controls gives different per-service values:
+
+| Service | `MemoryHigh` | `MemoryMax` | `CPUQuota` |
+|---|---:|---:|---:|
+| `kargus-obs` | `12M` | `16M` | `10%` |
+| `kargus-assess` | `24M` | `32M` | `20%` |
+| `kargus-mesh` | `12M` | `16M` | `10%` |
+| `kargus-auth` | `6M` | `8M` | `5%` |
+| `kargus-pep` | `6M` | `8M` | `5%` |
+| **Arithmetic sum of per-service settings** | **`60M`** | **`80M`** | **`50%` of one CPU-equivalent** |
+
+These are separate per-service controls; their sums do not create a single aggregate node cgroup cap and do not measure total node RSS or CPU overhead. The 48 MB `MemoryHigh` estimate is not reflected by the current unit settings. This ADR records the source-checked configuration and does not modify it.
+
+#### Decision Drivers
+- Make performance claims match declared workloads, measurement boundaries, hardware, and accounting method.
+- Avoid converting a nominal RSS target into an undersized cgroup kill threshold.
+- Preserve resource exhaustion controls and security outcomes while allowing evidence-based variance.
+- Distinguish CPU overhead measurements from service throttling quotas.
+
+#### Considered Options
+1. *Keep 32 MB RSS and 0.5% CPU as absolute pass/fail limits:* Rejected because the RSS target is not equivalent to cgroup memory charge and the CPU figure is workload-dependent; using them as universal hard limits can produce misleading failures or unsafe throttling.
+2. *Remove resource limits and accept any measured cost:* Rejected because queue, memory, and CPU exhaustion can impair observation, evidence delivery, recovery, and enforcement.
+3. *Retain 32 MB RSS and 0.5% CPU as nominal measured targets, with explicit per-service guardrails and documented review of variance:* Accepted.
+
+#### Explicit Decision Taken
+1. The former $\le 32\text{ MB}$ host RSS and $\le 0.5\%$ nominal CPU values remain the nominal P12 targets. They are no longer universal hard cgroup or CPU-quota caps.
+2. Each P12 campaign must declare its resource variance/review band before measurement. A result may accept a modest deviation only when it falls inside that predeclared band and the report records the workload and event rate, hardware, included processes and memory objects, RSS and cgroup accounting separately, peak and steady-state values, CPU baseline and sampling window, uncertainty, deviation from target, observed effects, and rationale. No universal percentage tolerance is introduced here; if the campaign did not predeclare a band, the variance is unadjudicated and cannot be counted as meeting the target.
+3. The end-to-end latency and recovery gates, safety invariants, bounded queues/maps/payloads, eBPF stack limit, and explicit event-loss accounting remain binding. Nominal zero-loss criteria and declared fault-loss allowances still apply. A deviation is not acceptable if it causes OOM, a per-service `MemoryMax` breach, unaccounted or out-of-allowance evidence loss, a latency/recovery violation, or a safety failure.
+4. `MemoryHigh` pressure and `CPUQuota` throttling remain operational guardrails. Record them; sustained pressure or throttling blocks acceptance when it contributes to a failure listed above.
+5. Earlier plans, presentations, reports, and ADR references that call 32 MB or 0.5% hard ceilings remain historical records. This ADR supersedes only their interpretation as current pass/fail limits; it does not erase their original wording or historical measurements, or change unrelated decisions in those records.
+
+#### Effects & Changes Produced
+- Aligns the roadmap, agent operating guidance, and P12 specification with target-versus-guardrail semantics.
+- Keeps current per-service systemd values intact and records their exact source-backed arithmetic.
+- Leaves the existing verifier unchanged. Its current implementation checks ADR-0001 through ADR-0026; ADR-0027 is not yet included in that check.
+
+---
+
 ## 4. File-by-File Decision Ledger & Repository Archaeology Matrix
 
 This matrix provides complete traceability across every major directory and file in the repository, documenting the exact decision taken, when it was taken, why it was taken, and the observable effects produced.
@@ -968,7 +1037,7 @@ This matrix provides complete traceability across every major directory and file
 |---|---|---|---|---|---|
 | [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) | ADR-0001, ADR-0003, ADR-0010 | 2026-10-09 | Structure engineering execution into disciplined increments without skipping steps. | 4 maturity increments, 18 phases (ENG-00..17), 97 batches, 10 exit gates. | Prevents premature implementation of downstream distributed algorithms. |
 | [`02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md) | ADR-0006, ADR-0007, ADR-0015 | 2026-10-09 | Define production filesystem tree, crate boundaries, and OS sandboxing. | 12 workspace crates, 4-zone OS isolation, dropped Linux capabilities, seccomp. | Enforces zero heap allocation on hot datapaths and inward crate dependencies. |
-| [`03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md) | All ADRs (0001–0026) | 2026-10-09 | Prevent architecture ambiguity from being settled accidentally in code. | 26 ADRs, lifecycle states, change-control policy, file-by-file traceability matrix. | Authoritative repository decision ledger and historical rationale anchor. |
+| [`03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md) | All ADRs (0001–0027) | 2026-10-31 | Prevent architecture ambiguity from being settled accidentally in code. | 27 ADRs, lifecycle states, change-control policy, file-by-file traceability matrix. | Authoritative repository decision ledger and historical rationale anchor. |
 | [`04_QUALITY_TESTING_DEBUGGING.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md) | ADR-0011 | 2026-10-09 | Establish tiered testing, fault injection harnesses, and debugging workflows. | Test layers L0–L9, evidence levels E1–E5, negative matrix, structured logging. | Mandates positive and negative test coverage before promoting phases. |
 | [`05_TRACEABILITY_AND_DONE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/05_TRACEABILITY_AND_DONE.md) | ADR-0001, ADR-0012 | 2026-10-09 | Enforce Definition of Done and map requirements to formal research claims. | Requirements matrix `REQ-*`, research claim ledger $CL-P10/11/12/13$, audit rules. | Ensures claims are strictly backed by empirical execution artifacts. |
 | [`06_INITIAL_BACKLOG.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/06_INITIAL_BACKLOG.md) | ADR-0001, ADR-0003 | 2026-10-09 | Define concrete batch tasks from first git commit to first live kernel event. | Concrete batch breakdowns for Phase ENG-00 and ENG-01. | Guides developer execution on immediate foundation deliverables. |
@@ -1097,4 +1166,4 @@ Every AI coding agent and contributor operating in this repository must execute:
 ```bash
 python3 tools/verify_project.py
 ```
-Verification checks all 10 blueprints, 9 foundation documents, 26 ADRs, 4 increments, 18 phases, 10 exit gates, 1,055 formal invariants, p13_recorder test suite, and scans 324+ files for zero external telemetry and secrets quarantine.
+The current verifier checks all 10 blueprints, 9 foundation documents, ADR-0001 through ADR-0026, 4 increments, 18 phases, 10 exit gates, 1,055 formal invariants, the p13_recorder test suite, and scans 324+ files for zero external telemetry and secrets quarantine. ADR-0027 is not covered until the verifier is updated.

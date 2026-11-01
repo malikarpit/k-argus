@@ -179,6 +179,14 @@ RQ_{12}:
 
 ---
 
+## Resource Target Interpretation (ADR-0027)
+
+The former project policy treated aggregate host resident memory of $\le 32\text{ MB}$ and nominal host CPU overhead of $\le 0.5\%$ as hard ceilings. ADR-0027 retains these values as nominal P12 measurement targets and allows evidence-based review of modest measured variance. Each campaign must declare its acceptable variance/review band before collecting results. A variance must be reported with the workload, hardware, process set, memory-accounting method, peak and steady-state measurements, CPU baseline and sampling window, uncertainty, effects, and rationale. An undeclared or out-of-band deviation cannot be counted as meeting the target.
+
+The reason for the change is that process RSS and cgroup v2 memory charge are different measurements; file-backed pages and socket/network buffers may be charged to a cgroup, so a 32 MB cgroup kill limit can terminate a service before its RSS target is properly evaluated. `CPUQuota` is a throttling control, not a measurement of CPU overhead against a baseline.
+
+Keep per-service `MemoryMax`/OOM, bounded queues and maps, evidence-loss accounting, the end-to-end latency and recovery gates, and safety invariants as hard guardrails. Nominal zero-loss criteria and declared fault-loss allowances remain binding. Record `MemoryHigh` pressure and CPU quota throttling; they block acceptance when they cause OOM, unaccounted or out-of-allowance evidence loss, latency/recovery failure, or a safety failure. Current per-service values and their limits as evidence are recorded in ADR-0027; their arithmetic sums are not aggregate host caps or measurements of total RSS/CPU overhead.
+
 ## 4. Secondary Questions
 
 ### RQ12.1 — Local overhead

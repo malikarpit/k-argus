@@ -13,10 +13,10 @@
 
 ### 0.1 Non-Negotiable Core Philosophies
 
-| # | Philosophy | Quantified Ceiling / Floor |
+| # | Philosophy | Quantified Objective / Guardrail |
 |---|---|---|
 | Φ-1 | **Uncompromising Security** — Zero Trust, Least Privilege, Fail-Closed, Single-Component Containment | No component compromise expands privileged action authority |
-| Φ-2 | **Extreme Systems Performance** — Microsecond datapath, zero-allocation hot paths, minimal footprint | $L_{E2E} \le 10\text{ ms}$ (E3 hard containment); Memory $\le 32\text{ MB}$; CPU $\le 0.5\%$ |
+| Φ-2 | **Extreme Systems Performance** — Microsecond datapath, zero-allocation hot paths, minimal footprint | $L_{E2E} \le 10\text{ ms}$ (E3 hard containment); nominal targets: $32\text{ MB}$ aggregate RSS and $0.5\%$ CPU overhead, with documented variance and hard guardrails per ADR-0027 |
 | Φ-3 | **Absolute Confidentiality** — Zero telemetry exfiltration, air-gapped reproducibility | Zero external beacons; all pipelines run air-gapped |
 | Φ-4 | **Scientific Integrity** — $\text{ResearchClaim} \subseteq \text{ObservedEvidence}$ | No fabricated benchmarks; no uncalibrated weight claims |
 
@@ -88,15 +88,17 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 | $L_{\text{auth}}$ (Policy evaluation + capability minting) | $\le 500\ \mu\text{s}$ | ENG-09 |
 | $L_{\text{act}}$ (Target PEP validation + kernel enforcement) | $\le 2\text{ ms}$ | ENG-10 |
 
-### 1.5 Resource Ceiling
+### 1.5 Resource Targets and Guardrails (ADR-0027)
 
-| Resource | Ceiling | Verification Phase |
+| Resource | Target or hard guardrail | Verification Phase |
 |---|---|---|
-| Host memory footprint | $\le 32\text{ MB}$ resident | ENG-14 |
-| CPU overhead at nominal throughput | $\le 0.5\%$ | ENG-14 |
-| eBPF stack per program | $\le 512\text{ bytes}$ | ENG-02 |
-| Ring buffer allocation | Capped, with drop counters | ENG-02 |
-| Evidence payload size | Bounded per schema | ENG-03/04 |
+| Aggregate host resident memory | Nominal target $\le 32\text{ MB}$ under a declared P12 workload; accept variance only inside a predeclared review band | ENG-14 |
+| CPU overhead at nominal throughput | Nominal target $\le 0.5\%$ against a declared baseline; accept variance only inside a predeclared review band | ENG-14 |
+| eBPF stack per program | Hard limit $\le 512\text{ bytes}$ | ENG-02 |
+| Ring buffer allocation | Hard bounded allocation, with drop counters | ENG-02 |
+| Evidence payload size | Hard bounded per schema | ENG-03/04 |
+
+The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 changes them to nominal measured targets because process RSS differs from cgroup memory charge and CPU quota is a throttle rather than an overhead measurement. Declare any variance band before the P12 campaign; an unadjudicated or out-of-band result does not meet the target. Per-service `MemoryMax`/OOM, latency and recovery gates, bounded queues, safety invariants, nominal zero-loss criteria, and declared fault-loss allowances remain binding. Record the measurement boundary and any variance in the P12 report.
 
 ---
 
@@ -819,6 +821,7 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 **Acceptance Criteria:**
 - [x] Evidence count exceeding window triggers pruning with audit log.
 - [x] Memory usage stays within $\le 32\text{ MB}$ ceiling during flood test.
+> **Historical checkpoint note (ADR-0027):** The preceding checked item records the earlier target and its status at that checkpoint. It does not establish current P12 qualification or make 32 MB a hard cgroup cap; use the current measurement and guardrail rules in §1.5 and ADR-0027.
 - [x] Incomplete context is explicitly tagged in assessment output.
 
 **Test Layer:** L1, L7 (resource exhaustion), L8 (performance)  
@@ -1201,9 +1204,10 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 - Local protection should not depend on unlimited resources or synchronous mesh connectivity.
 
 **Acceptance Criteria:**
-- [ ] Memory ceiling ($\le 32\text{ MB}$) is maintained under resource pressure.
+- [ ] Aggregate host RSS is measured against the $32\text{ MB}$ nominal target under a declared P12 workload; any variance is reported against a review band declared before the campaign, per ADR-0027.
 - [ ] Queue saturation produces backpressure, not OOM.
-- [ ] CPU overhead stays $\le 0.5\%$ even during fault recovery.
+- [ ] CPU overhead is measured against the $0.5\%$ nominal target at nominal throughput; any variance band is declared before the campaign, and fault-recovery variance, quota throttling, and their effects are recorded.
+- [ ] OOM, a per-service `MemoryMax` breach, unaccounted or out-of-allowance event loss, or a latency, recovery, or safety failure blocks acceptance.
 
 **Test Layer:** L7, L8  
 **Invariants:** Resource ceilings (§1.5)
@@ -1319,7 +1323,7 @@ $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}}
 
 **ENG-14 Exit Gate:**
 - [ ] $L_{E2E} \le 10\text{ ms}$ verified on reference hardware.
-- [ ] Memory $\le 32\text{ MB}$, CPU $\le 0.5\%$ at nominal throughput.
+- [ ] Memory and CPU are measured against the nominal targets ($32\text{ MB}$ RSS and $0.5\%$ CPU overhead) on the declared reference workload; documented variance is adjudicated per ADR-0027.
 - [ ] No unmeasured speed claims.
 - [ ] Reproducible measurement pipeline produces deterministic analysis from raw data.
 
@@ -1447,7 +1451,7 @@ These gates are checked at every phase boundary and must pass continuously:
 | **G-REPRO** | Reproducibility | Environment, source commit, config, inputs, outputs, hashes are recorded |
 | **G-RESEARCH** | Research Integrity | Research claims have defined baseline, oracle, validity rules, uncertainty, limitations |
 | **G-CHANGE** | Change Control | Changes to trust boundaries, protocol, privilege, crypto, or claims have an ADR |
-| **G-PERF** | Performance Budget | Stage latency within budget; memory/CPU within ceiling |
+| **G-PERF** | Performance Budget | Stage latency within budget; memory/CPU compared with nominal targets and documented variance per ADR-0027; hard resource and safety guardrails remain |
 | **G-CONFID** | Confidentiality | Zero external telemetry, zero credential exposure, air-gapped build verified |
 | **G-INV** | Invariant Preservation | All 927 formal invariants remain satisfied (no regression) |
 
@@ -1470,7 +1474,7 @@ A failed gate blocks promotion even if the demo "looks good".
 | ENG-08 | MVP-2 | B01–B05 | `INV-IND-01`–`INV-IND-11`, `INV-PROJ-*` | L1, L2, L6 | — |
 | ENG-09 | MVP-2 | B01–B05 | `INV-AUTH-01`–`INV-AUTH-25`, `P5.3`–`P5.6` | L1, L3, L5, L6 | $L_{\text{auth}} \le 500\ \mu\text{s}$ |
 | ENG-10 | MVP-2 | B01–B05 | `P5.6`, `P5.7`, ADR-0015 | L3, L5–L7 | $L_{\text{act}} \le 2\text{ ms}$ |
-| ENG-11 | MVP-2 | B01–B05 | `P6.2`, `P9`, `REQ-FAIL-*` | L3, L7, L8 | Memory $\le 32$ MB |
+| ENG-11 | MVP-2 | B01–B05 | `P6.2`, `P9`, `REQ-FAIL-*` | L3, L7, L8 | Nominal aggregate RSS target: $32$ MB; variance and guardrails per ADR-0027 |
 | ENG-12 | Post-MVP | B01–B05 | `INV-P10-*`, `INV-ADP-*` | L5–L7 | — |
 | ENG-13 | Post-MVP | B01–B04 | `INV-P11-*` | L7 | — |
 | ENG-14 | Post-MVP | B01–B06 | P12 (B0–B4 ladder) | L8 | $L_{E2E} \le 10\text{ ms}$ |
