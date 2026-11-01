@@ -523,3 +523,33 @@ fn in_memory_equivocation_rejection_preserves_next_dot_recovery() {
         2,
     );
 }
+
+#[test]
+fn forwarded_observation_with_distinct_relay_clock_domain_is_admitted() {
+    let v = validator();
+    let mut msg = frame(FORWARDED_ORDINARY, 1);
+    // Simulate a relay host whose monotonic clock booted at a completely different
+    // point in time: send_timestamp_ns is 50,000 ns, far exceeding origin's
+    // observe_time_ns (110) and validity_time_ns (500).
+    if let Some(ref mut header) = msg.header {
+        header.send_timestamp_ns = 50_000;
+    }
+
+    // Must be admitted! Forwarded frames must NOT compare relay send_timestamp_ns against origin to/tv.
+    assert_admitted(receive(&v, &msg, PEER), FORWARDED_ORDINARY, OBSERVER, 1);
+
+    // Conversely, a DIRECT observation from PEER with excessive send_time vs validity must be rejected.
+    let mut direct_msg = frame(DIRECT_ORDINARY, 2);
+    if let Some(ref mut header) = direct_msg.header {
+        header.send_timestamp_ns = 50_000; // Exceeds direct tv (500)
+    }
+    assert_rejected(
+        receive(&v, &direct_msg, PEER),
+        ValidationError::TemporalDriftExceeded {
+            diff_ns: 50_000 - 110,
+            max_drift_ns: DRIFT,
+        },
+        true,
+        2,
+    );
+}

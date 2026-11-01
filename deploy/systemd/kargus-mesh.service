@@ -10,7 +10,7 @@ Type=simple
 User=_kargus-mesh
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-mesh.env
-ExecStart=/usr/bin/kargus-mesh --listen ${KARGUS_MESH_LISTEN} --spiffe-id ${KARGUS_MESH_SPIFFE_ID} --cert ${KARGUS_MESH_CERT} --key ${KARGUS_MESH_KEY} --ca ${KARGUS_MESH_CA} --state-dir /var/lib/kargus/kargus-mesh --allowed-peer ${KARGUS_MESH_ALLOWED_PEER} --peer-key ${KARGUS_MESH_PEER_KEY} --ingress-socket /run/kargus/mesh-ingress.sock --allowed-observer-uid ${KARGUS_OBSERVER_UID} --observer-identity ${KARGUS_MESH_OBSERVER_IDENTITY} --observer-key ${KARGUS_MESH_OBSERVER_KEY} --outbound-peer ${KARGUS_MESH_OUTBOUND_PEER} --egress-socket /run/kargus-assess/mesh.sock
+ExecStart=/usr/bin/kargus-mesh --listen ${KARGUS_MESH_LISTEN} --spiffe-id ${KARGUS_MESH_SPIFFE_ID} --cert ${KARGUS_MESH_CERT} --key ${KARGUS_MESH_KEY} --ca ${KARGUS_MESH_CA} --state-dir /var/lib/kargus-mesh --allowed-peer ${KARGUS_MESH_ALLOWED_PEER} --peer-key ${KARGUS_MESH_PEER_KEY} --ingress-socket /run/kargus/mesh-ingress.sock --allowed-observer-uid ${KARGUS_OBSERVER_UID} --observer-identity ${KARGUS_MESH_OBSERVER_IDENTITY} --observer-key ${KARGUS_MESH_OBSERVER_KEY} --outbound-peer ${KARGUS_MESH_OUTBOUND_PEER} --egress-socket /run/kargus-assess/mesh.sock
 Restart=on-failure
 RestartSec=2s
 
@@ -29,9 +29,10 @@ RestrictRealtime=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 
-# Resource Ceilings (ADR-0010)
-MemoryMax=32M
-CPUQuota=20%
+# Resource Ceilings (ADR-0010: steady-state <= 32MB host resident, bounded burst ceilings)
+MemoryHigh=12M
+MemoryMax=16M
+CPUQuota=10%
 LimitNOFILE=65536
 StateDirectory=kargus-mesh
 StateDirectoryMode=0700

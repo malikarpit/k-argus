@@ -38,6 +38,7 @@ const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug)]
 struct PeerEquivocationState {
+    sender_incarnation: u64,
     high_watermark: u64,
     insert_count: u64,
     digests: HashMap<u64, [u8; 32]>,
@@ -48,6 +49,7 @@ struct PeerEquivocationState {
 impl Default for PeerEquivocationState {
     fn default() -> Self {
         Self {
+            sender_incarnation: 0,
             high_watermark: 0,
             insert_count: 0,
             digests: HashMap::new(),
@@ -371,6 +373,24 @@ impl AntiEquivocationTracker {
         }
         let is_new_dot = {
             let state = map.entry(peer_id.to_string()).or_default();
+            let msg_incarnation = message
+                .header
+                .as_ref()
+                .map(|h| h.sender_incarnation)
+                .unwrap_or(0);
+            if msg_incarnation > 0 {
+                if state.sender_incarnation == 0 {
+                    state.sender_incarnation = msg_incarnation;
+                } else if msg_incarnation > state.sender_incarnation {
+                    // Peer restarted with higher incarnation: advance incarnation and reset slot sequence
+                    state.sender_incarnation = msg_incarnation;
+                    state.high_watermark = 0;
+                    state.digests.clear();
+                    state.recent_messages.clear();
+                } else if msg_incarnation < state.sender_incarnation {
+                    return Err(EquivocationError::InvalidSequence);
+                }
+            }
             self.check_without_commit(
                 state,
                 CheckedDot {
@@ -523,6 +543,14 @@ impl AntiEquivocationTracker {
         message: &MeshEvidenceMessage,
         window_size: u64,
     ) {
+        let msg_incarnation = message
+            .header
+            .as_ref()
+            .map(|h| h.sender_incarnation)
+            .unwrap_or(0);
+        if msg_incarnation > 0 && state.sender_incarnation == 0 {
+            state.sender_incarnation = msg_incarnation;
+        }
         if let Entry::Vacant(entry) = state.digests.entry(slot) {
             entry.insert(content_digest);
             if state.recent_messages.len() >= MAX_RECENT_MESSAGES {

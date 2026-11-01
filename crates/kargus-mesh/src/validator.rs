@@ -1,6 +1,7 @@
 use crate::codec::MAX_FRAME_SIZE;
 use crate::equivocation::{
-    mesh_content_digest, mesh_replay_digest, AntiEquivocationTracker, EquivocationError,
+    mesh_content_digest, mesh_replay_digest, AntiEquivocationTracker, AuthenticatedAdmission,
+    EquivocationError, WorkCommitOutcome,
 };
 use crate::types::proto::MeshEvidenceMessage;
 use crate::types::*;
@@ -220,6 +221,84 @@ fn signed_delta(value: u64) -> i64 {
 /// Defends against signed-to-unsigned conversion underflow (SEC-FLOW-02, SEC-FLOW-DATA-01).
 pub const MAX_SANE_MONOTONIC_TIMESTAMP_NS: u64 = 10_000_000_000_000_000_000;
 
+/// Extracts the declared validity expiry timestamp (t_v) from a JSON or Protobuf observation payload.
+pub fn extract_payload_validity_ns(payload: &[u8]) -> u64 {
+    if let Ok(env) = serde_json::from_slice::<TemporalEnvelope>(payload) {
+        if let Some(tv) = env
+            .validity_time_ns
+            .or_else(|| env.temporal.as_ref().and_then(|t| t.validity_time_ns))
+        {
+            if tv > 0 {
+                return tv;
+            }
+        }
+    }
+    if let Ok(obs) = ObservationTemporalProto::decode(payload) {
+        if let Some(temp) = obs.temporal {
+            if temp.validity_time_ns > 0 {
+                return temp.validity_time_ns;
+            }
+        }
+    }
+    if let Ok(v2) = crate::observation_v2::decode(crate::observation_v2::PAYLOAD_TYPE, payload) {
+        if let Ok(ctx) = v2.validate_observation() {
+            if ctx.validity_time_ns > 0 {
+                return ctx.validity_time_ns;
+            }
+        }
+    }
+    if let Ok(ctx) = crate::observation_context::decode(
+        crate::observation_v2::ObservationEncoding::LocalV2Proto,
+        payload,
+    ) {
+        if ctx.validity_time_ns > 0 {
+            return ctx.validity_time_ns;
+        }
+    }
+    0
+}
+
+/// Extracts the declared TTL duration (t_v - t_o) from a JSON, Protobuf, or V2 observation payload.
+/// Returns Some(ttl_ns) if t_v > t_o > 0, or None if temporal coordinates are invalid/missing.
+pub fn extract_payload_ttl_ns(payload: &[u8]) -> Option<u64> {
+    if let Ok(env) = serde_json::from_slice::<TemporalEnvelope>(payload) {
+        let to = env
+            .observe_time_ns
+            .or_else(|| env.temporal.as_ref().and_then(|t| t.observe_time_ns));
+        let tv = env
+            .validity_time_ns
+            .or_else(|| env.temporal.as_ref().and_then(|t| t.validity_time_ns));
+        if let (Some(to_val), Some(tv_val)) = (to, tv) {
+            if tv_val > to_val && to_val > 0 {
+                return Some(tv_val - to_val);
+            }
+        }
+    }
+    if let Ok(obs) = ObservationTemporalProto::decode(payload) {
+        if let Some(temp) = obs.temporal {
+            if temp.validity_time_ns > temp.observe_time_ns && temp.observe_time_ns > 0 {
+                return Some(temp.validity_time_ns - temp.observe_time_ns);
+            }
+        }
+    }
+    if let Ok(v2) = crate::observation_v2::decode(crate::observation_v2::PAYLOAD_TYPE, payload) {
+        if let Ok(ctx) = v2.validate_observation() {
+            if ctx.validity_time_ns > ctx.observe_time_ns && ctx.observe_time_ns > 0 {
+                return Some(ctx.validity_time_ns - ctx.observe_time_ns);
+            }
+        }
+    }
+    if let Ok(ctx) = crate::observation_context::decode(
+        crate::observation_v2::ObservationEncoding::LocalV2Proto,
+        payload,
+    ) {
+        if ctx.validity_time_ns > ctx.observe_time_ns && ctx.observe_time_ns > 0 {
+            return Some(ctx.validity_time_ns - ctx.observe_time_ns);
+        }
+    }
+    None
+}
+
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     enrolled_keys: HashMap<String, VerifyingKey>,
@@ -275,6 +354,12 @@ impl ReceiverValidator {
         self.equivocation_tracker.durable_backend_ready()
     }
 
+    /// Rolls back an observation sequence dot from the replay/equivocation tracker
+    /// if downstream durable spooling or delivery failed.
+    pub fn rollback_admission(&self, peer_id: &str, sequence_dot: u64) -> std::io::Result<()> {
+        self.equivocation_tracker.rollback(peer_id, sequence_dot)
+    }
+
     /// Evaluates the ordered 8-stage receiver admission gate Φ_rx(M).
     /// Executes cheapest checks first (O(1) wire ceiling before O(Crypto) DSSE verify)
     /// protecting CPU and memory arenas from DoS.
@@ -285,6 +370,114 @@ impl ReceiverValidator {
         raw_bytes: &[u8],
         peer_session_svid: &str,
         current_time_ns: u64,
+    ) -> ValidationOutcome {
+        self.validate_frame_with_commit(raw_bytes, peer_session_svid, current_time_ns, |_| Ok(()))
+    }
+
+    /// Validates all evidence before invoking the durable work owner under the
+    /// replay transaction. The owner must commit exact work before returning Ok;
+    /// uncertainty must preserve its input and refuse publication until recovery.
+    pub fn validate_frame_with_commit(
+        &self,
+        raw_bytes: &[u8],
+        peer_session_svid: &str,
+        current_time_ns: u64,
+        commit_work: impl FnOnce(&MeshEvidenceMessage) -> std::io::Result<()>,
+    ) -> ValidationOutcome {
+        self.validate_frame_with_retained_commit(
+            raw_bytes,
+            peer_session_svid,
+            current_time_ns,
+            |message| commit_work(message).map(|()| WorkCommitOutcome::Committed),
+        )
+    }
+
+    /// Internal durable-owner gate. RetainedReplay is a refusal of a newly
+    /// numbered copy, not proof that the exact network attempt is already owned.
+    pub(crate) fn validate_frame_with_retained_commit(
+        &self,
+        raw_bytes: &[u8],
+        peer_session_svid: &str,
+        current_time_ns: u64,
+        commit_work: impl FnOnce(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>,
+    ) -> ValidationOutcome {
+        self.validate_inner(
+            raw_bytes,
+            peer_session_svid,
+            current_time_ns,
+            Some(commit_work),
+        )
+    }
+
+    /// Reauthenticates retained history under the current enrollment. This
+    /// deliberately grants neither a new replay admission nor live freshness.
+    pub(crate) fn authenticate_retained_frame(
+        &self,
+        raw_bytes: &[u8],
+        peer: &str,
+        arrival: u64,
+    ) -> ValidationOutcome {
+        self.validate_inner(
+            raw_bytes,
+            peer,
+            arrival,
+            None::<fn(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>>,
+        )
+    }
+
+    pub(crate) fn enrollment_binding(&self) -> [u8; 32] {
+        let mut entries: Vec<_> = self.enrolled_keys.iter().collect();
+        entries.sort_unstable_by_key(|(peer, _)| *peer);
+        let mut hash = blake3::Hasher::new();
+        hash.update(b"kargus mesh enrollment v1\0");
+        for (peer, key) in entries {
+            hash.update(&(peer.len() as u64).to_le_bytes());
+            hash.update(peer.as_bytes());
+            hash.update(key.as_bytes());
+        }
+        *hash.finalize().as_bytes()
+    }
+
+    pub(crate) fn reconcile_owned_frame(
+        &self,
+        raw: &[u8],
+        peer: &str,
+        arrival: u64,
+    ) -> std::io::Result<AdmittedEvidence> {
+        let admitted = match self.authenticate_retained_frame(raw, peer, arrival) {
+            ValidationOutcome::Admitted(admitted) => admitted,
+            ValidationOutcome::Rejected { error, .. } => {
+                return Err(std::io::Error::other(format!(
+                    "retained admission authentication failed: {error}"
+                )));
+            }
+        };
+        let message = MeshEvidenceMessage::decode(raw).map_err(std::io::Error::other)?;
+        let evidence = message.evidence.as_ref().expect("authenticated above");
+        let content_digest = mesh_content_digest(&evidence.payload_type, &evidence.payload);
+        self.equivocation_tracker
+            .reconcile_owned(AuthenticatedAdmission {
+                peer_id: peer,
+                slot: admitted.sequence_dot,
+                content_digest,
+                replay_digest: mesh_replay_digest(&content_digest),
+                message: &message,
+                detected_timestamp_ns: arrival,
+            })
+            .map_err(|error| {
+                std::io::Error::other(format!("retained replay reconciliation failed: {error:?}"))
+            })?;
+        Ok(admitted)
+    }
+
+    fn validate_inner(
+        &self,
+        raw_bytes: &[u8],
+        peer_session_svid: &str,
+        current_time_ns: u64,
+        commit_work: Option<
+            impl FnOnce(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>,
+        >,
     ) -> ValidationOutcome {
         // Stage 1: Wire Frame Ceiling Check O(1) [INV-E07]
         if raw_bytes.len() > MAX_FRAME_SIZE {
@@ -542,6 +735,105 @@ impl ReceiverValidator {
                     };
                 }
             }
+        } else if evidence.payload_type == crate::observation_v2::PAYLOAD_TYPE {
+            match crate::observation_v2::decode(crate::observation_v2::PAYLOAD_TYPE, &evidence.payload) {
+                Ok(envelope) => match envelope.validate_observation() {
+                    Ok(ctx) => {
+                        if ctx.event_time_ns == 0 || ctx.observe_time_ns == 0 {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation(
+                                    "V2 observation payload missing mandatory temporal coordinates (event_time_ns, observe_time_ns)".into()
+                                ),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
+                        if ctx.validity_time_ns == 0 {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation(
+                                    "V2 observation payload missing mandatory validity_time_ns (validity expiry omission forbidden)".into()
+                                ),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
+                        if ctx.event_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                            || ctx.observe_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                            || ctx.validity_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                        {
+                            return ValidationOutcome::Rejected {
+                                error: ValidationError::SchemaViolation(
+                                    "V2 observation payload temporal coordinates exceed maximum sane ceiling (potential signed underflow)".into()
+                                ),
+                                authenticated_header: Some(auth_header),
+                            };
+                        }
+                        t_e = Some(ctx.event_time_ns);
+                        t_o = Some(ctx.observe_time_ns);
+                        t_v = Some(ctx.validity_time_ns);
+                    }
+                    Err(e) => {
+                        return ValidationOutcome::Rejected {
+                            error: ValidationError::SchemaViolation(format!(
+                                "Failed to validate V2 observation context: {e}"
+                            )),
+                            authenticated_header: Some(auth_header),
+                        };
+                    }
+                },
+                Err(e) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::MalformedProtobuf(format!(
+                            "Failed to decode V2 observation payload: {e}"
+                        )),
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+            }
+        } else if evidence.payload_type == "application/vnd.kargus.local-observation.v2+proto" {
+            match crate::observation_context::decode(
+                crate::observation_v2::ObservationEncoding::LocalV2Proto,
+                &evidence.payload,
+            ) {
+                Ok(ctx) => {
+                    if ctx.event_time_ns == 0 || ctx.observe_time_ns == 0 {
+                        return ValidationOutcome::Rejected {
+                            error: ValidationError::SchemaViolation(
+                                "Local V2 observation payload missing mandatory temporal coordinates".into()
+                            ),
+                            authenticated_header: Some(auth_header),
+                        };
+                    }
+                    if ctx.validity_time_ns == 0 {
+                        return ValidationOutcome::Rejected {
+                            error: ValidationError::SchemaViolation(
+                                "Local V2 observation payload missing mandatory validity_time_ns".into()
+                            ),
+                            authenticated_header: Some(auth_header),
+                        };
+                    }
+                    if ctx.event_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                        || ctx.observe_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                        || ctx.validity_time_ns >= MAX_SANE_MONOTONIC_TIMESTAMP_NS
+                    {
+                        return ValidationOutcome::Rejected {
+                            error: ValidationError::SchemaViolation(
+                                "Local V2 observation payload temporal coordinates exceed maximum sane ceiling".into()
+                            ),
+                            authenticated_header: Some(auth_header),
+                        };
+                    }
+                    t_e = Some(ctx.event_time_ns);
+                    t_o = Some(ctx.observe_time_ns);
+                    t_v = Some(ctx.validity_time_ns);
+                }
+                Err(e) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::MalformedProtobuf(format!(
+                            "Failed to decode Local V2 observation payload: {e}"
+                        )),
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+            }
         } else {
             return ValidationOutcome::Rejected {
                 error: ValidationError::SchemaViolation(format!(
@@ -573,27 +865,51 @@ impl ReceiverValidator {
                 authenticated_header: Some(auth_header),
             };
         }
-        // Observation must not postdate transmission. A sender may also
-        // not forward evidence that was already stale in its own clock
-        // domain by more than the configured bound.
-        if to > send_time {
-            return ValidationOutcome::Rejected {
-                error: ValidationError::TemporalDriftExceeded {
-                    diff_ns: signed_delta(to - send_time),
-                    max_drift_ns: self.max_drift_ns,
-                },
-                authenticated_header: Some(auth_header),
-            };
+
+        // Determine if transport sender is the original observer that signed the envelope.
+        // For forwarded / relayed observations, transport sender and origin observer operate
+        // in different monotonic clock domains (CLOCK_MONOTONIC); cross-host subtraction
+        // between header.send_timestamp_ns and payload observe_time_ns is mathematically invalid.
+        let is_direct_observation = evidence
+            .signatures
+            .first()
+            .map(|sig| {
+                let enrolled_key_id = self.enrolled_key_hash_ids.get(peer_session_svid);
+                sig.key_id.as_str() == peer_session_svid
+                    || enrolled_key_id.is_some_and(|expected| {
+                        sig.key_id.as_str() == expected.as_str()
+                            || expected.strip_prefix("blake3:").is_some_and(|hex| {
+                                sig.key_id.as_str() == hex
+                                    || (hex.len() >= 32 && sig.key_id.as_str() == &hex[..32])
+                            })
+                    })
+            })
+            .unwrap_or(false);
+
+        if is_direct_observation {
+            // Direct origin observation: observation must not postdate transmission,
+            // and origin cannot transmit evidence that was already stale in its own
+            // clock domain by more than the configured drift bound.
+            if to > send_time {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(to - send_time),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
+            if send_time - to > self.max_drift_ns {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::TemporalDriftExceeded {
+                        diff_ns: signed_delta(send_time - to),
+                        max_drift_ns: self.max_drift_ns,
+                    },
+                    authenticated_header: Some(auth_header),
+                };
+            }
         }
-        if send_time - to > self.max_drift_ns {
-            return ValidationOutcome::Rejected {
-                error: ValidationError::TemporalDriftExceeded {
-                    diff_ns: signed_delta(send_time - to),
-                    max_drift_ns: self.max_drift_ns,
-                },
-                authenticated_header: Some(auth_header),
-            };
-        }
+
         if let Some(tv) = t_v {
             if to > tv {
                 return ValidationOutcome::Rejected {
@@ -604,7 +920,7 @@ impl ReceiverValidator {
                     authenticated_header: Some(auth_header),
                 };
             }
-            if send_time > tv {
+            if is_direct_observation && send_time > tv {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::TemporalDriftExceeded {
                         diff_ns: signed_delta(send_time - tv),
@@ -664,6 +980,16 @@ impl ReceiverValidator {
             (peer_session_svid.to_string(), pubkey)
         } else if let Some(forwarded_pubkey) = self.enrolled_keys.get(&sig_entry.key_id) {
             (sig_entry.key_id.clone(), forwarded_pubkey)
+        } else if let Some((forwarded_id, forwarded_pubkey)) = self.enrolled_keys.iter().find(|(id, _)| {
+            self.enrolled_key_hash_ids.get(*id).is_some_and(|expected| {
+                sig_entry.key_id.as_str() == expected.as_str()
+                    || expected.strip_prefix("blake3:").is_some_and(|hex| {
+                        sig_entry.key_id.as_str() == hex
+                            || (hex.len() >= 32 && sig_entry.key_id.as_str() == &hex[..32])
+                    })
+            })
+        }) {
+            (forwarded_id.clone(), forwarded_pubkey)
         } else {
             return ValidationOutcome::Rejected {
                 error: ValidationError::InvalidSignature(
@@ -715,91 +1041,100 @@ impl ReceiverValidator {
         // consume one cache while leaving the other unchanged.
         let content_digest = mesh_content_digest(&evidence.payload_type, &evidence.payload);
         let replay_digest = mesh_replay_digest(&content_digest);
-        match self.equivocation_tracker.observe_authenticated(
-            peer_session_svid,
-            header.sequence_dot,
-            content_digest,
-            replay_digest,
-            &msg,
-            current_time_ns,
-        ) {
-            Ok(()) => {}
-            Err(EquivocationError::EquivocationDetected(proof)) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::EquivocationDetected {
-                        producer_spiffe_id: proof.producer_spiffe_id,
-                        sequence_dot: proof.sequence_dot,
+        if let Some(commit_work) = commit_work {
+            match self
+                .equivocation_tracker
+                .observe_authenticated_with_retained_commit(
+                    AuthenticatedAdmission {
+                        peer_id: peer_session_svid,
+                        slot: header.sequence_dot,
+                        content_digest,
+                        replay_digest,
+                        message: &msg,
+                        detected_timestamp_ns: current_time_ns,
                     },
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::EquivocationEvidenceUnavailable {
-                producer_spiffe_id,
-                sequence_dot,
-                first_content_digest,
-                second_content_digest,
-            }) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::EquivocationEvidenceUnavailable {
-                        producer_spiffe_id,
-                        sequence_dot,
-                        first_content_digest,
-                        second_content_digest,
-                    },
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::ForwardJumpExceeded {
-                slot,
-                high_watermark,
-                max_jump,
-            }) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::ForwardJumpExceeded {
-                        slot,
-                        high_watermark,
-                        max_jump,
-                    },
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::PeerCapacityExceeded { max_peers }) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::QueueSaturated {
-                        current: max_peers,
-                        capacity: max_peers,
-                    },
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::ReplayDetected(_))
-            | Err(EquivocationError::StaleSequence { .. }) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::ReplayDetected {
-                        hash: replay_digest,
-                    },
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::InvalidSequence) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::SchemaViolation("sequence_dot must be nonzero".into()),
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::PersistenceUnavailable) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::ReplayStateUnavailable,
-                    authenticated_header: Some(auth_header),
-                };
-            }
-            Err(EquivocationError::PeerIdentityTooLong { max_bytes }) => {
-                return ValidationOutcome::Rejected {
-                    error: ValidationError::SchemaViolation(format!(
+                    || commit_work(&msg),
+                ) {
+                Ok(()) => {}
+                Err(EquivocationError::EquivocationDetected(proof)) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::EquivocationDetected {
+                            producer_spiffe_id: proof.producer_spiffe_id,
+                            sequence_dot: proof.sequence_dot,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::EquivocationEvidenceUnavailable {
+                    producer_spiffe_id,
+                    sequence_dot,
+                    first_content_digest,
+                    second_content_digest,
+                }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::EquivocationEvidenceUnavailable {
+                            producer_spiffe_id,
+                            sequence_dot,
+                            first_content_digest,
+                            second_content_digest,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::ForwardJumpExceeded {
+                    slot,
+                    high_watermark,
+                    max_jump,
+                }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::ForwardJumpExceeded {
+                            slot,
+                            high_watermark,
+                            max_jump,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::PeerCapacityExceeded { max_peers }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::QueueSaturated {
+                            current: max_peers,
+                            capacity: max_peers,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::ReplayDetected(_))
+                | Err(EquivocationError::StaleSequence { .. }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::ReplayDetected {
+                            hash: replay_digest,
+                        },
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::InvalidSequence) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::SchemaViolation(
+                            "sequence_dot must be nonzero".into(),
+                        ),
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::PersistenceUnavailable) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::ReplayStateUnavailable,
+                        authenticated_header: Some(auth_header),
+                    };
+                }
+                Err(EquivocationError::PeerIdentityTooLong { max_bytes }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::SchemaViolation(format!(
                         "authenticated peer identity exceeds durable bound of {max_bytes} bytes"
                     )),
-                    authenticated_header: Some(auth_header),
-                };
+                        authenticated_header: Some(auth_header),
+                    };
+                }
             }
         }
 

@@ -142,7 +142,7 @@ pub(crate) fn message_id() -> io::Result<String> {
     ))
 }
 
-pub(crate) fn incarnation() -> io::Result<u64> {
+pub fn incarnation() -> io::Result<u64> {
     let mut bytes = [0u8; 8];
     File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let value = u64::from_le_bytes(bytes);

@@ -1,6 +1,8 @@
 use ed25519_dalek::VerifyingKey;
 use kargus_mesh::equivocation::AntiEquivocationTracker;
-use kargus_mesh::tls::{parse_certificate, parse_private_key, SpiffeVerifier};
+use kargus_mesh::tls::{
+    create_client_config, parse_certificate, parse_private_key, SpiffeVerifier,
+};
 use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
 use kargus_mesh::validator::ReceiverValidator;
 use std::collections::HashMap;
@@ -16,11 +18,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut cert_path = "/tmp/kargus-certs/node-b.crt".to_string();
     let mut key_path = "/tmp/kargus-certs/node-b.key".to_string();
     let mut ca_path = "/tmp/kargus-certs/mesh-ca.crt".to_string();
-    let mut state_dir = "/var/lib/kargus/kargus-mesh".to_string();
+    let mut state_dir = std::env::var("STATE_DIRECTORY")
+        .or_else(|_| std::env::var("KARGUS_MESH_STATE_DIR"))
+        .unwrap_or_else(|_| "/var/lib/kargus-mesh".to_string());
     let mut allowed_peers: Vec<String> = Vec::new();
     let mut peer_key_paths: Vec<(String, String)> = Vec::new();
     let mut peer_pubkeys = HashMap::new();
+    let mut outbound_endpoints: Vec<(String, SocketAddr)> = Vec::new();
+    let mut relay_peers: Vec<(String, SocketAddr)> = Vec::new();
+    let mut observer_identity: Option<String> = None;
+    let mut observer_key_path: Option<String> = None;
     let mut egress_socket: Option<String> = std::env::var("KARGUS_ASSESS_SOCKET").ok();
+    let mut assessor_uid = unsafe { libc::geteuid() };
     let mut ingress_socket: Option<String> = std::env::var("KARGUS_MESH_INGRESS_SOCKET").ok();
     let mut allowed_observer_uid: Option<u32> = std::env::var("KARGUS_OBSERVER_UID")
         .ok()
@@ -57,6 +66,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 egress_socket = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--assessor-uid" if i + 1 < args.len() => {
+                assessor_uid = args[i + 1]
+                    .parse()
+                    .map_err(|e| format!("Invalid --assessor-uid: {e}"))?;
+                i += 2;
+            }
             "--ingress-socket" if i + 1 < args.len() => {
                 ingress_socket = Some(args[i + 1].clone());
                 i += 2;
@@ -67,6 +82,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         .parse()
                         .map_err(|e| format!("Invalid --allowed-observer-uid: {e}"))?,
                 );
+                i += 2;
+            }
+            "--outbound-peer" if i + 1 < args.len() => {
+                let (identity, address) = args[i + 1]
+                    .split_once('=')
+                    .ok_or("--outbound-peer requires SPIFFE_ID=IP:PORT")?;
+                if identity.is_empty()
+                    || outbound_endpoints.len() >= kargus_mesh::equivocation::MAX_TRACKED_PEERS
+                    || outbound_endpoints.iter().any(|(id, _)| id == identity)
+                {
+                    return Err("invalid, duplicate or excessive --outbound-peer".into());
+                }
+                outbound_endpoints.push((
+                    identity.into(),
+                    address
+                        .parse()
+                        .map_err(|_| "--outbound-peer requires a numeric IP:PORT")?,
+                ));
+                i += 2;
+            }
+            "--relay-peer" if i + 1 < args.len() => {
+                let (identity, address) = args[i + 1]
+                    .split_once('=')
+                    .ok_or("--relay-peer requires SPIFFE_ID=IP:PORT")?;
+                if identity.is_empty()
+                    || relay_peers.len() >= kargus_mesh::equivocation::MAX_TRACKED_PEERS
+                    || relay_peers.iter().any(|(id, _)| id == identity)
+                {
+                    return Err("invalid, duplicate or excessive --relay-peer".into());
+                }
+                relay_peers.push((
+                    identity.into(),
+                    address
+                        .parse()
+                        .map_err(|_| "--relay-peer requires a numeric IP:PORT")?,
+                ));
+                i += 2;
+            }
+            "--observer-identity" if i + 1 < args.len() => {
+                if observer_identity.replace(args[i + 1].clone()).is_some() {
+                    return Err("duplicate --observer-identity".into());
+                }
+                i += 2;
+            }
+            "--observer-key" if i + 1 < args.len() => {
+                if observer_key_path.replace(args[i + 1].clone()).is_some() {
+                    return Err("duplicate --observer-key".into());
+                }
                 i += 2;
             }
             "--allowed-peer" if i + 1 < args.len() => {
@@ -99,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--help" | "-h" => {
-                eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR]");
+                eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR] [--egress-socket PATH] [--assessor-uid UID] [--ingress-socket PATH --allowed-observer-uid UID --observer-identity SPIFFE_ID --observer-key RAW_PUBLIC_KEY --outbound-peer SPIFFE_ID=IP:PORT ...]");
                 return Ok(());
             }
             _ => {
@@ -218,7 +281,81 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         peer_pubkeys.insert(peer_id.clone(), verifying_key);
     }
 
+    let outbound_owner = if ingress_socket.is_some() {
+        let uid = allowed_observer_uid.ok_or(
+            "durable ingress requires --allowed-observer-uid or a valid KARGUS_OBSERVER_UID",
+        )?;
+        let identity =
+            observer_identity.ok_or("durable ingress requires explicit --observer-identity")?;
+        let path = observer_key_path
+            .ok_or("durable ingress requires explicit --observer-key raw public key")?;
+        if outbound_endpoints.is_empty() {
+            return Err("durable ingress requires at least one explicit --outbound-peer".into());
+        }
+        let key = read_secure_file(&path, false, 32)?;
+        let key = VerifyingKey::from_bytes(
+            &key.as_slice()
+                .try_into()
+                .map_err(|_| "observer key must be32 raw public bytes")?,
+        )
+        .map_err(|_| "invalid observer public key")?;
+        let mut peers = Vec::with_capacity(outbound_endpoints.len());
+        for (identity, address) in outbound_endpoints {
+            if !allowed_peers.contains(&identity) {
+                return Err("outbound destination must also be explicitly allowed for mTLS".into());
+            }
+            let public_key = *peer_pubkeys
+                .get(&identity)
+                .ok_or("outbound destination missing enrolled public key")?;
+            peers.push(kargus_mesh::outbound_work::OutboundPeer {
+                identity,
+                address,
+                public_key,
+            });
+        }
+        let root = std::path::PathBuf::from(&state_dir).join("outbound-work");
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            match std::fs::DirBuilder::new().mode(0o700).create(&root) {
+                Ok(()) => std::fs::File::open(&state_dir)?.sync_all()?,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Some(Arc::new(
+            kargus_mesh::outbound_work::OutboundWorkOwner::open_for_delivery(
+                &root,
+                &local_spiffe_id,
+                kargus_mesh::outbound_work::LocalObserverIdentity {
+                    identity,
+                    uid,
+                    public_key: key,
+                },
+                peers,
+                kargus_mesh::clock_sample::current_boot_identity()?,
+                kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
+            )?,
+        ))
+    } else {
+        let retained = std::path::PathBuf::from(&state_dir).join("outbound-work");
+        match std::fs::symlink_metadata(&retained) {
+            Ok(_)=>return Err("retained outbound state requires its explicit ingress/observer/destination configuration or audited migration".into()),
+            Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
+            Err(error)=>return Err(error.into()),
+        }
+        if !outbound_endpoints.is_empty()
+            || observer_identity.is_some()
+            || observer_key_path.is_some()
+        {
+            return Err("outbound configuration requires --ingress-socket".into());
+        }
+        None
+    };
+
     let ca_der = parse_certificate(&ca_bytes)?;
+    let client_cert_der = parse_certificate(&cert_bytes)?;
+    let client_key_der = key_der.clone_key();
+    let client_ca_der = ca_der.as_ref().to_vec();
     let spiffe_verifier = Arc::new(SpiffeVerifier::new(
         "kargus.mesh",
         allowed_peers,
@@ -234,16 +371,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         replay_tracker,
     ));
 
-    let addr: SocketAddr = listen_addr.parse()?;
-    let (server, mut queue_rx) = MeshServer::bind(
-        addr,
-        &cert_bytes,
-        key_der.secret_der(),
-        spiffe_verifier,
-        validator,
-        DEFAULT_MAX_QUEUE_CAPACITY,
-    )
-    .await?;
+    // Recover authoritative ownership before exposing a listener. Existing spool
+    // records retain their legacy reader; newly accepted peer work uses this WAL.
+    let work_root = std::path::PathBuf::from(&state_dir).join("inbound-work");
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        match std::fs::DirBuilder::new().mode(0o700).create(&work_root) {
+            Ok(()) => std::fs::File::open(&state_dir)?.sync_all()?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let inbound_owner = Arc::new(kargus_mesh::inbound_work::InboundWorkOwner::open(
+        &work_root,
+        &validator,
+        egress_socket.as_deref(),
+        assessor_uid,
+        kargus_mesh::inbound_work::current_boot_identity()?,
+    )?);
+    let work_counts = inbound_owner.counts()?;
+    eprintln!(
+        "  Durable Inbound Work: {} pending, {} runnable, {} held without a current-boot proof",
+        work_counts.retained_pending,
+        work_counts.runnable,
+        work_counts.held_without_current_boot_proof
+    );
 
     let inbound_outbox_path = std::path::PathBuf::from(&state_dir).join("inbound_assessor.spool");
     let inbound_outbox = std::sync::Arc::new(tokio::sync::Mutex::new(
@@ -269,21 +421,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         outbound_outbox_path.display()
     );
 
+    let relay_spool_path = std::path::PathBuf::from(&state_dir).join("relay.spool");
+    let relay_spool = std::sync::Arc::new(tokio::sync::Mutex::new(
+        kargus_mesh::OutboundPeerOutbox::open(
+            &relay_spool_path,
+            kargus_mesh::DEFAULT_MAX_OUTBOX_BYTES,
+        )?,
+    ));
+    eprintln!(
+        "  Relay Peer Outbox:        ready ({})",
+        relay_spool_path.display()
+    );
+
+    let addr: SocketAddr = listen_addr.parse()?;
+    let (server, mut queue_rx) = MeshServer::bind(
+        addr,
+        &cert_bytes,
+        key_der.secret_der(),
+        spiffe_verifier,
+        validator.clone(),
+        DEFAULT_MAX_QUEUE_CAPACITY,
+    )
+    .await?;
+    let server = server.with_inbound_owner(inbound_owner.clone());
+
+    let work_notifier = Arc::new(tokio::sync::Notify::new());
+
     let _local_ingress = if let Some(ref sock_path) = ingress_socket {
-        let (ingress, mut ingress_rx) = kargus_mesh::LocalObserverIngress::bind(
+        let owner = outbound_owner
+            .as_ref()
+            .expect("durable outbound owner initialized before listener")
+            .clone();
+        let (ingress, mut ingress_rx) = kargus_mesh::LocalObserverIngress::bind_durable(
             sock_path,
-            allowed_observer_uid,
+            allowed_observer_uid.expect("UID required before listener"),
             kargus_mesh::DEFAULT_MAX_INGRESS_QUEUE_CAPACITY,
+            owner.clone(),
         )
         .await?;
-        eprintln!("  Local Ingress:            ready ({})", sock_path);
-        let ingress_outbox = outbound_outbox.clone();
+        eprintln!(
+            "  Local Ingress: durable custody ready ({sock_path}); {} pending outbound work items",
+            owner.pending_count()?
+        );
+        let notify = work_notifier.clone();
         tokio::spawn(async move {
-            while let Some(evidence_frame) = ingress_rx.recv().await {
-                let mut ob = ingress_outbox.lock().await;
-                if let Err(e) = ob.enqueue(&evidence_frame) {
-                    eprintln!("[MESH-INGRESS] Failed to spool local evidence frame to outbox: {e}");
-                }
+            while let Some(work_id) = ingress_rx.recv().await {
+                // Notification only; exact frames/recipients remain in the
+                // authoritative owner before local ACK. T11 owns transmission.
+                eprintln!(
+                    "[MESH-INGRESS] durable outbound work notification id={}",
+                    blake3::Hash::from_bytes(work_id).to_hex()
+                );
+                notify.notify_waiters();
             }
         });
         Some(ingress)
@@ -293,95 +482,222 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
 
+    // Spawn dedicated outbound delivery worker per enrolled peer
+    if let Some(ref owner) = outbound_owner {
+        if let Ok(unresolved) = owner.lowest_unresolved_dots_per_peer() {
+            for (peer_id, min_dot) in unresolved {
+                eprintln!(
+                    "  Outbound Recovery: peer {} lowest unresolved dot={}",
+                    peer_id, min_dot
+                );
+            }
+        }
+
+        for peer in owner.peers() {
+            let verifier = Arc::new(SpiffeVerifier::new(
+                "kargus.mesh",
+                vec![peer.identity.clone()],
+                client_ca_der.clone(),
+            ));
+            let client_config = create_client_config(
+                client_cert_der.clone(),
+                client_key_der.clone_key(),
+                verifier,
+            )?;
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+
+            let peer_clone = peer.clone();
+            let owner_clone = owner.clone();
+            let notifier_clone = work_notifier.clone();
+            let shutdown_clone = shutdown_rx.clone();
+
+            tokio::spawn(async move {
+                run_outbound_peer_worker(
+                    peer_clone,
+                    owner_clone,
+                    connector,
+                    notifier_clone,
+                    shutdown_clone,
+                )
+                .await;
+            });
+        }
+    }
+
+    let dot_allocator = if let Some(ref owner) = outbound_owner {
+        PeerDotAllocator::OutboundOwner(owner.clone())
+    } else {
+        PeerDotAllocator::Shared(Arc::new(tokio::sync::Mutex::new(HashMap::new())))
+    };
+
+    let mut relay_channels: Vec<(
+        String,
+        tokio::sync::mpsc::Sender<kargus_mesh::types::AdmittedEvidence>,
+    )> = Vec::new();
+
+    for (peer_identity, peer_addr) in relay_peers {
+        let verifier = Arc::new(SpiffeVerifier::new(
+            "kargus.mesh",
+            vec![peer_identity.clone()],
+            client_ca_der.clone(),
+        ));
+        let client_config = create_client_config(
+            client_cert_der.clone(),
+            client_key_der.clone_key(),
+            verifier,
+        )?;
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_config));
+
+        let (relay_tx, relay_rx) = tokio::sync::mpsc::channel(128);
+        relay_channels.push((peer_identity.clone(), relay_tx));
+
+        let local_spiffe_clone = local_spiffe_id.clone();
+        let shutdown_clone = shutdown_rx.clone();
+        let dot_allocator_clone = dot_allocator.clone();
+
+        tokio::spawn(async move {
+            run_relay_peer_worker(
+                peer_identity,
+                peer_addr,
+                local_spiffe_clone,
+                connector,
+                relay_rx,
+                shutdown_clone,
+                dot_allocator_clone,
+            )
+            .await;
+        });
+    }
+
+    let relay_channels = Arc::new(relay_channels);
+    let relay_channels_for_queue = relay_channels.clone();
+    let local_spiffe_id_for_queue = local_spiffe_id.clone();
+    let relay_spool_for_queue = relay_spool.clone();
+
     // Background task consuming admitted evidence from bounded queue
-    let outbox_consumer = inbound_outbox.clone();
+    // This queue is a notification only: the journal owns the work before ACK.
     let egress_socket_for_drain = egress_socket.clone();
     tokio::spawn(async move {
-        let mut persistent_stream: Option<tokio::net::UnixStream> = None;
         while let Some(queued) = queue_rx.recv().await {
             let admitted = queued.evidence();
             eprintln!(
                 "[ADMITTED EVIDENCE] msg_id={} sender={} slot={} payload_len={} trust_status={:?} action_authority={}",
-                admitted.message_id,
-                admitted.sender_spiffe_id,
-                admitted.sequence_dot,
-                admitted.payload.len(),
-                admitted.trust_status,
-                admitted.grants_local_action_authority
+                admitted.message_id, admitted.sender_spiffe_id, admitted.sequence_dot,
+                admitted.payload.len(), admitted.trust_status, admitted.grants_local_action_authority
             );
 
-            if let Some(ref sock_path) = egress_socket {
-                let forward_bytes = if !admitted.dsse_envelope.is_empty() {
-                    &admitted.dsse_envelope
-                } else {
-                    &admitted.payload
-                };
-                use tokio::io::{AsyncReadExt, AsyncWriteExt};
-                let len_prefix = (forward_bytes.len() as u32).to_be_bytes();
-                let mut delivered = false;
-
-                for attempt in 1..=2 {
-                    if persistent_stream.is_none() {
-                        match tokio::net::UnixStream::connect(sock_path).await {
-                            Ok(stream) => {
-                                persistent_stream = Some(stream);
-                            }
-                            Err(e) => {
-                                if attempt == 2 {
-                                    eprintln!("[MESH-EGRESS] Warning: Could not connect to Zone 2 egress socket at {}: {e}", sock_path);
-                                }
-                                tokio::time::sleep(tokio::time::Duration::from_millis(
-                                    50 * attempt,
-                                ))
-                                .await;
-                                continue;
+            // Forward to eligible relay peer channels:
+            // Route loop and self-relay prevention:
+            // 1. Do NOT relay back to immediate transport sender (admitted.transport_sender_spiffe_id)
+            // 2. Do NOT relay back to original observer (admitted.original_observer_id)
+            // 3. Do NOT relay to self (local_spiffe_id)
+            for (peer_id, tx) in relay_channels_for_queue.iter() {
+                if peer_id != &admitted.transport_sender_spiffe_id
+                    && peer_id != &admitted.original_observer_id
+                    && peer_id != &local_spiffe_id_for_queue
+                {
+                    match tokio::time::timeout(std::time::Duration::from_millis(50), tx.send(admitted.clone())).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => {
+                            eprintln!(
+                                "[RELAY-DISPATCH] ERROR: Relay worker channel closed for peer {}",
+                                peer_id
+                            );
+                        }
+                        Err(_) => {
+                            eprintln!(
+                                "[RELAY-DISPATCH] WARNING: Relay queue saturated for peer {}; frame spooled to disk under backpressure",
+                                peer_id
+                            );
+                            if let Ok(mut spool) = relay_spool_for_queue.try_lock() {
+                                let _ = spool.enqueue(&admitted.dsse_envelope);
                             }
                         }
-                    }
-
-                    if let Some(ref mut stream) = persistent_stream {
-                        let write_ok = stream.write_all(&len_prefix).await.is_ok()
-                            && stream.write_all(forward_bytes).await.is_ok();
-                        if write_ok {
-                            let mut ack = [0u8; 4];
-                            let ack_res = tokio::time::timeout(
-                                tokio::time::Duration::from_millis(1000),
-                                stream.read_exact(&mut ack),
-                            )
-                            .await;
-                            if ack_res.is_ok() && u32::from_be_bytes(ack) == 0 {
-                                eprintln!(
-                                    "[MESH-EGRESS] Forwarded and ACKed authenticated DSSE evidence {} ({} bytes) to Zone 2 at {}",
-                                    admitted.message_id, forward_bytes.len(), sock_path
-                                );
-                                delivered = true;
-                                break;
-                            } else {
-                                eprintln!(
-                                    "[MESH-EGRESS] Warning: Missing or invalid ACK from Zone 2 egress socket at {} (attempt {})",
-                                    sock_path, attempt
-                                );
-                            }
-                        }
-                    }
-                    persistent_stream = None;
-                }
-
-                if !delivered {
-                    eprintln!(
-                        "[MESH-EGRESS] Immediate delivery failed for message {} to {}; spooling to durable outbox (R-05)",
-                        admitted.message_id, sock_path
-                    );
-                    let mut ob = outbox_consumer.lock().await;
-                    if let Err(e) = ob.enqueue(forward_bytes) {
-                        eprintln!("[MESH-OUTBOX] Failed to enqueue to durable outbox: {e}");
-                    } else {
-                        eprintln!("[MESH-OUTBOX] Persisted message {} to outbox spool for background retry", admitted.message_id);
                     }
                 }
             }
         }
     });
+
+    // The independently recovered journal is the delivery source, so queue loss,
+    // assessor outage and process death cannot discard accepted evidence.
+    if let Some(sock_path) = egress_socket {
+        let owner = inbound_owner.clone();
+        let validator = validator.clone();
+        tokio::spawn(async move {
+            loop {
+                let read_owner = owner.clone();
+                let read_validator = validator.clone();
+                let work = match tokio::task::spawn_blocking(move || {
+                    read_owner.next_delivery(&read_validator)
+                })
+                .await
+                {
+                    Ok(Ok(Some(work))) => work,
+                    Ok(Ok(None)) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                        continue;
+                    }
+                    result => {
+                        eprintln!("[MESH-WORK] Pending work retained; read/revalidation failed: {result:?}");
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        continue;
+                    }
+                };
+                let now = match kargus_common::try_monotonic_now_ns() {
+                    Ok(now) => now,
+                    Err(error) => {
+                        eprintln!("[MESH-WORK] Clock unavailable; work retained: {error}");
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        continue;
+                    }
+                };
+                // Same-kernel legacy age check only. Independent-host timing is
+                // still the T04/T12 versioned-proof integration dependency.
+                let disposition = if work.validity_time_ns > 0 && now >= work.validity_time_ns {
+                    Some(kargus_mesh::admission_work::Disposition::Expired)
+                } else {
+                    use std::os::fd::AsRawFd;
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let delivered =
+                        tokio::time::timeout(std::time::Duration::from_millis(1000), async {
+                            let mut stream = tokio::net::UnixStream::connect(&sock_path).await?;
+                            kargus_common::verify_socket_peer_credentials(
+                                stream.as_raw_fd(),
+                                assessor_uid,
+                            )?;
+                            stream
+                                .write_all(&(work.envelope.len() as u32).to_be_bytes())
+                                .await?;
+                            stream.write_all(&work.envelope).await?;
+                            let mut ack = [0; 4];
+                            stream.read_exact(&mut ack).await?;
+                            if ack != [0; 4] {
+                                return Err(std::io::Error::other("assessor refused ownership"));
+                            }
+                            Ok::<_, std::io::Error>(())
+                        })
+                        .await;
+                    matches!(delivered, Ok(Ok(())))
+                        .then_some(kargus_mesh::admission_work::Disposition::DownstreamOwned)
+                };
+                if let Some(disposition) = disposition {
+                    let complete_owner = owner.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        complete_owner.retire(work.identity, disposition)
+                    })
+                    .await
+                    {
+                        Ok(Ok(())) => continue,
+                        result => eprintln!(
+                            "[MESH-WORK] Completion uncertain; original work retained: {result:?}"
+                        ),
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+    }
 
     // Background drain loop: periodically retries flushing spooled outbox records to Zone 2 UDS
     if let Some(sock_path) = egress_socket_for_drain {
@@ -391,7 +707,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             loop {
                 tokio::time::sleep(tokio::time::Duration::from_millis(backoff_ms)).await;
                 let mut ob = drain_outbox.lock().await;
-                match ob.drain_to_socket(&sock_path).await {
+                let now_mono = kargus_common::try_monotonic_now_ns().unwrap_or(0);
+                match ob.drain_to_socket_with_time(&sock_path, now_mono).await {
                     Ok(count) => {
                         if count > 0 {
                             eprintln!(
@@ -412,13 +729,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Background spool compactor: periodically prunes expired records from durable outboxes
     let compact_inbound = inbound_outbox.clone();
     let compact_outbound = outbound_outbox.clone();
+    let compact_relay = relay_spool.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
-            let now_ns = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0);
+            let now_ns = kargus_common::try_monotonic_now_ns().unwrap_or(0);
 
             if let Ok(mut in_ob) = compact_inbound.try_lock() {
                 if let Ok(summary) = in_ob.compact(now_ns) {
@@ -441,6 +756,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     }
                 }
             }
+
+            if let Ok(mut rel_ob) = compact_relay.try_lock() {
+                if let Ok(summary) = rel_ob.compact(now_ns) {
+                    if summary.expired_dropped_records > 0 {
+                        eprintln!(
+                            "[MESH-COMPACT] Relay spool compacted: purged {} expired records, reclaimed {} bytes",
+                            summary.expired_dropped_records, summary.reclaimed_bytes
+                        );
+                    }
+                }
+            }
         }
     });
 
@@ -453,4 +779,822 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     server.run(shutdown_rx).await;
     Ok(())
+}
+
+// This bounds transmission against the existing declared v1 deadline. It
+// does not establish the origin/boot/clock mapping or selected durable lease
+// required by T04/T12; that separate activation remains mandatory.
+fn outbound_send_deadline(
+    owner: &kargus_mesh::outbound_work::OutboundWorkOwner,
+    attempt: &kargus_mesh::outbound_attempt::OutboundAttempt,
+    maximum_io: std::time::Duration,
+) -> std::io::Result<Option<tokio::time::Instant>> {
+    use prost::Message;
+    let message =
+        kargus_mesh::types::proto::MeshEvidenceMessage::decode(attempt.frame_bytes.as_slice())
+            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let evidence = message.evidence.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "retained outbound attempt has no evidence",
+        )
+    })?;
+    let validity = kargus_mesh::validator::extract_payload_validity_ns(&evidence.payload);
+    if validity == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "outbound deadline unavailable; retained work held",
+        ));
+    }
+    // Sampling the timer first is conservative if this thread is delayed.
+    let timer = tokio::time::Instant::now();
+    const UNIX_EPOCH_THRESHOLD_NS: u64 = 1_000_000_000_000_000_000;
+    let (is_expired, remaining_ns) = if validity >= UNIX_EPOCH_THRESHOLD_NS {
+        let now_wall = kargus_common::try_wall_clock_now_ns()?;
+        (now_wall >= validity, validity.saturating_sub(now_wall))
+    } else {
+        let now_mono = kargus_common::try_monotonic_now_ns()?;
+        let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_mono);
+        let now = now_mono.max(now_boot);
+        (now >= validity, validity.saturating_sub(now))
+    };
+
+    if is_expired || remaining_ns == 0 {
+        owner
+            .record_attempt_expired(
+                &attempt.recipient_identity,
+                &attempt.message_id,
+                attempt.sequence_dot,
+            )
+            .map_err(std::io::Error::other)?;
+        eprintln!(
+            "[OUTBOUND-WORKER] Dropping expired attempt for peer {} dot={} (validity {} expired)",
+            attempt.recipient_identity, attempt.sequence_dot, validity
+        );
+        return Ok(None);
+    }
+    let budget = std::time::Duration::from_nanos(remaining_ns).min(maximum_io);
+    Ok(Some(timer + budget))
+}
+
+async fn run_outbound_peer_worker(
+    peer: kargus_mesh::outbound_work::OutboundPeer,
+    owner: Arc<kargus_mesh::outbound_work::OutboundWorkOwner>,
+    connector: tokio_rustls::TlsConnector,
+    work_notifier: Arc<tokio::sync::Notify>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use kargus_mesh::codec::MeshLengthPrefixedCodec;
+    use kargus_mesh::outbound_attempt::AckOutcome;
+    use kargus_mesh::types::proto::{MeshAckMessage, MeshStatus};
+    use prost::Message;
+    use rustls::pki_types::ServerName;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+    use tokio_util::codec::Framed;
+
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+    const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+    const ACK_TIMEOUT: Duration = Duration::from_secs(2);
+    const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+    const MAX_BACKOFF: Duration = Duration::from_secs(5);
+
+    let peer_addr = peer.address;
+    let peer_identity = peer.identity.clone();
+    let server_name = match ServerName::try_from("kargus.mesh".to_string()) {
+        Ok(name) => name,
+        Err(e) => {
+            eprintln!(
+                "[OUTBOUND-WORKER] Invalid server name for {}: {}",
+                peer_identity, e
+            );
+            return;
+        }
+    };
+
+    let mut framed: Option<
+        Framed<tokio_rustls::client::TlsStream<TcpStream>, MeshLengthPrefixedCodec>,
+    > = None;
+    let mut current_backoff = INITIAL_BACKOFF;
+
+    loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
+
+        // 1. Fetch next pending attempt (releases Mutex before any await)
+        let attempt = match owner.next_pending_attempt_for_peer(&peer_identity) {
+            Ok(Some(att)) => att,
+            Ok(None) => {
+                tokio::select! {
+                    _ = work_notifier.notified() => continue,
+                    _ = tokio::time::sleep(Duration::from_millis(500)) => continue,
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Error reading attempt for peer {}: {}",
+                    peer_identity, e
+                );
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        };
+
+        // Refuse unknown timing/storage state and commit expiry before moving on.
+        match outbound_send_deadline(&owner, &attempt, SEND_TIMEOUT) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                framed = None;
+                continue;
+            }
+            Err(error) => {
+                eprintln!("[OUTBOUND-WORKER] error_code=DEPENDENCY_UNAVAILABLE peer={} freshness check unavailable: {}", peer_identity, error);
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() { break; }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        }
+
+        // 3. Ensure active mTLS connection
+        if framed.is_none() {
+            let connect_result = async {
+                let tcp = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(peer_addr))
+                    .await
+                    .map_err(|_| "TCP connect timeout (2s)".to_string())?
+                    .map_err(|e| format!("TCP connect failed: {e}"))?;
+                let tls = tokio::time::timeout(
+                    CONNECT_TIMEOUT,
+                    connector.connect(server_name.clone(), tcp),
+                )
+                .await
+                .map_err(|_| "TLS handshake timeout (2s)".to_string())?
+                .map_err(|e| format!("TLS handshake failed: {e}"))?;
+                Ok::<_, String>(Framed::new(tls, MeshLengthPrefixedCodec))
+            }
+            .await;
+
+            match connect_result {
+                Ok(stream) => {
+                    eprintln!(
+                        "[OUTBOUND-WORKER] Connected to peer {} at {}",
+                        peer_identity, peer_addr
+                    );
+                    framed = Some(stream);
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[OUTBOUND-WORKER] Connect to {} ({}) failed: {}; backing off {:?}",
+                        peer_identity, peer_addr, err, current_backoff
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(current_backoff) => {},
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                    }
+                    current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                    continue;
+                }
+            }
+        }
+
+        // Connection/handshake waits may consume the entire original lifetime.
+        let send_deadline = match outbound_send_deadline(&owner, &attempt, SEND_TIMEOUT) {
+            Ok(Some(deadline)) => deadline,
+            Ok(None) => {
+                framed = None;
+                continue;
+            }
+            Err(error) => {
+                eprintln!("[OUTBOUND-WORKER] error_code=DEPENDENCY_UNAVAILABLE peer={} pre-send freshness check unavailable: {}", peer_identity, error);
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() { break; }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        };
+        // 3. Send frame. Recheck before polling: an executor stall must not
+        // let an already-expired timeout poll the send future first.
+        let stream = framed.as_mut().unwrap();
+        let send_result = {
+            let send = stream.send(attempt.frame_bytes.clone());
+            tokio::pin!(send);
+            tokio::time::timeout_at(
+                send_deadline,
+                std::future::poll_fn(|cx| {
+                    if tokio::time::Instant::now() >= send_deadline {
+                        std::task::Poll::Ready(Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "outbound send validity budget elapsed",
+                        )))
+                    } else {
+                        std::future::Future::poll(send.as_mut(), cx)
+                            .map(|result| result.map_err(std::io::Error::other))
+                    }
+                }),
+            )
+            .await
+        };
+        if let Err(err) = send_result
+            .map_err(|_| "send timeout (validity budget elapsed)".to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+        {
+            eprintln!(
+                "[OUTBOUND-WORKER] Send to peer {} failed: {}; resetting connection, backing off {:?}",
+                peer_identity, err, current_backoff
+            );
+            // If the failure was due to send deadline expiration, record as expired immediately
+            if tokio::time::Instant::now() >= send_deadline {
+                let _ = owner.record_attempt_expired(
+                    &attempt.recipient_identity,
+                    &attempt.message_id,
+                    attempt.sequence_dot,
+                );
+            }
+            framed = None;
+            tokio::select! {
+                _ = tokio::time::sleep(current_backoff) => {},
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+            current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+            continue;
+        }
+
+        // 4. Await ACK
+        let ack_bytes = match tokio::time::timeout(ACK_TIMEOUT, stream.next()).await {
+            Ok(Some(Ok(bytes))) => bytes,
+            Ok(Some(Err(e))) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Codec error reading ACK from {}: {}",
+                    peer_identity, e
+                );
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+            Ok(None) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Connection closed by peer {} before ACK",
+                    peer_identity
+                );
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+            Err(_) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] ACK timeout (2s) from peer {}",
+                    peer_identity
+                );
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        };
+
+        // 5. Decode & validate ACK
+        let ack = match MeshAckMessage::decode(ack_bytes.as_slice()) {
+            Ok(msg) => msg,
+            Err(e) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Malformed ACK protobuf from {}: {}",
+                    peer_identity, e
+                );
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                continue;
+            }
+        };
+
+        if ack.ack_message_id != attempt.message_id || ack.sequence_dot != attempt.sequence_dot {
+            eprintln!(
+                "[OUTBOUND-WORKER] ACK binding mismatch from {}: expected msg={}, dot={}; received msg={}, dot={}",
+                peer_identity, attempt.message_id, attempt.sequence_dot, ack.ack_message_id, ack.sequence_dot
+            );
+            framed = None;
+            tokio::select! {
+                _ = tokio::time::sleep(current_backoff) => {},
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+            current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+            continue;
+        }
+
+        if ack.status != MeshStatus::Accepted as i32 {
+            eprintln!(
+                "[OUTBOUND-WORKER] Peer {} rejected message {} dot {}: status={}, error={}",
+                peer_identity,
+                attempt.message_id,
+                attempt.sequence_dot,
+                ack.status,
+                ack.error_detail
+            );
+            framed = None;
+            tokio::select! {
+                _ = tokio::time::sleep(current_backoff) => {},
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() {
+                        break;
+                    }
+                }
+            }
+            current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+            continue;
+        }
+
+        // 6. Record Authenticated ACK (releases Mutex immediately)
+        match owner.record_authenticated_ack(
+            &peer_identity,
+            &attempt.message_id,
+            attempt.sequence_dot,
+            ack.status,
+        ) {
+            Ok(AckOutcome::Recorded) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Successfully delivered and journaled ACK for peer {} dot={}",
+                    peer_identity, attempt.sequence_dot
+                );
+                current_backoff = INITIAL_BACKOFF;
+            }
+            Ok(AckOutcome::AlreadyRecorded) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Duplicate ACK already recorded for peer {} dot={}",
+                    peer_identity, attempt.sequence_dot
+                );
+                current_backoff = INITIAL_BACKOFF;
+            }
+            Err(e) => {
+                eprintln!(
+                    "[OUTBOUND-WORKER] Failed to journal ACK for peer {}: {}",
+                    peer_identity, e
+                );
+                framed = None;
+                tokio::select! {
+                    _ = tokio::time::sleep(current_backoff) => {},
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                }
+                current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+enum PeerDotAllocator {
+    OutboundOwner(Arc<kargus_mesh::outbound_work::OutboundWorkOwner>),
+    Shared(Arc<tokio::sync::Mutex<HashMap<String, u64>>>),
+}
+
+impl PeerDotAllocator {
+    pub async fn next_dot(&self, peer_id: &str) -> u64 {
+        match self {
+            PeerDotAllocator::OutboundOwner(owner) => {
+                owner.allocate_sequence_dot(peer_id).unwrap_or_else(|_| {
+                    owner.current_recipient_dot(peer_id).saturating_add(1)
+                })
+            }
+            PeerDotAllocator::Shared(map) => {
+                let mut guard = map.lock().await;
+                let dot = guard.entry(peer_id.to_string()).or_insert(0);
+                *dot = dot.saturating_add(1);
+                *dot
+            }
+        }
+    }
+}
+
+async fn run_relay_peer_worker(
+    peer_identity: String,
+    peer_addr: SocketAddr,
+    local_spiffe_id: String,
+    connector: tokio_rustls::TlsConnector,
+    mut relay_rx: tokio::sync::mpsc::Receiver<kargus_mesh::types::AdmittedEvidence>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    dot_allocator: PeerDotAllocator,
+) {
+    use futures_util::{SinkExt, StreamExt};
+    use kargus_mesh::codec::MeshLengthPrefixedCodec;
+    use kargus_mesh::types::proto::{EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus};
+    use prost::Message;
+    use rustls::pki_types::ServerName;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+    use tokio_util::codec::Framed;
+
+    const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+    const SEND_TIMEOUT: Duration = Duration::from_secs(2);
+    const ACK_TIMEOUT: Duration = Duration::from_secs(2);
+    const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
+    const MAX_BACKOFF: Duration = Duration::from_secs(5);
+
+    let server_name = match ServerName::try_from("kargus.mesh".to_string()) {
+        Ok(name) => name,
+        Err(e) => {
+            eprintln!(
+                "[RELAY-WORKER] Invalid server name for {}: {}",
+                peer_identity, e
+            );
+            return;
+        }
+    };
+
+    let mut framed: Option<
+        Framed<tokio_rustls::client::TlsStream<TcpStream>, MeshLengthPrefixedCodec>,
+    > = None;
+    let local_incarnation = kargus_mesh::outbound_attempt::incarnation().unwrap_or(1);
+    let mut current_backoff = INITIAL_BACKOFF;
+
+    loop {
+        if *shutdown_rx.borrow() {
+            break;
+        }
+
+        let admitted = tokio::select! {
+            _ = shutdown_rx.changed() => {
+                if *shutdown_rx.borrow() {
+                    break;
+                }
+                continue;
+            }
+            item = relay_rx.recv() => {
+                match item {
+                    Some(item) => item,
+                    None => break,
+                }
+            }
+        };
+
+        // 1. Check if evidence has expired before transmission.
+        // For forwarded evidence, compute expiry against the local arrival timestamp (t_r)
+        // using the payload's declared TTL, avoiding illegal cross-host monotonic clock subtraction.
+        let now = match kargus_common::try_monotonic_now_ns() {
+            Ok(t) if t > 0 => t,
+            _ => {
+                eprintln!(
+                    "[RELAY-WORKER] Monotonic clock unavailable; failing closed for relay peer {}",
+                    peer_identity
+                );
+                continue;
+            }
+        };
+
+        let is_expired = if admitted.receiver_arrival_timestamp_ns > 0 {
+            if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
+                let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
+                now >= relay_deadline
+            } else {
+                false
+            }
+        } else if admitted.original_observer_id == local_spiffe_id {
+            let validity = kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
+            validity > 0 && now >= validity
+        } else {
+            false
+        };
+
+        if is_expired {
+            eprintln!(
+                "[RELAY-WORKER] Dropping expired evidence for relay peer {} (now {})",
+                peer_identity, now
+            );
+            continue;
+        }
+
+        // 2. Decode original DSSE evidence envelope to relay IMMUTABLY (without re-signing)
+        let orig_evidence = match EvidenceObject::decode(admitted.dsse_envelope.as_slice()) {
+            Ok(ev) => ev,
+            Err(e) => {
+                eprintln!("[RELAY-WORKER] Failed to decode original DSSE envelope: {e}");
+                continue;
+            }
+        };
+
+        let current_dot = dot_allocator.next_dot(&peer_identity).await;
+        let now_ns = match kargus_common::try_monotonic_now_ns() {
+            Ok(t) if t > 0 => t,
+            _ => {
+                eprintln!(
+                    "[RELAY-WORKER] Monotonic clock unavailable; failing closed for relay peer {}",
+                    peer_identity
+                );
+                continue;
+            }
+        };
+        let msg = MeshEvidenceMessage {
+            header: Some(MeshHeader {
+                message_id: admitted.message_id.clone(),
+                sender_spiffe_id: local_spiffe_id.clone(),
+                recipient_spiffe_id: peer_identity.clone(),
+                sequence_dot: current_dot,
+                sender_incarnation: local_incarnation,
+                send_timestamp_ns: now_ns,
+            }),
+            evidence: Some(orig_evidence),
+            payload_digest: admitted.payload_digest.to_vec(),
+            trace_id: format!("{}-relay", admitted.message_id),
+        };
+
+        let mut frame_bytes = Vec::with_capacity(msg.encoded_len());
+        if let Err(e) = msg.encode(&mut frame_bytes) {
+            eprintln!("[RELAY-WORKER] Failed to encode relay frame: {e}");
+            continue;
+        }
+
+        // 3. Connect or reuse persistent mTLS connection
+        loop {
+            if *shutdown_rx.borrow() {
+                return;
+            }
+
+            // Check if attempt has expired during reconnection backoff
+            let now = match kargus_common::try_monotonic_now_ns() {
+                Ok(t) if t > 0 => t,
+                _ => {
+                    eprintln!(
+                        "[RELAY-WORKER] Monotonic clock unavailable during retry; aborting attempt for {}",
+                        peer_identity
+                    );
+                    break;
+                }
+            };
+            let is_expired = if admitted.receiver_arrival_timestamp_ns > 0 {
+                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
+                    let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
+                    now >= relay_deadline
+                } else {
+                    false
+                }
+            } else if admitted.original_observer_id == local_spiffe_id {
+                let validity = kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
+                validity > 0 && now >= validity
+            } else {
+                false
+            };
+            if is_expired {
+                eprintln!(
+                    "[RELAY-WORKER] Dropping expired evidence for relay peer {} during reconnection",
+                    peer_identity
+                );
+                break;
+            }
+
+            if framed.is_none() {
+                match tokio::time::timeout(CONNECT_TIMEOUT, async {
+                    let tcp = TcpStream::connect(peer_addr).await?;
+                    let tls = connector.connect(server_name.clone(), tcp).await?;
+                    Ok::<_, std::io::Error>(Framed::new(tls, MeshLengthPrefixedCodec))
+                })
+                .await
+                {
+                    Ok(Ok(transport)) => {
+                        framed = Some(transport);
+                        current_backoff = INITIAL_BACKOFF;
+                    }
+                    Ok(Err(e)) => {
+                        eprintln!(
+                            "[RELAY-WORKER] Connection to {} ({}) failed: {}. Retrying in {:?}...",
+                            peer_identity, peer_addr, e, current_backoff
+                        );
+                        tokio::select! {
+                            _ = tokio::time::sleep(current_backoff) => {},
+                            _ = shutdown_rx.changed() => {
+                                if *shutdown_rx.borrow() { break; }
+                            }
+                        }
+                        current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                    Err(_) => {
+                        eprintln!(
+                            "[RELAY-WORKER] Connection to {} ({}) timed out. Retrying in {:?}...",
+                            peer_identity, peer_addr, current_backoff
+                        );
+                        tokio::select! {
+                            _ = tokio::time::sleep(current_backoff) => {},
+                            _ = shutdown_rx.changed() => {
+                                if *shutdown_rx.borrow() { break; }
+                            }
+                        }
+                        current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                        continue;
+                    }
+                }
+            }
+
+            let transport = framed.as_mut().unwrap();
+
+            // Re-verify deadline immediately post-connect before transmission
+            let now_post_conn = match kargus_common::try_monotonic_now_ns() {
+                Ok(t) if t > 0 => t,
+                _ => {
+                    eprintln!(
+                        "[RELAY-WORKER] Monotonic clock unavailable post-connect; aborting send to {}",
+                        peer_identity
+                    );
+                    break;
+                }
+            };
+            let is_expired_post_conn = if admitted.receiver_arrival_timestamp_ns > 0 {
+                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
+                    let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
+                    now_post_conn >= relay_deadline
+                } else {
+                    false
+                }
+            } else if admitted.original_observer_id == local_spiffe_id {
+                let validity = kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
+                validity > 0 && now_post_conn >= validity
+            } else {
+                false
+            };
+            if is_expired_post_conn {
+                eprintln!(
+                    "[RELAY-WORKER] Evidence expired during connection handshake to {}; dropping frame",
+                    peer_identity
+                );
+                break;
+            }
+
+            // 4. Transmit frame
+            match tokio::time::timeout(SEND_TIMEOUT, transport.send(frame_bytes.clone())).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    eprintln!(
+                        "[RELAY-WORKER] Send to {} failed: {}. Reconnecting...",
+                        peer_identity, e
+                    );
+                    framed = None;
+                    tokio::select! {
+                        _ = tokio::time::sleep(current_backoff) => {},
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() { break; }
+                        }
+                    }
+                    current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                    continue;
+                }
+                Err(_) => {
+                    eprintln!(
+                        "[RELAY-WORKER] Send to {} timed out. Reconnecting...",
+                        peer_identity
+                    );
+                    framed = None;
+                    tokio::select! {
+                        _ = tokio::time::sleep(current_backoff) => {},
+                        _ = shutdown_rx.changed() => {
+                            if *shutdown_rx.borrow() { break; }
+                        }
+                    }
+                    current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+                    continue;
+                }
+            }
+
+            // 5. Read ACK
+            match tokio::time::timeout(ACK_TIMEOUT, transport.next()).await {
+                Ok(Some(Ok(ack_bytes))) => match MeshAckMessage::decode(ack_bytes.as_slice()) {
+                    Ok(ack) => {
+                        if ack.ack_message_id != admitted.message_id {
+                            eprintln!(
+                                "[RELAY-WORKER] ACK message_id mismatch from {}: expected {}, got {}. Discarding stale ACK and retrying...",
+                                peer_identity, admitted.message_id, ack.ack_message_id
+                            );
+                            framed = None;
+                            continue;
+                        }
+                        if ack.sequence_dot != current_dot {
+                            eprintln!(
+                                "[RELAY-WORKER] ACK sequence_dot mismatch from {}: expected {}, got {}. Discarding stale ACK and retrying...",
+                                peer_identity, current_dot, ack.sequence_dot
+                            );
+                            framed = None;
+                            continue;
+                        }
+                        if ack.status == MeshStatus::Accepted as i32 {
+                            eprintln!(
+                                "[RELAY-WORKER] Successfully relayed msg_id={} origin={} to peer {} (dot={})",
+                                admitted.message_id, admitted.original_observer_id, peer_identity, current_dot
+                            );
+                            // Monotonic dot advanced via dot_allocator
+                            break;
+                        } else {
+                            eprintln!(
+                                "[RELAY-WORKER] Peer {} rejected relay msg_id={}: status={} ({})",
+                                peer_identity, admitted.message_id, ack.status, ack.error_detail
+                            );
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[RELAY-WORKER] Failed to decode ACK from {}: {}. Reconnecting...",
+                            peer_identity, e
+                        );
+                        framed = None;
+                    }
+                },
+                Ok(Some(Err(e))) => {
+                    eprintln!(
+                        "[RELAY-WORKER] Transport error reading ACK from {}: {}. Reconnecting...",
+                        peer_identity, e
+                    );
+                    framed = None;
+                }
+                Ok(None) => {
+                    eprintln!(
+                        "[RELAY-WORKER] Connection closed by {} while awaiting ACK. Reconnecting...",
+                        peer_identity
+                    );
+                    framed = None;
+                }
+                Err(_) => {
+                    eprintln!(
+                        "[RELAY-WORKER] Timeout awaiting ACK from {}. Reconnecting...",
+                        peer_identity
+                    );
+                    framed = None;
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(current_backoff) => {},
+                _ = shutdown_rx.changed() => {
+                    if *shutdown_rx.borrow() { break; }
+                }
+            }
+            current_backoff = (current_backoff * 2).min(MAX_BACKOFF);
+        }
+    }
 }

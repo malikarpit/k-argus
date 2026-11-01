@@ -724,6 +724,30 @@ impl OutboundWorkOwner {
         Ok(min_dots)
     }
 
+    /// Allocates the next sequence dot for a recipient peer.
+    /// Synchronizes dot sequences between direct outbound delivery and mesh relaying.
+    pub fn allocate_sequence_dot(&self, recipient_id: &str) -> io::Result<u64> {
+        let mut state = self.lock().map_err(|e| io::Error::other(format!("{e:?}")))?;
+        let dot = state
+            .recipient_dots
+            .get(recipient_id)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("sequence dot overflow"))?;
+        state.recipient_dots.insert(recipient_id.to_string(), dot);
+        Ok(dot)
+    }
+
+    /// Returns the highest known sequence dot allocated for a recipient peer.
+    pub fn current_recipient_dot(&self, recipient_id: &str) -> u64 {
+        if let Ok(state) = self.lock() {
+            state.recipient_dots.get(recipient_id).copied().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
     /// Returns the single next unresolved attempt for the specified peer, ordered by
     /// sequence dot ascending. Releases the mutex lock immediately after reading the frame.
     pub fn next_pending_attempt_for_peer(
