@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-generate_sbom.py — Automated Dual-Format SBOM Generator & In-Toto SLSA Level 3 Provenance Signer
+generate_sbom.py — Dual-Format SBOM Generator & Explicit Offline DSSE Signer
 Conforms to ADR-0004, ADR-0005, ADR-0012, ADR-0013, ADR-0016, and Day 25 Invariants (INV-SC-01..06).
 
 Generates:
 1. dist/sbom-cyclonedx.json (CycloneDX v1.5 JSON)
 2. dist/sbom-spdx.spdx (SPDX v2.3 Tag-Value)
-3. dist/provenance-attestation.json (In-toto SLSA Level 3 DSSE envelope)
+3. dist/provenance-attestation.json (in-toto DSSE envelope when explicitly configured)
 4. dist/release.pub (Ed25519 public key hex)
 """
 
@@ -18,17 +18,144 @@ import hashlib
 import base64
 import argparse
 import subprocess
+import selectors
+import signal
+import stat
+import tempfile
+import time
+from pathlib import Path
 from datetime import datetime, timezone
 import tomllib
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.exceptions import InvalidSignature
+
+if __package__:
+    from .release_policy import POLICY_PATH, load_revocations, validate_signer
+else:
+    from release_policy import POLICY_PATH, load_revocations, validate_signer
 
 CANONICAL_TIMESTAMP = "2026-10-11T12:00:00Z"
 DSSE_PAYLOAD_TYPE = "application/vnd.in-toto+json"
 IN_TOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v0.1"
 SLSA_PREDICATE_TYPE = "https://slsa.dev/provenance/v0.2"
 
-# Deterministic seed for reproducible release key generation (ADR-0016 air-gapped reproducibility)
-RELEASE_KEY_SEED = hashlib.blake2s(b"KARGUS_CANONICAL_RELEASE_SIGNING_KEY_DAY25").digest()
+MAX_STATEMENT_BYTES = 4 * 1024 * 1024
+MAX_SIGNER_RESPONSE_BYTES = 1024
+SIGNER_TIMEOUT_SECONDS = 10
+SBOM_OUTPUTS = ("sbom-cyclonedx.json", "sbom-spdx.spdx")
+SIGNED_OUTPUTS = ("release.pub", "provenance-attestation.json")
+
+
+class SigningError(Exception):
+    """A public error code; never include helper output or private key contents."""
+
+
+def _strict_response(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise SigningError("INVALID_SIGNER_RESPONSE")
+        result[key] = value
+    return result
+
+
+def invoke_signer(signer_bin, key_file, expected_fingerprint, statement_bytes):
+    """Bound public stdin/stdout/stderr and wall time without a shell or PATH lookup."""
+    if not 0 < len(statement_bytes) <= MAX_STATEMENT_BYTES:
+        raise SigningError("STATEMENT_SIZE_LIMIT")
+    if not os.path.isabs(signer_bin) or not os.path.isfile(signer_bin) or not os.access(signer_bin, os.X_OK):
+        raise SigningError("INVALID_SIGNER_EXECUTABLE")
+    if not os.path.isabs(key_file):
+        raise SigningError("KEY_PATH_MUST_BE_ABSOLUTE")
+    if not isinstance(expected_fingerprint, str) or len(expected_fingerprint) != 64 or any(
+        c not in "0123456789abcdef" for c in expected_fingerprint
+    ):
+        raise SigningError("INVALID_EXPECTED_FINGERPRINT")
+    try:
+        if expected_fingerprint in load_revocations():
+            raise SigningError("REVOKED_SIGNER")
+    except ValueError:
+        raise SigningError("INVALID_REVOCATION_POLICY") from None
+
+    command = [signer_bin, "--signing-key-file", key_file,
+               "--expected-signer-sha256", expected_fingerprint,
+               "--revocation-policy", str(POLICY_PATH)]
+    try:
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, start_new_session=True)
+    except OSError:
+        raise SigningError("SIGNER_START_FAILED") from None
+    output = bytearray()
+    error_count = 0
+    offset = 0
+    deadline = time.monotonic() + SIGNER_TIMEOUT_SECONDS
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream, event in ((process.stdin, selectors.EVENT_WRITE),
+                                  (process.stdout, selectors.EVENT_READ),
+                                  (process.stderr, selectors.EVENT_READ)):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, event)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise SigningError("SIGNER_TIMEOUT")
+                for ready, event in selector.select(remaining):
+                    stream = ready.fileobj
+                    if event & selectors.EVENT_WRITE:
+                        try:
+                            count = os.write(stream.fileno(), statement_bytes[offset:offset + 4096])
+                        except BrokenPipeError:
+                            count = 0
+                        offset += count
+                        if count == 0 or offset == len(statement_bytes):
+                            selector.unregister(stream)
+                            stream.close()
+                    else:
+                        chunk = os.read(stream.fileno(), 4096)
+                        if not chunk:
+                            selector.unregister(stream)
+                            stream.close()
+                        elif stream is process.stdout:
+                            output.extend(chunk)
+                            if len(output) > MAX_SIGNER_RESPONSE_BYTES:
+                                raise SigningError("SIGNER_RESPONSE_LIMIT")
+                        else:
+                            error_count += len(chunk)
+                            if error_count > MAX_SIGNER_RESPONSE_BYTES:
+                                raise SigningError("SIGNER_ERROR_LIMIT")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SigningError("SIGNER_TIMEOUT")
+            if process.wait(timeout=remaining) != 0 or offset != len(statement_bytes):
+                raise SigningError("SIGNER_FAILED")
+        response = json.loads(output, object_pairs_hook=_strict_response)
+        if not isinstance(response, dict) or set(response) != {"public_key", "signature"}:
+            raise SigningError("INVALID_SIGNER_RESPONSE")
+        for name, length in (("public_key", 64), ("signature", 128)):
+            value = response[name]
+            if not isinstance(value, str) or len(value) != length or any(c not in "0123456789abcdef" for c in value):
+                raise SigningError("INVALID_SIGNER_RESPONSE")
+        pub_bytes = bytes.fromhex(response["public_key"])
+        sig_bytes = bytes.fromhex(response["signature"])
+        validate_signer(pub_bytes, expected_fingerprint)
+        ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes).verify(
+            sig_bytes, compute_pae(DSSE_PAYLOAD_TYPE, statement_bytes))
+        return pub_bytes, sig_bytes
+    except subprocess.TimeoutExpired:
+        raise SigningError("SIGNER_TIMEOUT") from None
+    except (ValueError, UnicodeError, InvalidSignature):
+        raise SigningError("SIGNER_RESPONSE_VERIFICATION_FAILED") from None
+    finally:
+        # Terminate the isolated process group even if a broken helper left pipe-holding children.
+        if process.returncode is None:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.wait()
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
 
 def get_git_commit(repo_root: str) -> str:
     try:
@@ -230,16 +357,7 @@ def compute_pae(payload_type: str, payload_bytes: bytes) -> bytes:
     type_bytes = payload_type.encode("utf-8")
     return b"DSSEv1 %d %b %d %b" % (len(type_bytes), type_bytes, len(payload_bytes), payload_bytes)
 
-def generate_in_toto_slsa_attestation(repo_root: str, git_commit: str, dist_dir: str):
-    private_key = ed25519.Ed25519PrivateKey.from_private_bytes(RELEASE_KEY_SEED)
-    public_key = private_key.public_key()
-    pub_bytes = public_key.public_bytes_raw()
-    pub_hex = pub_bytes.hex()
-
-    # Save release.pub for air-gapped verification
-    with open(os.path.join(dist_dir, "release.pub"), "w", encoding="utf-8") as f:
-        f.write(pub_hex)
-
+def build_statement(repo_root: str, git_commit: str, dist_dir: str):
     # Calculate subject digests
     binaries = [
         "kargus-loader",
@@ -338,74 +456,102 @@ def generate_in_toto_slsa_attestation(repo_root: str, git_commit: str, dist_dir:
         }
     }
 
-    canonical_statement_bytes = json.dumps(statement, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    b64_payload = base64.b64encode(canonical_statement_bytes).decode("ascii")
+    return json.dumps(statement, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
-    # Sign PAE
-    pae_bytes = compute_pae(DSSE_PAYLOAD_TYPE, canonical_statement_bytes)
-    sig_bytes = private_key.sign(pae_bytes)
-    b64_sig = base64.b64encode(sig_bytes).decode("ascii")
 
-    keyid = hashlib.sha256(pub_bytes).hexdigest()[:16]
+def check_destination(dist_dir, outputs):
+    if os.path.lexists(dist_dir):
+        metadata = os.lstat(dist_dir)
+        if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022:
+            raise SigningError("UNSAFE_OUTPUT_DIRECTORY")
+        for name in outputs:
+            if os.path.lexists(os.path.join(dist_dir, name)):
+                raise SigningError("OUTPUT_ALREADY_EXISTS")
 
-    envelope = {
-        "payloadType": DSSE_PAYLOAD_TYPE,
-        "payload": b64_payload,
-        "signatures": [
-            {
-                "keyid": keyid,
-                "sig": b64_sig
-            }
-        ]
-    }
 
-    attestation_path = os.path.join(dist_dir, "provenance-attestation.json")
-    with open(attestation_path, "w", encoding="utf-8") as f:
-        json.dump(envelope, f, indent=2, sort_keys=True)
-    return len(subjects)
+def publish_outputs(staging_dir, dist_dir, outputs):
+    """Publish complete files without overwrite. This is not a bundle transaction."""
+    try:
+        os.mkdir(dist_dir, 0o700)
+    except FileExistsError:
+        pass
+    descriptor = os.open(dist_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        metadata = os.fstat(descriptor)
+        if metadata.st_uid != os.geteuid() or metadata.st_mode & 0o022:
+            raise SigningError("UNSAFE_OUTPUT_DIRECTORY")
+        # Check every name before the first publication, then O_EXCL-equivalent links close races.
+        for name in SBOM_OUTPUTS + SIGNED_OUTPUTS:
+            try:
+                os.stat(name, dir_fd=descriptor, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            raise SigningError("OUTPUT_ALREADY_EXISTS")
+        for name in outputs:
+            os.link(os.path.join(staging_dir, name), name, dst_dir_fd=descriptor,
+                    follow_symlinks=False)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate Dual-Format SBOM and SLSA Level 3 Provenance")
+    parser = argparse.ArgumentParser(description="Generate dual SBOMs and explicitly configured offline DSSE signatures")
     parser.add_argument("--workspace", default=".", help="Workspace root directory")
     parser.add_argument("--dist", default="dist", help="Output dist directory")
+    parser.add_argument("--signer-bin", help="Absolute path to kargus-release-sign")
+    parser.add_argument("--signing-key-file", help="Absolute path to externally provisioned raw 32-byte release seed")
+    parser.add_argument("--expected-signer-sha256", help="Independently trusted full SHA-256 of raw public key")
+    parser.add_argument("--sbom-only", action="store_true", help="Inventory only; no signer or attestation")
     args = parser.parse_args()
 
     repo_root = os.path.abspath(args.workspace)
     dist_dir = os.path.abspath(args.dist)
-    os.makedirs(dist_dir, exist_ok=True)
-
-    print("=" * 70)
-    print("▶ K-ARGUS Day 25: Automated Dual SBOM & SLSA Level 3 Provenance Generator")
-    print("=" * 70)
-
-    git_commit = get_git_commit(repo_root)
-    print(f"  Canonical Git Commit:   {git_commit}")
-
-    lock_path = os.path.join(repo_root, "Cargo.lock")
-    packages = parse_cargo_lock(lock_path)
-    extra_comps = get_c_cpp_bpf_components(repo_root)
-
-    total_pkgs = len(packages) + len(extra_comps)
-    print(f"  Extracted Components:   {total_pkgs} ({len(packages)} Cargo, {len(extra_comps)} C/C++/BPF/Protobuf)")
-
-    cdx_path = os.path.join(dist_dir, "sbom-cyclonedx.json")
-    cdx_count = generate_cyclonedx_json(packages, extra_comps, cdx_path)
-    print(f"  [PASS] CycloneDX v1.5 JSON: {cdx_path} ({cdx_count} components)")
-
-    spdx_path = os.path.join(dist_dir, "sbom-spdx.spdx")
-    spdx_count = generate_spdx_tag_value(packages, extra_comps, spdx_path)
-    print(f"  [PASS] SPDX v2.3 Tag-Value:  {spdx_path} ({spdx_count} components)")
-
-    assert cdx_count == spdx_count, "INV-SC-06 DualFormatSync desynchronization detected!"
-
-    subj_count = generate_in_toto_slsa_attestation(repo_root, git_commit, dist_dir)
-    attest_path = os.path.join(dist_dir, "provenance-attestation.json")
-    print(f"  [PASS] In-Toto SLSA DSSE:   {attest_path} ({subj_count} subjects, signed via Ed25519)")
-    print(f"  [PASS] Public Release Key:  {os.path.join(dist_dir, 'release.pub')}")
-
-    print("=" * 70)
-    print("  ✔ DUAL SBOM & SLSA LEVEL 3 PROVENANCE GENERATION COMPLETE")
-    print("=" * 70)
+    signing_options = (args.signer_bin, args.signing_key_file, args.expected_signer_sha256)
+    if args.sbom_only and any(signing_options):
+        parser.error("--sbom-only cannot be combined with signing options")
+    if not args.sbom_only and not all(signing_options):
+        parser.error("signing requires --signer-bin, --signing-key-file, and --expected-signer-sha256")
+    try:
+        outputs = SBOM_OUTPUTS if args.sbom_only else SBOM_OUTPUTS + SIGNED_OUTPUTS
+        # Even inventory-only runs refuse stale signed outputs beside the new inventory.
+        check_destination(dist_dir, SBOM_OUTPUTS + SIGNED_OUTPUTS)
+        git_commit = get_git_commit(repo_root)
+        statement_bytes = pub_bytes = sig_bytes = None
+        if not args.sbom_only:
+            statement_bytes = build_statement(repo_root, git_commit, dist_dir)
+            pub_bytes, sig_bytes = invoke_signer(*signing_options, statement_bytes)
+        packages = parse_cargo_lock(os.path.join(repo_root, "Cargo.lock"))
+        extra_comps = get_c_cpp_bpf_components(repo_root)
+        # Sibling staging keeps hard-link publication on the destination filesystem.
+        with tempfile.TemporaryDirectory(prefix=".kargus-release-", dir=os.path.dirname(dist_dir)) as stage:
+            cdx_count = generate_cyclonedx_json(packages, extra_comps, os.path.join(stage, SBOM_OUTPUTS[0]))
+            spdx_count = generate_spdx_tag_value(packages, extra_comps, os.path.join(stage, SBOM_OUTPUTS[1]))
+            if cdx_count != spdx_count:
+                raise SigningError("SBOM_COMPONENT_MISMATCH")
+            if not args.sbom_only:
+                Path(stage, "release.pub").write_text(pub_bytes.hex(), encoding="ascii")
+                envelope = {"payloadType": DSSE_PAYLOAD_TYPE,
+                            "payload": base64.b64encode(statement_bytes).decode("ascii"),
+                            "signatures": [{"keyid": hashlib.sha256(pub_bytes).hexdigest()[:16],
+                                            "sig": base64.b64encode(sig_bytes).decode("ascii")}]}
+                Path(stage, "provenance-attestation.json").write_text(
+                    json.dumps(envelope, indent=2, sort_keys=True), encoding="utf-8")
+            for name in outputs:
+                with open(os.path.join(stage, name), "rb") as staged:
+                    os.fsync(staged.fileno())
+            publish_outputs(stage, dist_dir, outputs)
+        if args.sbom_only:
+            print("SBOM_ONLY_COMPLETE: inventory generated; no signing performed")
+        else:
+            print("DSSE_SIGNING_COMPLETE: signer possession and byte integrity verified")
+            print("Artifact correctness, SLSA compliance, and release acceptance require separate validation.")
+        return 0
+    except SigningError as error:
+        print(f"component=release-generator outcome=failed error_code={error}", file=sys.stderr)
+    except OSError:
+        print("component=release-generator outcome=failed error_code=OUTPUT_IO_FAILURE "
+              "detail=output_may_be_incomplete_preexisting_files_preserved", file=sys.stderr)
+    return 1
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

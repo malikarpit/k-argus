@@ -21,6 +21,10 @@ import socket
 import tempfile
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.exceptions import InvalidSignature
+if __package__:
+    from tools.release.release_policy import validate_signer
+else:
+    from release_policy import validate_signer
 
 # Enforce Air-Gapped Zero-Telemetry Policy (ADR-0016)
 class NetworkAirGapViolation(Exception):
@@ -63,6 +67,11 @@ def verify_dsse_envelope(envelope_path: str, pubkey_hex: str):
         public_key = ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes)
     except Exception as e:
         return False, f"INVALID_PUBLIC_KEY: {e}", None
+
+    try:
+        validate_signer(pub_bytes)
+    except ValueError as e:
+        return False, str(e), None
 
     valid_sig_found = False
     for sig_entry in signatures:
@@ -272,7 +281,7 @@ def run_mutation_drills(envelope_path: str, pubkey_hex: str, cdx_path: str, spdx
     assert mutations_caught == mutations_tested, "Not all seeded mutations were caught!"
 
 def main():
-    parser = argparse.ArgumentParser(description="Air-Gapped Offline SLSA Level 3 Provenance Verifier")
+    parser = argparse.ArgumentParser(description="Offline DSSE signature and provenance artifact checks")
     parser.add_argument("--workspace", default=".", help="Workspace root directory")
     parser.add_argument("--sbom", default="dist/sbom-cyclonedx.json", help="Path to CycloneDX SBOM JSON")
     parser.add_argument("--spdx", default="dist/sbom-spdx.spdx", help="Path to SPDX Tag-Value SBOM")
@@ -319,7 +328,8 @@ def main():
     run_mutation_drills(args.attestation, pubkey_hex, args.sbom, args.spdx)
 
     print("=" * 70)
-    print("  ✔ ALL SLSA LEVEL 3 SUPPLY CHAIN & PROVENANCE CHECKS PASSED (100% OFFLINE)")
+    print("  ✔ SCOPED DSSE SIGNATURE AND PROVENANCE CHECKS PASSED (OFFLINE)")
+    print("  These checks do not establish SLSA compliance or release acceptance.")
     print("=" * 70)
 
 if __name__ == "__main__":

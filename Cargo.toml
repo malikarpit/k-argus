@@ -15,6 +15,7 @@ members = [
     "testbed/chaos",
     "testbed/fault",
     "tools/oracle",
+    "tools/release-signer",
 ]
 
 [workspace.package]

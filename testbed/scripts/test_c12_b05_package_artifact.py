@@ -12,7 +12,7 @@ Verifies:
 3. Kernel Feature Admission Predicate Phi_kernel (INV-PKG-04, ADR-0010)
 4. Dedicated Unprivileged Service Accounts & Conffiles (INV-PKG-03, INV-PKG-05)
 5. Bit-for-Bit Executable & Bytecode Checksum Binding (Zero Dummy Binaries)
-6. Cryptographic SLSA Level 3 Provenance & Dual SBOM Synchronicity (ADR-0004, ADR-0005, ADR-0013)
+6. DSSE signature verification & Dual SBOM Synchronicity (ADR-0004, ADR-0005, ADR-0013)
 7. Packaging & Supply Chain Negative Mutation Matrix (NEG-PKG-01..16, NEG-SC-01..16)
 8. Sealed Trial Manifest Generation & Adjudication Summary
 
@@ -216,7 +216,7 @@ def gate5_bit_for_bit_checksum_binding() -> None:
 
 
 def gate6_slsa_provenance_and_sbom() -> dict:
-    print("[*] Gate 6: Auditing SLSA Level 3 DSSE provenance and dual SBOM synchronicity...")
+    print("[*] Gate 6: Auditing DSSE provenance signature and dual SBOM synchronicity...")
     dist_dir = REPO_ROOT / "dist"
     attestation_path = dist_dir / "provenance-attestation.json"
     pubkey_path = dist_dir / "release.pub"
@@ -230,7 +230,12 @@ def gate6_slsa_provenance_and_sbom() -> dict:
 
     pubkey_hex = pubkey_path.read_text().strip()
     valid_sig, reason, statement = verify_dsse_envelope(str(attestation_path), pubkey_hex)
-    assert valid_sig, f"DSSE signature invalid: {reason}"
+    if not valid_sig:
+        raise RuntimeError(
+            "Historical provenance is not accepted as release evidence: "
+            f"{reason}. Enroll a replacement signer through the independent "
+            "production migration procedure before running the release gate."
+        )
     print(f"  [PASS] In-toto DSSE Ed25519 signature verified ({reason})")
 
     sync_ok, sync_msg = verify_dual_sbom_sync(str(cdx_path), str(spdx_path))
@@ -241,7 +246,7 @@ def gate6_slsa_provenance_and_sbom() -> dict:
     assert verified_subjects >= 10, f"Expected >= 10 verified subjects, got {verified_subjects}"
     print(f"  [PASS] Verified {verified_subjects} subjects bit-for-bit directly on disk")
 
-    print("  [PASS] Gate 6: SLSA Level 3 cryptographic provenance and dual SBOM verified.")
+    print("  [PASS] Gate 6: DSSE signature and dual-format SBOM verified.")
     return {
         "statement_type": statement.get("_type"),
         "predicate_type": statement.get("predicateType"),
@@ -326,7 +331,7 @@ def gate8_generate_manifest_and_adjudication(gate1_meta: dict, gate6_meta: dict)
             "pinned_offline_inputs_only": True,
             "real_binaries_and_bpf_bytecode": True,
             "dual_sbom_cyclonedx_spdx_synchronized": True,
-            "slsa_provenance_dsse_ed25519_verified": True,
+            "dsse_signature_verified": True,
             "zero_network_maintainer_scripts": True,
             "kernel_admission_mechanism_phi_kernel_verified": True,
             "dedicated_unprivileged_service_accounts_provisioned": True,
