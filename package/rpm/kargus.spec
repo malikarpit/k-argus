@@ -50,9 +50,16 @@ install -m 0644 bpf/*.bpf.o %{buildroot}%{_prefix}/lib/kargus/bpf/
 # Install Systemd Units
 install -m 0644 systemd/*.service %{buildroot}%{_unitdir}/
 
-# Install Configuration Templates
+# Install Configuration Templates & Environment Files
 install -m 0640 config/kargus.conf %{buildroot}%{_sysconfdir}/kargus/kargus.conf
 install -m 0640 config/policy.json %{buildroot}%{_sysconfdir}/kargus/policy.json
+for envfile in obs pep assess auth mesh loader; do
+    if [ -f systemd/kargus-${envfile}.env.example ]; then
+        install -m 0640 systemd/kargus-${envfile}.env.example %{buildroot}%{_sysconfdir}/kargus/kargus-${envfile}.env
+    elif [ -f deploy/systemd/kargus-${envfile}.env.example ]; then
+        install -m 0640 deploy/systemd/kargus-${envfile}.env.example %{buildroot}%{_sysconfdir}/kargus/kargus-${envfile}.env
+    fi
+done
 
 %pre
 # Pre-install sanity check: evaluate kernel admission gate (ADR-0010)
@@ -103,6 +110,7 @@ rm -f /run/kargus/*.sock 2>/dev/null || true
 %dir %attr(0700, root, root) %{_sysconfdir}/kargus/keys
 %config(noreplace) %attr(0640, root, kargus) %{_sysconfdir}/kargus/kargus.conf
 %config(noreplace) %attr(0640, root, kargus) %{_sysconfdir}/kargus/policy.json
+%config(noreplace) %attr(0640, root, kargus) %{_sysconfdir}/kargus/kargus-*.env
 %dir %attr(0750, root, kargus) %{_sharedstatedir}/kargus
 %dir %attr(0750, _kargus-pep, kargus) %{_sharedstatedir}/kargus/audit
 %dir %attr(0750, _kargus-assess, kargus) %{_sharedstatedir}/kargus/state

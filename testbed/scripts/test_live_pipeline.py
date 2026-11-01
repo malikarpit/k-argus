@@ -114,14 +114,29 @@ class TestLivePipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.repo_root = Path(__file__).resolve().parent.parent.parent
-        cls.pep_bin = cls.repo_root / "target" / "debug" / "kargus-pep"
-        cls.auth_bin = cls.repo_root / "target" / "debug" / "kargus-auth"
+        pep_candidates = [
+            cls.repo_root / "target-linux" / "debug" / "kargus-pep",
+            cls.repo_root / "target" / "debug" / "kargus-pep",
+        ]
+        cls.pep_bin = pep_candidates[0] if pep_candidates[0].exists() else pep_candidates[1]
+
+        auth_candidates = [
+            cls.repo_root / "target-linux" / "debug" / "kargus-auth",
+            cls.repo_root / "target" / "debug" / "kargus-auth",
+        ]
+        cls.auth_bin = auth_candidates[0] if auth_candidates[0].exists() else auth_candidates[1]
+
         candidates = [
             cls.repo_root / "services" / "kargus-assess" / "build-linux" / "kargus-assess",
             cls.repo_root / "services" / "kargus-assess" / "build" / "kargus-assess",
         ]
         cls.assess_bin = candidates[0] if candidates[0].exists() else candidates[1]
-        cls.obs_bin = cls.repo_root / "target" / "debug" / "kargus-obs"
+
+        obs_candidates = [
+            cls.repo_root / "target-linux" / "debug" / "kargus-obs",
+            cls.repo_root / "target" / "debug" / "kargus-obs",
+        ]
+        cls.obs_bin = obs_candidates[0] if obs_candidates[0].exists() else obs_candidates[1]
 
         # Verify binaries exist
         for bin_name, bin_path in [

@@ -14,6 +14,7 @@ ExecStart=/usr/bin/kargus-assess \
     --ipc-socket /run/kargus-assess/obs.sock \
     --peer-socket /run/kargus-assess/mesh.sock \
     --proposal-socket /run/kargus-auth/proposals.sock \
+    --pep-socket /run/kargus/kargus-pep.sock \
     --desired-state /etc/kargus/desired-state.yaml \
     --allowed-peer-user _kargus-obs \
     --evidence-key-file ${KARGUS_OBS_VERIFY_KEY_FILE}
@@ -49,9 +50,10 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 SystemCallFilter=~@mount @reboot @swap @raw-io @privileged @debug
 
-# Resource Ceilings (ADR-0010)
-MemoryMax=64M
-CPUQuota=50%
+# Resource Ceilings (ADR-0010: steady-state <= 32MB host resident, bounded burst ceilings)
+MemoryHigh=24M
+MemoryMax=32M
+CPUQuota=20%
 LimitNOFILE=65536
 RuntimeDirectory=kargus-assess
 RuntimeDirectoryMode=0750

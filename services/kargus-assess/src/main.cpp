@@ -18,6 +18,8 @@
 #include <chrono>
 #include <fstream>
 #include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
 #include <pwd.h>
 #include <grp.h>
 #ifdef __linux__
@@ -30,7 +32,16 @@
 #include "blake3.h"
 
 namespace {
-void drop_privileges_if_root() {
+void enforce_no_new_privs() {
+#ifdef __linux__
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        std::cerr << "[FATAL] prctl(PR_SET_NO_NEW_PRIVS) failed: " << std::strerror(errno) << "\n";
+        std::exit(1);
+    }
+#endif
+}
+
+void drop_privileges() {
     if (getuid() != 0 && geteuid() != 0) {
         return;
     }
@@ -49,20 +60,30 @@ void drop_privileges_if_root() {
         }
     }
 
+    if (setgroups(0, nullptr) != 0) {
+        std::cerr << "[FATAL] setgroups(0, nullptr) failed: " << std::strerror(errno) << "\n";
+        std::exit(1);
+    }
     if (setgid(target_gid) != 0) {
-        std::cerr << "[SECURITY_WARN] setgid(" << target_gid << ") failed: " << std::strerror(errno) << "\n";
+        std::cerr << "[FATAL] setgid(" << target_gid << ") failed: " << std::strerror(errno) << "\n";
+        std::exit(1);
     }
     if (setuid(target_uid) != 0) {
-        std::cerr << "[SECURITY_WARN] setuid(" << target_uid << ") failed: " << std::strerror(errno) << "\n";
+        std::cerr << "[FATAL] setuid(" << target_uid << ") failed: " << std::strerror(errno) << "\n";
+        std::exit(1);
     }
+
+    if (geteuid() != target_uid || getuid() != target_uid) {
+        std::cerr << "[FATAL] Privilege drop verification failed: UID=" << getuid()
+                  << " eUID=" << geteuid() << " (target=" << target_uid << ")\n";
+        std::exit(1);
+    }
+
+    enforce_no_new_privs();
 }
 
-void enforce_no_new_privs() {
-#ifdef __linux__
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-        std::cerr << "[SECURITY_WARN] prctl(PR_SET_NO_NEW_PRIVS) failed: " << std::strerror(errno) << "\n";
-    }
-#endif
+void drop_privileges_if_root() {
+    drop_privileges();
 }
 } // namespace
 #include "kargus/assess/dag_engine.hpp"
@@ -120,6 +141,7 @@ void print_usage(const char* prog) {
               << "  --allowed-peer-mesh-user <NAME> Resolve and allow this mesh peer account\n"
               << "  --evidence-key-file <PATH>      Root-owned 32-byte Ed25519 public key; repeat for rotation\n"
               << "  --proposal-socket <PATH>        Path to Zone 3A authority proposal emission UDS\n"
+              << "  --pep-socket <PATH>             Path to Zone 3B target PEP actuation UDS\n"
               << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
               << "  --reconcile-interval-ms <MS>    Drift reconciliation scan interval in milliseconds (default: 500)\n"
               << "  --local-ipc-version <1|2>       Explicit local protocol; legacy v1 default, no downgrade\n"
@@ -448,41 +470,133 @@ inline std::vector<uint8_t> serialize_proposal_proto(
     return serialize_proposal_proto(proposal, to_anchor_info(event), target_challenge_nonce, required_target_incarnation);
 }
 
-void send_proposal_to_authority(
-    const std::string& socket_path,
-    const std::vector<uint8_t>& proposal_bytes
-) {
-    if (socket_path.empty()) return;
-    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return;
+static bool connect_with_timeout(int fd, const std::string& socket_path, uint32_t timeout_ms) {
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags != -1) {
+        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+
     struct sockaddr_un addr;
     std::memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     std::strncpy(addr.sun_path, socket_path.c_str(), sizeof(addr.sun_path) - 1);
-    if (::connect(fd, (struct sockaddr*)&addr, sizeof(addr)) == 0) {
-        uint32_t len = htonl(static_cast<uint32_t>(proposal_bytes.size()));
-        if (::write(fd, &len, 4) == 4 && ::write(fd, proposal_bytes.data(), proposal_bytes.size()) == static_cast<ssize_t>(proposal_bytes.size())) {
-            // Read back response from authority to complete request/response lifecycle (R-01)
-            uint32_t resp_len_be = 0;
-            if (::read(fd, &resp_len_be, 4) == 4) {
-                uint32_t resp_len = ntohl(resp_len_be);
-                if (resp_len > 0 && resp_len <= 1048576) {
-                    std::vector<uint8_t> resp_buf(resp_len);
-                    size_t total_read = 0;
-                    while (total_read < resp_len) {
-                        ssize_t n = ::read(fd, resp_buf.data() + total_read, resp_len - total_read);
-                        if (n <= 0) break;
-                        total_read += n;
-                    }
-                    if (total_read == resp_len) {
-                        std::cout << "[ASSESS->AUTH] Proposal evaluated by Authority; received minted capability token ("
-                                  << resp_len << " bytes)" << std::endl;
-                    }
+
+    int conn_res = ::connect(fd, (struct sockaddr*)&addr, sizeof(addr));
+    if (conn_res < 0) {
+        if (errno == EINPROGRESS) {
+            struct pollfd pfd;
+            pfd.fd = fd;
+            pfd.events = POLLOUT;
+            int poll_res = ::poll(&pfd, 1, static_cast<int>(timeout_ms));
+            if (poll_res <= 0 || !(pfd.revents & POLLOUT)) {
+                return false;
+            }
+            int so_error = 0;
+            socklen_t len = sizeof(so_error);
+            if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &len) < 0 || so_error != 0) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+
+    if (flags != -1) {
+        ::fcntl(fd, F_SETFL, flags);
+    }
+    return true;
+}
+
+std::vector<uint8_t> send_proposal_to_authority(
+    const std::string& socket_path,
+    const std::vector<uint8_t>& proposal_bytes,
+    uint32_t timeout_ms = 1000
+) {
+    std::vector<uint8_t> capability_token;
+    if (socket_path.empty() || proposal_bytes.empty()) return capability_token;
+    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return capability_token;
+
+    if (!connect_with_timeout(fd, socket_path, timeout_ms)) {
+        ::close(fd);
+        return capability_token;
+    }
+
+    uint32_t len = htonl(static_cast<uint32_t>(proposal_bytes.size()));
+    if (::write(fd, &len, 4) == 4 && ::write(fd, proposal_bytes.data(), proposal_bytes.size()) == static_cast<ssize_t>(proposal_bytes.size())) {
+        // Read back response from authority to complete request/response lifecycle (R-01)
+        uint32_t resp_len_be = 0;
+        if (::read(fd, &resp_len_be, 4) == 4) {
+            uint32_t resp_len = ntohl(resp_len_be);
+            if (resp_len > 0 && resp_len <= 1048576) {
+                capability_token.resize(resp_len);
+                size_t total_read = 0;
+                while (total_read < resp_len) {
+                    ssize_t n = ::read(fd, capability_token.data() + total_read, resp_len - total_read);
+                    if (n <= 0) break;
+                    total_read += n;
+                }
+                if (total_read == resp_len) {
+                    std::cout << "[ASSESS->AUTH] Proposal evaluated by Authority; received minted capability token ("
+                              << resp_len << " bytes)" << std::endl;
+                } else {
+                    capability_token.clear();
                 }
             }
         }
     }
     ::close(fd);
+    return capability_token;
+}
+
+bool send_capability_to_pep(
+    const std::string& socket_path,
+    const std::vector<uint8_t>& capability_token,
+    uint32_t timeout_ms = 1000
+) {
+    if (socket_path.empty() || capability_token.empty()) return false;
+    int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+
+    if (!connect_with_timeout(fd, socket_path, timeout_ms)) {
+        ::close(fd);
+        return false;
+    }
+
+    uint32_t len = htonl(static_cast<uint32_t>(capability_token.size()));
+    if (::write(fd, &len, 4) != 4 ||
+        ::write(fd, capability_token.data(), capability_token.size()) != static_cast<ssize_t>(capability_token.size())) {
+        ::close(fd);
+        return false;
+    }
+
+    uint32_t resp_len_be = 0;
+    if (::read(fd, &resp_len_be, 4) == 4) {
+        uint32_t resp_len = ntohl(resp_len_be);
+        if (resp_len >= 16 && resp_len <= 1048576) {
+            std::vector<uint8_t> resp_buf(resp_len);
+            size_t total_read = 0;
+            while (total_read < resp_len) {
+                ssize_t n = ::read(fd, resp_buf.data() + total_read, resp_len - total_read);
+                if (n <= 0) break;
+                total_read += n;
+            }
+            if (total_read == resp_len) {
+                int32_t outcome = ntohl(*reinterpret_cast<const int32_t*>(resp_buf.data()));
+                std::cout << "[ASSESS->PEP] Capability presented to PEP; outcome=" << outcome << std::endl;
+                ::close(fd);
+                return (outcome == 1);
+            }
+        }
+    }
+    ::close(fd);
+    return false;
 }
 
 uint64_t get_monotonic_time_ns() {
@@ -668,7 +782,8 @@ void run_continuous_reconciliation_cycle(
     kargus::assess::StateReconciler& reconciler,
     const std::string& prop_socket,
     uint64_t now_ns,
-    const std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister>* crdt_registers = nullptr
+    const std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister>* crdt_registers = nullptr,
+    const std::string& pep_socket = ""
 ) {
     if (crdt_registers != nullptr) {
         for (const auto& [entity, reg] : *crdt_registers) {
@@ -872,9 +987,12 @@ void run_continuous_reconciliation_cycle(
         synthetic_exec.mnt_ns_id = target_mnt_ns;
 
         auto proto_bytes = serialize_proposal_proto(drift_proposal, synthetic_exec);
-        send_proposal_to_authority(prop_socket, proto_bytes);
+        auto cap_token = send_proposal_to_authority(prop_socket, proto_bytes);
         std::cout << "[RECONCILER] Streamed corrective ActionProposalObject to Zone 3A authority at "
                   << prop_socket << "\n";
+        if (!cap_token.empty() && !pep_socket.empty()) {
+            send_capability_to_pep(pep_socket, cap_token);
+        }
     }
 }
 } // namespace
@@ -883,6 +1001,7 @@ int main(int argc, char* argv[]) {
     std::string ipc_socket;
     std::string peer_socket;
     std::string proposal_socket;
+    std::string pep_socket;
     std::string desired_state_file;
     std::string local_state_profile_path;
     uint32_t reconcile_interval_ms = 500;
@@ -956,6 +1075,9 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--proposal-socket" && i + 1 < argc) {
             proposal_socket = argv[++i];
             daemon_mode = true;
+        } else if (arg == "--pep-socket" && i + 1 < argc) {
+            pep_socket = argv[++i];
+            daemon_mode = true;
         } else if (arg == "--desired-state" && i + 1 < argc) {
             desired_state_file = argv[++i];
             daemon_mode = true;
@@ -976,7 +1098,7 @@ int main(int argc, char* argv[]) {
 
     if (demo_mode && (daemon_mode || !ipc_socket.empty() || allowed_uid.has_value() ||
                       !allowed_user.empty() || !evidence_key_files.empty() || !proposal_socket.empty() ||
-                      !desired_state_file.empty())) {
+                      !pep_socket.empty() || !desired_state_file.empty())) {
         std::cerr << "[ERROR] --demo cannot be combined with daemon or IPC options.\n";
         return kUsageError;
     }
@@ -986,6 +1108,12 @@ int main(int argc, char* argv[]) {
             const char* env_socket = std::getenv("KARGUS_PROPOSAL_SOCKET");
             if (env_socket != nullptr && *env_socket != '\0') {
                 proposal_socket = env_socket;
+            }
+        }
+        if (pep_socket.empty()) {
+            const char* env_pep = std::getenv("KARGUS_PEP_SOCKET");
+            if (env_pep != nullptr && *env_pep != '\0') {
+                pep_socket = env_pep;
             }
         }
         if (peer_socket.empty()) {
@@ -1145,10 +1273,39 @@ int main(int argc, char* argv[]) {
                     return kRuntimeUnavailable;
                 }
                 if (local_archive->recovered_pinned_records() != 0) {
-                    // Volatile retained/proof owners have not been restored.
-                    // Never orphan their pins and continue until FIFO fills.
-                    std::cerr << "[FATAL] error_code=PARTIAL_OR_UNKNOWN_EFFECT pin ownership recovery required\n";
-                    return kRuntimeUnavailable;
+                    const char* reset_env = std::getenv("KARGUS_RESET_RECOVERED_PINS");
+                    if (reset_env != nullptr && std::strcmp(reset_env, "1") == 0) {
+                        std::cerr << "[RECOVERY] Reconciling " << local_archive->recovered_pinned_records()
+                                  << " recovered pinned records from prior instance...\n";
+                        struct RecoveryCtx {
+                            kargus::assess::EvidenceArchive* archive;
+                            size_t unpinned_count{0};
+                            bool error{false};
+                        } ctx{local_archive.get(), 0, false};
+                        auto visit_status = local_archive->visit_committed([](void* user_data, const kargus::assess::EvidenceArchive::RecordView& view) -> bool {
+                            auto* c = static_cast<RecoveryCtx*>(user_data);
+                            for (std::uint32_t p = 0; p < view.pins; ++p) {
+                                if (c->archive->unpin(view.reference) == kargus::assess::EvidenceArchive::Status::kOk) {
+                                    c->unpinned_count++;
+                                } else {
+                                    c->error = true;
+                                    return false;
+                                }
+                            }
+                            return true;
+                        }, &ctx);
+                        if (visit_status != kargus::assess::EvidenceArchive::Status::kOk || ctx.error || local_archive->recovered_pinned_records() != 0) {
+                            std::cerr << "[FATAL] Pin ownership recovery failed; recovered_pinned_records="
+                                      << local_archive->recovered_pinned_records() << "\n";
+                            return kRuntimeUnavailable;
+                        }
+                        std::cerr << "[RECOVERY] Successfully reconciled " << ctx.unpinned_count << " orphaned pins; resuming safe startup.\n";
+                    } else {
+                        // Volatile retained/proof owners have not been restored.
+                        // Never orphan their pins and continue until FIFO fills.
+                        std::cerr << "[FATAL] error_code=PARTIAL_OR_UNKNOWN_EFFECT pin ownership recovery required (set KARGUS_RESET_RECOVERED_PINS=1 to clear orphaned volatile pins)\n";
+                        return kRuntimeUnavailable;
+                    }
                 }
                 local_participant = std::make_unique<kargus::assess::RuntimeReceivingParticipant>(
                     local_v2_graph, *local_archive, *local_retained);
@@ -1378,8 +1535,12 @@ int main(int argc, char* argv[]) {
                                                   << " rule_id=" << proposal.rule_id
                                                   << " human_override=" << proposal.require_human_override << "\n";
                                         if constexpr (!std::is_same_v<Event, kargus::assess::ParsedLifecycle>) {
-                                            if (!proposal_socket.empty())
-                                                send_proposal_to_authority(proposal_socket, serialize_proposal_proto(proposal, event));
+                                            if (!proposal_socket.empty()) {
+                                                auto cap_token = send_proposal_to_authority(proposal_socket, serialize_proposal_proto(proposal, event));
+                                                if (!cap_token.empty() && !pep_socket.empty()) {
+                                                    send_capability_to_pep(pep_socket, cap_token);
+                                                }
+                                            }
                                         }
                                     }
                                     if (reg.is_shield_triggered()) {
@@ -1543,9 +1704,12 @@ int main(int argc, char* argv[]) {
 
                                 if (!proposal_socket.empty()) {
                                     auto proto_bytes = serialize_proposal_proto(proposal, conn);
-                                    send_proposal_to_authority(proposal_socket, proto_bytes);
+                                    auto cap_token = send_proposal_to_authority(proposal_socket, proto_bytes);
                                     std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
                                               << proposal_socket << "\n";
+                                    if (!cap_token.empty() && !pep_socket.empty()) {
+                                        send_capability_to_pep(pep_socket, cap_token);
+                                    }
                                 }
                             }
 
@@ -1611,9 +1775,12 @@ int main(int argc, char* argv[]) {
 
                                 if (!proposal_socket.empty()) {
                                     auto proto_bytes = serialize_proposal_proto(proposal, file);
-                                    send_proposal_to_authority(proposal_socket, proto_bytes);
+                                    auto cap_token = send_proposal_to_authority(proposal_socket, proto_bytes);
                                     std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
                                               << proposal_socket << "\n";
+                                    if (!cap_token.empty() && !pep_socket.empty()) {
+                                        send_capability_to_pep(pep_socket, cap_token);
+                                    }
                                 }
                             }
 
@@ -1926,9 +2093,12 @@ int main(int argc, char* argv[]) {
                                 // 3. Stream proposal to Zone 3A authority if configured
                                 if (!proposal_socket.empty()) {
                                     auto proto_bytes = serialize_proposal_proto(proposal, exec);
-                                    send_proposal_to_authority(proposal_socket, proto_bytes);
+                                    auto cap_token = send_proposal_to_authority(proposal_socket, proto_bytes);
                                     std::cout << "[ASSESS] Streamed ActionProposalObject to Zone 3A authority at "
                                               << proposal_socket << "\n";
+                                    if (!cap_token.empty() && !pep_socket.empty()) {
+                                        send_capability_to_pep(pep_socket, cap_token);
+                                    }
                                 }
                             }
                         }
@@ -1981,7 +2151,7 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 if (loop_now_ns - last_reconcile_tick_ns >= static_cast<uint64_t>(reconciler.scan_interval_ms()) * 1'000'000ULL) {
-                    run_continuous_reconciliation_cycle(reconciler, proposal_socket, loop_now_ns, &crdt_registers);
+                    run_continuous_reconciliation_cycle(reconciler, proposal_socket, loop_now_ns, &crdt_registers, pep_socket);
                     last_reconcile_tick_ns = loop_now_ns;
                 }
             }

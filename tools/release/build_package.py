@@ -307,6 +307,28 @@ def build_deb_package(repo_root: Path, dist_dir: Path, arch: str, version: str =
         "gname": "root",
     })
 
+    # Stage Environment Templates (Finding 8, P2)
+    env_services = [
+        "kargus-obs",
+        "kargus-pep",
+        "kargus-assess",
+        "kargus-auth",
+        "kargus-mesh",
+        "kargus-loader",
+    ]
+    for env_name in env_services:
+        src = repo_root / "deploy" / "systemd" / f"{env_name}.env.example"
+        if src.exists():
+            data_entries.append({
+                "name": f"./etc/kargus/{env_name}.env",
+                "type": tarfile.REGTYPE,
+                "mode": 0o640,
+                "data": src.read_bytes(),
+                "uname": "root",
+                "gname": "root",
+            })
+            print(f"  [STAGE] Config etc/kargus/{env_name}.env ({src.stat().st_size} B)")
+
     data_tar = create_tar_gz(data_entries)
 
     # 3. Assemble Debian BSD ar archive

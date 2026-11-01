@@ -17,6 +17,8 @@ import tarfile
 from pathlib import Path
 
 MAX_PACKAGE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB ceiling (INV-PKG-07)
+MAX_TOTAL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MB uncompressed quota
+MAX_MEMBER_COUNT = 2000  # Maximum tar member count
 
 FORBIDDEN_NETWORK_COMMANDS = [
     "curl",
@@ -80,14 +82,24 @@ def read_tar_bytes(tar_bytes: bytes) -> dict:
     """Extracts tar stream into dict mapping path -> (TarInfo, bytes)."""
     tar_stream = io.BytesIO(tar_bytes)
     result = {}
+    total_uncompressed = 0
     with tarfile.open(fileobj=tar_stream, mode="r:*") as tar:
-        for member in tar.getmembers():
+        members = tar.getmembers()
+        if len(members) > MAX_MEMBER_COUNT:
+            raise ValueError(f"Tar archive exceeds member limit: {len(members)} > {MAX_MEMBER_COUNT}")
+        for member in members:
+            raw_name = member.name
+            if raw_name.startswith("/") or ".." in Path(raw_name).parts:
+                raise ValueError(f"Tar slip security violation: path traversal in member name '{raw_name}'")
             content = b""
             if member.isfile():
                 f = tar.extractfile(member)
                 if f:
                     content = f.read()
-            result[member.name.lstrip("./")] = (member, content)
+                    total_uncompressed += len(content)
+                    if total_uncompressed > MAX_TOTAL_UNCOMPRESSED_BYTES:
+                        raise ValueError(f"Tar uncompressed bytes exceed limit: {total_uncompressed} > {MAX_TOTAL_UNCOMPRESSED_BYTES}")
+            result[raw_name.lstrip("./")] = (member, content)
     return result
 
 
@@ -117,36 +129,41 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
 
     # 3a. Control metadata
     ctrl_text = control_files["control"][1].decode("utf-8", errors="ignore")
-    assert any(f"Architecture: {arch}" in ctrl_text for arch in ["amd64", "arm64", "any"]), (
-        "control: Architecture must be amd64, arm64, or any"
-    )
+    if not any(f"Architecture: {arch}" in ctrl_text for arch in ["amd64", "arm64", "any"]):
+        raise ValueError("control: Architecture must be amd64, arm64, or any")
     print("  [PASS] Debian control metadata verified (Package: kargus, valid architecture)")
 
     # 3b. Conffiles protection (INV-PKG-05)
     conffiles_text = control_files["conffiles"][1].decode("utf-8", errors="ignore")
-    assert "/etc/kargus/kargus.conf" in conffiles_text, "conffiles must protect kargus.conf"
-    assert "/etc/kargus/policy.json" in conffiles_text, "conffiles must protect policy.json"
+    if "/etc/kargus/kargus.conf" not in conffiles_text:
+        raise ValueError("conffiles must protect kargus.conf")
+    if "/etc/kargus/policy.json" not in conffiles_text:
+        raise ValueError("conffiles must protect policy.json")
     print("  [PASS] Conffiles protection registered for local security policies")
 
     # 3c. Preinst kernel admission check (INV-PKG-04 / ADR-0010)
     preinst_text = control_files["preinst"][1].decode("utf-8", errors="ignore")
-    assert "uname -r" in preinst_text, "preinst must evaluate kernel version"
-    assert "cgroup.controllers" in preinst_text, "preinst must check cgroups v2 hierarchy"
+    if "uname -r" not in preinst_text:
+        raise ValueError("preinst must evaluate kernel version")
+    if "cgroup.controllers" not in preinst_text:
+        raise ValueError("preinst must check cgroups v2 hierarchy")
     print("  [PASS] Pre-flight kernel admission check (Phi_kernel) registered in preinst")
 
     # 3d. Postinst service user creation (INV-PKG-03 / ADR-0007)
     postinst_text = control_files["postinst"][1].decode("utf-8", errors="ignore")
     for u in REQUIRED_SERVICE_USERS:
-        assert u in postinst_text, f"postinst must create isolated system account: {u}"
-    assert "/usr/sbin/nologin" in postinst_text or "/sbin/nologin" in postinst_text, (
-        "postinst must assign nologin shell"
-    )
+        if u not in postinst_text:
+            raise ValueError(f"postinst must create isolated system account: {u}")
+    if "/usr/sbin/nologin" not in postinst_text and "/sbin/nologin" not in postinst_text:
+        raise ValueError("postinst must assign nologin shell")
     print("  [PASS] Dedicated unprivileged service users (_kargus-*) provisioned in postinst")
 
     # 3e. Prerm socket unlinking (INV-PKG-06)
     prerm_text = control_files["prerm"][1].decode("utf-8", errors="ignore")
-    assert "systemctl stop" in prerm_text, "prerm must stop daemons cleanly"
-    assert "*.sock" in prerm_text, "prerm must unlink ephemeral sockets"
+    if "systemctl stop" not in prerm_text:
+        raise ValueError("prerm must stop daemons cleanly")
+    if "*.sock" not in prerm_text:
+        raise ValueError("prerm must unlink ephemeral sockets")
     print("  [PASS] Clean daemon shutdown and socket unlinking verified in prerm")
 
     # 4. Air-Gapped Zero-Network Execution Verification (INV-PKG-02 / ADR-0016)
@@ -187,19 +204,22 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
         # Catalog required components
         if path.startswith("usr/bin/"):
             found_binaries.add(os.path.basename(path))
-            assert info.mode & 0o111 != 0, f"Executable {path} must be executable"
+            if info.mode & 0o111 == 0:
+                raise ValueError(f"Executable {path} must be executable")
         elif path.startswith("usr/lib/kargus/bpf/") and path.endswith(".bpf.o"):
             found_bpf.add(os.path.basename(path))
         elif path.startswith("usr/lib/systemd/system/") and path.endswith(".service"):
             found_units.add(os.path.basename(path))
 
-    expected_bins = {"kargus-loader", "kargus-obs", "kargus-assess", "kargus-auth", "kargus-pep"}
+    expected_bins = {"kargus-loader", "kargus-obs", "kargus-assess", "kargus-auth", "kargus-pep", "kargus-mesh"}
     missing_bins = expected_bins - found_binaries
-    assert not missing_bins, f"Missing required binaries in package: {missing_bins}"
+    if missing_bins:
+        raise ValueError(f"Missing required binaries in package: {missing_bins}")
 
-    expected_units = {"kargus-loader.service", "kargus-obs.service", "kargus-assess.service", "kargus-auth.service", "kargus-pep.service"}
+    expected_units = {"kargus-loader.service", "kargus-obs.service", "kargus-assess.service", "kargus-auth.service", "kargus-pep.service", "kargus-mesh.service"}
     missing_units = expected_units - found_units
-    assert not missing_units, f"Missing required systemd units: {missing_units}"
+    if missing_units:
+        raise ValueError(f"Missing required systemd units: {missing_units}")
 
     print(f"  [PASS] Found all core executables: {sorted(found_binaries)}")
     print(f"  [PASS] Found all systemd services: {sorted(found_units)}")
@@ -224,9 +244,10 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
                 disk_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
                 payload_bytes = data_files[f"usr/bin/{bin_name}"][1]
                 pkg_hash = hashlib.sha256(payload_bytes).hexdigest()
-                assert disk_hash == pkg_hash, (
-                    f"Binary digest mismatch for {bin_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
-                )
+                if disk_hash != pkg_hash:
+                    raise ValueError(
+                        f"Binary digest mismatch for {bin_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
+                    )
                 print(f"  [PASS] {bin_name}: Bit-for-bit SHA-256 match ({disk_hash[:16]}...)")
 
         for bpf_name in found_bpf:
@@ -244,9 +265,10 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
                 disk_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
                 payload_bytes = data_files[f"usr/lib/kargus/bpf/{bpf_name}"][1]
                 pkg_hash = hashlib.sha256(payload_bytes).hexdigest()
-                assert disk_hash == pkg_hash, (
-                    f"BPF bytecode digest mismatch for {bpf_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
-                )
+                if disk_hash != pkg_hash:
+                    raise ValueError(
+                        f"BPF bytecode digest mismatch for {bpf_name}: on-disk={disk_hash} != in-pkg={pkg_hash}"
+                    )
                 print(f"  [PASS] {bpf_name}: Bit-for-bit SHA-256 match ({disk_hash[:16]}...)")
 
     print(f"✔ All packaging invariants verified successfully for {deb_path.name}.")

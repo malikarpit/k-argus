@@ -82,12 +82,17 @@ pkg-deb:
 	@cp $(REPO_ROOT)/deploy/systemd/kargus-*.service $(BUILD_DIR)/deb/usr/lib/systemd/system/ 2>/dev/null || true
 	@chmod 0644 $(BUILD_DIR)/deb/usr/lib/systemd/system/*.service 2>/dev/null || true
 	
-	# Stage Default Configurations
+	# Stage Default Configurations and Environment Files
 	@echo "# K-ARGUS Master Configuration" > $(BUILD_DIR)/deb/etc/kargus/kargus.conf
 	@echo "ringbuf_bytes = 4194304" >> $(BUILD_DIR)/deb/etc/kargus/kargus.conf
 	@echo "log_level = info" >> $(BUILD_DIR)/deb/etc/kargus/kargus.conf
 	@echo '{"policy_epoch": 1, "default_action": "SAFE_HOLD"}' > $(BUILD_DIR)/deb/etc/kargus/policy.json
-	@chmod 0640 $(BUILD_DIR)/deb/etc/kargus/kargus.conf $(BUILD_DIR)/deb/etc/kargus/policy.json
+	@for envfile in kargus-obs kargus-pep kargus-assess kargus-auth kargus-mesh kargus-loader; do \
+		if [ -f $(REPO_ROOT)/deploy/systemd/$$envfile.env.example ]; then \
+			cp $(REPO_ROOT)/deploy/systemd/$$envfile.env.example $(BUILD_DIR)/deb/etc/kargus/$$envfile.env; \
+		fi; \
+	done
+	@chmod 0640 $(BUILD_DIR)/deb/etc/kargus/*.conf $(BUILD_DIR)/deb/etc/kargus/*.json $(BUILD_DIR)/deb/etc/kargus/*.env 2>/dev/null || true
 	
 	# Build Debian package archive (system dpkg-deb or fallback to hermetic build_package.py)
 	@if command -v dpkg-deb >/dev/null 2>&1; then \

@@ -78,12 +78,14 @@ def get_default_data_files():
         "usr/bin/kargus-assess": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-auth": (0o755, b"ELF_MOCK"),
         "usr/bin/kargus-pep": (0o755, b"ELF_MOCK"),
+        "usr/bin/kargus-mesh": (0o755, b"ELF_MOCK"),
         "usr/lib/kargus/bpf/kargus_lsm_exec.bpf.o": (0o644, b"BPF_MOCK"),
         "usr/lib/systemd/system/kargus-loader.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-obs.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-assess.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-auth.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-pep.service": (0o644, b"UNIT_MOCK"),
+        "usr/lib/systemd/system/kargus-mesh.service": (0o644, b"UNIT_MOCK"),
         "etc/kargus/kargus.conf": (0o640, b"CONF_MOCK"),
         "etc/kargus/policy.json": (0o640, b"POLICY_MOCK"),
     }
@@ -175,7 +177,7 @@ class TestPackageVerification(unittest.TestCase):
             f_path = Path(f.name)
 
         try:
-            with self.assertRaises(AssertionError) as ctx:
+            with self.assertRaises(ValueError) as ctx:
                 verify_deb_package(f_path)
             self.assertIn("_kargus-auth", str(ctx.exception))
         finally:
@@ -217,6 +219,95 @@ class TestPackageVerification(unittest.TestCase):
         finally:
             if f_path.exists():
                 f_path.unlink()
+
+    def test_neg_pkg_missing_mesh_binary_rejected(self):
+        """D09 / NEG-PKG-17: Package missing kargus-mesh binary must be rejected."""
+        data_files = get_default_data_files()
+        del data_files["usr/bin/kargus-mesh"]
+        deb_bytes = create_mock_deb(get_default_control_files(), data_files)
+
+        with tempfile.NamedTemporaryFile(suffix=".deb", delete=False) as f:
+            f.write(deb_bytes)
+            f_path = Path(f.name)
+
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                verify_deb_package(f_path)
+            self.assertIn("Missing required binaries in package", str(ctx.exception))
+            self.assertIn("kargus-mesh", str(ctx.exception))
+        finally:
+            if f_path.exists():
+                f_path.unlink()
+
+    def test_neg_pkg_missing_mesh_unit_rejected(self):
+        """D09 / NEG-PKG-18: Package missing kargus-mesh.service unit must be rejected."""
+        data_files = get_default_data_files()
+        del data_files["usr/lib/systemd/system/kargus-mesh.service"]
+        deb_bytes = create_mock_deb(get_default_control_files(), data_files)
+
+        with tempfile.NamedTemporaryFile(suffix=".deb", delete=False) as f:
+            f.write(deb_bytes)
+            f_path = Path(f.name)
+
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                verify_deb_package(f_path)
+            self.assertIn("Missing required systemd units", str(ctx.exception))
+            self.assertIn("kargus-mesh.service", str(ctx.exception))
+        finally:
+            if f_path.exists():
+                f_path.unlink()
+
+    def test_tar_slip_path_traversal_rejected(self):
+        """SEC-PKG: Tar member with path traversal '../' must be rejected with ValueError."""
+        data_files = get_default_data_files()
+        data_files["../../etc/shadow"] = (0o644, b"ROOT_HASH")
+        deb_bytes = create_mock_deb(get_default_control_files(), data_files)
+
+        with tempfile.NamedTemporaryFile(suffix=".deb", delete=False) as f:
+            f.write(deb_bytes)
+            f_path = Path(f.name)
+
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                verify_deb_package(f_path)
+            self.assertIn("Tar slip security violation", str(ctx.exception))
+        finally:
+            if f_path.exists():
+                f_path.unlink()
+
+    def test_tar_slip_absolute_path_rejected(self):
+        """SEC-PKG: Tar member with absolute path '/' must be rejected with ValueError."""
+        data_files = get_default_data_files()
+        data_files["/etc/shadow"] = (0o644, b"ROOT_HASH")
+        deb_bytes = create_mock_deb(get_default_control_files(), data_files)
+
+        with tempfile.NamedTemporaryFile(suffix=".deb", delete=False) as f:
+            f.write(deb_bytes)
+            f_path = Path(f.name)
+
+        try:
+            with self.assertRaises(ValueError) as ctx:
+                verify_deb_package(f_path)
+            self.assertIn("Tar slip security violation", str(ctx.exception))
+        finally:
+            if f_path.exists():
+                f_path.unlink()
+
+    def test_tar_uncompressed_limit_rejected(self):
+        """SEC-PKG: Tar member exceeding uncompressed quota must be rejected."""
+        from tools.release.verify_package import read_tar_bytes, MAX_TOTAL_UNCOMPRESSED_BYTES
+        # Create a compressed tar with a file that exceeds the quota
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            info = tarfile.TarInfo(name="big_file")
+            # Set size larger than limit
+            content = b"A" * (MAX_TOTAL_UNCOMPRESSED_BYTES + 1024)
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+        with self.assertRaises(ValueError) as ctx:
+            read_tar_bytes(buf.getvalue())
+        self.assertIn("Tar uncompressed bytes exceed limit", str(ctx.exception))
 
 
 if __name__ == "__main__":

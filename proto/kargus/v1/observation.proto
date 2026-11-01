@@ -10,6 +10,7 @@ enum SyscallType {
   SYSCALL_TYPE_SOCKET_CONNECT = 2;
   SYSCALL_TYPE_FILE_OPEN = 3;
   SYSCALL_TYPE_PROCESS_LIFECYCLE = 4;
+  SYSCALL_TYPE_MMAP = 5;
 }
 
 message ProcessExecutionEvent {
@@ -55,6 +56,16 @@ message ProcessLifecycleEvent {
   ProcessAnchor child_anchor = 7;
 }
 
+message MmapMemoryEvent {
+  ProcessAnchor anchor = 1;
+  string backing_path = 2;
+  uint32 prot = 3;
+  uint32 flags = 4;
+  uint32 mmap_flags = 5;
+  uint64 addr = 6;
+  uint64 len = 7;
+}
+
 // ObservationEvent (O1): Normalized event emitted by Zone 1 broker
 message ObservationEvent {
   string event_id = 1;
@@ -66,5 +77,6 @@ message ObservationEvent {
     SocketConnectEvent connect = 6;
     FileOpenEvent file = 7;
     ProcessLifecycleEvent lifecycle = 8;
+    MmapMemoryEvent mmap = 9;
   }
 }

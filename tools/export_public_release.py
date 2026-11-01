@@ -43,15 +43,35 @@ PUBLIC_INCLUSIONS = [
     "testbed",
 ]
 
+def validate_export_target(target_dir: Path) -> Path:
+    target_resolved = target_dir.resolve()
+    workspace_resolved = WORKSPACE.resolve()
+    
+    if target_resolved == workspace_resolved:
+        raise ValueError(f"Destination path cannot be the workspace directory: {target_resolved}")
+    if target_resolved in workspace_resolved.parents:
+        raise ValueError(f"Destination path cannot be a parent of the workspace directory: {target_resolved}")
+    if workspace_resolved in target_resolved.parents:
+        raise ValueError(f"Destination path cannot be inside the workspace directory: {target_resolved}")
+    if target_resolved in (Path("/").resolve(), Path.home().resolve()):
+        raise ValueError(f"Destination path cannot be the filesystem root or user home directory: {target_resolved}")
+    
+    system_paths = {Path(p).resolve() for p in ("/etc", "/var", "/usr", "/bin", "/sbin", "/sys", "/proc", "/dev")}
+    if target_resolved in system_paths:
+        raise ValueError(f"Destination path cannot be a critical system directory: {target_resolved}")
+        
+    return target_resolved
+
 def export_to_directory(target_dir: Path):
-    print(f"[*] Preparing public release export to: {target_dir}")
-    if target_dir.exists():
-        shutil.rmtree(target_dir)
-    target_dir.mkdir(parents=True, exist_ok=True)
+    target_resolved = validate_export_target(target_dir)
+    print(f"[*] Preparing public release export to: {target_resolved}")
+    if target_resolved.exists():
+        shutil.rmtree(target_resolved)
+    target_resolved.mkdir(parents=True, exist_ok=True)
     
     for item_name in PUBLIC_INCLUSIONS:
         src = WORKSPACE / item_name
-        dest = target_dir / item_name
+        dest = target_resolved / item_name
         if not src.exists():
             print(f"[!] Warning: item does not exist: {src}")
             continue
@@ -62,9 +82,9 @@ def export_to_directory(target_dir: Path):
             shutil.copy2(src, dest)
             print(f"  [+] Copied file: {item_name}")
             
-    print(f"[✔] Public release exported successfully to {target_dir}")
+    print(f"[✔] Public release exported successfully to {target_resolved}")
     print("[*] To push to your public GitHub repo:")
-    print(f"    cd {target_dir}")
+    print(f"    cd {target_resolved}")
     print("    git init")
     print("    git add .")
     print('    git commit -m "feat: initial public release of K-ARGUS"')

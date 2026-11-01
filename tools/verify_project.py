@@ -17,6 +17,7 @@ import sys
 import glob
 import hashlib
 import unittest
+import ast
 from pathlib import Path
 
 WORKSPACE = Path(__file__).resolve().parent.parent
@@ -114,11 +115,11 @@ def verify_foundation_docs():
     return all_ok
 
 def verify_decision_register():
-    print("\n--- 3. Verifying ADR Decision Register (ADR-0001 to ADR-0026) ---")
+    print("\n--- 3. Verifying ADR Decision Register (ADR-0001 to ADR-0027) ---")
     p = BLUEPRINT / "03_DECISION_REGISTER.md"
     content = p.read_text(encoding="utf-8")
     all_ok = True
-    for i in range(1, 27):
+    for i in range(1, 28):
         adr_id = f"ADR-{i:04d}"
         if adr_id in content:
             log_pass(f"ADR registered: {adr_id}")
@@ -389,6 +390,67 @@ def verify_scaffolded_architecture_and_contracts():
             all_ok = False
     return all_ok
 
+def _key_detector_assertion_spans(text, pattern):
+    """Recognize header-only literals used by a Python sealer's negative guard.
+
+    Exempt only each literal's exact match, never the assertion, file or directory.
+    A key body in the same literal, another literal or a comment remains scanned.
+    Invalid source and multi-line literals get no detector-code disposition.
+    """
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    lines = text.splitlines(keepends=True)
+    line_starts = []
+    offset = 0
+    for line in lines:
+        line_starts.append(offset)
+        offset += len(line)
+    spans = set()
+    for assertion in ast.walk(tree):
+        if not isinstance(assertion, ast.Assert):
+            continue
+        literals = []
+        for comparison in ast.walk(assertion.test):
+            if not (isinstance(comparison, ast.Compare)
+                    and len(comparison.ops) == 1
+                    and isinstance(comparison.ops[0], ast.NotIn)
+                    and isinstance(comparison.comparators[0], ast.Name)):
+                continue
+            literals.append(comparison.left)
+        test = assertion.test
+        # Some sealers reject header-prefixed lines rather than any substring.
+        if (isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not)
+                and isinstance(test.operand, ast.Call)
+                and isinstance(test.operand.func, ast.Name)
+                and test.operand.func.id == "any" and len(test.operand.args) == 1
+                and isinstance(test.operand.args[0], ast.GeneratorExp)):
+            predicate = test.operand.args[0].elt
+            if (isinstance(predicate, ast.Call) and isinstance(predicate.func, ast.Attribute)
+                    and predicate.func.attr == "startswith" and len(predicate.args) == 1):
+                prefixes = predicate.args[0]
+                literals.extend(prefixes.elts if isinstance(prefixes, ast.Tuple) else [prefixes])
+        for literal in literals:
+            if not (isinstance(literal, ast.Constant)
+                    and isinstance(literal.value, (str, bytes))
+                    and literal.lineno == literal.end_lineno):
+                continue
+            value = literal.value
+            if isinstance(value, bytes):
+                value = value.decode("ascii", errors="replace")
+            if not re.fullmatch(pattern, value):
+                continue
+            segment = ast.get_source_segment(text, literal)
+            match = re.search(pattern, segment)
+            if match is not None:
+                # AST columns count UTF-8 bytes, while regex spans count characters.
+                prefix = lines[literal.lineno - 1].encode("utf-8")[:literal.col_offset]
+                start = line_starts[literal.lineno - 1] + len(prefix.decode("utf-8"))
+                spans.add((start + match.start(), start + match.end()))
+    return spans
+
+
 def verify_confidentiality_and_quarantine():
     print("\n--- 8. Verifying Confidentiality, Zero-Telemetry & Secret Quarantine ---")
     # Patterns for potential secrets or disallowed external telemetry
@@ -400,6 +462,7 @@ def verify_confidentiality_and_quarantine():
     all_ok = True
     checked_files = 0
     public_fixtures = 0
+    detector_literals = 0
     # Scan text files in workspace except git, pycache, .DS_Store
     for root, dirs, files in os.walk(WORKSPACE):
         dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "target", "archive"}]
@@ -412,13 +475,21 @@ def verify_confidentiality_and_quarantine():
                     text = raw.decode("utf-8", errors="ignore")
                     relative = fpath.relative_to(WORKSPACE).as_posix()
                     for pattern, desc in forbidden_patterns:
-                        if re.search(pattern, text):
+                        matches = list(re.finditer(pattern, text))
+                        if matches:
                             expected = PUBLIC_FIXTURE_FILE_HASHES.get(relative)
                             if (desc == "Raw private key block" and expected is not None
                                     and hashlib.sha256(raw).hexdigest() == expected):
                                 public_fixtures += 1
                                 log_pass(f"Reviewed public fixture: {relative} (SHA-256 {expected})")
                                 continue
+                            if (desc == "Raw private key block" and fname.endswith(".py")
+                                    and text.encode("utf-8") == raw):
+                                detector_spans = _key_detector_assertion_spans(text, pattern)
+                                if all(match.span() in detector_spans for match in matches):
+                                    detector_literals += len(matches)
+                                    log_pass(f"Detector header literals in negative assertions: {relative} ({len(matches)})")
+                                    continue
                             log_fail(f"Violation in {fpath.relative_to(WORKSPACE)}: {desc}")
                             all_ok = False
                 except Exception as e:
@@ -426,7 +497,7 @@ def verify_confidentiality_and_quarantine():
                     all_ok = False
 
     if all_ok:
-        log_pass(f"Secret/telemetry pattern checks passed across {checked_files} files; {public_fixtures} exact reviewed public fixtures")
+        log_pass(f"Secret/telemetry pattern checks passed across {checked_files} files; {public_fixtures} exact reviewed public fixtures; {detector_literals} detector header literals")
     return all_ok
 
 def main():

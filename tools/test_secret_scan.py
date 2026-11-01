@@ -53,6 +53,66 @@ class SecretScanTests(unittest.TestCase):
     def test_encrypted_pkcs8_key_is_rejected(self):
         self.assertFalse(self.scan("fixture.rs", canary("ENCRYPTED")))
 
+    def test_python_sealer_marker_assertion_is_not_a_private_key(self):
+        marker = canary("").splitlines()[0]
+        source = b"data = b'public evidence'\nassert " + repr(marker).encode() + b" not in data\n"
+        self.assertTrue(self.scan("sealer.py", source))
+
+    def test_detector_assertion_does_not_hide_other_key_material(self):
+        marker = canary("").splitlines()[0]
+        guard = b"assert " + repr(marker).encode() + b" not in data\n"
+        for extra in [
+            b"key = " + repr(canary()).encode() + b"\n",
+            b"assert " + repr(canary()).encode() + b" not in data\n",
+            b"# " + canary().replace(b"\n", b"\n# "),
+        ]:
+            with self.subTest(extra=extra[:6]):
+                self.assertFalse(self.scan("sealer.py", guard + extra))
+
+    def test_negative_line_prefix_detector_is_not_a_private_key(self):
+        marker = repr(canary("").splitlines()[0]).encode()
+        source = (b"assert not any(line.strip().startswith((" + marker
+                  + b",)) for line in data.splitlines())\n")
+        self.assertTrue(self.scan("sealer.py", source))
+        self.assertFalse(self.scan("sealer.py", source + b"key = " + repr(canary()).encode()))
+
+    def test_header_literals_outside_negative_assertions_are_rejected(self):
+        marker = repr(canary("").splitlines()[0]).encode()
+        for source in [
+            b"marker = " + marker + b"\n",
+            b"assert " + marker + b" == data\n",
+            b"if " + marker + b" not in data: pass\n",
+        ]:
+            with self.subTest(source=source[:6]):
+                self.assertFalse(self.scan("fixture.py", source))
+
+    def test_invalid_source_and_non_python_detector_text_fail_closed(self):
+        marker = repr(canary("").splitlines()[0]).encode()
+        guard = b"assert " + marker + b" not in data\n"
+        for relative, source in [
+            ("fixture.rs", guard),
+            ("sealer.py", guard + b"def broken(\n"),
+            ("sealer.py", b"# \xff\n" + guard),
+        ]:
+            with self.subTest(relative=relative, prefix=source[:6]):
+                self.assertFalse(self.scan(relative, source))
+
+    def test_detector_assertion_does_not_bypass_credentials_or_telemetry(self):
+        marker = repr(canary("").splitlines()[0]).encode()
+        guard = b"assert " + marker + b" not in data\n"
+        for value in [b"AKIA" + b"A" * 16, b"https://" + b"segment.io/collect"]:
+            with self.subTest(kind=value[:4]):
+                source = guard + b"value = " + repr(value).encode() + b"\n"
+                self.assertFalse(self.scan("sealer.py", source))
+
+    def test_unicode_columns_and_multiple_detector_literals_are_scanned_exactly(self):
+        marker = repr(canary("").splitlines()[0]).encode()
+        other = repr(canary("OPENSSH").splitlines()[0]).encode()
+        source = "label = 'é'; ".encode() + b"assert " + marker + b" not in data\n"
+        source += b"assert " + other + b" not in data\n"
+        self.assertTrue(self.scan("sealer.py", source))
+        self.assertFalse(self.scan("sealer.py", source + b"leak = " + marker + b"\n"))
+
     def test_exact_reviewed_public_fixture_has_a_visible_disposition(self):
         data = canary()
         allow = {PUBLIC_PATH: hashlib.sha256(data).hexdigest()}
