@@ -227,6 +227,8 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncerta
         return accumulated_flags;
     }
 
+    int reached_root = 0;
+
     #pragma unroll
     for (int depth = 0; depth < 8; depth++) {
         struct cgroup_subsys_state *parent_css = 0;
@@ -235,8 +237,10 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncerta
                 *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
             break;
         }
-        if (!parent_css)
+        if (!parent_css) {
+            reached_root = 1;
             break;
+        }
 
         struct cgroup *parent = 0;
         if (BPF_CORE_READ_INTO(&parent, parent_css, cgroup) < 0 || !parent) {
@@ -251,8 +255,10 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncerta
                 *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
             break;
         }
-        if (parent_id <= 1)
+        if (parent_id <= 1) {
+            reached_root = 1;
             break;
+        }
 
         policy = bpf_map_lookup_elem(&kargus_denied_cgroups, &parent_id);
         if (policy) {
@@ -266,6 +272,15 @@ static __always_inline __u32 lookup_hierarchical_denied_flags(__u32 *out_uncerta
             accumulated_flags |= active;
         }
         cg = parent;
+    }
+
+    /* Fail-Closed Semantic Enforcement (Finding 1, INV-SEC-FAILCLOSED):
+     * If the traversal hit the loop limit (depth == 8) without reaching the root cgroup,
+     * uninspected ancestor policies exist. Default to conservative confinement (SAFE_HOLD). */
+    if (!reached_root) {
+        if (out_uncertainty)
+            *out_uncertainty = KARGUS_EXEC_FLAG_ANCESTOR_UNCERTAIN;
+        accumulated_flags |= (KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE | KARGUS_DENY_LIFECYCLE);
     }
 
     return accumulated_flags;
@@ -303,6 +318,12 @@ int BPF_PROG(kargus_bprm_check_security, struct linux_binprm *bprm, int ret)
     if (denied_flags & KARGUS_DENY_EXEC) {
         /* Workload cgroup or ancestor is marked contained: deny immediately with -EPERM */
         return -1; /* -EPERM */
+    }
+
+    /* Scoped safe-hold under uncertainty (Finding 1, ADR-0015):
+     * If ancestor traversal failed or is uncertain on a non-root cgroup, deny immediately. */
+    if (traversal_uncertainty && bpf_get_current_cgroup_id() > 1) {
+        return -1; /* -EPERM: Fail-closed scoped safe-hold */
     }
 
     /* Step 3: Zero-Copy Ring Buffer Reservation */

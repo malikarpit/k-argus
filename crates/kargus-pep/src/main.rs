@@ -15,12 +15,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kargus_common::{
-    parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns, CapabilityEnvelope,
-    CapabilityToken, ContainmentExecutionRequest,
+    parse_cgroup_id, parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns,
+    CapabilityEnvelope, CapabilityToken, ContainmentExecutionRequest, ExecutionOutcome,
+    PinnedCgroupHandle,
 };
 use kargus_pep::{
-    AdmissionContext, AuditLogger, BpfLsmActuator, ConflictDomainLockTable, DeduplicationStore,
-    DurablePepReplayStore, PendingChallenges, TargetPepPipeline, XdpActuator,
+    AdmissionContext, AuditLogger, BpfLsmActuator, CgroupRecoverySupervisor,
+    ConflictDomainLockTable, ContainmentLeaseRecord, DeduplicationStore,
+    DurableContainmentJournal, DurablePepReplayStore, LeaseState,
+    PendingChallenges, TargetPepPipeline, XdpActuator,
     DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
@@ -96,10 +99,12 @@ fn read_local_boot_uuid() -> io::Result<[u8; 16]> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_client(
     mut stream: UnixStream,
     pipeline: &mut TargetPepPipeline,
     replay_tracker: &mut DurablePepReplayStore,
+    containment_journal: &mut DurableContainmentJournal,
     admission_ctx: &AdmissionContext,
     cgroup_root: &Path,
     allowed_uid: u32,
@@ -265,6 +270,38 @@ fn handle_client(
         "[PEP] Executed containment for capability {}: Outcome={:?}, Latency={}ns",
         token.capability_id, result.outcome, result.latency_ns
     );
+
+    // Track active containment leases in durable journal for supervised lifecycle & expiry recovery
+    if result.outcome == ExecutionOutcome::AdmittedAndEnforced {
+        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32 {
+            if let Some(target) = token.target_process.as_ref() {
+                if let Some(validity) = token.validity.as_ref() {
+                    let cgroup_id = parse_cgroup_id(&target.cgroup_uuid).unwrap_or(0);
+                    let _ = containment_journal.commit_lease(ContainmentLeaseRecord {
+                        lease_id: token.capability_id.clone(),
+                        cgroup_id,
+                        cgroup_path: target.cgroup_uuid.clone(),
+                        target_pid: target.host_pid,
+                        admitted_action: token.action_type,
+                        authorized_undo_action: kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32,
+                        created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
+                        lease_valid_until_unix_ns: validity.not_after_ns,
+                        pep_pid: std::process::id(),
+                        pep_incarnation_epoch: request_admission_ctx.local_target_incarnation_epoch,
+                        state: LeaseState::Active,
+                        failure_reason: None,
+                    });
+                }
+            }
+        } else if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32 {
+            let _ = containment_journal.update_lease_state(
+                &token.capability_id,
+                LeaseState::ReleasedNormally,
+                None,
+            );
+        }
+    }
+
     Ok(())
 }
 
@@ -354,8 +391,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut daemon_mode = false;
     let mut allowed_client_uid: Option<u32> = None;
     let mut allowed_client_user: Option<String> = None;
-    let mut allow_network_release = true;
-    let mut allow_bpf_release = true;
+    let mut allow_network_release = false;
+    let mut allow_bpf_release = false;
     let mut allow_management_plane_override = false;
     let mut allow_in_memory_audit = false;
     let mut is_essential_service = false;
@@ -479,6 +516,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(v) = std::env::var("KARGUS_DRY_RUN") {
             if v == "1" || v.eq_ignore_ascii_case("true") {
                 dry_run_mode = true;
+            }
+        }
+    }
+    if !allow_network_release {
+        if let Ok(v) = std::env::var("KARGUS_ALLOW_NETWORK_RELEASE") {
+            if v == "1" || v.eq_ignore_ascii_case("true") {
+                allow_network_release = true;
+            }
+        }
+    }
+    if !allow_bpf_release {
+        if let Ok(v) = std::env::var("KARGUS_ALLOW_BPF_RELEASE") {
+            if v == "1" || v.eq_ignore_ascii_case("true") {
+                allow_bpf_release = true;
             }
         }
     }
@@ -711,6 +762,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         replay_tracker.tracked_targets()
     );
 
+    let journal_path = state_dir.join("containment_journal.wal");
+    let mut containment_journal = DurableContainmentJournal::open(&journal_path)?;
+    println!(
+        "[PEP] Durable containment journal opened at {} with {} active leases",
+        journal_path.display(),
+        containment_journal.active_leases().len()
+    );
+
+    // Initial crash-recovery sweep for expired leases on daemon startup
+    if let Ok(now_wall) = try_wall_clock_now_ns() {
+        let results = CgroupRecoverySupervisor::recover_expired_leases(
+            &mut containment_journal,
+            now_wall,
+            |path, cgroup_id| {
+                let full_path = cgroup_root.join(path.trim_start_matches('/'));
+                let file = std::fs::File::open(&full_path)?;
+                Ok(PinnedCgroupHandle::new(
+                    std::os::unix::io::OwnedFd::from(file),
+                    cgroup_id,
+                ))
+            },
+            Duration::from_millis(50),
+        );
+        for (lease_id, outcome) in results {
+            println!(
+                "[PEP-RECOVERY] Recovered lease {} on startup: {:?}",
+                lease_id, outcome
+            );
+        }
+    }
+
     let allowed_client_uid =
         allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
 
@@ -743,11 +825,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     listener.set_nonblocking(true)?;
     let mut pending_challenges = PendingChallenges::new(1024);
+    let mut last_recovery_check = std::time::Instant::now();
 
     while PEP_RUNNING.load(Ordering::SeqCst) {
         if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
             pending_challenges.prune_stale(now_boot);
         }
+
+        // Periodic recovery sweep for expired containment leases
+        if last_recovery_check.elapsed() >= Duration::from_millis(100) {
+            last_recovery_check = std::time::Instant::now();
+            if let Ok(now_wall) = try_wall_clock_now_ns() {
+                let results = CgroupRecoverySupervisor::recover_expired_leases(
+                    &mut containment_journal,
+                    now_wall,
+                    |path, cgroup_id| {
+                        let full_path = cgroup_root.join(path.trim_start_matches('/'));
+                        let file = std::fs::File::open(&full_path)?;
+                        Ok(PinnedCgroupHandle::new(
+                            std::os::unix::io::OwnedFd::from(file),
+                            cgroup_id,
+                        ))
+                    },
+                    Duration::from_millis(50),
+                );
+                for (lease_id, outcome) in results {
+                    println!(
+                        "[PEP-RECOVERY] Supervised restoration for expired lease {}: {:?}",
+                        lease_id, outcome
+                    );
+                }
+            }
+        }
+
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);
@@ -755,6 +865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     stream,
                     &mut pipeline,
                     &mut replay_tracker,
+                    &mut containment_journal,
                     &admission_ctx,
                     &cgroup_root,
                     allowed_client_uid,

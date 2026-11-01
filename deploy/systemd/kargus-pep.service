@@ -35,9 +35,10 @@ RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=true
 LockPersonality=true
 
-# Resource Ceilings
-MemoryMax=16M
-CPUQuota=20%
+# Resource Ceilings (ADR-0010: steady-state <= 32MB host resident, bounded burst ceilings)
+MemoryHigh=6M
+MemoryMax=8M
+CPUQuota=5%
 LimitNOFILE=65536
 RuntimeDirectory=kargus
 RuntimeDirectoryMode=0750

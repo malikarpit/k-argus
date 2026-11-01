@@ -54,6 +54,34 @@ fn setup_signal_handlers() {
     }
 }
 
+fn resolve_user_uid(user_name: &str) -> std::io::Result<u32> {
+    if let Ok(uid) = user_name.parse::<u32>() {
+        return Ok(uid);
+    }
+    let c_user = std::ffi::CString::new(user_name)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid username"))?;
+    unsafe {
+        let pwd = libc::getpwnam(c_user.as_ptr());
+        if !pwd.is_null() {
+            return Ok((*pwd).pw_uid);
+        }
+        // Resilient fallback: try unprefixed name if prefixed with '_'
+        let fallback = user_name.strip_prefix('_').unwrap_or("");
+        if !fallback.is_empty() {
+            if let Ok(c_fb) = std::ffi::CString::new(fallback) {
+                let pwd_fb = libc::getpwnam(c_fb.as_ptr());
+                if !pwd_fb.is_null() {
+                    return Ok((*pwd_fb).pw_uid);
+                }
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("System user '{}' could not be resolved via getpwnam", user_name),
+        ))
+    }
+}
+
 struct DaemonConfig {
     bpf_obj_path: String,
     timeout_ms: i32,
@@ -65,8 +93,10 @@ struct DaemonConfig {
     local_ipc_version: u16,
     socket_path: Option<String>,
     socket_peer_uid: Option<u32>,
+    socket_peer_user: Option<String>,
     mesh_socket_path: Option<String>,
     mesh_socket_peer_uid: Option<u32>,
+    mesh_socket_peer_user: Option<String>,
     mock_mode: bool,
     key_file: Option<String>,
     epoch_file: Option<String>,
@@ -87,8 +117,10 @@ impl DaemonConfig {
         let mut local_ipc_version = 1;
         let mut socket_path = None;
         let mut socket_peer_uid = None;
+        let mut socket_peer_user: Option<String> = env::var("KARGUS_SOCKET_PEER_USER").ok();
         let mut mesh_socket_path = None;
         let mut mesh_socket_peer_uid = None;
+        let mut mesh_socket_peer_user: Option<String> = env::var("KARGUS_MESH_SOCKET_PEER_USER").ok();
         let mut mock_mode = false;
         let mut key_file = None;
         let mut epoch_file = None;
@@ -163,6 +195,14 @@ impl DaemonConfig {
                     eprintln!("[FATAL] --socket-peer-uid requires a UID.");
                     std::process::exit(2);
                 }
+                "--socket-peer-user" if i + 1 < args.len() => {
+                    socket_peer_user = Some(args[i + 1].clone());
+                    i += 1;
+                }
+                "--socket-peer-user" => {
+                    eprintln!("[FATAL] --socket-peer-user requires a username.");
+                    std::process::exit(2);
+                }
                 "--mesh-socket-out" if i + 1 < args.len() => {
                     mesh_socket_path = Some(args[i + 1].clone());
                     i += 1;
@@ -180,6 +220,14 @@ impl DaemonConfig {
                 }
                 "--mesh-socket-peer-uid" => {
                     eprintln!("[FATAL] --mesh-socket-peer-uid requires a UID.");
+                    std::process::exit(2);
+                }
+                "--mesh-socket-peer-user" if i + 1 < args.len() => {
+                    mesh_socket_peer_user = Some(args[i + 1].clone());
+                    i += 1;
+                }
+                "--mesh-socket-peer-user" => {
+                    eprintln!("[FATAL] --mesh-socket-peer-user requires a username.");
                     std::process::exit(2);
                 }
                 "--local-ipc-version" if i + 1 < args.len() => {
@@ -233,9 +281,11 @@ impl DaemonConfig {
                     println!("  --dsse                    Emit in-toto DSSE signed evidence envelopes in JSON mode");
                     println!("  --socket-out <PATH>       Stream 4-byte length-delimited DSSE Protobuf to UDS stream socket");
                     println!("  --socket-peer-uid <N>     Required peer UID when --socket-out is configured");
+                    println!("  --socket-peer-user <NAME> Required peer user when --socket-out is configured (resolves dynamically via getpwnam)");
                     println!("  --local-ipc-version <1|2> Explicit local protocol; v1 default, no downgrade");
                     println!("  --mesh-socket-out <PATH>  Stream framed DSSE Protobuf to mesh gateway UDS socket");
                     println!("  --mesh-socket-peer-uid <N> Required peer UID when --mesh-socket-out is configured");
+                    println!("  --mesh-socket-peer-user <NAME> Required peer user when --mesh-socket-out is configured (resolves dynamically via getpwnam)");
                     println!("  --key-file <PATH>         Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
                     println!("  --epoch-file <PATH>       Private persistent monotonic epoch state (required outside --mock)");
                     println!("  --allow-direct-bpf-load   Allow direct BPF probe loading without pre-pinned loader maps (R-03)");
@@ -249,6 +299,23 @@ impl DaemonConfig {
                 }
             }
             i += 1;
+        }
+
+        if socket_peer_uid.is_none() {
+            if let Some(ref user) = socket_peer_user {
+                socket_peer_uid = Some(resolve_user_uid(user).unwrap_or_else(|e| {
+                    eprintln!("[FATAL] Could not resolve --socket-peer-user '{}': {}", user, e);
+                    std::process::exit(1);
+                }));
+            }
+        }
+        if mesh_socket_peer_uid.is_none() {
+            if let Some(ref user) = mesh_socket_peer_user {
+                mesh_socket_peer_uid = Some(resolve_user_uid(user).unwrap_or_else(|e| {
+                    eprintln!("[FATAL] Could not resolve --mesh-socket-peer-user '{}': {}", user, e);
+                    std::process::exit(1);
+                }));
+            }
         }
 
         let allow_direct_bpf_load = allow_direct_bpf_load
@@ -267,8 +334,10 @@ impl DaemonConfig {
             local_ipc_version,
             socket_path,
             socket_peer_uid,
+            socket_peer_user,
             mesh_socket_path,
             mesh_socket_peer_uid,
+            mesh_socket_peer_user,
             mock_mode,
             key_file,
             epoch_file,
@@ -470,6 +539,11 @@ fn main() -> std::process::ExitCode {
     eprintln!("  Session Epoch: {}", session_epoch);
     eprintln!("  Signer KeyID: {}", signer.key_id());
     eprintln!("  Socket Output: {:?}", config.socket_path);
+    eprintln!("  Socket Peer User: {:?}", config.socket_peer_user);
+    if config.mesh_socket_path.is_some() {
+        eprintln!("  Mesh Socket Output: {:?}", config.mesh_socket_path);
+        eprintln!("  Mesh Socket Peer User: {:?}", config.mesh_socket_peer_user);
+    }
 
     let mut observer = if config.mock_mode {
         eprintln!("  Mode: MOCK (Synthetic verification)");
@@ -521,6 +595,35 @@ fn main() -> std::process::ExitCode {
             eprintln!("        To bypass this boundary for testing, specify --allow-direct-bpf-load or KARGUS_ALLOW_DIRECT_BPF_LOAD=1.");
             std::process::exit(1);
         }
+
+        // Cryptographic Bytecode Attestation (REQ-KERN-001, Finding 3):
+        // Validate probe bytecode digest against immutable manifest before attaching to kernel.
+        let probe_path = std::path::Path::new(&config.bpf_obj_path);
+        let probe_bytes = match std::fs::read(probe_path) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                eprintln!("[FATAL] Failed to read BPF object file {}: {}", config.bpf_obj_path, e);
+                std::process::exit(1);
+            }
+        };
+
+        let manifest = kargus_loader::BpfProbeManifest::from_env_or_default();
+        if let Err(e) = kargus_loader::BpfProbeManifest::validate_probe_digest(
+            &probe_bytes,
+            manifest.expected_lsm_digest(),
+        ) {
+            eprintln!(
+                "[FATAL] BPF object digest verification failed for {}: {}",
+                config.bpf_obj_path, e
+            );
+            eprintln!("Refusing to attach unverified bytecode to kernel LSM (REQ-KERN-001, Finding 3).");
+            std::process::exit(1);
+        }
+        eprintln!(
+            "  [LOADER] BPF object digest verified successfully for {}",
+            config.bpf_obj_path
+        );
+
         match BpfObserver::load_and_attach_with_pins(&config.bpf_obj_path, Some(&pin_dir)) {
             Ok(obs) => {
                 eprintln!("  Mode: NATIVE KERNEL BPF (Attached all LSM hooks and pinned maps successfully)");
@@ -548,7 +651,7 @@ fn main() -> std::process::ExitCode {
     let mut ipc_stream: Option<UnixStream> = None;
 
     if config.socket_path.is_some() && config.socket_peer_uid.is_none() {
-        eprintln!("[FATAL] --socket-peer-uid is required with --socket-out.");
+        eprintln!("[FATAL] --socket-peer-uid or --socket-peer-user is required with --socket-out.");
         std::process::exit(1);
     }
 
@@ -713,7 +816,7 @@ fn main() -> std::process::ExitCode {
     };
 
     if config.mesh_socket_path.is_some() && config.mesh_socket_peer_uid.is_none() {
-        eprintln!("[FATAL] --mesh-socket-peer-uid is required with --mesh-socket-out.");
+        eprintln!("[FATAL] --mesh-socket-peer-uid or --mesh-socket-peer-user is required with --mesh-socket-out.");
         std::process::exit(1);
     }
 
@@ -1206,5 +1309,56 @@ fn main() -> std::process::ExitCode {
         std::process::ExitCode::SUCCESS
     } else {
         std::process::ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_user_uid_numeric() {
+        assert_eq!(resolve_user_uid("1000").unwrap(), 1000);
+        assert_eq!(resolve_user_uid("0").unwrap(), 0);
+        assert_eq!(resolve_user_uid("65534").unwrap(), 65534);
+    }
+
+    #[test]
+    fn test_resolve_user_uid_system_nobody() {
+        // "nobody" exists on Unix systems (Darwin, Linux)
+        let uid = resolve_user_uid("nobody").expect("nobody user should exist");
+        assert!(uid != u32::MAX);
+    }
+
+    #[test]
+    fn test_resolve_user_uid_nonexistent() {
+        let err = resolve_user_uid("nonexistent_kargus_test_user_xyz_9999");
+        assert!(err.is_err());
+        assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_bpf_probe_digest_attestation_validation() {
+        use sha2::{Digest, Sha256};
+        let probe_sample = b"fake_bpf_elf_bytecode_payload_for_testing";
+        let mut hasher = Sha256::new();
+        hasher.update(probe_sample);
+        let correct_digest: [u8; 32] = hasher.finalize().into();
+
+        // Matching digest succeeds
+        assert!(kargus_loader::BpfProbeManifest::validate_probe_digest(
+            probe_sample,
+            &correct_digest
+        )
+        .is_ok());
+
+        // Mismatched digest fails with InvalidData
+        let bad_digest = [0xFFu8; 32];
+        let err = kargus_loader::BpfProbeManifest::validate_probe_digest(
+            probe_sample,
+            &bad_digest
+        );
+        assert!(err.is_err());
+        assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     }
 }

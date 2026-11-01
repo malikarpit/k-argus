@@ -26,6 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use kargus_common::CgroupDescriptorResolver;
 use kargus_common::PinnedCgroupHandle;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +65,9 @@ pub enum ThawOutcome {
     Failed(String),
 }
 
+pub const MAX_CONTAINMENT_JOURNAL_RECORDS: usize = 4_096;
+pub const MAX_CONTAINMENT_JOURNAL_BYTES: u64 = 16 * 1024 * 1024; // 16 MiB
+
 /// Durable, crash-consistent append-only journal for containment leases.
 pub struct DurableContainmentJournal {
     path: PathBuf,
@@ -78,6 +83,17 @@ impl DurableContainmentJournal {
         open_opts.read(true).write(true).create(true).mode(0o600);
 
         let file = open_opts.open(&path)?;
+        let file_len = file.metadata()?.len();
+        if file_len > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "containment journal {:?} length {} exceeds max {}",
+                    path, file_len, MAX_CONTAINMENT_JOURNAL_BYTES
+                ),
+            ));
+        }
+
         let mut leases = Vec::new();
 
         let reader = BufReader::new(&file);
@@ -99,11 +115,56 @@ impl DurableContainmentJournal {
             {
                 *existing = record;
             } else {
+                if leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "containment journal record count exceeds bound {}",
+                            MAX_CONTAINMENT_JOURNAL_RECORDS
+                        ),
+                    ));
+                }
                 leases.push(record);
             }
         }
 
         Ok(Self { path, file, leases })
+    }
+
+    /// Prunes released and expired terminal leases to keep journal within capacity bounds.
+    pub fn prune_released_leases(&mut self) -> io::Result<usize> {
+        let before_count = self.leases.len();
+        self.leases.retain(|l| l.state == LeaseState::Active);
+        let pruned = before_count.saturating_sub(self.leases.len());
+        if pruned > 0 {
+            self.rewrite_wal()?;
+        }
+        Ok(pruned)
+    }
+
+    fn rewrite_wal(&mut self) -> io::Result<()> {
+        let temp_path = self.path.with_extension("wal.tmp");
+        {
+            let mut open_opts = OpenOptions::new();
+            open_opts.read(true).write(true).create(true).truncate(true).mode(0o600);
+            let mut temp_file = open_opts.open(&temp_path)?;
+            for record in &self.leases {
+                let serialized = serde_json::to_string(record).map_err(|e| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("serialize lease during rewrite: {}", e),
+                    )
+                })?;
+                writeln!(temp_file, "{}", serialized)?;
+            }
+            temp_file.flush()?;
+            temp_file.sync_all()?;
+        }
+        std::fs::rename(&temp_path, &self.path)?;
+        let mut open_opts = OpenOptions::new();
+        open_opts.read(true).write(true).append(true).mode(0o600);
+        self.file = open_opts.open(&self.path)?;
+        Ok(())
     }
 
     /// Appends a new active containment lease and fsyncs immediately.
@@ -114,6 +175,38 @@ impl DurableContainmentJournal {
                 format!("serialize lease: {}", e),
             )
         })?;
+
+        let entry_bytes = serialized.len() as u64 + 1;
+        let current_len = self.file.metadata()?.len();
+
+        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
+            || current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES
+        {
+            self.prune_released_leases()?;
+        }
+
+        if self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS
+            && !self.leases.iter().any(|l| l.lease_id == record.lease_id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                format!(
+                    "containment journal reached max record capacity ({})",
+                    MAX_CONTAINMENT_JOURNAL_RECORDS
+                ),
+            ));
+        }
+
+        let projected_len = self.file.metadata()?.len().saturating_add(entry_bytes);
+        if projected_len > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                format!(
+                    "containment journal file size exceeds maximum allowed bytes ({})",
+                    MAX_CONTAINMENT_JOURNAL_BYTES
+                ),
+            ));
+        }
 
         writeln!(self.file, "{}", serialized)?;
         self.file.flush()?;
@@ -154,6 +247,18 @@ impl DurableContainmentJournal {
                 format!("serialize updated lease: {}", e),
             )
         })?;
+
+        let entry_bytes = serialized.len() as u64 + 1;
+        let current_len = self.file.metadata()?.len();
+        if current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES {
+            self.prune_released_leases()?;
+        }
+        if self.file.metadata()?.len().saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "containment journal exceeded maximum allowed bytes",
+            ));
+        }
 
         // Write and sync to WAL before mutating in-memory state
         writeln!(self.file, "{}", serialized)?;
@@ -300,6 +405,66 @@ impl CgroupRecoverySupervisor {
         }
     }
 
+    /// Verifies the opened cgroup directory handle against the expected cgroup ID.
+    /// Checks fstat.st_ino == expected_cgroup_id to prevent TOCTOU directory substitution.
+    pub fn verify_cgroup_handle_identity(
+        handle: &PinnedCgroupHandle,
+        expected_cgroup_id: u64,
+    ) -> io::Result<()> {
+        if expected_cgroup_id == 0 {
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut stat_buf: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { libc::fstat(handle.as_raw_fd(), &mut stat_buf) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let observed_ino = stat_buf.st_ino as u64;
+            if observed_ino != expected_cgroup_id {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "cgroup directory inode mismatch: expected {}, observed {}",
+                        expected_cgroup_id, observed_ino
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            if handle.cgroup_id() != 0 && handle.cgroup_id() != expected_cgroup_id {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "cgroup handle identity mismatch: expected {}, observed {}",
+                        expected_cgroup_id,
+                        handle.cgroup_id()
+                    ),
+                ));
+            }
+            Ok(())
+        }
+    }
+
+    /// Resolves a verified cgroup handle beneath the system cgroup root, checking st_ino == cgroup_id.
+    pub fn resolve_verified_cgroup(path: &str, cgroup_id: u64) -> io::Result<PinnedCgroupHandle> {
+        let rel_path = path.trim_start_matches('/');
+        #[cfg(target_os = "linux")]
+        {
+            let resolver = kargus_common::CgroupDescriptorResolver::open_system()?;
+            resolver.resolve_and_verify(rel_path, cgroup_id)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let cgroup_root = Path::new("/sys/fs/cgroup");
+            let full_path = cgroup_root.join(rel_path);
+            let file = File::open(&full_path)?;
+            Ok(PinnedCgroupHandle::new(std::os::unix::io::OwnedFd::from(file), cgroup_id))
+        }
+    }
+
     /// Evaluates all active leases in the journal and releases those whose validity period has expired.
     pub fn recover_expired_leases<F>(
         journal: &mut DurableContainmentJournal,
@@ -322,7 +487,12 @@ impl CgroupRecoverySupervisor {
         let mut results = Vec::new();
 
         for (lease_id, path, cgroup_id) in expired_ids {
-            match handle_resolver(&path, cgroup_id) {
+            let handle_res = handle_resolver(&path, cgroup_id)
+                .and_then(|handle| {
+                    Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
+                    Ok(handle)
+                });
+            match handle_res {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
                         match journal.update_lease_state(
@@ -416,7 +586,12 @@ impl CgroupRecoverySupervisor {
         let mut results = Vec::new();
 
         for (lease_id, path, cgroup_id) in orphaned_ids {
-            match handle_resolver(&path, cgroup_id) {
+            let handle_res = handle_resolver(&path, cgroup_id)
+                .and_then(|handle| {
+                    Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
+                    Ok(handle)
+                });
+            match handle_res {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
                         match journal.update_lease_state(
@@ -522,6 +697,17 @@ impl DurableNetworkLeaseJournal {
         open_opts.read(true).write(true).create(true).mode(0o600);
 
         let file = open_opts.open(&path)?;
+        let file_len = file.metadata()?.len();
+        if file_len > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "network lease journal {:?} length {} exceeds max {}",
+                    path, file_len, MAX_CONTAINMENT_JOURNAL_BYTES
+                ),
+            ));
+        }
+
         let mut leases = Vec::new();
 
         let reader = BufReader::new(&file);
@@ -543,11 +729,56 @@ impl DurableNetworkLeaseJournal {
             {
                 *existing = record;
             } else {
+                if leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "network lease journal record count exceeds bound {}",
+                            MAX_CONTAINMENT_JOURNAL_RECORDS
+                        ),
+                    ));
+                }
                 leases.push(record);
             }
         }
 
         Ok(Self { path, file, leases })
+    }
+
+    /// Prunes released and expired terminal network leases to keep journal within capacity bounds.
+    pub fn prune_released_leases(&mut self) -> io::Result<usize> {
+        let before_count = self.leases.len();
+        self.leases.retain(|l| l.state == LeaseState::Active);
+        let pruned = before_count.saturating_sub(self.leases.len());
+        if pruned > 0 {
+            self.rewrite_wal()?;
+        }
+        Ok(pruned)
+    }
+
+    fn rewrite_wal(&mut self) -> io::Result<()> {
+        let temp_path = self.path.with_extension("wal.tmp");
+        {
+            let mut open_opts = OpenOptions::new();
+            open_opts.read(true).write(true).create(true).truncate(true).mode(0o600);
+            let mut temp_file = open_opts.open(&temp_path)?;
+            for record in &self.leases {
+                let serialized = serde_json::to_string(record).map_err(|e| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("serialize network lease during rewrite: {}", e),
+                    )
+                })?;
+                writeln!(temp_file, "{}", serialized)?;
+            }
+            temp_file.flush()?;
+            temp_file.sync_all()?;
+        }
+        std::fs::rename(&temp_path, &self.path)?;
+        let mut open_opts = OpenOptions::new();
+        open_opts.read(true).write(true).append(true).mode(0o600);
+        self.file = open_opts.open(&self.path)?;
+        Ok(())
     }
 
     /// Appends a new active network containment lease and fsyncs immediately.
@@ -558,6 +789,38 @@ impl DurableNetworkLeaseJournal {
                 format!("serialize lease: {}", e),
             )
         })?;
+
+        let entry_bytes = serialized.len() as u64 + 1;
+        let current_len = self.file.metadata()?.len();
+
+        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
+            || current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES
+        {
+            self.prune_released_leases()?;
+        }
+
+        if self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS
+            && !self.leases.iter().any(|l| l.lease_id == record.lease_id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                format!(
+                    "network lease journal reached max record capacity ({})",
+                    MAX_CONTAINMENT_JOURNAL_RECORDS
+                ),
+            ));
+        }
+
+        let projected_len = self.file.metadata()?.len().saturating_add(entry_bytes);
+        if projected_len > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                format!(
+                    "network lease journal file size exceeds maximum allowed bytes ({})",
+                    MAX_CONTAINMENT_JOURNAL_BYTES
+                ),
+            ));
+        }
 
         writeln!(self.file, "{}", serialized)?;
         self.file.flush()?;
@@ -598,6 +861,18 @@ impl DurableNetworkLeaseJournal {
                 format!("serialize updated lease: {}", e),
             )
         })?;
+
+        let entry_bytes = serialized.len() as u64 + 1;
+        let current_len = self.file.metadata()?.len();
+        if current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES {
+            self.prune_released_leases()?;
+        }
+        if self.file.metadata()?.len().saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::OutOfMemory,
+                "network lease journal exceeded maximum allowed bytes",
+            ));
+        }
 
         // Write and sync to WAL before mutating in-memory state
         writeln!(self.file, "{}", serialized)?;
@@ -861,4 +1136,129 @@ impl CgroupFreezeWatchdog {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::io::OwnedFd;
+
+    #[test]
+    fn test_containment_journal_bounds_and_pruning() {
+        let dir = std::env::temp_dir().join(format!("kargus_bounds_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let journal_path = dir.join("bounds_test.wal");
+        let _ = fs::remove_file(&journal_path);
+
+        let mut journal = DurableContainmentJournal::open(&journal_path).expect("open journal");
+
+        // Commit active leases
+        for i in 0..10 {
+            let lease = ContainmentLeaseRecord {
+                lease_id: format!("lease-{}", i),
+                cgroup_id: 1000 + i as u64,
+                cgroup_path: format!("test/cgroup/{}", i),
+                target_pid: 2000 + i as u32,
+                admitted_action: 1,
+                authorized_undo_action: 2,
+                created_at_unix_ns: 1000,
+                lease_valid_until_unix_ns: 2000,
+                pep_pid: std::process::id(),
+                pep_incarnation_epoch: 1,
+                state: LeaseState::Active,
+                failure_reason: None,
+            };
+            journal.commit_lease(lease).expect("commit lease");
+        }
+
+        assert_eq!(journal.all_leases().len(), 10);
+        assert_eq!(journal.active_leases().len(), 10);
+
+        // Mark some leases as released
+        for i in 0..5 {
+            journal
+                .update_lease_state(&format!("lease-{}", i), LeaseState::ReleasedNormally, None)
+                .expect("update state");
+        }
+
+        assert_eq!(journal.active_leases().len(), 5);
+
+        // Pruning should drop the 5 released leases
+        let pruned = journal.prune_released_leases().expect("prune");
+        assert_eq!(pruned, 5);
+        assert_eq!(journal.all_leases().len(), 5);
+        assert_eq!(journal.active_leases().len(), 5);
+
+        // Reopen journal from disk and verify compacted state
+        let reopened = DurableContainmentJournal::open(&journal_path).expect("reopen journal");
+        assert_eq!(reopened.all_leases().len(), 5);
+        assert_eq!(reopened.active_leases().len(), 5);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_cgroup_handle_identity_verification() {
+        let dummy_file = File::open("/dev/null").expect("open dummy");
+        let handle = PinnedCgroupHandle::new(OwnedFd::from(dummy_file), 12345);
+
+        // Matching ID should succeed
+        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 12345).is_ok());
+
+        // Mismatched ID should fail
+        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 99999).is_err());
+
+        // Zero expected ID is neutral (wildcard / unverified)
+        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 0).is_ok());
+    }
+
+    #[test]
+    fn test_crash_recovery_rejects_mismatched_cgroup_inode() {
+        let dir = std::env::temp_dir().join(format!("kargus_crash_mismatch_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let journal_path = dir.join("crash_mismatch.wal");
+        let _ = fs::remove_file(&journal_path);
+
+        let mut journal = DurableContainmentJournal::open(&journal_path).expect("open journal");
+        let dead_pep_pid = 8888;
+        let lease = ContainmentLeaseRecord {
+            lease_id: "lease-mismatch-01".to_string(),
+            cgroup_id: 12345,
+            cgroup_path: "test/mismatch".to_string(),
+            target_pid: 2000,
+            admitted_action: 1,
+            authorized_undo_action: 2,
+            created_at_unix_ns: 1000,
+            lease_valid_until_unix_ns: 5000,
+            pep_pid: dead_pep_pid,
+            pep_incarnation_epoch: 1,
+            state: LeaseState::Active,
+            failure_reason: None,
+        };
+        journal.commit_lease(lease).expect("commit lease");
+
+        // Provide resolver that returns a handle with wrong cgroup ID
+        let current_pep_pid = std::process::id();
+        let results = CgroupRecoverySupervisor::recover_pep_crash(
+            &mut journal,
+            current_pep_pid,
+            |_path, _cid| {
+                let dummy = File::open("/dev/null").expect("open dummy");
+                // Returns handle bound to wrong cgroup ID 99999 instead of 12345
+                Ok(PinnedCgroupHandle::new(OwnedFd::from(dummy), 99999))
+            },
+            Duration::from_millis(50),
+        );
+
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0, "lease-mismatch-01");
+        assert!(matches!(results[0].1, ThawOutcome::Failed(_)));
+
+        let updated = journal.get_lease("lease-mismatch-01").expect("get lease");
+        assert_eq!(updated.state, LeaseState::RecoveryFailed);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 

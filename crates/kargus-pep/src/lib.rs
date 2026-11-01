@@ -30,8 +30,9 @@ pub use admission::{
     MAX_LEASE_DURATION_NS,
 };
 pub use audit::{
-    compute_audit_record_hash, verify_audit_log_file, AuditLogVerificationReport,
-    AuditLogger, AuditVerificationError, AUDIT_HEAD_MAGIC, AUDIT_WAL_MAGIC,
+    compute_audit_record_hash, verify_audit_log_file, verify_audit_log_file_strict,
+    AuditLogVerificationReport, AuditLogger, AuditVerificationError, AUDIT_HEAD_MAGIC,
+    AUDIT_WAL_MAGIC,
 };
 pub use challenge::{ChallengeStore, PendingChallenges, TrackedChallenge, DEFAULT_MAX_CHALLENGES};
 pub use dry_run::{DryRunDecisionTrace, DryRunTracer};

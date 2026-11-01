@@ -78,7 +78,7 @@ pub struct AdmittedCgroupMutation {
 }
 
 impl AdmittedCgroupMutation {
-    #[allow(dead_code)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new_test_receipt(
         target_cgroup_id: u64,
         frozen: bool,
@@ -182,13 +182,25 @@ impl AdmittedBpfMutation {
             ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
                 (KARGUS_DENY_SOCKET, false)
             }
+            ContainmentActionType::ActionTypeNetworkRelease if token.target_resource.is_empty() => {
+                (KARGUS_DENY_SOCKET, true)
+            }
             ContainmentActionType::ActionTypeCgroupFreeze => {
                 // Tier E2 escalation fallback under ADR-0024 & SEC-PRIV-02
                 (KARGUS_DENY_SOCKET, false)
             }
             ContainmentActionType::ActionTypeCgroupThaw => {
-                // Rollback Tier E2 escalation flags upon thawing
-                (KARGUS_DENY_SOCKET, true)
+                // Finding 6 (P1): Only authorize BPF socket denial clearance if
+                // socket restriction was part of the specific lease/fallback or an authorized release
+                let socket_restriction_authorized = token.fallback_action == ContainmentActionType::ActionTypeNetworkIsolate as i32
+                    || token.authorized_undo_action == ContainmentActionType::ActionTypeNetworkRelease as i32
+                    || token.target_resource == "network_release"
+                    || token.target_resource == "bpf_socket";
+                if socket_restriction_authorized {
+                    (KARGUS_DENY_SOCKET, true)
+                } else {
+                    return None;
+                }
             }
             ContainmentActionType::ActionTypeBpfLsmBlock => (
                 KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE,
@@ -265,7 +277,8 @@ pub struct AdmittedXdpMutation {
 }
 
 impl AdmittedXdpMutation {
-    #[allow(dead_code, unused_variables)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[allow(unused_variables)]
     pub fn new_test_receipt(prefix: IpPrefix, block: bool, duration: Duration) -> Self {
         let now_mono = kargus_common::try_monotonic_now_ns().unwrap_or(1_000_000_000);
         let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(1_000_000_000);
@@ -281,7 +294,7 @@ impl AdmittedXdpMutation {
         }
     }
 
-    pub fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
+    pub(crate) fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
         match token.action_type() {
             ContainmentActionType::ActionTypeNetworkIsolate
             | ContainmentActionType::ActionTypeNetworkRelease
@@ -765,6 +778,9 @@ impl<'a> TargetPepPipeline<'a> {
             ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
                 admitted_bpf_mutation.is_some() && self.bpf_actuator.verify_attachment()
             }
+            ContainmentActionType::ActionTypeNetworkRelease if token.target_resource.is_empty() => {
+                admitted_bpf_mutation.is_some() && self.bpf_actuator.verify_attachment()
+            }
             ContainmentActionType::ActionTypeNetworkIsolate
             | ContainmentActionType::ActionTypeNetworkRelease => {
                 admitted_xdp_mutation.is_some()
@@ -971,15 +987,27 @@ impl<'a> TargetPepPipeline<'a> {
                 if let (Some(handle), Some(receipt)) =
                     (pinned_cgroup.as_ref(), admitted_cgroup_mutation.as_ref())
                 {
-                    // Rollback both cgroup freeze and any escalated BPF LSM socket denial flags
+                    // Finding 6 & Finding 9: Clean up escalated BPF LSM socket denial flags ONLY if authorized
+                    // and fail closed if removal fails
                     if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
-                        if self.bpf_actuator.verify_attachment() {
-                            let _ = self.bpf_actuator.remove_containment_after_admission(
+                        if !self.bpf_actuator.verify_attachment() {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::NotConnected,
+                                "in-kernel BPF actuator attachment unverified; cannot clean up socket restriction during thaw",
+                            ));
+                        }
+                        self.bpf_actuator
+                            .remove_containment_after_admission(
                                 bpf_receipt,
                                 target_cgroup_id,
                                 KARGUS_DENY_SOCKET,
-                            );
-                        }
+                            )
+                            .map_err(|e| {
+                                std::io::Error::other(format!(
+                                    "failed to remove in-kernel BPF socket denial during thaw: {}",
+                                    e
+                                ))
+                            })?;
                     }
                     CgroupFreezerActuator::thaw_pinned(handle, receipt)
                 } else {
@@ -1026,15 +1054,32 @@ impl<'a> TargetPepPipeline<'a> {
                 }
             }
             ContainmentActionType::ActionTypeNetworkRelease => {
-                match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
-                    (Some(actuator), Some(receipt)) => actuator
-                        .unblock_ip_after_admission(receipt, receipt.prefix())
-                        .map(|_| ())
-                        .map_err(|error| std::io::Error::other(error.to_string())),
-                    _ => Err(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        "exact XDP release scope or verified XDP actuator unavailable",
-                    )),
+                if token.target_resource.is_empty() {
+                    match admitted_bpf_mutation.as_ref() {
+                        Some(receipt) => self
+                            .bpf_actuator
+                            .remove_containment_after_admission(
+                                receipt,
+                                target_cgroup_id,
+                                KARGUS_DENY_SOCKET,
+                            )
+                            .map_err(|e| std::io::Error::other(e.to_string())),
+                        None => Err(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "canonical BPF admission receipt unavailable",
+                        )),
+                    }
+                } else {
+                    match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
+                        (Some(actuator), Some(receipt)) => actuator
+                            .unblock_ip_after_admission(receipt, receipt.prefix())
+                            .map(|_| ())
+                            .map_err(|error| std::io::Error::other(error.to_string())),
+                        _ => Err(std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "exact XDP release scope or verified XDP actuator unavailable",
+                        )),
+                    }
                 }
             }
             ContainmentActionType::ActionTypeBpfLsmBlock => match admitted_bpf_mutation.as_ref() {

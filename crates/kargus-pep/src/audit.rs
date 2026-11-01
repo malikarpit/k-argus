@@ -705,6 +705,7 @@ pub struct AuditLogVerificationReport {
     pub record_count: usize,
     pub head_hash: [u8; 32],
     pub valid: bool,
+    pub head_anchor_verified: bool,
 }
 
 #[derive(Debug, Error)]
@@ -721,6 +722,10 @@ pub enum AuditVerificationError {
     HeadAnchorMismatch { head_count: usize, wal_count: usize },
     #[error("Audit head anchor hash mismatch")]
     HeadAnchorHashMismatch,
+    #[error("Audit head anchor missing: {0}")]
+    MissingHeadAnchor(String),
+    #[error("Audit head anchor file is corrupted")]
+    CorruptHeadAnchor,
 }
 
 /// Standalone verifier that validates the complete cryptographic chain of an audit WAL file from genesis (Batch 5.3).
@@ -737,7 +742,7 @@ pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationRepo
             let hash: [u8; 32] = buf[16..48].try_into().unwrap();
             Some((count, hash))
         } else {
-            None
+            return Err(AuditVerificationError::CorruptHeadAnchor);
         }
     } else {
         None
@@ -829,11 +834,25 @@ pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationRepo
         }
     }
 
+    let head_anchor_verified = expected_head.is_some();
+
     Ok(AuditLogVerificationReport {
         record_count: count,
         head_hash: prev_hash,
         valid: true,
+        head_anchor_verified,
     })
+}
+
+/// Standalone verifier that strictly requires and verifies a valid cryptographic head anchor.
+pub fn verify_audit_log_file_strict(wal_path: &Path) -> Result<AuditLogVerificationReport, AuditVerificationError> {
+    let report = verify_audit_log_file(wal_path)?;
+    if !report.head_anchor_verified {
+        return Err(AuditVerificationError::MissingHeadAnchor(
+            wal_path.with_extension("head").display().to_string(),
+        ));
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

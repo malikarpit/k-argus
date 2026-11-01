@@ -11,7 +11,7 @@ Type=simple
 User=_kargus-obs
 Group=kargus
 EnvironmentFile=/etc/kargus/kargus-obs.env
-ExecStart=/usr/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus-assess/obs.sock --socket-peer-uid 65534 --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
+ExecStart=/usr/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus-assess/obs.sock --socket-peer-user _kargus-assess --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
 Restart=on-failure
 RestartSec=2s
 
@@ -31,9 +31,10 @@ RestrictNamespaces=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 
-# Resource Ceilings (ADR-0010)
-MemoryMax=32M
-CPUQuota=25%
+# Resource Ceilings (ADR-0010: steady-state <= 32MB host resident, bounded burst ceilings)
+MemoryHigh=12M
+MemoryMax=16M
+CPUQuota=10%
 LimitNOFILE=65536
 StateDirectory=kargus-obs
 StateDirectoryMode=0700

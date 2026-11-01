@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
 kargus-common = { path = "../kargus-common" }
 kargus-auth = { path = "../kargus-auth" }
@@ -16,6 +20,7 @@ serde_json = { workspace = true }
 libc = { workspace = true }
 
 [dev-dependencies]
+kargus-pep = { path = ".", features = ["test-support"] }
 kargus-fault-harness = { path = "../../testbed/fault" }
 kargus-chaos = { path = "../../testbed/chaos" }
 kargus-obs = { path = "../kargus-obs" }
