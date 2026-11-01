@@ -206,6 +206,11 @@ impl PersistentTargetSequenceStore {
         {
             return Ok(()); // Unknown target, nothing to retire
         }
+        if self.tombstones.len() >= MAX_TARGETS && !self.tombstones.contains_key(target_key) {
+            return Err(io::Error::other(
+                "target sequence tombstone store reached its bounded capacity",
+            ));
+        }
         let projected_len = self
             .wal_file
             .metadata()?
@@ -262,10 +267,22 @@ impl PersistentTargetSequenceStore {
         self.last_sequences
             .retain(|key, _| !self.tombstones.contains_key(key));
 
+        // If tombstones exceed MAX_TARGETS, bound them by pruning oldest by retirement epoch
+        if self.tombstones.len() > MAX_TARGETS {
+            let mut by_epoch: Vec<_> = self.tombstones.iter().map(|(k, e)| (*k, *e)).collect();
+            by_epoch.sort_unstable_by_key(|(_, e)| *e); // oldest first
+            let keep_start = by_epoch.len() - MAX_TARGETS;
+            self.tombstones = by_epoch[keep_start..].iter().cloned().collect();
+        }
+
         let mut active_targets: Vec<_> = self.last_sequences.iter().collect();
         active_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         let mut tombstone_targets: Vec<_> = self.tombstones.iter().collect();
         tombstone_targets.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+
+        if active_targets.len() > MAX_TARGETS || tombstone_targets.len() > MAX_TARGETS {
+            return Err(invalid("active or tombstone count exceeds MAX_TARGETS"));
+        }
 
         let mut payload =
             Vec::with_capacity((active_targets.len() + tombstone_targets.len()) * ENTRY_LEN);
@@ -587,4 +604,108 @@ fn replace_wal(directory: &Path, generation: u64) -> io::Result<()> {
     next.sync_all()?;
     fs::rename(&path, directory.join("target-sequences.wal"))?;
     sync_dir(directory)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create_test_store() -> (PersistentTargetSequenceStore, PathBuf) {
+        let unique_id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let test_dir = std::env::temp_dir().join(format!("kargus_seq_test_{}", unique_id));
+        fs::create_dir_all(&test_dir).unwrap();
+        let mut perms = fs::metadata(&test_dir).unwrap().permissions();
+        perms.set_mode(0o700);
+        fs::set_permissions(&test_dir, perms).unwrap();
+
+        let store = PersistentTargetSequenceStore::open(&test_dir).unwrap();
+        (store, test_dir)
+    }
+
+    #[test]
+    fn test_record_tombstone_capacity_bound() {
+        let (mut store, test_dir) = create_test_store();
+
+        // Populate store up to MAX_TARGETS tombstones
+        for i in 0..MAX_TARGETS {
+            let mut key = [0u8; 32];
+            key[0..8].copy_from_slice(&(i as u64).to_be_bytes());
+            store.tombstones.insert(key, i as u64);
+        }
+        assert_eq!(store.tombstone_count(), MAX_TARGETS);
+
+        // An unknown target is a no-op
+        let unknown_key = [0xFF; 32];
+        assert!(store.record_tombstone(&unknown_key, 100).is_ok());
+        assert_eq!(store.tombstone_count(), MAX_TARGETS);
+
+        // A target present in last_sequences cannot be retired if tombstones are at MAX_TARGETS
+        let active_key = [0xAA; 32];
+        store.last_sequences.insert(active_key, 1);
+        let res = store.record_tombstone(&active_key, 200);
+        assert!(res.is_err());
+        assert_eq!(
+            res.unwrap_err().to_string(),
+            "target sequence tombstone store reached its bounded capacity"
+        );
+
+        let _ = fs::remove_dir_all(test_dir);
+    }
+
+    #[test]
+    fn test_compact_prunes_tombstones_exceeding_max_targets() {
+        let (mut store, test_dir) = create_test_store();
+
+        // Populate store with MAX_TARGETS + 5 tombstones
+        for i in 0..(MAX_TARGETS + 5) {
+            let mut key = [0u8; 32];
+            key[0..8].copy_from_slice(&(i as u64).to_be_bytes());
+            // Epoch is i + 1, so earlier i are older
+            store.tombstones.insert(key, (i as u64) + 1);
+        }
+        assert_eq!(store.tombstone_count(), MAX_TARGETS + 5);
+
+        // Compact should prune down to MAX_TARGETS
+        store.compact().unwrap();
+        assert_eq!(store.tombstone_count(), MAX_TARGETS);
+
+        // Verify the 5 oldest epochs (1..=5) were pruned
+        for i in 0..5 {
+            let mut key = [0u8; 32];
+            key[0..8].copy_from_slice(&(i as u64).to_be_bytes());
+            assert!(!store.is_tombstoned(&key));
+        }
+
+        // Drop store so lock is released, then reopen from disk
+        drop(store);
+        let reopened = PersistentTargetSequenceStore::open(&test_dir).unwrap();
+        assert_eq!(reopened.tombstone_count(), MAX_TARGETS);
+
+        let _ = fs::remove_dir_all(test_dir);
+    }
+
+    #[test]
+    fn test_compact_at_max_targets_boundary() {
+        let (mut store, test_dir) = create_test_store();
+
+        // Populate store with exactly MAX_TARGETS tombstones
+        for i in 0..MAX_TARGETS {
+            let mut key = [0u8; 32];
+            key[0..8].copy_from_slice(&(i as u64).to_be_bytes());
+            store.tombstones.insert(key, (i as u64) + 1);
+        }
+        assert_eq!(store.tombstone_count(), MAX_TARGETS);
+
+        store.compact().unwrap();
+        assert_eq!(store.tombstone_count(), MAX_TARGETS);
+
+        drop(store);
+        let reopened = PersistentTargetSequenceStore::open(&test_dir).unwrap();
+        assert_eq!(reopened.tombstone_count(), MAX_TARGETS);
+
+        let _ = fs::remove_dir_all(test_dir);
+    }
 }

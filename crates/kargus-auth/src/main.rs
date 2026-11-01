@@ -12,12 +12,14 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use zeroize::Zeroize;
 
 use ed25519_dalek::SigningKey;
 use kargus_auth::{
-    presenter, CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet,
+    presenter, CapabilityMinter, InMemoryCertificateStore, InMemoryEvidenceTrustStore,
+    InMemoryTargetRegistry, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet,
 };
 use kargus_common::{try_wall_clock_now_ns, ActionProposalObject};
 use prost::Message;
@@ -405,6 +407,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut presenter_pubkey: Option<[u8; 32]> = None;
     let mut pep_socket: Option<PathBuf> = None;
     let mut presenter_key_file: Option<PathBuf> = None;
+    let mut enforce_strict_certificate_binding: Option<bool> = None;
+    let mut enforce_independent_basis_validation: Option<bool> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -463,6 +467,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--presenter-key-file" if i + 1 < args.len() => {
                 presenter_key_file = Some(PathBuf::from(&args[i + 1]));
                 i += 1;
+            }
+            "--enforce-strict-certificate-binding" => {
+                enforce_strict_certificate_binding = Some(true);
+            }
+            "--disallow-strict-certificate-binding" => {
+                enforce_strict_certificate_binding = Some(false);
+            }
+            "--enforce-independent-basis-validation" => {
+                enforce_independent_basis_validation = Some(true);
+            }
+            "--disallow-independent-basis-validation" => {
+                enforce_independent_basis_validation = Some(false);
             }
             unknown => {
                 eprintln!("[ERROR] Unknown option: {}", unknown);
@@ -551,13 +567,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+    if enforce_strict_certificate_binding.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_ENFORCE_STRICT_CERTIFICATE_BINDING") {
+            enforce_strict_certificate_binding = Some(v == "1" || v.eq_ignore_ascii_case("true"));
+        }
+    }
+    if enforce_independent_basis_validation.is_none() {
+        if let Ok(v) = std::env::var("KARGUS_ENFORCE_INDEPENDENT_BASIS_VALIDATION") {
+            enforce_independent_basis_validation = Some(v == "1" || v.eq_ignore_ascii_case("true"));
+        }
+    }
 
     let key_file = key_file
         .as_deref()
         .ok_or("--key-file is required; ephemeral authority identities are forbidden")?;
     let mut key_bytes = load_key(key_file)?;
-    let policy_rules = PolicyRuleSet::default();
-    let policy_engine = PolicyEngine::new(policy_rules);
+    let mut policy_rules = PolicyRuleSet::default();
+    if daemon_mode || enforce_strict_certificate_binding.unwrap_or(false) {
+        policy_rules.enforce_strict_certificate_binding = true;
+    }
+    let should_enforce_basis = daemon_mode || enforce_independent_basis_validation.unwrap_or(false);
+    if should_enforce_basis {
+        policy_rules.enforce_independent_basis_validation = true;
+    }
+    let mut policy_engine = PolicyEngine::new(policy_rules);
+    if should_enforce_basis {
+        let mut evidence_store = InMemoryEvidenceTrustStore::new();
+        evidence_store.enroll_signer("key-zone1-broker-01");
+        let target_registry = InMemoryTargetRegistry::new();
+        let cert_store = InMemoryCertificateStore::new();
+
+        policy_engine = policy_engine
+            .with_evidence_store(Arc::new(evidence_store))
+            .with_target_registry(Arc::new(target_registry))
+            .with_certificate_store(Arc::new(cert_store));
+    }
     let minter = CapabilityMinter::new(
         authority_id,
         &key_bytes,

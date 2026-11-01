@@ -91,7 +91,8 @@ impl CapabilityMinter {
         current_wall_time_unix_ns: u64,
         lease_duration_ms: u64,
     ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
-        self.policy_engine.evaluate(proposal)?;
+        self.policy_engine
+            .evaluate_at(proposal, current_wall_time_unix_ns)?;
         let anchor = proposal
             .target_process
             .as_ref()

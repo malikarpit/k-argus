@@ -47,9 +47,11 @@ pub fn build_execution_request(
 /// Presents a capability execution request to the target PEP daemon over Unix Domain Socket.
 /// Transmits 4-byte big-endian length prefix followed by encoded Protobuf bytes.
 /// Awaits and parses the response, returning outcome, confirmation level, latency, and
-/// the decoded tamper-evident ActionAuditRecord receipt if attached.
-pub fn present_capability_with_receipt(
-    pep_socket_path: &Path,
+pub const MAX_PEP_RESPONSE_LEN: usize = 65_536;
+
+/// Presents an execution request on an established Unix Domain Socket stream, validating response framing.
+pub fn present_capability_on_stream(
+    stream: &mut UnixStream,
     request: &ContainmentExecutionRequest,
 ) -> io::Result<(
     ExecutionOutcome,
@@ -57,10 +59,6 @@ pub fn present_capability_with_receipt(
     u64,
     Option<ActionAuditRecord>,
 )> {
-    let mut stream = UnixStream::connect(pep_socket_path)?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-
     let mut buf = Vec::new();
     request.encode(&mut buf).map_err(|e| {
         io::Error::new(
@@ -77,12 +75,12 @@ pub fn present_capability_with_receipt(
     let mut resp_len_buf = [0u8; 4];
     stream.read_exact(&mut resp_len_buf)?;
     let resp_len = u32::from_be_bytes(resp_len_buf) as usize;
-    if resp_len < 16 {
+    if !(16..=MAX_PEP_RESPONSE_LEN).contains(&resp_len) {
         return Err(io::Error::new(
-            io::ErrorKind::UnexpectedEof,
+            io::ErrorKind::InvalidData,
             format!(
-                "PEP response length {} is less than minimum 16 bytes",
-                resp_len
+                "PEP response length {} is outside valid bounds [16, {}]",
+                resp_len, MAX_PEP_RESPONSE_LEN
             ),
         ));
     }
@@ -105,6 +103,23 @@ pub fn present_capability_with_receipt(
     };
 
     Ok((outcome, conf_level, latency_ns, audit_record))
+}
+
+/// Presents a capability to the Zone 3E Target PEP over Unix Domain Socket and returns
+/// the decoded tamper-evident ActionAuditRecord receipt if attached.
+pub fn present_capability_with_receipt(
+    pep_socket_path: &Path,
+    request: &ContainmentExecutionRequest,
+) -> io::Result<(
+    ExecutionOutcome,
+    ConfirmationLevel,
+    u64,
+    Option<ActionAuditRecord>,
+)> {
+    let mut stream = UnixStream::connect(pep_socket_path)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    present_capability_on_stream(&mut stream, request)
 }
 
 pub fn present_capability_to_pep(
@@ -139,4 +154,90 @@ pub fn request_target_challenge(pep_socket_path: &Path) -> io::Result<[u8; 16]> 
     let mut nonce = [0u8; 16];
     stream.read_exact(&mut nonce)?;
     Ok(nonce)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resp_len_exceeding_max_is_rejected() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+
+        let handle = std::thread::spawn(move || {
+            let mut len_buf = [0u8; 4];
+            server.read_exact(&mut len_buf).unwrap();
+            let req_len = u32::from_be_bytes(len_buf) as usize;
+            let mut req_buf = vec![0u8; req_len];
+            server.read_exact(&mut req_buf).unwrap();
+
+            // Send an oversized resp_len: 65_537 (> MAX_PEP_RESPONSE_LEN 65_536)
+            let bad_len = (65_537u32).to_be_bytes();
+            server.write_all(&bad_len).unwrap();
+            server.flush().unwrap();
+        });
+
+        let req = ContainmentExecutionRequest::default();
+        let err = present_capability_on_stream(&mut client, &req).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("outside valid bounds"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_resp_len_less_than_minimum_is_rejected() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+
+        let handle = std::thread::spawn(move || {
+            let mut len_buf = [0u8; 4];
+            server.read_exact(&mut len_buf).unwrap();
+            let req_len = u32::from_be_bytes(len_buf) as usize;
+            let mut req_buf = vec![0u8; req_len];
+            server.read_exact(&mut req_buf).unwrap();
+
+            // Send resp_len less than 16: 15
+            let bad_len = (15u32).to_be_bytes();
+            server.write_all(&bad_len).unwrap();
+            server.flush().unwrap();
+        });
+
+        let req = ContainmentExecutionRequest::default();
+        let err = present_capability_on_stream(&mut client, &req).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("outside valid bounds"));
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn test_valid_resp_len_boundary_is_accepted() {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+
+        let handle = std::thread::spawn(move || {
+            let mut len_buf = [0u8; 4];
+            server.read_exact(&mut len_buf).unwrap();
+            let req_len = u32::from_be_bytes(len_buf) as usize;
+            let mut req_buf = vec![0u8; req_len];
+            server.read_exact(&mut req_buf).unwrap();
+
+            // Send valid resp_len = 16 bytes
+            let resp_len = (16u32).to_be_bytes();
+            server.write_all(&resp_len).unwrap();
+            // Outcome: AdmittedAndEnforced (1), Conf: EnforcedInHardware (3), Latency: 42ns
+            let mut payload = [0u8; 16];
+            payload[0..4].copy_from_slice(&(1i32).to_be_bytes());
+            payload[4..8].copy_from_slice(&(3i32).to_be_bytes());
+            payload[8..16].copy_from_slice(&(42u64).to_be_bytes());
+            server.write_all(&payload).unwrap();
+            server.flush().unwrap();
+        });
+
+        let req = ContainmentExecutionRequest::default();
+        let (outcome, conf, latency, audit) =
+            present_capability_on_stream(&mut client, &req).unwrap();
+        assert_eq!(outcome, ExecutionOutcome::AdmittedAndEnforced);
+        assert_eq!(conf, ConfirmationLevel::Observed);
+        assert_eq!(latency, 42);
+        assert!(audit.is_none());
+        handle.join().unwrap();
+    }
 }

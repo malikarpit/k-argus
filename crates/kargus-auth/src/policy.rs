@@ -84,6 +84,8 @@ pub enum PolicyEvaluationError {
     ExcessiveEvidenceCount(usize, usize),
     #[error("proposal contains empty supporting evidence basis; autonomous containment requires verified evidence")]
     EmptyEvidenceBasis,
+    #[error("independent proposal basis validation requires trust store '{0}' to be populated (INV-AUTH-22)")]
+    MissingTrustStore(String),
 }
 
 /// Epistemic assurance class of consequence evaluation (C08-B03, C08-B04, C09-B01).
@@ -370,6 +372,21 @@ impl PolicyEngine {
         self
     }
 
+    pub fn with_evidence_store(mut self, store: Arc<dyn EvidenceTrustStore>) -> Self {
+        self.evidence_store = Some(store);
+        self
+    }
+
+    pub fn with_target_registry(mut self, registry: Arc<dyn TargetEnrollmentRegistry>) -> Self {
+        self.target_registry = Some(registry);
+        self
+    }
+
+    pub fn with_certificate_store(mut self, store: Arc<dyn CertificateStore>) -> Self {
+        self.certificate_store = Some(store);
+        self
+    }
+
     pub fn set_evidence_store(&mut self, store: Arc<dyn EvidenceTrustStore>) {
         self.evidence_store = Some(store);
     }
@@ -432,8 +449,9 @@ impl PolicyEngine {
             }
         }
 
-        // Enforce human approval requirement (INV-ACT-10, R-02)
-        if proposal.require_human_override {
+        // Enforce human approval requirement (INV-ACT-10, R-02).
+        // Fails closed unless explicit management-plane / operator approval override is active.
+        if proposal.require_human_override && !self.rules.allow_management_plane_override {
             return Err(PolicyEvaluationError::HumanApprovalRequired);
         }
 
@@ -658,6 +676,10 @@ impl PolicyEngine {
                     self.rules.min_effective_failure_domains,
                 ));
             }
+        } else if self.rules.enforce_independent_basis_validation {
+            return Err(PolicyEvaluationError::MissingTrustStore(
+                "evidence_store".to_string(),
+            ));
         }
 
         // 2. Target Enrollment & Local Criticality Veto
@@ -701,6 +723,10 @@ impl PolicyEngine {
             if proposal.action_type() as u32 > enrolled.max_permitted_action as u32 {
                 return Err(PolicyEvaluationError::ActionExceedsTargetCeiling);
             }
+        } else if self.rules.enforce_independent_basis_validation {
+            return Err(PolicyEvaluationError::MissingTrustStore(
+                "target_registry".to_string(),
+            ));
         }
 
         // 3. Consequence Certificate Store validation
@@ -740,9 +766,13 @@ impl PolicyEngine {
                 ));
             }
 
-            if cert.require_human_override {
+            if cert.require_human_override && !self.rules.allow_management_plane_override {
                 return Err(PolicyEvaluationError::HumanApprovalRequired);
             }
+        } else if self.rules.enforce_independent_basis_validation {
+            return Err(PolicyEvaluationError::MissingTrustStore(
+                "certificate_store".to_string(),
+            ));
         }
 
         Ok(())
@@ -842,13 +872,23 @@ pub fn compute_consequence_certificate_hash(proposal: &ActionProposalObject) -> 
     }
 
     hasher.update(&(proposal.action_type as u32).to_be_bytes());
-    hasher.update(
-        &proposal
-            .estimated_availability_impact
-            .to_bits()
-            .to_be_bytes(),
-    );
-    hasher.update(&proposal.estimated_security_benefit.to_bits().to_be_bytes());
+    // Canonicalize IEEE 754 negative zero to positive zero before bit conversion.
+    // -0.0 has sign bit 1 (0x8000000000000000) while +0.0 has 0x0, but they
+    // compare equal under IEEE 754. Without canonicalization, the C++ assessor
+    // (Zone 2) and Rust authority (Zone 3) could produce diverging certificate
+    // hashes for the same logical value. (SEC-ZONE3-FLOAT-001)
+    let avail = if proposal.estimated_availability_impact == 0.0 {
+        0.0f64
+    } else {
+        proposal.estimated_availability_impact
+    };
+    let sec_ben = if proposal.estimated_security_benefit == 0.0 {
+        0.0f64
+    } else {
+        proposal.estimated_security_benefit
+    };
+    hasher.update(&avail.to_bits().to_be_bytes());
+    hasher.update(&sec_ben.to_bits().to_be_bytes());
 
     hasher.update(&(proposal.supporting_evidence_ids.len() as u32).to_be_bytes());
     for ev in &proposal.supporting_evidence_ids {
@@ -1118,6 +1158,49 @@ mod tests {
         );
     }
 
+    /// SEC-ZONE3-FLOAT-001: IEEE 754 negative zero (-0.0) must produce the same
+    /// consequence certificate hash as positive zero (+0.0). Without
+    /// canonicalization, `-0.0.to_bits()` = 0x8000000000000000 while
+    /// `0.0.to_bits()` = 0x0, causing cross-zone hash divergence.
+    #[test]
+    fn test_negative_zero_canonicalization_in_certificate_hash() {
+        let mut p_pos = sample_proposal(
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "cert-hash",
+            0.0,
+            0.95,
+        );
+        // Force positive zero explicitly
+        p_pos.estimated_availability_impact = 0.0f64;
+
+        let mut p_neg = p_pos.clone();
+        // Force IEEE 754 negative zero: -1.0 * 0.0 = -0.0
+        p_neg.estimated_availability_impact = -0.0f64;
+        assert!(p_neg.estimated_availability_impact.is_sign_negative());
+        assert_eq!(p_neg.estimated_availability_impact, 0.0f64);
+
+        let hash_pos = compute_consequence_certificate_hash(&p_pos);
+        let hash_neg = compute_consequence_certificate_hash(&p_neg);
+        assert_eq!(
+            hash_pos, hash_neg,
+            "SEC-ZONE3-FLOAT-001: -0.0 and +0.0 must produce identical certificate hashes"
+        );
+
+        // Also verify security_benefit canonicalization
+        let mut p_sec_neg = p_pos.clone();
+        p_sec_neg.estimated_security_benefit = -0.0f64;
+        assert!(p_sec_neg.estimated_security_benefit.is_sign_negative());
+        let hash_sec = compute_consequence_certificate_hash(&p_sec_neg);
+        // Both fields at +0.0 vs one at -0.0 must still match when the other is canonical
+        let mut p_both_pos = p_pos.clone();
+        p_both_pos.estimated_security_benefit = 0.0f64;
+        let hash_both = compute_consequence_certificate_hash(&p_both_pos);
+        assert_eq!(
+            hash_sec, hash_both,
+            "SEC-ZONE3-FLOAT-001: security_benefit -0.0 and +0.0 must produce identical hashes"
+        );
+    }
+
     #[test]
     fn test_consequence_cert_placeholder_rejected() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
@@ -1168,6 +1251,14 @@ mod tests {
             engine.evaluate(&p),
             Err(PolicyEvaluationError::HumanApprovalRequired)
         );
+
+        // Management-plane / operator override permits high-impact proposal to evaluate
+        let override_rules = PolicyRuleSet {
+            allow_management_plane_override: true,
+            ..Default::default()
+        };
+        let override_engine = PolicyEngine::new(override_rules);
+        assert!(override_engine.evaluate(&p).is_ok());
     }
 
     #[test]
@@ -1682,5 +1773,41 @@ mod tests {
 
         let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
         assert_eq!(res, Err(PolicyEvaluationError::InfeasibleSafeSet));
+    }
+
+    #[test]
+    fn test_basis_missing_trust_store_fail_closed() {
+        let (ev_store, target_reg, cert_store, proposal) = setup_test_basis_fixtures();
+        let rules = PolicyRuleSet {
+            enforce_independent_basis_validation: true,
+            ..Default::default()
+        };
+
+        // Missing evidence store
+        let engine_no_ev = PolicyEngine::new(rules.clone())
+            .with_target_registry(Arc::new(target_reg.clone()))
+            .with_certificate_store(Arc::new(cert_store.clone()));
+        assert_eq!(
+            engine_no_ev.evaluate_at(&proposal, 1_700_000_000_050),
+            Err(PolicyEvaluationError::MissingTrustStore("evidence_store".to_string()))
+        );
+
+        // Missing target registry
+        let engine_no_target = PolicyEngine::new(rules.clone())
+            .with_evidence_store(Arc::new(ev_store.clone()))
+            .with_certificate_store(Arc::new(cert_store));
+        assert_eq!(
+            engine_no_target.evaluate_at(&proposal, 1_700_000_000_050),
+            Err(PolicyEvaluationError::MissingTrustStore("target_registry".to_string()))
+        );
+
+        // Missing certificate store
+        let engine_no_cert = PolicyEngine::new(rules)
+            .with_evidence_store(Arc::new(ev_store))
+            .with_target_registry(Arc::new(target_reg));
+        assert_eq!(
+            engine_no_cert.evaluate_at(&proposal, 1_700_000_000_050),
+            Err(PolicyEvaluationError::MissingTrustStore("certificate_store".to_string()))
+        );
     }
 }

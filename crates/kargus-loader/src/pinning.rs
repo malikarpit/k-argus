@@ -21,7 +21,10 @@ impl PinnedBpfMapManager {
         if !base_dir.exists() {
             fs::create_dir_all(&base_dir)?;
             let mut perms = fs::metadata(&base_dir)?.permissions();
-            perms.set_mode(0o700);
+            // Default to mode 0770 to allow delegated service users in the kargus group
+            // (e.g. _kargus-pep) read/write access to pinned BPF maps, while strictly
+            // prohibiting world/other access.
+            perms.set_mode(0o770);
             fs::set_permissions(&base_dir, perms)?;
         }
 
@@ -34,10 +37,11 @@ impl PinnedBpfMapManager {
         }
         #[cfg(target_os = "linux")]
         {
-            if meta.permissions().mode() & 0o077 != 0 {
+            let mode = meta.permissions().mode();
+            if mode & 0o007 != 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
-                    "BPF pin directory must be private (mode 0700)",
+                    "BPF pin directory must prohibit world access (mode 0700 or 0770 required)",
                 ));
             }
         }
