@@ -966,7 +966,6 @@ pub struct ReusableNormalizer {
     cached_clock_dispersion: std::sync::atomic::AtomicU32,
     last_clock_sample_ns: std::sync::atomic::AtomicU64,
     loss_ledger: Option<Arc<crate::backpressure::LossAccountingLedger>>,
-    last_dropped_counter: std::sync::atomic::AtomicU32,
     drop_signaled: std::sync::atomic::AtomicBool,
 }
 
@@ -999,7 +998,6 @@ impl ReusableNormalizer {
             cached_clock_dispersion: std::sync::atomic::AtomicU32::new(initial_dispersion),
             last_clock_sample_ns: std::sync::atomic::AtomicU64::new(0),
             loss_ledger: None,
-            last_dropped_counter: std::sync::atomic::AtomicU32::new(0),
             drop_signaled: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -1013,6 +1011,8 @@ impl ReusableNormalizer {
         self.loss_ledger = Some(ledger);
     }
 
+    /// A normalized record advertised nonzero cumulative loss since the last
+    /// clear. This diagnostic can include pre-run loss; it is not a run delta.
     pub fn has_drop_state(&self) -> bool {
         self.drop_signaled.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -1084,14 +1084,12 @@ impl ReusableNormalizer {
         }
 
         if record.dropped_counter > 0 {
-            let prev = self.last_dropped_counter.load(std::sync::atomic::Ordering::Relaxed);
-            if record.dropped_counter > prev {
-                let delta = (record.dropped_counter - prev) as u64;
-                self.last_dropped_counter.store(record.dropped_counter, std::sync::atomic::Ordering::Relaxed);
-                self.drop_signaled.store(true, std::sync::atomic::Ordering::Relaxed);
-                if let Some(ref ledger) = self.loss_ledger {
-                    ledger.record_kernel_batch(0, delta);
-                }
+            // Per-record snapshots may come from different CPUs, truncate at
+            // 32 bits, or precede this broker's baseline. They signal observed
+            // loss history but cannot supply a run's aggregate loss delta.
+            self.drop_signaled.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(ref ledger) = self.loss_ledger {
+                ledger.kernel_drop_snapshot_records.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
 

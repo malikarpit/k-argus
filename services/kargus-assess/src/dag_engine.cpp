@@ -283,6 +283,10 @@ bool CausalDagEngine::has_node_capacity_for(const ParsedFileOpen& file) const {
     return has_capacity_for_entities(observation_process_key(file), file_resource_key(file));
 }
 
+bool CausalDagEngine::has_node_capacity_for(const ParsedMmap& mmap) const {
+    return has_capacity_for_entities(observation_process_key(mmap), {});
+}
+
 bool CausalDagEngine::has_node_capacity_for(const ParsedLifecycle& lifecycle) const {
     return has_capacity_for_entities(observation_process_key(lifecycle), lifecycle_child_key(lifecycle));
 }
@@ -742,6 +746,10 @@ StorageAccounting CausalDagEngine::storage_accounting() const noexcept {
     account_history_map(socket_connects_, account_socket_strings);
     account_history_map(file_opens_, account_file_strings);
     account_history_map(lifecycles_, account_lifecycle_strings);
+    account_history_map(mmaps_, [](auto& category, const ParsedMmap& event, bool& overflow) {
+        for (const auto* value : {&event.event_id, &event.host_boot_uuid, &event.cgroup_uuid, &event.comm, &event.backing_path})
+            account_string(category, *value, overflow);
+    });
 
     if (pending_projection_) {
         const auto& pending = *pending_projection_;
@@ -827,7 +835,7 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
             process_revision_ids_.find(id) != process_revision_ids_.end() ||
             socket_connects_.find(id) != socket_connects_.end() ||
             file_opens_.find(id) != file_opens_.end() ||
-            lifecycles_.find(id) != lifecycles_.end())
+            lifecycles_.find(id) != lifecycles_.end() || mmaps_.find(id) != mmaps_.end())
             return false;
         const auto incoming = rev_adj_.find(id);
         const auto outgoing = adj_.find(id);
@@ -918,6 +926,10 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
     socket_connects_.erase(entity_id);
     file_opens_.erase(entity_id);
     lifecycles_.erase(entity_id);
+    if (const auto history = mmaps_.find(entity_id); history != mmaps_.end()) {
+        mmap_count_ -= history->second.size();
+        mmaps_.erase(history);
+    }
     adj_.erase(entity_id);
     rev_adj_.erase(entity_id);
     in_degree_.erase(entity_id);
@@ -1740,6 +1752,10 @@ size_t CausalDagEngine::prune_expired_nodes(uint64_t now_ns, uint64_t retention_
         socket_connects_.erase(id);
         file_opens_.erase(id);
         lifecycles_.erase(id);
+        if (const auto history = mmaps_.find(id); history != mmaps_.end()) {
+            mmap_count_ -= history->second.size();
+            mmaps_.erase(history);
+        }
     }
 
     if (!to_prune.empty()) {
@@ -1930,6 +1946,57 @@ std::vector<ParsedSocketConnect> CausalDagEngine::query_socket_connects(
         }
     }
     return results;
+}
+
+bool CausalDagEngine::record_mmap(const ParsedMmap& mmap) {
+    if (pending_projection_) return false;
+    last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
+    const ProcessIdentity identity{mmap.host_boot_uuid, mmap.cgroup_uuid,
+        mmap.birth_time_ns, mmap.host_pid, mmap.mnt_ns_id};
+    if (!valid_process_identity(identity) || mmap.syscall_type != 5 ||
+        mmap.event_id.empty() || mmap.event_id.size() > MAX_EXEC_EVENT_ID_BYTES ||
+        mmap.backing_path.size() > MAX_EXEC_BINARY_PATH_BYTES || mmap.comm.size() > 16 ||
+        !mmap.kernel_sequence || !mmap.len || mmap.len > UINT64_MAX - mmap.addr ||
+        mmap.birth_time_ns > mmap.event_time_ns || mmap.event_time_ns > mmap.observed_time_ns ||
+        mmap.observed_time_ns > mmap.receive_time_ns || mmap.receive_time_ns > mmap.process_time_ns ||
+        mmap.process_time_ns > mmap.validity_time_ns) return false;
+    for (const auto& [key, history] : mmaps_) {
+        (void)key;
+        for (const auto& prior : history) if (prior.event_id == mmap.event_id) return false;
+    }
+    const auto process = observation_process_key(mmap);
+    if (mmap_count_ >= MAX_MMAP_OBSERVATIONS || !has_node_capacity_for(mmap)) {
+        last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+        return false;
+    }
+    if (!has_node(process)) {
+        DagNode node;
+        node.id = process;
+        node.label = mmap.comm.empty() ? "pid:" + std::to_string(mmap.host_pid) : mmap.comm;
+        node.risk_state = StateRisk::Unassessed;
+        node.traversal_uncertainty = true;
+        node.birth_boottime_ns = mmap.birth_time_ns;
+        node.host_pid = mmap.host_pid;
+        node.uid = mmap.uid;
+        node.host_boot_uuid = mmap.host_boot_uuid;
+        node.cgroup_uuid = mmap.cgroup_uuid;
+        node.mnt_ns_id = mmap.mnt_ns_id;
+        if (!add_node(node)) {
+            last_observation_failure_ = ObservationAdmissionFailure::ResourceLimit;
+            return false;
+        }
+    }
+    const auto& node = nodes_.find(process)->second;
+    if (!same_process_identity(node, identity) || node.exit_time_ns != 0) return false;
+    mmaps_[process].push_back(mmap);
+    ++mmap_count_;
+    last_observation_failure_ = ObservationAdmissionFailure::None;
+    return true;
+}
+
+std::vector<ParsedMmap> CausalDagEngine::get_mmaps(const NodeId& id) const {
+    const auto history = mmaps_.find(id);
+    return history == mmaps_.end() ? std::vector<ParsedMmap>{} : history->second;
 }
 
 bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
@@ -2174,7 +2241,7 @@ bool graph_checkpoint_add(uint64_t& total,uint64_t value,uint64_t limit){
 CausalDagEngine::CheckpointStatus CausalDagEngine::checkpoint_bytes(uint64_t limit,uint64_t& bytes) const noexcept {
     bytes=0;
     if(pending_projection_)return CheckpointStatus::kBusy;
-    if(!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty())return CheckpointStatus::kUnsupportedHistory;
+    if(!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty()||!mmaps_.empty()||mmap_count_!=0)return CheckpointStatus::kUnsupportedHistory;
     if(nodes_.size()>MAX_NODE_CAPACITY || current_exec_by_process_.size()>nodes_.size() || process_revision_ids_.size()>nodes_.size() || !next_projection_token_)
         return CheckpointStatus::kInvalid;
     uint64_t total=kGraphCheckpointBase;
@@ -2225,7 +2292,7 @@ CausalDagEngine::CheckpointStatus CausalDagEngine::write_checkpoint(CheckpointWr
 
 CausalDagEngine::CheckpointStatus CausalDagEngine::restore_checkpoint(CheckpointRead callback,void* context,uint64_t bytes,uint64_t now) {
     if(pending_projection_)return CheckpointStatus::kBusy;
-    if(!callback||bytes<kGraphCheckpointBase||bytes>std::numeric_limits<size_t>::max()||!now||!nodes_.empty()||!edges_.empty()||!current_exec_by_process_.empty()||!process_revision_ids_.empty()||!adj_.empty()||!rev_adj_.empty()||!in_degree_.empty()||!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty()||next_projection_token_!=1||projected_history_incomplete_||last_observation_failure_!=ObservationAdmissionFailure::None)return CheckpointStatus::kInvalid;
+    if(!callback||bytes<kGraphCheckpointBase||bytes>std::numeric_limits<size_t>::max()||!now||!nodes_.empty()||!edges_.empty()||!current_exec_by_process_.empty()||!process_revision_ids_.empty()||!adj_.empty()||!rev_adj_.empty()||!in_degree_.empty()||!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty()||!mmaps_.empty()||mmap_count_!=0||next_projection_token_!=1||projected_history_incomplete_||last_observation_failure_!=ObservationAdmissionFailure::None)return CheckpointStatus::kInvalid;
     auto fail=[&](CheckpointStatus status){clear();next_projection_token_=1;return status;};
     try {
         GraphCheckpointReader reader(callback,context,bytes);
@@ -2303,6 +2370,8 @@ void CausalDagEngine::clear() noexcept {
     socket_connects_.clear();
     file_opens_.clear();
     lifecycles_.clear();
+    mmaps_.clear();
+    mmap_count_ = 0;
     projected_history_incomplete_ = false;
 }
 

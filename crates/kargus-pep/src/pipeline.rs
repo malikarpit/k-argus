@@ -991,25 +991,27 @@ impl<'a> TargetPepPipeline<'a> {
                     // and fail closed if removal fails
                     if let Some(bpf_receipt) = admitted_bpf_mutation.as_ref() {
                         if !self.bpf_actuator.verify_attachment() {
-                            return Err(std::io::Error::new(
+                            Err(std::io::Error::new(
                                 std::io::ErrorKind::NotConnected,
                                 "in-kernel BPF actuator attachment unverified; cannot clean up socket restriction during thaw",
-                            ));
-                        }
-                        self.bpf_actuator
-                            .remove_containment_after_admission(
-                                bpf_receipt,
-                                target_cgroup_id,
-                                KARGUS_DENY_SOCKET,
-                            )
-                            .map_err(|e| {
-                                std::io::Error::other(format!(
+                            ))
+                        } else {
+                            match self.bpf_actuator
+                                .remove_containment_after_admission(
+                                    bpf_receipt,
+                                    target_cgroup_id,
+                                    KARGUS_DENY_SOCKET,
+                                ) {
+                                Ok(_) => CgroupFreezerActuator::thaw_pinned(handle, receipt),
+                                Err(e) => Err(std::io::Error::other(format!(
                                     "failed to remove in-kernel BPF socket denial during thaw: {}",
                                     e
-                                ))
-                            })?;
+                                ))),
+                            }
+                        }
+                    } else {
+                        CgroupFreezerActuator::thaw_pinned(handle, receipt)
                     }
-                    CgroupFreezerActuator::thaw_pinned(handle, receipt)
                 } else {
                     Err(std::io::Error::new(
                         std::io::ErrorKind::NotFound,

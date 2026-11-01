@@ -300,12 +300,13 @@ fn assert_wal(files: &Files, expected: &[(u64, Fixture)]) {
     assert_eq!(&wal[24..56], blake3::hash(&wal[..24]).as_bytes());
     assert_eq!(&wal[56..64], &[0; 8]);
     for (record, (dot, f)) in wal[HEADER_LEN..].chunks_exact(RECORD_LEN).zip(expected) {
-        assert_eq!(&record[..8], b"KGMRCD01");
+        assert_eq!(&record[..8], b"KGMRCD02");
         assert_eq!(&record[8..10], &(PEER.len() as u16).to_be_bytes());
         assert_eq!(&record[10..16], &[0; 6]);
         assert_eq!(&record[16..16 + PEER.len()], PEER.as_bytes());
         assert!(record[16 + PEER.len()..528].iter().all(|b| *b == 0));
-        assert_eq!(&record[528..536], &dot.to_be_bytes());
+        // V2 replaces the redundant watermark with the full sender epoch.
+        assert_eq!(&record[528..536], &7u64.to_be_bytes());
         assert_eq!(&record[536..544], &dot.to_be_bytes());
         assert_eq!(&record[544..576], &content_digest(*f));
         assert_eq!(&record[576..608], blake3::hash(&record[..576]).as_bytes());
@@ -438,4 +439,345 @@ fn complete_wal_checksum_corruption_rejects_repeatedly_and_preserves_all_bytes()
     );
     drop(v);
     control.close().unwrap();
+}
+
+#[test]
+fn signed_new_incarnation_reusing_a_slot_survives_reopen() {
+    let dir = private_store();
+    let v = reopen(dir.path());
+    let old = frame(F1, 1);
+    assert!(receive(&v, &old).is_admitted());
+    let mut restarted = frame(F2, 1);
+    restarted.header.as_mut().unwrap().sender_incarnation = 8;
+    assert!(receive(&v, &restarted).is_admitted());
+    drop(v);
+
+    let v = reopen(dir.path());
+    assert!(receive(&v, &old).is_rejected());
+    assert!(receive(&v, &restarted).is_rejected());
+    let mut fresh = frame(F3, 2);
+    fresh.header.as_mut().unwrap().sender_incarnation = 8;
+    assert!(receive(&v, &fresh).is_admitted());
+}
+
+#[test]
+fn signed_zero_incarnation_is_rejected_without_consuming_replay_state() {
+    let dir = private_store();
+    let v = reopen(dir.path());
+    let mut invalid = frame(F1, 1);
+    invalid.header.as_mut().unwrap().sender_incarnation = 0;
+    assert!(matches!(receive(&v, &invalid), ValidationOutcome::Rejected {
+        error: ValidationError::SchemaViolation(message), authenticated_header: None,
+    } if message == "sender_incarnation must be nonzero"));
+    let mut valid = frame(F1, 1);
+    valid.header.as_mut().unwrap().sender_incarnation = 1;
+    assert!(receive(&v, &valid).is_admitted());
+    drop(v);
+    let v = reopen(dir.path());
+    assert!(receive(&v, &invalid).is_rejected());
+    assert!(receive(&v, &valid).is_rejected());
+}
+
+#[test]
+fn owned_recovery_preserves_commit_order_for_out_of_order_sequence_dots() {
+    use kargus_mesh::admission_work::{AdmissionJournal, AppendOutcome};
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    let high = frame(F1, 5000);
+    let low = frame(F2, 3000);
+    // Known-good receiving history: the first dot establishes a high watermark,
+    // and the second is inside its 2,048-dot backward window. Sorting by dot
+    // would instead invent a 2,000-dot forward jump, beyond the 1,000-dot limit.
+    let control_dir = private_store();
+    let control = reopen(control_dir.path());
+    assert!(receive(&control, &high).is_admitted());
+    assert!(receive(&control, &low).is_admitted());
+    let boot = [1; 16];
+    let mut enrollment = blake3::Hasher::new();
+    enrollment.update(b"kargus mesh enrollment v1\0");
+    enrollment.update(&(PEER.len() as u64).to_le_bytes());
+    enrollment.update(PEER.as_bytes());
+    enrollment.update(&hex(PUBLIC_KEY));
+    let mut destination = blake3::Hasher::new();
+    destination.update(b"mesh inbound assessor destination v1\0");
+    destination.update(&0u32.to_le_bytes());
+    let mut context = b"KGMINB01".to_vec();
+    context.extend_from_slice(&(PEER.len() as u16).to_le_bytes());
+    context.extend_from_slice(&[0; 2]);
+    context.extend_from_slice(&ARRIVAL.to_le_bytes());
+    context.extend_from_slice(&boot);
+    context.extend_from_slice(enrollment.finalize().as_bytes());
+    context.extend_from_slice(destination.finalize().as_bytes());
+    context.extend_from_slice(PEER.as_bytes());
+    let mut journal = AdmissionJournal::open(dir.path(), *blake3::hash(LOCAL.as_bytes()).as_bytes(),
+        kargus_mesh::outbox::DEFAULT_MAX_OUTBOX_BYTES).unwrap();
+    for message in [&high, &low] {
+        let raw = message.encode_to_vec();
+        let mut identity = blake3::Hasher::new();
+        identity.update(b"mesh inbound work exact frame v1\0");
+        identity.update(&(PEER.len() as u64).to_le_bytes());
+        identity.update(PEER.as_bytes());
+        identity.update(&raw);
+        assert_eq!(journal.append(*identity.finalize().as_bytes(), &context, &raw).unwrap(),
+            AppendOutcome::Committed);
+    }
+    drop(journal);
+    // Legacy index with no auxiliary proof vault: the exact signed ownership
+    // journal above is the authoritative source for epoch AND admission order.
+    let mut legacy = fs::read(control_dir.path().join("mesh-replay.wal")).unwrap();
+    for row in legacy[64..].chunks_exact_mut(608) {
+        row[..8].copy_from_slice(b"KGMRCD01");
+        let slot = row[536..544].to_vec();
+        row[528..536].copy_from_slice(&slot);
+        let checksum = *blake3::hash(&row[..576]).as_bytes();
+        row[576..608].copy_from_slice(&checksum);
+    }
+    fs::write(dir.path().join("mesh-replay.wal"), &legacy).unwrap();
+    fs::set_permissions(dir.path().join("mesh-replay.wal"), fs::Permissions::from_mode(0o600)).unwrap();
+    let v = reopen(dir.path());
+    let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, boot).unwrap();
+    assert_eq!(owner.pending_count().unwrap(), 2);
+    assert_eq!(owner.next_delivery(&v).unwrap().unwrap().envelope, hex(F1.dsse));
+    assert_eq!(&fs::read(dir.path().join("mesh-replay.snapshot")).unwrap()[..8], b"KGMSNP02");
+    drop(owner);
+    drop(v);
+    let v = reopen(dir.path());
+    assert!(receive(&v, &high).is_rejected());
+    assert!(receive(&v, &low).is_rejected());
+    assert!(receive(&v, &frame(F3, 5001)).is_admitted());
+}
+
+#[test]
+fn legacy_missing_epoch_holds_only_that_peer_and_preserves_the_original_wal() {
+    let dir = private_store();
+    let v = reopen(dir.path());
+    admit(&v, F1, 1);
+    drop(v);
+    // Independent v1 fixture: keep its original framing, dot, digest and signed
+    // frame, but restore the legacy record magic and redundant watermark.
+    let path = dir.path().join("mesh-replay.wal");
+    let mut wal = fs::read(&path).unwrap();
+    wal[64..72].copy_from_slice(b"KGMRCD01");
+    wal[64 + 528..64 + 536].copy_from_slice(&1u64.to_be_bytes());
+    let checksum = *blake3::hash(&wal[64..64 + 576]).as_bytes();
+    wal[64 + 576..64 + 608].copy_from_slice(&checksum);
+    fs::write(&path, &wal).unwrap();
+    fs::remove_dir_all(dir.path().join("proof-vault")).unwrap();
+    let keys = HashMap::from([
+        (PEER.into(), VerifyingKey::from_bytes(&hex(PUBLIC_KEY).try_into().unwrap()).unwrap()),
+        ("spiffe://kargus.mesh/node/other".into(), VerifyingKey::from_bytes(&hex(PUBLIC_KEY).try_into().unwrap()).unwrap()),
+    ]);
+    let v = ReceiverValidator::new_with_tracker(LOCAL.into(), keys, 50,
+        AntiEquivocationTracker::open_persistent(dir.path()).unwrap());
+    assert!(matches!(receive(&v, &frame(F2, 2)), ValidationOutcome::Rejected {
+        error: ValidationError::ReplayStateUnavailable, ..
+    }));
+    assert_eq!(fs::read(&path).unwrap(), wal);
+    let mut forwarded = frame(F2, 1);
+    forwarded.header.as_mut().unwrap().sender_spiffe_id = "spiffe://kargus.mesh/node/other".into();
+    assert!(v.validate_frame(&forwarded.encode_to_vec(), "spiffe://kargus.mesh/node/other", ARRIVAL).is_admitted());
+    assert!(fs::read(&path).unwrap().starts_with(&wal));
+}
+
+// Literal legacy WAL plus the exact original ownership-commit order. This
+// fixture can represent history accepted by the old restart/epoch bug without
+// asking the corrected live validator to accept a regressed incarnation.
+fn seed_legacy_owned_history(path: &Path, messages: &[MeshEvidenceMessage], boot: [u8; 16]) {
+    seed_legacy_replay_fixture(path, messages);
+    append_owned_fixture(path, messages, boot);
+}
+
+fn seed_legacy_replay_fixture(path: &Path, messages: &[MeshEvidenceMessage]) {
+    use kargus_mesh::equivocation::DurableEquivocationProofStore;
+    drop(AntiEquivocationTracker::open_persistent(path).unwrap());
+    let wal_path = path.join("mesh-replay.wal");
+    let mut wal = fs::read(&wal_path).unwrap();
+    let vault = DurableEquivocationProofStore::open(path).unwrap();
+    for message in messages {
+        let slot = message.header.as_ref().unwrap().sequence_dot;
+        let evidence = message.evidence.as_ref().unwrap();
+        let digest = kargus_mesh::equivocation::mesh_content_digest(&evidence.payload_type, &evidence.payload);
+        vault.store_frame(PEER, slot, &digest, message).unwrap();
+        let mut row = [0; 608];
+        row[..8].copy_from_slice(b"KGMRCD01");
+        row[8..10].copy_from_slice(&(PEER.len() as u16).to_be_bytes());
+        row[16..16 + PEER.len()].copy_from_slice(PEER.as_bytes());
+        row[528..536].copy_from_slice(&slot.to_be_bytes());
+        row[536..544].copy_from_slice(&slot.to_be_bytes());
+        row[544..576].copy_from_slice(&digest);
+        let checksum = *blake3::hash(&row[..576]).as_bytes();
+        row[576..].copy_from_slice(&checksum);
+        wal.extend_from_slice(&row);
+    }
+    fs::write(&wal_path, wal).unwrap();
+}
+
+fn append_owned_fixture(path: &Path, messages: &[MeshEvidenceMessage], boot: [u8; 16]) {
+    use kargus_mesh::admission_work::{AdmissionJournal, AppendOutcome};
+    let mut enrollment = blake3::Hasher::new();
+    enrollment.update(b"kargus mesh enrollment v1\0");
+    enrollment.update(&(PEER.len() as u64).to_le_bytes());
+    enrollment.update(PEER.as_bytes());
+    enrollment.update(&hex(PUBLIC_KEY));
+    let mut destination = blake3::Hasher::new();
+    destination.update(b"mesh inbound assessor destination v1\0");
+    destination.update(&0u32.to_le_bytes());
+    let mut context = b"KGMINB01".to_vec();
+    context.extend_from_slice(&(PEER.len() as u16).to_le_bytes());
+    context.extend_from_slice(&[0; 2]);
+    context.extend_from_slice(&ARRIVAL.to_le_bytes());
+    context.extend_from_slice(&boot);
+    context.extend_from_slice(enrollment.finalize().as_bytes());
+    context.extend_from_slice(destination.finalize().as_bytes());
+    context.extend_from_slice(PEER.as_bytes());
+    let mut journal = AdmissionJournal::open(path, *blake3::hash(LOCAL.as_bytes()).as_bytes(),
+        kargus_mesh::outbox::DEFAULT_MAX_OUTBOX_BYTES).unwrap();
+    for message in messages {
+        let raw = message.encode_to_vec();
+        let mut identity = blake3::Hasher::new();
+        identity.update(b"mesh inbound work exact frame v1\0");
+        identity.update(&(PEER.len() as u64).to_le_bytes());
+        identity.update(PEER.as_bytes());
+        identity.update(&raw);
+        assert_eq!(journal.append(*identity.finalize().as_bytes(), &context, &raw).unwrap(),
+            AppendOutcome::Committed);
+    }
+}
+
+#[test]
+fn legacy_regressed_epoch_is_quarantined_without_stopping_owned_recovery() {
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    let mut current = frame(F1, 1);
+    current.header.as_mut().unwrap().sender_incarnation = 8;
+    let regressed = frame(F2, 2);
+    seed_legacy_owned_history(dir.path(), &[current, regressed], [1; 16]);
+    let wal_path = dir.path().join("mesh-replay.wal");
+    let before = fs::read(&wal_path).unwrap();
+    let v = reopen(dir.path());
+    assert_eq!(v.held_legacy_replay_peer_count(), 1);
+    let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+    assert_eq!(owner.counts().unwrap().held_for_legacy_replay, 2);
+    assert!(owner.next_delivery(&v).unwrap().is_none());
+    assert!(receive(&v, &frame(F3, 3)).is_rejected());
+    assert_eq!(fs::read(&wal_path).unwrap(), before);
+    drop(owner);
+    drop(v);
+    let v = reopen(dir.path());
+    assert_eq!(v.held_legacy_replay_peer_count(), 1);
+    assert_eq!(fs::read(&wal_path).unwrap(), before);
+}
+
+#[test]
+fn legacy_proof_vault_header_cannot_supply_admission_epoch_authority() {
+    use kargus_mesh::equivocation::{mesh_content_digest, DurableEquivocationProofStore};
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    let original = frame(F1, 1);
+    seed_legacy_owned_history(dir.path(), std::slice::from_ref(&original), [1; 16]);
+    // The payload signature is still valid: the auxiliary vault header is not
+    // signed by DSSE. It cannot replace the exact authenticated ownership row.
+    let mut altered = original.clone();
+    altered.header.as_mut().unwrap().sender_incarnation = 1;
+    let evidence = altered.evidence.as_ref().unwrap();
+    DurableEquivocationProofStore::open(dir.path()).unwrap().store_frame(PEER, 1,
+        &mesh_content_digest(&evidence.payload_type, &evidence.payload), &altered).unwrap();
+    let v = reopen(dir.path());
+    let mut stale = frame(F2, 2);
+    stale.header.as_mut().unwrap().sender_incarnation = 2;
+    assert!(receive(&v, &stale).is_rejected());
+    let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+    assert_eq!(v.held_legacy_replay_peer_count(), 0);
+    assert_eq!(owner.counts().unwrap().runnable, 1);
+    assert!(receive(&v, &stale).is_rejected());
+    assert!(receive(&v, &frame(F2, 2)).is_admitted());
+    drop(owner);
+    drop(v);
+    let v = reopen(dir.path());
+    assert!(receive(&v, &stale).is_rejected());
+    assert!(receive(&v, &original).is_rejected());
+}
+
+#[test]
+fn partial_owned_legacy_history_stays_held_until_exact_missing_work_is_available() {
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    let first = frame(F1, 1);
+    let second = frame(F2, 2);
+    seed_legacy_replay_fixture(dir.path(), &[first.clone(), second.clone()]);
+    append_owned_fixture(dir.path(), std::slice::from_ref(&first), [1; 16]);
+    let wal = fs::read(dir.path().join("mesh-replay.wal")).unwrap();
+    let owned = fs::read(dir.path().join("admission-work.wal")).unwrap();
+    for _ in 0..2 {
+        let v = reopen(dir.path());
+        let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+        assert_eq!(v.held_legacy_replay_peer_count(), 1);
+        assert_eq!(owner.counts().unwrap().held_for_legacy_replay, 1);
+        assert_eq!(owner.counts().unwrap().runnable, 0);
+        assert!(owner.next_delivery(&v).unwrap().is_none());
+        assert!(receive(&v, &frame(F3, 3)).is_rejected());
+        assert_eq!(fs::read(dir.path().join("mesh-replay.wal")).unwrap(), wal);
+        assert_eq!(fs::read(dir.path().join("admission-work.wal")).unwrap(), owned);
+    }
+    append_owned_fixture(dir.path(), std::slice::from_ref(&second), [1; 16]);
+    for _ in 0..2 {
+        let v = reopen(dir.path());
+        let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+        assert_eq!(v.held_legacy_replay_peer_count(), 0);
+        assert_eq!(owner.counts().unwrap().runnable, 2);
+        assert_eq!(owner.counts().unwrap().held_for_legacy_replay, 0);
+        assert_eq!(owner.next_delivery(&v).unwrap().unwrap().envelope, hex(F1.dsse));
+        assert!(receive(&v, &first).is_rejected());
+        assert!(receive(&v, &second).is_rejected());
+    }
+}
+
+#[test]
+fn one_owned_frame_cannot_cover_two_legacy_epoch_admissions_of_the_same_content_and_dot() {
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    let first = frame(F1, 1);
+    let mut later = first.clone();
+    later.header.as_mut().unwrap().sender_incarnation = 8;
+    // Even an inconsistent legacy WAL must not be silently normalized into a
+    // single admission. Its records attest two commits, not set membership.
+    seed_legacy_replay_fixture(dir.path(), &[first.clone(), later]);
+    append_owned_fixture(dir.path(), std::slice::from_ref(&first), [1; 16]);
+    let before = fs::read(dir.path().join("mesh-replay.wal")).unwrap();
+    let v = reopen(dir.path());
+    let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+    assert_eq!(v.held_legacy_replay_peer_count(), 1);
+    assert_eq!(owner.counts().unwrap().held_for_legacy_replay, 1);
+    assert!(owner.next_delivery(&v).unwrap().is_none());
+    assert!(receive(&v, &frame(F2, 2)).is_rejected());
+    assert_eq!(fs::read(dir.path().join("mesh-replay.wal")).unwrap(), before);
+}
+
+#[test]
+fn matching_owned_content_does_not_prove_legacy_snapshot_epoch_or_wal_overlap() {
+    use kargus_mesh::inbound_work::InboundWorkOwner;
+    let dir = private_store();
+    seed_legacy_owned_history(dir.path(), &[frame(F1, 1)], [1; 16]);
+    let wal = fs::read(dir.path().join("mesh-replay.wal")).unwrap();
+    let entry = &wal[72..64 + 576];
+    let mut snapshot = b"KGMSNP01".to_vec();
+    snapshot.extend_from_slice(&1u32.to_be_bytes());
+    snapshot.extend_from_slice(&1u32.to_be_bytes());
+    snapshot.extend_from_slice(&1u64.to_be_bytes());
+    snapshot.extend_from_slice(&568u64.to_be_bytes());
+    snapshot.extend_from_slice(blake3::hash(entry).as_bytes());
+    snapshot.extend_from_slice(entry);
+    let snapshot_path = dir.path().join("mesh-replay.snapshot");
+    fs::write(&snapshot_path, &snapshot).unwrap();
+    fs::set_permissions(&snapshot_path, fs::Permissions::from_mode(0o600)).unwrap();
+    for _ in 0..2 {
+        let v = reopen(dir.path());
+        let owner = InboundWorkOwner::open(dir.path(), &v, None, 0, [1; 16]).unwrap();
+        assert_eq!(v.held_legacy_replay_peer_count(), 1);
+        assert_eq!(owner.counts().unwrap().held_for_legacy_replay, 1);
+        assert!(owner.next_delivery(&v).unwrap().is_none());
+        assert!(receive(&v, &frame(F2, 2)).is_rejected());
+        assert_eq!(fs::read(&snapshot_path).unwrap(), snapshot);
+        assert_eq!(fs::read(dir.path().join("mesh-replay.wal")).unwrap(), wal);
+    }
 }

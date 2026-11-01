@@ -4,6 +4,8 @@
 #include "kargus/assess/proto_decoder.hpp"
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/historical_verification.hpp"
+#include "kargus/assess/process_lineage.hpp"
+#include "kargus/assess/mesh_receiving.hpp"
 #include "blake3.h"
 #include <openssl/evp.h>
 #include <cassert>
@@ -13,6 +15,10 @@
 #include <unordered_map>
 #include <vector>
 #include <string>
+#include <filesystem>
+#include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -190,6 +196,105 @@ void test_parse_observation_event_payload() {
     assert(v2_result->get().producer_epoch==7&&v2_result->get().producer_sequence==1);
     assert(v2_result->get().clock_domain==1&&v2_result->get().entry_kind==1);
     assert(!v2_result->get().verified_signer_key_id.empty());
+    // Mesh ingress keeps the authenticated gateway context distinct from the
+    // signed target observation. Forwarding does not relabel it as local.
+    {
+    using Enrollment=kargus::assess::RemoteEvidenceEnrollment;
+    Enrollment remote_keys;
+    remote_keys.keys=trusted_keys;
+    const std::string peer="spiffe://mesh/node/a",observer="spiffe://mesh/node/b";
+    for(const auto& [id,key]:trusted_keys) { (void)key;remote_keys.sources.emplace(id,observer); }
+    auto field=[](uint32_t number,const std::vector<uint8_t>& bytes,std::vector<uint8_t>& output) {
+        encode_tag(number,2,output);encode_varint(bytes.size(),output);output.insert(output.end(),bytes.begin(),bytes.end());
+    };
+    auto mesh=[&](const std::vector<uint8_t>& envelope) {
+        std::vector<uint8_t> header;
+        encode_string_field(1,"00000000-0000-4000-8000-000000000001",header);
+        encode_string_field(2,peer,header);encode_string_field(3,"spiffe://mesh/node/c",header);
+        encode_varint_field(4,1,header);encode_varint_field(5,7,header);encode_varint_field(6,12345678,header);
+        std::vector<uint8_t> frame;field(1,header,frame);field(2,envelope,frame);
+        std::vector<uint8_t> digest(32);blake3_hasher h;blake3_hasher_init(&h);
+        blake3_hasher_update(&h,obs_bytes.data(),obs_bytes.size());blake3_hasher_finalize(&h,digest.data(),digest.size());
+        field(3,digest,frame);return frame;
+    };
+    auto mesh_frame=mesh(evidence_bytes);
+    auto context=[&](const std::vector<uint8_t>& frame) {
+        kargus::assess::MeshIngressView request;
+        request.receiver_boot_id.fill(0x22);request.receiver_arrival_monotonic_ns=300;
+        request.transport_sender_spiffe_id=peer;request.original_observer_id=observer;request.original_mesh_frame=frame;
+        constexpr char domain[]="mesh inbound work exact frame v1\0";
+        blake3_hasher h;blake3_hasher_init(&h);blake3_hasher_update(&h,domain,sizeof(domain)-1);
+        std::array<uint8_t,8> length{};for(size_t i=0;i<8;++i) length[i]=static_cast<uint8_t>(peer.size()>>(8*i));
+        blake3_hasher_update(&h,length.data(),length.size());blake3_hasher_update(&h,peer.data(),peer.size());
+        blake3_hasher_update(&h,frame.data(),frame.size());blake3_hasher_finalize(&h,request.work_identity.data(),32);
+        std::vector<uint8_t> body(*request.encoded_size());size_t written=0;assert(request.encode(body,written));return body;
+    };
+    auto remote_body=context(mesh_frame);
+    kargus::assess::EvidenceVerificationFailure remote_failure;
+    auto remote=kargus::assess::ProtoDecoder::parse_and_verify_mesh_ingress(remote_body,remote_keys,remote_failure);
+    assert(remote && !remote->grants_local_action_authority());
+    assert(remote->context().original_observer_id==observer && remote->context().transport_sender_spiffe_id==peer);
+    assert(remote->request_bytes().data()==remote_body.data());
+    assert(remote->evidence().get().raw_payload==obs_bytes);
+    auto wrong_source=remote_keys;wrong_source.sources.begin()->second=peer;
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_mesh_ingress(remote_body,wrong_source,remote_failure));
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_mesh_ingress(remote_body,Enrollment{},remote_failure));
+    auto forged=evidence_bytes;forged.back()^=1;
+    auto forged_mesh=mesh(forged);auto forged_body=context(forged_mesh);
+    assert(!kargus::assess::ProtoDecoder::parse_and_verify_mesh_ingress(forged_body,remote_keys,remote_failure));
+    assert(remote_failure==kargus::assess::EvidenceVerificationFailure::Unauthenticated);
+    char root_pattern[]="/tmp/kargus-mesh-custody-XXXXXX";
+    const auto root=::mkdtemp(root_pattern);assert(root);
+    using MeshStore=kargus::assess::MeshReceivingStore;
+    MeshStore::Config store_config{{std::filesystem::canonical(root).string()+"/archive",1<<20,1,65536},{}};
+    store_config.receiver_boot_id.fill(0x22);
+    {
+        MeshStore store(store_config);assert(store.status()==MeshStore::Status::Ready);
+        auto receipt=store.receive(remote_body,remote_keys,{1000,1000});
+        assert(receipt.outcome==kargus::assess::MeshReceiptOutcome::Retained);
+        assert(receipt.reason==kargus::assess::MeshReceiptReason::None);
+        std::vector<uint8_t> retained(65536);size_t retained_size=0;
+        assert(store.read(remote->context().work_identity,retained,retained_size)==kargus::assess::EvidenceArchive::Status::kOk);
+        retained.resize(retained_size);assert(retained==remote_body);
+        assert(store.retained_count()==1);
+        // Historical custody survives key revocation, without new admission,
+        // assessment, authority or another archive allocation.
+        auto duplicate=store.receive(remote_body,Enrollment{},{1001,1001});
+        assert(duplicate.outcome==kargus::assess::MeshReceiptOutcome::AlreadyRetained);
+        assert(store.retained_count()==1);
+        auto forged_receipt=store.receive(forged_body,remote_keys,{1002,1002});
+        assert(forged_receipt.outcome==kargus::assess::MeshReceiptOutcome::Rejected);
+        assert(forged_receipt.reason==kargus::assess::MeshReceiptReason::Unauthenticated);
+        auto second_frame=mesh_frame;encode_string_field(4,"another-transport-attempt",second_frame);
+        auto second_body=context(second_frame);
+        auto full=store.receive(second_body,remote_keys,{1003,1003});
+        assert(full.outcome==kargus::assess::MeshReceiptOutcome::Rejected);
+        assert(full.reason==kargus::assess::MeshReceiptReason::ResourceLimit);
+    }
+    {
+        MeshStore recovered(store_config);assert(recovered.status()==MeshStore::Status::Ready);
+        const auto duplicate=recovered.receive(remote_body,Enrollment{},{1004,1004});
+        assert(duplicate.outcome==kargus::assess::MeshReceiptOutcome::AlreadyRetained);
+        assert(recovered.retained_count()==1);
+        auto changed=remote_body;changed.back()=1;
+        assert(recovered.receive(changed,remote_keys,{1005,1005}).outcome==kargus::assess::MeshReceiptOutcome::Rejected);
+    }
+    // Persistent history spans boots while one aggregate disk budget remains
+    // binding. Budget exhaustion preserves the historical file for migration.
+    const auto directory=std::filesystem::canonical(root)/"state";
+    assert(std::filesystem::create_directory(directory));assert(::chmod(directory.c_str(),0700)==0);
+    const auto empty_config=MeshStore::directory_config(directory.string(),store_config.receiver_boot_id);
+    assert(empty_config&&empty_config->archive.byte_capacity==16*1024*1024);
+    const auto historical_file=directory/("mesh-"+std::string(32,'1')+".archive");
+    {std::ofstream file(historical_file);file.put('\0');}assert(::chmod(historical_file.c_str(),0600)==0);
+    std::filesystem::resize_file(historical_file,1024*1024);
+    const auto bounded_config=MeshStore::directory_config(directory.string(),store_config.receiver_boot_id);
+    assert(bounded_config&&bounded_config->archive.byte_capacity==15*1024*1024);
+    std::filesystem::resize_file(historical_file,16*1024*1024);
+    assert(!MeshStore::directory_config(directory.string(),store_config.receiver_boot_id));
+    assert(std::filesystem::file_size(historical_file)==16*1024*1024);
+    std::filesystem::remove_all(root);
+    }
     // A retained public verification key is distinct from current enrollment.
     using Catalog = kargus::assess::HistoricalVerificationCatalog;
     Catalog::Config historical_config{};
@@ -420,6 +525,35 @@ void test_parse_observation_event_parent_lineage() {
     assert(exec.has_parent_anchor == true);
     assert(exec.parent_host_pid == 1000);
     assert(exec.parent_cgroup_uuid == "12345");
+    kargus::assess::DagNode parent;
+    parent.host_pid = 1000;
+    parent.host_boot_uuid = exec.host_boot_uuid;
+    parent.cgroup_uuid = "12345";
+    parent.mnt_ns_id = 4026531840ULL;
+    parent.birth_boottime_ns = 5000000ULL;
+    assert(kargus::assess::matches_observed_parent(exec, parent));
+    parent.mnt_ns_id++;
+    assert(!kargus::assess::matches_observed_parent(exec, parent));
+    parent.mnt_ns_id--;
+    parent.cgroup_uuid = "54321";
+    assert(!kargus::assess::matches_observed_parent(exec, parent));
+    parent.cgroup_uuid = "12345";
+    parent.birth_boottime_ns += (1ULL << 32);
+    auto later_child = exec;
+    later_child.birth_time_ns = 10'000'000'000ULL;
+    assert(!kargus::assess::matches_observed_parent(later_child, parent));
+    parent.birth_boottime_ns = 5000000ULL;
+    auto incomplete = exec;
+    incomplete.parent_mnt_ns_id = parent.mnt_ns_id = 0;
+    assert(!kargus::assess::matches_observed_parent(incomplete, parent));
+    incomplete = exec;
+    parent.mnt_ns_id = exec.parent_mnt_ns_id;
+    incomplete.parent_cgroup_uuid = parent.cgroup_uuid = "";
+    assert(!kargus::assess::matches_observed_parent(incomplete, parent));
+    incomplete = exec;
+    parent.cgroup_uuid = exec.parent_cgroup_uuid;
+    incomplete.host_boot_uuid = incomplete.parent_host_boot_uuid = parent.host_boot_uuid = "";
+    assert(!kargus::assess::matches_observed_parent(incomplete, parent));
 
     auto node = kargus::assess::ProtoDecoder::to_dag_node(exec);
     assert(node.host_pid == 2000);
@@ -1402,6 +1536,10 @@ void test_v2_canonical_process_identity_contract() {
     assert(accepted(observation("42", 1, false, {}), false));
     assert(!accepted(observation("042", 1, false, {}), false));
     assert(!accepted(observation("42", 2, false, {}), false));
+    // Signed legacy records must bind the syscall enum to the oneof as well.
+    assert(accepted(observation("42", 1, false, {}), false, false));
+    assert(!accepted(observation("42", 2, false, {}), false, false));
+    assert(!accepted(observation("42", 0, false, {}), false, false));
     assert(!accepted(observation("42", 1, false, anchor("42", false)), false));
     assert(!accepted(observation("42", 1, false, anchor("042")), false));
     // The deployed broker's PID/birth-only parent hint is preserved as
@@ -1412,6 +1550,14 @@ void test_v2_canonical_process_identity_contract() {
     encode_varint_field(4, 42, parent_hint);
     const auto hinted_observation = observation("42", 1, false, parent_hint);
     assert(accepted(hinted_observation, false));
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys legacy_hint_keys;
+    const auto legacy_hint_signed = sign_observation_envelope(hinted_observation, legacy_hint_keys);
+    const auto legacy_hint = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        legacy_hint_signed.data(), legacy_hint_signed.size(), legacy_hint_keys);
+    assert(legacy_hint && legacy_hint->get().exec_payload);
+    assert(!legacy_hint->get().exec_payload->has_parent_anchor &&
+           legacy_hint->get().exec_payload->parent_identity_incomplete &&
+           legacy_hint->get().exec_payload->traversal_uncertainty);
     kargus::assess::ProtoDecoder::TrustedEvidenceKeys hint_keys;
     Bytes hinted_v2;
     field(1, hinted_observation, hinted_v2);
@@ -1436,7 +1582,7 @@ void test_v2_canonical_process_identity_contract() {
     assert(!accepted(observation("42", 4, true, {}, 99), true));
     // The explicitly negotiated legacy contract retains its prior behavior.
     assert(accepted(observation("042", 1, false, {}), false, false));
-    assert(accepted(observation("42", 1, false, anchor("42", false)), false, false));
+    assert(!accepted(observation("42", 1, false, anchor("42", false)), false, false));
 }
 
 void test_parse_mmap_payload() {

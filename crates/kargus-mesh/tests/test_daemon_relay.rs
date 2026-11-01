@@ -83,6 +83,11 @@ struct Consumer {
 impl Consumer {
     fn start(socket_path: &Path) -> Self {
         let listener = UnixListener::bind(socket_path).unwrap();
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut retained=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600)
+            .open(socket_path.with_extension("retained")).unwrap();
+        std::fs::File::open(socket_path.parent().unwrap()).unwrap().sync_all().unwrap();
         let envelopes = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::new(AtomicUsize::new(0));
         let captured = envelopes.clone();
@@ -96,13 +101,21 @@ impl Consumer {
                         break;
                     }
                     let len = u32::from_be_bytes(length) as usize;
+                    assert!((1..=65536).contains(&len));
                     let mut body = vec![0u8; len];
                     if stream.read_exact(&mut body).await.is_err() {
                         break;
                     }
-                    captured.lock().unwrap().push(body);
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    if stream.write_all(&[0u8; 4]).await.is_err() {
+                    use kargus_mesh::assessor_ingress::{MeshIngress,MeshReceipt,ReceiptOutcome,ReceiptReason};
+                    let request=MeshIngress::decode(&body).unwrap();
+                    let evidence=kargus_mesh::types::proto::MeshEvidenceMessage::decode(request.original_mesh_frame).unwrap().evidence.unwrap();
+                    retained.write_all(&length).unwrap();retained.write_all(&body).unwrap();retained.sync_all().unwrap();
+                    let receipt=MeshReceipt {outcome:ReceiptOutcome::Retained,reason:ReceiptReason::None,
+                        receiver_boot_id:request.receiver_boot_id,work_identity:request.work_identity,
+                        request_digest:*blake3::hash(&body).as_bytes()}.encode();
+                    captured.lock().unwrap().push(evidence.encode_to_vec());
+                    assert!(counter.fetch_add(1, Ordering::SeqCst)<32);
+                    if stream.write_all(&receipt).await.is_err() {
                         break;
                     }
                 }

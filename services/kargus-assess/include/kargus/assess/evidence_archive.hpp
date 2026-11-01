@@ -73,6 +73,10 @@ class EvidenceArchive {
   // A preview is never committed evidence and cannot be read or admitted.
   Status describe_pending(Reservation reservation, ArchiveRef& out) const;
   Status commit(Reservation reservation, ArchiveRef& out);
+  // Checked file + directory persistence barrier for custody coordinators.
+  // Requires a complete committed state; physical power-loss qualification
+  // remains a separate storage/testbed obligation.
+  Status sync_committed();
   Status cancel(Reservation reservation);
   Status read_into(const ArchiveRef& ref, std::span<std::uint8_t> output,
                    std::size_t& bytes_read);

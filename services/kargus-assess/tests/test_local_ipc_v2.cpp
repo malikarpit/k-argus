@@ -34,8 +34,38 @@ int main(){
   fd=client(path);CHECK(fd>=0);const uint8_t legacy[]{0,0,0,4,1,2,3,4};CHECK(::send(fd,legacy,sizeof(legacy),MSG_NOSIGNAL)==sizeof(legacy));char byte;CHECK(::read(fd,&byte,1)<=0);::close(fd);CHECK(calls==2);
  }
  {
+  const std::string peer_path=std::string(directory)+"/peer.sock";
+  UdsStreamListener listener(path,peer_path);listener.set_allowed_peer_uid(getuid());
+  CHECK(!listener.allowed_peer_mesh_uid().has_value());
+  CHECK(!listener.start());
+  listener.set_allowed_peer_mesh_uid(getuid());CHECK(listener.start());
+  Running run;
+  run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch_receipts(5,[&](IngressChannel channel,const uint8_t*,size_t){
+   if(channel!=IngressChannel::PEER_MESH)std::abort();MeshReceipt receipt;receipt.outcome=MeshReceiptOutcome::Retained;
+   receipt.reason=MeshReceiptReason::None;receipt.receiver_boot_id.fill(0x22);receipt.work_identity.fill(0x11);receipt.request_digest.fill(0x33);return receipt;
+  });});
+  int fd=client(peer_path);CHECK(fd>=0);const uint8_t frame[]{0,0,0,1,0xaa};CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));
+  std::array<uint8_t,mesh_receipt_bytes> wire{};CHECK(receive(fd,wire.data(),wire.size()));
+  CHECK(wire[0]=='K'&&wire[1]=='M'&&wire[2]=='R'&&wire[3]=='2');CHECK(MeshReceipt::decode(wire).has_value());::close(fd);
+ }
+ {
+  UdsStreamListener listener(path);listener.set_allowed_peer_uid(getuid());CHECK(listener.start());Running run;
+  run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch_receipts(5,[&](IngressChannel,const uint8_t*p,size_t n){
+   if(n!=1)std::abort();LocalReceipt receipt;receipt.outcome=static_cast<LocalOutcome>(p[0]);return receipt;
+  });});
+  int fd=client(path);CHECK(fd>=0);
+  for(const auto outcome:{LocalOutcome::Rejected,LocalOutcome::Unknown,static_cast<LocalOutcome>(0),static_cast<LocalOutcome>(255),LocalOutcome::Admitted,LocalOutcome::AlreadyCommitted}) {
+   const uint8_t frame[]{0,0,0,1,static_cast<uint8_t>(outcome)};
+   CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));
+   uint8_t ack[4];CHECK(receive(fd,ack,4));
+   const bool accepted=outcome==LocalOutcome::Admitted||outcome==LocalOutcome::AlreadyCommitted;
+   CHECK(ack[0]==0&&ack[1]==0&&ack[2]==0&&ack[3]==(accepted?0:1));
+  }
+  ::close(fd);
+ }
+ {
   UdsStreamListener listener(path);listener.set_allowed_peer_uid(getuid());CHECK(listener.start());Running run;std::atomic<size_t>calls{0};
-  run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch_receipts(5,[&](IngressChannel,const uint8_t*,size_t){calls++;return LocalReceipt{};});});
+  run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch(5,[&](IngressChannel,const uint8_t*,size_t){calls++;});});
   int fd=client(path);CHECK(fd>=0);const uint8_t frame[]{0,0,0,1,0xaa};CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));CHECK(::shutdown(fd,SHUT_WR)==0);uint8_t ack[4];CHECK(receive(fd,ack,4));CHECK(ack[0]==0&&ack[1]==0&&ack[2]==0&&ack[3]==0);::close(fd);CHECK(calls==1);
  }
  std::filesystem::remove_all(directory);std::cout<<"PASS local-v2 negotiation, typed rejection, pipelining, fragmentation, half-close and v1 compatibility\n";return 0;

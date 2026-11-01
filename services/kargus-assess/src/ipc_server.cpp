@@ -246,7 +246,7 @@ void UdsStreamListener::stop() {
     peer_channel_.stop();
 }
 
-int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback) {
+int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback, bool transport_only) {
     if (ch.client_fd < 0) return 0;
     auto flush = [&]() {
         while(ch.tx_offset<ch.tx_size) {
@@ -301,13 +301,22 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressCh
                 const size_t frame_size = 4 + static_cast<size_t>(frame_len);
                 if (ch.rx_buffer.size() == frame_size) {
                     const auto receipt=callback(channel_type, ch.rx_buffer.data() + 4, frame_len);
+                    const bool mesh=channel_type==IngressChannel::PEER_MESH;
+                    if(mesh!=std::holds_alternative<MeshReceipt>(receipt)) {close_after_dispatch=true;break;}
                     // Legacy ACK_OK remains a transport receipt, not admission.
                     // V2 encodes the application's actual typed admission result.
-                    const auto encoded=receipt.encode();
-                    const size_t count=ch.protocol_version==2?encoded.size():4;
+                    // A known typed rejection/unknown must never become ACK_OK.
+                    // Only the older void callback lacks an application outcome.
+                    const auto encoded=std::visit([](const auto& value){return value.encode();},receipt);
+                    const size_t count=mesh||ch.protocol_version==2?encoded.size():4;
                     if(ch.tx_size+count>ch.tx_buffer.size()) {close_after_dispatch=true;break;}
-                    if(ch.protocol_version==2) std::copy(encoded.begin(),encoded.end(),ch.tx_buffer.begin()+ch.tx_size);
-                    else std::fill_n(ch.tx_buffer.begin()+ch.tx_size,4,0);
+                    if(mesh||ch.protocol_version==2) std::copy(encoded.begin(),encoded.end(),ch.tx_buffer.begin()+ch.tx_size);
+                    else {
+                        std::fill_n(ch.tx_buffer.begin()+ch.tx_size,4,0);
+                        const auto outcome=std::get<LocalReceipt>(receipt).outcome;
+                        if(!transport_only&&outcome!=LocalOutcome::Admitted&&outcome!=LocalOutcome::AlreadyCommitted)
+                            ch.tx_buffer[ch.tx_size+3]=1;
+                    }
                     ch.tx_size+=count;
                     ch.rx_buffer.clear();
                     ch.current_frame_started = std::chrono::steady_clock::now();
@@ -368,13 +377,17 @@ bool UdsStreamListener::set_local_protocol_version(uint16_t version) noexcept {
 }
 
 int UdsStreamListener::poll_and_dispatch(int timeout_ms, const ChannelFrameCallback& callback) {
-    return poll_and_dispatch_receipts(timeout_ms,[&](IngressChannel channel,const uint8_t* data,size_t len) {
+    return poll_and_dispatch_impl(timeout_ms,[&](IngressChannel channel,const uint8_t* data,size_t len) {
         callback(channel,data,len);
         return LocalReceipt{};
-    });
+    },true);
 }
 
 int UdsStreamListener::poll_and_dispatch_receipts(int timeout_ms, const ReceiptFrameCallback& callback) {
+    return poll_and_dispatch_impl(timeout_ms,callback,false);
+}
+
+int UdsStreamListener::poll_and_dispatch_impl(int timeout_ms, const ReceiptFrameCallback& callback, bool transport_only) {
     if (local_channel_.server_fd < 0 && peer_channel_.server_fd < 0) return -1;
 
     constexpr auto kClientIdleTimeout = std::chrono::seconds(2);
@@ -472,10 +485,10 @@ int UdsStreamListener::poll_and_dispatch_receipts(int timeout_ms, const ReceiptF
 
     int total_frames = 0;
     if (local_cli_idx >= 0 && local_channel_.client_fd >= 0) {
-        total_frames += poll_channel_client(local_channel_, pfds[local_cli_idx].revents, IngressChannel::LOCAL_OBSERVATION, callback);
+        total_frames += poll_channel_client(local_channel_, pfds[local_cli_idx].revents, IngressChannel::LOCAL_OBSERVATION, callback, transport_only);
     }
     if (peer_cli_idx >= 0 && peer_channel_.client_fd >= 0) {
-        total_frames += poll_channel_client(peer_channel_, pfds[peer_cli_idx].revents, IngressChannel::PEER_MESH, callback);
+        total_frames += poll_channel_client(peer_channel_, pfds[peer_cli_idx].revents, IngressChannel::PEER_MESH, callback, transport_only);
     }
     return total_frames;
 }

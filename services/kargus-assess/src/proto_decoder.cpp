@@ -763,6 +763,9 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
     if (payload_count != 1) {
         return false;
     }
+    const uint32_t payload_syscall = exec_payload_seen ? 1u : connect_payload_seen ? 2u :
+        file_payload_seen ? 3u : lifecycle_payload_seen ? 4u : 5u;
+    if (syscall_type != payload_syscall) return false;
 
     if (exec_payload_seen) {
         if (!parse_temporal(temporal_ptr, temporal_len, exec_parsed)) return false;
@@ -815,7 +818,7 @@ bool ProtoDecoder::parse_observation_event(const uint8_t* data, size_t len, Pars
     return false;
 }
 
-std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, size_t len) {
+std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, size_t len,bool remote_ids) {
     if (data == nullptr || len == 0 || len > MAX_FRAME_SIZE) {
         return std::nullopt;
     }
@@ -853,7 +856,7 @@ std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, 
                 if (!read_tag(sub_ptr, sub_end, sub_tag, sub_wire)) return std::nullopt;
 
                 if (sub_tag == 1 && sub_wire == 2) {
-                    if (key_id_seen || !read_utf8_string(sub_ptr, sub_end, sig_entry.key_id, 32)) return std::nullopt;
+                    if (key_id_seen || !read_utf8_string(sub_ptr, sub_end, sig_entry.key_id, remote_ids?512:32)) return std::nullopt;
                     key_id_seen = true;
                 } else if (sub_tag == 2 && sub_wire == 2) {
                     if (signature_seen || !read_bounded_bytes(sub_ptr, sub_end, sig_entry.sig, 64)) return std::nullopt;
@@ -862,7 +865,9 @@ std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, 
                     if (!skip_field(sub_wire, sub_ptr, sub_end)) return std::nullopt;
                 }
             }
-            if (!key_id_seen || !signature_seen || !is_lower_hex_key_id(sig_entry.key_id) || sig_entry.sig.size() != 64) {
+            const bool remote_id=remote_ids&&sig_entry.key_id.starts_with("spiffe://")&&sig_entry.key_id.size()>9&&
+                std::all_of(sig_entry.key_id.begin(),sig_entry.key_id.end(),[](unsigned char b){return b>0x20&&b<0x7f;});
+            if (!key_id_seen || !signature_seen || (!is_lower_hex_key_id(sig_entry.key_id)&&!remote_id) || sig_entry.sig.size() != 64) {
                 return std::nullopt;
             }
             if (std::any_of(evidence.signatures.begin(), evidence.signatures.end(), [&](const ParsedSignature& prior) {
@@ -882,7 +887,8 @@ std::optional<ParsedEvidence> ProtoDecoder::parse_envelope(const uint8_t* data, 
     return evidence;
 }
 
-bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys) {
+bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys,
+    const RemoteEvidenceEnrollment* remote,std::string_view observer) {
     if (!supported_payload_type(evidence.payload_type) ||
         evidence.raw_payload.empty() || evidence.raw_payload.size() > MAX_FRAME_SIZE ||
         evidence.signatures.empty() || evidence.signatures.size() > 8 || trusted_keys.empty()) {
@@ -912,6 +918,10 @@ bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKe
     pae_prefix[pae_len++] = ' ';
 
     for (const auto& signature : evidence.signatures) {
+        if(remote) {
+            const auto source=remote->sources.find(signature.key_id);
+            if(source==remote->sources.end()||source->second!=observer) continue;
+        }
         const auto key_it = trusted_keys.find(signature.key_id);
         if (key_it == trusted_keys.end()) continue;
         if (signature.sig.size() != 64) return false;
@@ -938,6 +948,16 @@ bool ProtoDecoder::verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKe
     return false;
 }
 
+bool ProtoDecoder::is_complete_process_identity(const std::string& boot, const std::string& group,
+    uint64_t birth, uint32_t pid, uint64_t mount) {
+    if (!is_canonical_nonzero_uuid(boot) || group.empty() || group.front() == '0' ||
+        birth == 0 || birth >= kMaxSaneMonotonicTimestampNs || pid == 0 || mount == 0)
+        return false;
+    uint64_t group_id = 0;
+    const auto parsed = std::from_chars(group.data(), group.data() + group.size(), group_id, 10);
+    return parsed.ec == std::errc{} && parsed.ptr == group.data() + group.size() && group_id != 0;
+}
+
 std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
     const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys) {
     EvidenceVerificationFailure failure;
@@ -947,10 +967,16 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
 std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
     const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys,
     EvidenceVerificationFailure& failure) {
+    return parse_and_verify_evidence_impl(data,len,trusted_keys,failure);
+}
+
+std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_impl(
+    const uint8_t* data,size_t len,const TrustedEvidenceKeys& trusted_keys,EvidenceVerificationFailure& failure,
+    const RemoteEvidenceEnrollment* remote,std::string_view observer) {
     failure = EvidenceVerificationFailure::Invalid;
-    auto envelope = parse_envelope(data, len);
+    auto envelope = parse_envelope(data, len,remote!=nullptr);
     if (!envelope.has_value()) return std::nullopt;
-    if (!verify_dsse(envelope.value(), trusted_keys)) {
+    if (!verify_dsse(envelope.value(), trusted_keys,remote,observer)) {
         failure = EvidenceVerificationFailure::Unauthenticated;
         return std::nullopt;
     }
@@ -1001,40 +1027,13 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
         // V2 uses these identities across numeric compact storage and textual
         // graph keys. Require one representation in this version, while keeping
         // the explicitly negotiated legacy parser's behavior unchanged.
-        const auto complete_anchor = [](const std::string& boot, const std::string& group,
-                                        uint64_t birth, uint32_t pid, uint64_t mount) {
-            if (!is_canonical_nonzero_uuid(boot) || group.empty() || group.front() == '0' ||
-                birth == 0 || birth >= kMaxSaneMonotonicTimestampNs || pid == 0 || mount == 0)
-                return false;
-            uint64_t group_id = 0;
-            const auto parsed = std::from_chars(group.data(), group.data() + group.size(), group_id, 10);
-            return parsed.ec == std::errc{} && parsed.ptr == group.data() + group.size() && group_id != 0;
-        };
         const auto valid_target = [&](const auto& event, uint32_t syscall) {
-            return event.syscall_type == syscall && complete_anchor(event.host_boot_uuid,
+            return event.syscall_type == syscall && is_complete_process_identity(event.host_boot_uuid,
                 event.cgroup_uuid, event.birth_time_ns, event.host_pid, event.mnt_ns_id);
         };
         if (verified_envelope.exec_payload) {
             auto& event = *verified_envelope.exec_payload;
             if (!valid_target(event, 1)) return std::nullopt;
-            if (event.has_parent_anchor) {
-                const bool complete = complete_anchor(event.parent_host_boot_uuid, event.parent_cgroup_uuid,
-                    event.parent_birth_time_ns, event.parent_host_pid, event.parent_mnt_ns_id);
-                // The deployed producer can report PID/birth without the
-                // parent's cgroup/namespace. Preserve those signed hints while
-                // refusing to treat them as the complete ADR-0017 identity.
-                const bool incomplete_hint = event.parent_cgroup_uuid.empty() &&
-                    event.parent_mnt_ns_id == 0 && event.parent_host_pid != 0 &&
-                    event.parent_birth_time_ns <= event.birth_time_ns;
-                if ((!complete && !incomplete_hint) ||
-                    event.parent_host_boot_uuid != event.host_boot_uuid ||
-                    event.parent_host_pid != event.parent_pid) return std::nullopt;
-                if (!complete) {
-                    event.has_parent_anchor = false;
-                    event.parent_identity_incomplete = true;
-                    event.traversal_uncertainty = true;
-                }
-            }
         } else if (verified_envelope.connect_payload) {
             if (!valid_target(*verified_envelope.connect_payload, 2)) return std::nullopt;
         } else if (verified_envelope.file_payload) {
@@ -1044,7 +1043,7 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
             if (!valid_target(event, 4) || (!event.is_fork() && !event.is_exit() && !event.is_cred()) ||
                 (event.is_fork() && !event.has_child_anchor)) return std::nullopt;
             if (event.has_child_anchor &&
-                (!event.is_fork() || !complete_anchor(event.child_host_boot_uuid, event.child_cgroup_uuid,
+                (!event.is_fork() || !is_complete_process_identity(event.child_host_boot_uuid, event.child_cgroup_uuid,
                     event.child_birth_time_ns, event.child_host_pid, event.child_mnt_ns_id) ||
                  event.child_host_boot_uuid != event.host_boot_uuid ||
                  event.child_host_pid != event.child_pid)) return std::nullopt;
@@ -1052,6 +1051,27 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_object(
             if (!valid_target(*verified_envelope.mmap_payload, 5)) return std::nullopt;
         } else {
             return std::nullopt;
+        }
+    }
+    if (verified_envelope.exec_payload) {
+        auto& event = *verified_envelope.exec_payload;
+        if (event.has_parent_anchor) {
+            const bool complete = is_complete_process_identity(event.parent_host_boot_uuid, event.parent_cgroup_uuid,
+                event.parent_birth_time_ns, event.parent_host_pid, event.parent_mnt_ns_id);
+            // The deployed producer can report PID/birth without the
+            // parent's cgroup/namespace. Preserve those signed hints while
+            // refusing to treat them as the complete ADR-0017 identity.
+            const bool incomplete_hint = event.parent_cgroup_uuid.empty() &&
+                event.parent_mnt_ns_id == 0 && event.parent_host_pid != 0 &&
+                event.parent_birth_time_ns <= event.birth_time_ns;
+            if ((!complete && !incomplete_hint) ||
+                event.parent_host_boot_uuid != event.host_boot_uuid ||
+                event.parent_host_pid != event.parent_pid) return std::nullopt;
+            if (!complete) {
+                event.has_parent_anchor = false;
+                event.parent_identity_incomplete = true;
+                event.traversal_uncertainty = true;
+            }
         }
     }
     failure = EvidenceVerificationFailure::None;
@@ -1087,6 +1107,71 @@ DagNode ProtoDecoder::to_dag_node(const ParsedSocketConnect& conn) {
     node.cgroup_uuid = conn.cgroup_uuid;
     node.mnt_ns_id = conn.mnt_ns_id;
     return node;
+}
+
+std::optional<VerifiedMeshEvidence> ProtoDecoder::parse_and_verify_mesh_ingress(
+    std::span<const uint8_t> body,const RemoteEvidenceEnrollment& enrollment,
+    EvidenceVerificationFailure& failure) {
+    failure=EvidenceVerificationFailure::Invalid;
+    const auto context=MeshIngressView::decode(body);
+    if(!context) return std::nullopt;
+    const auto frame=context->original_mesh_frame;
+    const uint8_t *ptr=frame.data(),*end=ptr+frame.size(),*header=nullptr,*envelope=nullptr,*digest=nullptr;
+    size_t header_len=0,envelope_len=0,digest_len=0;uint32_t seen=0;
+    while(ptr<end) {
+        uint32_t field=0,wire=0;if(!read_tag(ptr,end,field,wire)) return std::nullopt;
+        if(field>=1&&field<=4) {
+            const uint32_t bit=1u<<(field-1);
+            if(wire!=2||(seen&bit)) return std::nullopt;
+            seen|=bit;const uint8_t* value=nullptr;size_t length=0;
+            if(!read_length_delimited(ptr,end,value,length)) return std::nullopt;
+            if(field==1){header=value;header_len=length;}
+            else if(field==2){envelope=value;envelope_len=length;}
+            else if(field==3){digest=value;digest_len=length;}
+            else if(length>256) return std::nullopt;
+        } else if(!skip_field(wire,ptr,end)) return std::nullopt;
+    }
+    if((seen&7)!=7||!header_len||!envelope_len||digest_len!=32) return std::nullopt;
+    ptr=header;end=ptr+header_len;seen=0;
+    while(ptr<end) {
+        uint32_t field=0,wire=0;if(!read_tag(ptr,end,field,wire)) return std::nullopt;
+        if(field>=1&&field<=6) {
+            const uint32_t bit=1u<<(field-1);
+            if((seen&bit)||wire!=(field<=3?2u:0u)) return std::nullopt;
+            seen|=bit;
+            if(field<=3) {
+                std::string value;
+                if(!read_utf8_string(ptr,end,value,field==1?64:512)||value.empty()) return std::nullopt;
+                if(field==2&&value!=context->transport_sender_spiffe_id) return std::nullopt;
+            } else {
+                uint64_t value=0;
+                if(!read_varint(ptr,end,value)||!value||(field==6&&value>=kMaxSaneMonotonicTimestampNs)) return std::nullopt;
+            }
+        } else if(!skip_field(wire,ptr,end)) return std::nullopt;
+    }
+    if(seen!=63) return std::nullopt;
+    // Match the gateway journal's exact peer-scoped work identity. No DSSE or
+    // mesh frame is reserialized, so unknown retained fields remain immutable.
+    constexpr char domain[]="mesh inbound work exact frame v1\0";
+    blake3_hasher hash;blake3_hasher_init(&hash);blake3_hasher_update(&hash,domain,sizeof(domain)-1);
+    std::array<uint8_t,8> peer_size{};const uint64_t length=context->transport_sender_spiffe_id.size();
+    for(size_t i=0;i<8;++i) peer_size[i]=static_cast<uint8_t>(length>>(8*i));
+    blake3_hasher_update(&hash,peer_size.data(),peer_size.size());
+    blake3_hasher_update(&hash,context->transport_sender_spiffe_id.data(),context->transport_sender_spiffe_id.size());
+    blake3_hasher_update(&hash,frame.data(),frame.size());
+    std::array<uint8_t,32> identity{};blake3_hasher_finalize(&hash,identity.data(),identity.size());
+    if(identity!=context->work_identity) return std::nullopt;
+    auto verified=parse_and_verify_evidence_impl(envelope,envelope_len,enrollment.keys,failure,
+        &enrollment,context->original_observer_id);
+    if(!verified) return std::nullopt;
+    const auto& payload=verified->get().raw_payload;
+    blake3_hasher_init(&hash);blake3_hasher_update(&hash,payload.data(),payload.size());
+    blake3_hasher_finalize(&hash,identity.data(),identity.size());
+    if(!std::equal(identity.begin(),identity.end(),digest)) {
+        failure=EvidenceVerificationFailure::Invalid;return std::nullopt;
+    }
+    failure=EvidenceVerificationFailure::None;
+    return VerifiedMeshEvidence(body,*context,std::move(*verified));
 }
 
 DagNode ProtoDecoder::to_dag_node(const ParsedProcessExec& exec) {

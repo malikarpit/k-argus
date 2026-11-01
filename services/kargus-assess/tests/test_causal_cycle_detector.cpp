@@ -212,12 +212,29 @@ bool test_disconnected_components() {
     return true;
 }
 
+bool test_full_width_id_range() {
+    std::unordered_map<uint64_t, CausalNode> graph;
+    graph[0] = CausalNode{0, "low", 1000, 0, {UINT64_MAX}, false};
+    graph[UINT64_MAX] = CausalNode{UINT64_MAX, "high", 2000, 1, {}, false};
+    std::vector<uint64_t> order{123};
+    auto result = CausalGraphValidator::validate_and_sort(graph, order);
+    TEST_ASSERT(result == GraphValidationResult::ACYCLIC_VALID, "Full-width ID span stays on safe sparse path");
+    TEST_ASSERT(order.size() == 2 && order[0] == 0 && order[1] == UINT64_MAX, "Extreme ID topological order is correct");
+    graph[UINT64_MAX].successor_node_ids.push_back(0);
+    graph[0].in_degree = 1;
+    result = CausalGraphValidator::validate_and_sort(graph, order);
+    TEST_ASSERT(result == GraphValidationResult::CYCLIC_GRAPH_REJECT, "Extreme ID cycle is rejected");
+    TEST_ASSERT(order.empty(), "Extreme ID cycle clears prior output");
+    return true;
+}
+
 int main() {
     std::cout << "=================================================================\n";
     std::cout << "▶ K-ARGUS C++20 CausalGraphValidator Test Suite (Phase ENG-15 / Day 16)\n";
     std::cout << "=================================================================\n";
 
     bool pass = true;
+    pass &= test_full_width_id_range();
     pass &= test_empty_and_single_node();
     pass &= test_linear_chain();
     pass &= test_diamond_dag();

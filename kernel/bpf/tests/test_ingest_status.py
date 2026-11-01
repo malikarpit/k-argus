@@ -161,8 +161,14 @@ class BrokerTerminationStatus(unittest.TestCase):
         branch = source[start:end]
         tail = source[source.index("    let drop_count = observer.query_drop_count()"):]
         signature = source[source.index("fn main()"):].splitlines()[0]
+        accounting = (ROOT / "crates/kargus-obs/src/backpressure.rs").read_text()
+        cursor_start = accounting.index("#[derive(Debug)]\npub struct KernelDropCursor")
+        cursor_end = accounting.index("/// Comprehensive loss and ingress accounting ledger", cursor_start)
+        cursor = accounting[cursor_start:cursor_end]
         # Deliberately inert error/observer/ledger doubles. Only the production
         # polling-error branch, main signature and termination tail are copied.
+        # The shared production cursor is included too, rather than a test copy
+        # of periodic/shutdown reconciliation or a replacement success stub.
         prefix = r'''
 use std::sync::atomic::{AtomicBool,AtomicU64,Ordering};
 static RUNNING:AtomicBool=AtomicBool::new(true);
@@ -177,22 +183,23 @@ mod kargus_ebpf {
 }
 struct Pool;
 impl Pool { fn storage_bytes(&self)->usize {0} }
-struct Observer { unknown:bool }
+struct Observer { unknown:bool, count:u64 }
 impl Observer {
     fn query_drop_count(&self)->Result<u64,std::io::Error> {
         if self.unknown { Err(std::io::Error::other("controlled unknown")) }
-        else { Ok(0) }
+        else { Ok(self.count) }
     }
 }
 impl Drop for Observer { fn drop(&mut self){eprintln!("OBSERVER_DROPPED");} }
-struct Ledger {
+pub struct LossAccountingLedger {
     kernel_received:AtomicU64,kernel_drops:AtomicU64,
+    kernel_drop_snapshot_records:AtomicU64,
     broker_validated:AtomicU64,broker_rejected:AtomicU64,
     dedup_duplicates:AtomicU64,egress_sent:AtomicU64,egress_drops:AtomicU64,
     egress_rejected:AtomicU64,egress_abandoned:AtomicU64,egress_unknown:AtomicU64,
     mesh_egress_abandoned:AtomicU64,mesh_egress_unknown:AtomicU64
 }
-impl Ledger {
+impl LossAccountingLedger {
     fn record_kernel_batch(&self,count:usize,drops:u64) {self.kernel_received.fetch_add(count as u64,Ordering::Relaxed);self.kernel_drops.fetch_add(drops,Ordering::Relaxed);}
     fn total_loss(&self)->u64 {0}
     fn is_broker_stage_accounting_closed(&self)->bool {true}
@@ -203,20 +210,23 @@ impl Ledger {
         setup = r'''
  let mode=std::env::args().nth(1).unwrap();
  RUNNING.store(!mode.starts_with("stop_"),Ordering::SeqCst);
- let observer=Observer{unknown:mode.contains("unknown")};
+ let observer=Observer{unknown:mode.contains("unknown"),
+     count:if mode.contains("regressed_since_last") {14} else {0}};
  let mut ingestion_failed=false;
  let _=std::hint::black_box(&mut ingestion_failed);
  let total_processed=1;let total_rejected=0;
- let kernel_drop_baseline=0;let recorded_drop_delta=0;
+ let mut kernel_drop_cursor=KernelDropCursor::new(if mode.contains("regressed") {10} else {0});
  let local_frame_pool:Option<Pool>=None;let mesh_frame_pool:Option<Pool>=None;
- let loss_ledger=Ledger {
+ let loss_ledger=LossAccountingLedger {
    kernel_received:AtomicU64::new(1),kernel_drops:AtomicU64::new(0),
+   kernel_drop_snapshot_records:AtomicU64::new(0),
    broker_validated:AtomicU64::new(1),broker_rejected:AtomicU64::new(0),
    dedup_duplicates:AtomicU64::new(0),egress_sent:AtomicU64::new(0),
    egress_drops:AtomicU64::new(0),
    egress_rejected:AtomicU64::new(0),egress_abandoned:AtomicU64::new(0),egress_unknown:AtomicU64::new(0),
    mesh_egress_abandoned:AtomicU64::new(0),mesh_egress_unknown:AtomicU64::new(0)
  };
+ if mode.contains("regressed_since_last") {kernel_drop_cursor.record_sample(15,&loss_ledger).unwrap();}
  loop {
    let callback_cancelled=mode.contains("callback");
    let poll_res:Result<usize,kargus_ebpf::BpfObserverError>=
@@ -224,7 +234,7 @@ impl Ledger {
      else if mode.contains("error") {Err(kargus_ebpf::BpfObserverError::Other)}
      else {Ok(0)};
 '''
-        adapted = prefix + signature + "\n" + setup + branch + "break; }\n" + tail
+        adapted = prefix + cursor + signature + "\n" + setup + branch + "break; }\n" + tail
         cases = {
             "clean": True,
             "error": False,
@@ -238,6 +248,8 @@ impl Ledger {
             "stop_callback_error": True,
             "callback_error_running": False,
             "stop_callback_error_unknown": False,
+            "regressed": False,
+            "regressed_since_last": False,
         }
         with tempfile.TemporaryDirectory(
             prefix="broker-status-", dir=os.environ.get("INGEST_STATUS_ROOT")
@@ -263,8 +275,14 @@ impl Ledger {
                     self.assertEqual(result.returncode, 0 if clean else 1)
                     self.assertEqual("Terminated Cleanly" in output, clean)
                     self.assertEqual(output.count("OBSERVER_DROPPED"), 1)
+                    self.assertIn("Kernel Drop Scope: broker aggregate-sampling interval", output)
+                    self.assertIn("pinned-probe lifetime NOT QUALIFIED", output)
                     self.assertIn("Broker Accounting Closed: " + str(clean).lower(), output)
                     if not clean:
                         self.assertIn("UNKNOWN", output)
+                    if mode.startswith("regressed"):
+                        self.assertIn("kernel drop counter regressed", output)
+                        self.assertIn("Kernel Drops: UNKNOWN (observed minimum " +
+                                      ("5" if mode.endswith("since_last") else "0") + ")", output)
 
 if __name__=='__main__':unittest.main(verbosity=2)

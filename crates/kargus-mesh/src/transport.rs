@@ -307,13 +307,14 @@ async fn handle_connection(
                 &raw_bytes,
                 &validation_peer,
                 current_time_ns,
-                |message| {
+                |message,observer| {
                     if let Some(owner) = &inbound_owner {
                         return owner.commit(
                             &validation_peer,
                             current_time_ns,
                             &raw_bytes,
                             message,
+                            observer,
                         );
                     }
                     Ok(crate::equivocation::WorkCommitOutcome::Committed)
@@ -397,7 +398,7 @@ async fn handle_connection(
                     None => (String::new(), 0),
                 };
                 let status = match error {
-                    ValidationError::FrameExceedsCeiling { .. } => MeshStatus::RejectedFrameCeiling,
+                    ValidationError::FrameExceedsCeiling { .. } | ValidationError::AssessorFrameExceedsCeiling { .. } => MeshStatus::RejectedFrameCeiling,
                     ValidationError::MalformedProtobuf(_) => MeshStatus::RejectedMalformedProtobuf,
                     ValidationError::SchemaViolation(_) => MeshStatus::RejectedSchemaViolation,
                     ValidationError::ForwardJumpExceeded { .. } => {

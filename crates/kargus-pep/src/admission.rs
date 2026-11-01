@@ -277,6 +277,15 @@ pub fn evaluate_admission<R: PepReplayTracker>(
     if action == ContainmentActionType::ActionTypeBpfLsmRelease && !ctx.allow_bpf_release {
         return ExecutionOutcome::RejectedLocalInvariantVeto;
     }
+    if action == ContainmentActionType::ActionTypeCgroupThaw {
+        let attempts_bpf_release = token.fallback_action == ContainmentActionType::ActionTypeNetworkIsolate as i32
+            || token.authorized_undo_action == ContainmentActionType::ActionTypeNetworkRelease as i32
+            || token.target_resource == "network_release"
+            || token.target_resource == "bpf_socket";
+        if attempts_bpf_release && !ctx.allow_bpf_release {
+            return ExecutionOutcome::RejectedLocalInvariantVeto;
+        }
+    }
     if action == ContainmentActionType::ActionTypeNetworkRelease && token.target_resource.is_empty()
     {
         return ExecutionOutcome::RejectedParameterOutOfBounds;

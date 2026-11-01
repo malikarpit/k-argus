@@ -161,6 +161,7 @@ fn test_cgroup_id_bounds_rejected() {
 fn test_remote_ip_validation() {
     // Valid IPv4
     let mut event_v4 = make_base_event();
+    event_v4.syscall_type = SyscallType::SocketConnect as i32;
     event_v4.payload = Some(ObservationPayload::Connect(SocketConnectEvent {
         anchor: Some(ProcessAnchor {
             host_boot_uuid: "11111111-1111-1111-1111-111111111111".to_string(),

@@ -101,7 +101,7 @@ GUARD
                 compiled = subprocess.run([os.environ.get('CC', 'cc'), '-O2', '-DBLAKE3_USE_NEON=0', '-DBLAKE3_NO_AVX512=1', '-DBLAKE3_NO_AVX2=1', '-DBLAKE3_NO_SSE41=1', '-DBLAKE3_NO_SSE2=1', '-I'+str(root/'include'), '-c', str(root/'src/crypto'/name), '-o', str(obj)], capture_output=True, timeout=30)
                 self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
                 objects.append(str(obj))
-            compiled = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread', '-I'+str(root/'include'), str(cpp), str(root/'src/ipc_server.cpp'), *objects, '-o', str(binary)], capture_output=True, timeout=30)
+            compiled = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-pthread', '-I'+str(root/'include'), str(cpp), str(root/'src/ipc_server.cpp'), str(root/'src/mesh_ingress.cpp'), *objects, '-o', str(binary)], capture_output=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stderr.decode())
             result = subprocess.run([str(binary), str(Path(temp).resolve())], capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, f'buffered admission continued after failed assessment: exit {result.returncode}, {result.stderr}')

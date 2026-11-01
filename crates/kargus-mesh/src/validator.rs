@@ -14,6 +14,8 @@ use thiserror::Error;
 pub enum ValidationError {
     #[error("Frame size {size} exceeds wire ceiling {ceiling} (INV-E07)")]
     FrameExceedsCeiling { size: usize, ceiling: usize },
+    #[error("Required assessor BODY size {size}, including provenance context, exceeds ceiling {ceiling}")]
+    AssessorFrameExceedsCeiling { size: usize, ceiling: usize },
     #[error("Malformed protobuf payload: {0}")]
     MalformedProtobuf(String),
     #[error("Schema violation: {0}")]
@@ -388,7 +390,7 @@ impl ReceiverValidator {
             raw_bytes,
             peer_session_svid,
             current_time_ns,
-            |message| commit_work(message).map(|()| WorkCommitOutcome::Committed),
+            |message,_observer| commit_work(message).map(|()| WorkCommitOutcome::Committed),
         )
     }
 
@@ -399,7 +401,7 @@ impl ReceiverValidator {
         raw_bytes: &[u8],
         peer_session_svid: &str,
         current_time_ns: u64,
-        commit_work: impl FnOnce(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>,
+        commit_work: impl FnOnce(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>,
     ) -> ValidationOutcome {
         self.validate_inner(
             raw_bytes,
@@ -421,7 +423,7 @@ impl ReceiverValidator {
             raw_bytes,
             peer,
             arrival,
-            None::<fn(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>>,
+            None::<fn(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>>,
         )
     }
 
@@ -436,6 +438,32 @@ impl ReceiverValidator {
             hash.update(key.as_bytes());
         }
         *hash.finalize().as_bytes()
+    }
+
+    pub fn held_legacy_replay_peer_count(&self) -> usize {
+        self.equivocation_tracker.held_legacy_peer_count()
+    }
+
+    pub(crate) fn peer_requires_legacy_recovery(&self, peer: &str) -> bool {
+        self.equivocation_tracker.peer_requires_legacy_recovery(peer)
+    }
+
+    pub(crate) fn certify_owned_replay(&self, raw: &[u8], peer: &str, arrival: u64)
+        -> std::io::Result<crate::equivocation::OwnedReplayDot> {
+        let admitted = match self.authenticate_retained_frame(raw, peer, arrival) {
+            ValidationOutcome::Admitted(admitted) => admitted,
+            ValidationOutcome::Rejected { error, .. } => return Err(std::io::Error::other(
+                format!("retained legacy admission authentication failed: {error}"))),
+        };
+        let message = MeshEvidenceMessage::decode(raw).map_err(std::io::Error::other)?;
+        let evidence = message.evidence.as_ref().expect("authenticated original frame has evidence");
+        Ok(crate::equivocation::OwnedReplayDot { peer: admitted.transport_sender_spiffe_id,
+            incarnation: admitted.sender_incarnation, slot: admitted.sequence_dot,
+            content_digest: mesh_content_digest(&evidence.payload_type, &evidence.payload) })
+    }
+
+    pub(crate) fn reconcile_legacy_owned_history(&self, history: &[crate::equivocation::OwnedReplayDot]) -> std::io::Result<()> {
+        self.equivocation_tracker.reconcile_legacy_history(history)
     }
 
     pub(crate) fn reconcile_owned_frame(
@@ -476,7 +504,7 @@ impl ReceiverValidator {
         peer_session_svid: &str,
         current_time_ns: u64,
         commit_work: Option<
-            impl FnOnce(&MeshEvidenceMessage) -> std::io::Result<WorkCommitOutcome>,
+            impl FnOnce(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>,
         >,
     ) -> ValidationOutcome {
         // Stage 1: Wire Frame Ceiling Check O(1) [INV-E07]
@@ -538,6 +566,12 @@ impl ReceiverValidator {
         if header.sequence_dot == 0 {
             return ValidationOutcome::Rejected {
                 error: ValidationError::SchemaViolation("sequence_dot must be nonzero".into()),
+                authenticated_header: None,
+            };
+        }
+        if header.sender_incarnation == 0 {
+            return ValidationOutcome::Rejected {
+                error: ValidationError::SchemaViolation("sender_incarnation must be nonzero".into()),
                 authenticated_header: None,
             };
         }
@@ -1053,7 +1087,7 @@ impl ReceiverValidator {
                         message: &msg,
                         detected_timestamp_ns: current_time_ns,
                     },
-                    || commit_work(&msg),
+                    || commit_work(&msg,&observer_id),
                 ) {
                 Ok(()) => {}
                 Err(EquivocationError::EquivocationDetected(proof)) => {
@@ -1126,6 +1160,10 @@ impl ReceiverValidator {
                         error: ValidationError::ReplayStateUnavailable,
                         authenticated_header: Some(auth_header),
                     };
+                }
+                Err(EquivocationError::FrameTooLarge{size,ceiling})=>{
+                    return ValidationOutcome::Rejected{error:ValidationError::AssessorFrameExceedsCeiling{size,ceiling},
+                        authenticated_header:Some(auth_header)};
                 }
                 Err(EquivocationError::PeerIdentityTooLong { max_bytes }) => {
                     return ValidationOutcome::Rejected {

@@ -175,11 +175,40 @@ impl RecoveryRateLimiter {
     }
 }
 
+/// One broker run's cursor over full-width, aggregate kernel drop samples.
+/// Event snapshots never advance it. A decrease (including wrap/reset) refuses
+/// without changing the cursor or the ledger; callers must mark accounting
+/// incomplete on unavailable or regressed samples.
+#[derive(Debug)]
+pub struct KernelDropCursor {
+    baseline: u64,
+    last_count: u64,
+}
+
+impl KernelDropCursor {
+    pub fn new(baseline: u64) -> Self {
+        Self { baseline, last_count: baseline }
+    }
+
+    /// Reconcile one successful map query; returns drops since this run's
+    /// baseline. Repeated samples, including shutdown, add no duplicate loss.
+    pub fn record_sample(&mut self, count: u64, ledger: &LossAccountingLedger) -> std::io::Result<u64> {
+        let delta = count.checked_sub(self.last_count).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "kernel drop counter regressed")
+        })?;
+        ledger.record_kernel_batch(0, delta);
+        self.last_count = count;
+        Ok(count - self.baseline)
+    }
+}
+
 /// Comprehensive loss and ingress accounting ledger (C02-B04, INV-E06, INV-P11-01).
 ///
-/// Reconciles kernel drops (from BPF drop array / record snapshot) with broker queues,
+/// Reconciles kernel drops from aggregate BPF map samples with broker queues,
 /// deduplication discards, and egress channel backpressure.
 /// Asserts the invariant: Total Inputs = Admitted + Dropped + Rejected.
+/// Production loss totals use full-width aggregate map samples only. Record
+/// snapshots are CPU-local/truncated diagnostics and never add to kernel_drops.
 #[derive(Debug, Default)]
 pub struct LossAccountingLedger {
     pub payload_encoding_rejected: AtomicU64,
@@ -192,6 +221,9 @@ pub struct LossAccountingLedger {
     pub mesh_egress_encoding_rejected: AtomicU64,
     pub kernel_received: AtomicU64,
     pub kernel_drops: AtomicU64,
+    /// Number of records advertising a nonzero drop snapshot, not lost events.
+    /// This diagnostic is excluded from total_loss and accounting closure.
+    pub kernel_drop_snapshot_records: AtomicU64,
     pub broker_validated: AtomicU64,
     pub broker_rejected: AtomicU64,
     pub broker_queue_drops: AtomicU64,

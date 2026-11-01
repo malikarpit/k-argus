@@ -1,5 +1,7 @@
 #pragma once
 #include "kargus/assess/local_ipc_v2.hpp"
+#include "kargus/assess/mesh_ingress.hpp"
+#include <variant>
 
 #include <cstdint>
 #include <cstddef>
@@ -18,7 +20,8 @@ enum class IngressChannel : uint8_t {
 
 using FrameCallback = std::function<void(const uint8_t* data, size_t length)>;
 using ChannelFrameCallback = std::function<void(IngressChannel channel, const uint8_t* data, size_t length)>;
-using ReceiptFrameCallback = std::function<LocalReceipt(IngressChannel channel, const uint8_t* data, size_t length)>;
+using IngressReceipt = std::variant<LocalReceipt,MeshReceipt>;
+using ReceiptFrameCallback = std::function<IngressReceipt(IngressChannel channel, const uint8_t* data, size_t length)>;
 
 /**
  * High-performance Unix Domain Socket (SOCK_STREAM) multi-channel listener.
@@ -82,9 +85,6 @@ public:
      */
     void set_allowed_peer_uid(uint32_t uid) noexcept {
         local_channel_.allowed_uid = uid;
-        if (!peer_channel_.allowed_uid.has_value()) {
-            peer_channel_.allowed_uid = uid;
-        }
     }
     [[nodiscard]] std::optional<uint32_t> allowed_peer_uid() const noexcept { return local_channel_.allowed_uid; }
 
@@ -124,7 +124,8 @@ private:
 
     [[nodiscard]] static bool bind_channel(Channel& ch);
     [[nodiscard]] static bool authenticate_peer(int fd, uint32_t expected_uid);
-    int poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback);
+    int poll_channel_client(Channel& ch, short revents, IngressChannel channel_type, const ReceiptFrameCallback& callback, bool transport_only);
+    int poll_and_dispatch_impl(int timeout_ms, const ReceiptFrameCallback& callback, bool transport_only);
 
     Channel local_channel_;
     Channel peer_channel_;

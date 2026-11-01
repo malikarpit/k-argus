@@ -99,6 +99,67 @@ fn read_local_boot_uuid() -> io::Result<[u8; 16]> {
     }
 }
 
+fn resolve_canonical_cgroup_path(target_pid: u32, fallback_cgroup: &str) -> String {
+    if target_pid > 1 {
+        let proc_cgroup_path = format!("/proc/{}/cgroup", target_pid);
+        if let Ok(content) = std::fs::read_to_string(&proc_cgroup_path) {
+            for line in content.lines() {
+                if let Some(entry) = line.strip_prefix("0::") {
+                    let rel = entry.trim().trim_start_matches('/');
+                    if !rel.is_empty() {
+                        return rel.to_string();
+                    }
+                }
+            }
+        }
+    }
+    let trimmed = fallback_cgroup.trim();
+    if let Some(stripped) = trimmed.strip_prefix("/sys/fs/cgroup/") {
+        stripped.trim_start_matches('/').to_string()
+    } else {
+        trimmed.trim_start_matches('/').to_string()
+    }
+}
+
+fn resolve_verified_cgroup_handle(
+    cgroup_root: &Path,
+    path: &str,
+    cgroup_id: u64,
+) -> io::Result<PinnedCgroupHandle> {
+    let rel_path = if let Some(stripped) = path.strip_prefix("/sys/fs/cgroup/") {
+        stripped.trim_start_matches('/')
+    } else {
+        path.trim_start_matches('/')
+    };
+    #[cfg(target_os = "linux")]
+    if cgroup_root == Path::new("/sys/fs/cgroup") {
+        if let Ok(resolver) = kargus_common::CgroupDescriptorResolver::open_system() {
+            return resolver.resolve_and_verify(rel_path, cgroup_id);
+        }
+    }
+    let full_path = cgroup_root.join(rel_path);
+    let file = std::fs::File::open(&full_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        if cgroup_id != 0 && meta.ino() != cgroup_id {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "cgroup directory inode mismatch: expected {}, observed {}",
+                    cgroup_id,
+                    meta.ino()
+                ),
+            ));
+        }
+    }
+    Ok(PinnedCgroupHandle::new(
+        std::os::unix::io::OwnedFd::from(file),
+        cgroup_id,
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_client(
     mut stream: UnixStream,
@@ -234,7 +295,7 @@ fn handle_client(
         }
     }
 
-    let result = pipeline.execute_containment(
+    let mut result = pipeline.execute_containment(
         audit_id,
         proposal_id,
         &envelope,
@@ -245,6 +306,56 @@ fn handle_client(
         &request_admission_ctx,
         cgroup_root,
     );
+
+    // Track active containment leases in durable journal for supervised lifecycle & expiry recovery
+    // Finding 4 & Finding 5: Durably commit freeze lease to disk BEFORE transmitting success response over UDS.
+    // If commit fails, fail closed (do NOT return success).
+    if result.outcome == ExecutionOutcome::AdmittedAndEnforced {
+        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32 {
+            if let Some(target) = token.target_process.as_ref() {
+                if let Some(validity) = token.validity.as_ref() {
+                    let cgroup_id = parse_cgroup_id(&target.cgroup_uuid).unwrap_or(0);
+                    let canonical_path =
+                        resolve_canonical_cgroup_path(target.host_pid, &target.cgroup_uuid);
+                    let commit_res = containment_journal.commit_lease(ContainmentLeaseRecord {
+                        lease_id: token.capability_id.clone(),
+                        cgroup_id,
+                        cgroup_path: canonical_path,
+                        target_pid: target.host_pid,
+                        admitted_action: token.action_type,
+                        authorized_undo_action:
+                            kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32,
+                        created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
+                        lease_valid_until_unix_ns: validity.not_after_ns,
+                        pep_pid: std::process::id(),
+                        pep_incarnation_epoch:
+                            request_admission_ctx.local_target_incarnation_epoch,
+                        state: LeaseState::Active,
+                        failure_reason: None,
+                    });
+                    if let Err(e) = commit_res {
+                        eprintln!(
+                            "[PEP] Durable lease commit failed for capability {}: {}. Failing closed.",
+                            token.capability_id, e
+                        );
+                        result.outcome = ExecutionOutcome::RejectedActuatorUnavailable;
+                        result.confirmation_level = kargus_common::ConfirmationLevel::Unspecified;
+                    }
+                }
+            }
+        } else if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32 {
+            if let Err(e) = containment_journal.update_lease_state(
+                &token.capability_id,
+                LeaseState::ReleasedNormally,
+                None,
+            ) {
+                eprintln!(
+                    "[PEP] Failed to update lease state for capability {}: {}",
+                    token.capability_id, e
+                );
+            }
+        }
+    }
 
     // Write back outcome
     let outcome_code = (result.outcome as i32).to_be_bytes();
@@ -270,37 +381,6 @@ fn handle_client(
         "[PEP] Executed containment for capability {}: Outcome={:?}, Latency={}ns",
         token.capability_id, result.outcome, result.latency_ns
     );
-
-    // Track active containment leases in durable journal for supervised lifecycle & expiry recovery
-    if result.outcome == ExecutionOutcome::AdmittedAndEnforced {
-        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32 {
-            if let Some(target) = token.target_process.as_ref() {
-                if let Some(validity) = token.validity.as_ref() {
-                    let cgroup_id = parse_cgroup_id(&target.cgroup_uuid).unwrap_or(0);
-                    let _ = containment_journal.commit_lease(ContainmentLeaseRecord {
-                        lease_id: token.capability_id.clone(),
-                        cgroup_id,
-                        cgroup_path: target.cgroup_uuid.clone(),
-                        target_pid: target.host_pid,
-                        admitted_action: token.action_type,
-                        authorized_undo_action: kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32,
-                        created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
-                        lease_valid_until_unix_ns: validity.not_after_ns,
-                        pep_pid: std::process::id(),
-                        pep_incarnation_epoch: request_admission_ctx.local_target_incarnation_epoch,
-                        state: LeaseState::Active,
-                        failure_reason: None,
-                    });
-                }
-            }
-        } else if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32 {
-            let _ = containment_journal.update_lease_state(
-                &token.capability_id,
-                LeaseState::ReleasedNormally,
-                None,
-            );
-        }
-    }
 
     Ok(())
 }
@@ -770,24 +850,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         containment_journal.active_leases().len()
     );
 
-    // Initial crash-recovery sweep for expired leases on daemon startup
+    // Initial crash-recovery sweep for expired leases and crashed PEP instances on daemon startup
     if let Ok(now_wall) = try_wall_clock_now_ns() {
         let results = CgroupRecoverySupervisor::recover_expired_leases(
             &mut containment_journal,
             now_wall,
-            |path, cgroup_id| {
-                let full_path = cgroup_root.join(path.trim_start_matches('/'));
-                let file = std::fs::File::open(&full_path)?;
-                Ok(PinnedCgroupHandle::new(
-                    std::os::unix::io::OwnedFd::from(file),
-                    cgroup_id,
-                ))
-            },
+            |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
             Duration::from_millis(50),
         );
         for (lease_id, outcome) in results {
             println!(
                 "[PEP-RECOVERY] Recovered lease {} on startup: {:?}",
+                lease_id, outcome
+            );
+        }
+
+        let crash_results = CgroupRecoverySupervisor::recover_pep_crash(
+            &mut containment_journal,
+            std::process::id(),
+            |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
+            Duration::from_millis(50),
+        );
+        for (lease_id, outcome) in crash_results {
+            println!(
+                "[PEP-RECOVERY] Recovered crashed lease {} on startup: {:?}",
                 lease_id, outcome
             );
         }
@@ -839,14 +925,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let results = CgroupRecoverySupervisor::recover_expired_leases(
                     &mut containment_journal,
                     now_wall,
-                    |path, cgroup_id| {
-                        let full_path = cgroup_root.join(path.trim_start_matches('/'));
-                        let file = std::fs::File::open(&full_path)?;
-                        Ok(PinnedCgroupHandle::new(
-                            std::os::unix::io::OwnedFd::from(file),
-                            cgroup_id,
-                        ))
-                    },
+                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
                     Duration::from_millis(50),
                 );
                 for (lease_id, outcome) in results {

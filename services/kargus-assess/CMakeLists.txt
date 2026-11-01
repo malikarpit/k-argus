@@ -583,3 +583,11 @@ target_compile_options(kargus_d07_adversarial_stress PRIVATE
     -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
 add_test(NAME kargus_d07_adversarial_stress COMMAND kargus_d07_adversarial_stress)
 
+add_executable(kargus_mesh_ingress_tests tests/test_mesh_ingress.cpp)
+target_sources(kargus_assess_core PRIVATE src/mesh_ingress.cpp)
+target_sources(kargus_assess_core PRIVATE src/mesh_receiving.cpp)
+target_link_libraries(kargus_mesh_ingress_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_mesh_ingress_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_mesh_ingress_tests COMMAND kargus_mesh_ingress_tests)
+

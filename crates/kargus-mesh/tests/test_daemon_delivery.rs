@@ -26,6 +26,19 @@ mod certificates;
 const A: &str = "spiffe://kargus.mesh/node/node-a";
 const B: &str = "spiffe://kargus.mesh/node/node-b";
 
+fn evidence_from_request(body: &[u8]) -> EvidenceObject {
+    let request=kargus_mesh::assessor_ingress::MeshIngress::decode(body).unwrap();
+    kargus_mesh::types::proto::MeshEvidenceMessage::decode(request.original_mesh_frame)
+        .unwrap().evidence.unwrap()
+}
+fn custody_receipt(body: &[u8]) -> [u8;88] {
+    use kargus_mesh::assessor_ingress::{MeshIngress,MeshReceipt,ReceiptOutcome,ReceiptReason};
+    let request=MeshIngress::decode(body).unwrap();
+    MeshReceipt {outcome:ReceiptOutcome::Retained,reason:ReceiptReason::None,
+        receiver_boot_id:request.receiver_boot_id,work_identity:request.work_identity,
+        request_digest:*blake3::hash(body).as_bytes()}.encode()
+}
+
 struct Daemon {
     child: Child,
     log: PathBuf,
@@ -135,6 +148,13 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
+        // Preserve daemon diagnostics before this test's private directory is
+        // removed during panic unwinding. Do not emit certificate/key files.
+        if std::thread::panicking() {
+            if let Ok(log) = fs::read_to_string(&self.log) {
+                eprintln!("DAEMON_FAILURE_LOG {}\n{log}", self.log.display());
+            }
+        }
         if self.child.try_wait().ok().flatten().is_none() {
             let _ = self.child.kill();
         }
@@ -207,7 +227,7 @@ async fn wrong_assessor_uid_cannot_receive_or_retire_owned_evidence() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn incomplete_assessor_ack_retains_work_for_a_fresh_consumer() {
-    for ack_bytes in [0, 2] {
+    for ack_bytes in [0, 2, 4, 87, 88] {
         let certificates = certificates::generate_test_certs();
         let certs = certificates.path().join("certs");
         let owned = tempfile::Builder::new()
@@ -228,24 +248,23 @@ async fn incomplete_assessor_ack_retains_work_for_a_fresh_consumer() {
             assert!((1..=MAX_FRAME_SIZE).contains(&size));
             let mut frame = vec![0; size];
             stream.read_exact(&mut frame).await.unwrap();
-            stream.write_all(&[0; 4][..ack_bytes]).await.unwrap();
-            // EOF after zero/two bytes is not a complete ownership receipt.
+            stream.write_all(&[0; 88][..ack_bytes]).await.unwrap();
+            // Partial receipts, legacy ACK_OK, and invalid full records transfer no custody.
             frame
         });
         let mut daemon =
             Daemon::start(&certs, &state, &socket, owned.path().join("daemon.log")).await;
         let original_file = owned.path().join("original.json");
         let original = fixture(&original_file, "partial-receipt-original", 10_000_000_000);
-        assert!(send(&certs, daemon.address(), &original_file, 1)
-            .await
-            .status
-            .success());
+        let sent = send(&certs, daemon.address(), &original_file, 1).await;
+        assert!(sent.status.success(), "partial receipt case={ack_bytes}: {}",
+            String::from_utf8_lossy(&sent.stderr));
         let frame = tokio::time::timeout(Duration::from_secs(2), partial)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(
-            EvidenceObject::decode(frame.as_slice()).unwrap().payload,
+            evidence_from_request(&frame).payload,
             original
         );
         let spool = state.join("inbound-work/admission-work.wal");
@@ -352,7 +371,7 @@ impl Consumer {
                     assert!((1..=MAX_FRAME_SIZE).contains(&size));
                     let mut frame = vec![0; size];
                     stream.read_exact(&mut frame).await.unwrap();
-                    let evidence = EvidenceObject::decode(frame.as_slice()).unwrap();
+                    let evidence = evidence_from_request(&frame);
                     assert_eq!(evidence.signatures.len(), 1);
                     // Independent DSSE PAE construction from the in-toto byte contract.
                     let mut pae = format!(
@@ -379,11 +398,12 @@ impl Consumer {
                             receipts.write_all(&length).unwrap();
                             receipts.write_all(&frame).unwrap();
                             receipts.sync_data().unwrap();
-                            committed.push(frame);
+                            committed.push(frame.clone());
                         }
                     }
-                    // This independent consumer durably owns bytes before its ACK.
-                    if stream.write_all(&[0; 4]).await.is_err() {
+                    // This independent consumer durably owns context + original
+                    // frame bytes before issuing a bound historical custody receipt.
+                    if stream.write_all(&custody_receipt(&frame)).await.is_err() {
                         break;
                     }
                     // Let the independent spool connection make progress even
@@ -406,7 +426,7 @@ impl Consumer {
             .lock()
             .unwrap()
             .iter()
-            .any(|frame| EvidenceObject::decode(frame.as_slice()).unwrap().payload == expected)
+            .any(|frame| evidence_from_request(frame).payload == expected)
     }
 }
 
@@ -472,7 +492,7 @@ async fn exchange_exact(
     certs: &Path,
     addr: SocketAddr,
     raw: &[u8],
-    read_ack: bool,
+    deliver_ack_to_sender: bool,
 ) -> Option<kargus_mesh::types::proto::MeshAckMessage> {
     use futures_util::{SinkExt, StreamExt};
     use kargus_mesh::{
@@ -502,16 +522,19 @@ async fn exchange_exact(
             .unwrap();
         let mut framed = tokio_util::codec::Framed::new(tls, MeshLengthPrefixedCodec);
         framed.send(raw.to_vec()).await.unwrap();
-        if read_ack {
-            Some(
-                kargus_mesh::types::proto::MeshAckMessage::decode(
-                    framed.next().await.unwrap().unwrap().as_slice(),
-                )
-                .unwrap(),
-            )
+        let receipt = kargus_mesh::types::proto::MeshAckMessage::decode(
+            framed.next().await.unwrap().unwrap().as_slice(),
+        ).unwrap();
+        if deliver_ack_to_sender {
+            Some(receipt)
         } else {
+            // Act as the fault boundary: observe the receiver's acceptance,
+            // then discard the receipt before the logical sender can see it.
+            // Merely seeing WAL file growth could kill a still-uncommitted
+            // append and incorrectly require ALREADY_DURABLY_OWNED on retry.
+            assert_eq!(receipt.status, kargus_mesh::types::proto::MeshStatus::Accepted as i32);
             None
-        } // Deliberately close without observing the peer receipt.
+        }
     })
     .await
     .expect("bounded exact-frame exchange deadline exceeded")

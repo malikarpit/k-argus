@@ -25,6 +25,9 @@ pub enum ValidationError {
     #[error("ERR_MISSING_PAYLOAD: Observation event contains no execution or connect payload")]
     MissingPayload,
 
+    #[error("ERR_SYSCALL_PAYLOAD_MISMATCH: syscall {0} does not match payload type {1}")]
+    SyscallPayloadMismatch(i32, i32),
+
     #[error("ERR_INVALID_BOOT_UUID: host_boot_uuid does not conform to RFC 4122: {0}")]
     InvalidBootUuid(String),
 
@@ -152,6 +155,18 @@ impl ObservationValidator {
             .payload
             .as_ref()
             .ok_or(ValidationError::MissingPayload)?;
+        let expected_syscall = match payload {
+            ObservationPayload::Exec(_) => SyscallType::BprmExec,
+            ObservationPayload::Connect(_) => SyscallType::SocketConnect,
+            ObservationPayload::File(_) => SyscallType::FileOpen,
+            ObservationPayload::Lifecycle(_) => SyscallType::ProcessLifecycle,
+            ObservationPayload::Mmap(_) => SyscallType::Mmap,
+        } as i32;
+        if event.syscall_type != expected_syscall {
+            return Err(ValidationError::SyscallPayloadMismatch(
+                event.syscall_type, expected_syscall,
+            ));
+        }
         match payload {
             ObservationPayload::Exec(exec) => {
                 let anchor = exec
@@ -316,6 +331,19 @@ mod tests {
         let event = make_valid_event();
         let now_ns = 5000;
         assert!(ObservationValidator::validate(&event, now_ns).is_ok());
+    }
+
+    #[test]
+    fn test_validator_rejects_syscall_payload_mismatch() {
+        for syscall in [0, 2, 3, 4, 5, 6, -1] {
+            let mut event = make_valid_event();
+            event.syscall_type = syscall;
+            assert_eq!(
+                ObservationValidator::validate(&event, 5000),
+                Err(ValidationError::SyscallPayloadMismatch(syscall, 1)),
+                "exec payload accepted syscall {syscall}",
+            );
+        }
     }
 
     #[test]

@@ -1,0 +1,28 @@
+syntax = "proto3";
+package kargus.v2;
+
+// Gateway -> assessor only, after authenticating the gateway's local UID.
+// Four-byte big-endian BODY length; complete body <= 65,536 bytes.
+// Every field must occur exactly once in ascending order, with minimal varints.
+// This strict subset rejects unknown fields until a new version is negotiated.
+// None of these context fields grant local observation or action authority.
+message MeshIngressV2 {
+  oneof version_presence { uint32 schema_version = 1; } // exactly 2
+  bytes work_identity = 2; // 32 bytes, durable gateway work handle
+  bytes receiver_boot_id = 3; // 16 nonzero bytes
+  oneof arrival_presence { uint64 receiver_arrival_monotonic_ns = 4; }
+  string transport_sender_spiffe_id = 5;
+  string original_observer_id = 6;
+  // Exact journaled MeshEvidenceMessage bytes; never reserialize its DSSE.
+  bytes original_mesh_frame = 7;
+  oneof trust_presence { uint32 trust_status = 8; } // exactly 1 = RemoteObservationOnly
+  oneof authority_presence { bool grants_local_action_authority = 9; } // explicitly false
+}
+
+// Typed custody receipt is a fixed 88-byte record, distinct from local KAR2:
+// 0..3 "KMR2"; 4 outcome (1 retained, 2 already retained, 3 rejected, 4 unknown);
+// 5 reason (0 none, 1 invalid, 2 unauthenticated, 3 resource limit, 4 unavailable);
+// 6..7 zero; 8..23 receiver boot; 24..55 work identity;
+// 56..87 BLAKE3(exact MeshIngressV2 BODY). Retained outcomes require reason 0.
+// A receipt transfers custody only after exact context+frame bytes are durably
+// retained. It proves neither live freshness, assessment completion nor effects.

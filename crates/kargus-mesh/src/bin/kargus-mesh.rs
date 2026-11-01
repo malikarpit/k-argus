@@ -29,7 +29,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut observer_identity: Option<String> = None;
     let mut observer_key_path: Option<String> = None;
     let mut egress_socket: Option<String> = std::env::var("KARGUS_ASSESS_SOCKET").ok();
-    let mut assessor_uid = unsafe { libc::geteuid() };
+    let mut assessor_uid: Option<u32> = None;
     let mut ingress_socket: Option<String> = std::env::var("KARGUS_MESH_INGRESS_SOCKET").ok();
     let mut allowed_observer_uid: Option<u32> = std::env::var("KARGUS_OBSERVER_UID")
         .ok()
@@ -67,9 +67,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--assessor-uid" if i + 1 < args.len() => {
-                assessor_uid = args[i + 1]
+                assessor_uid = Some(args[i + 1]
                     .parse()
-                    .map_err(|e| format!("Invalid --assessor-uid: {e}"))?;
+                    .map_err(|e| format!("Invalid --assessor-uid: {e}"))?);
                 i += 2;
             }
             "--ingress-socket" if i + 1 < args.len() => {
@@ -171,6 +171,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
     }
 
+    if egress_socket.is_some() && assessor_uid.is_none() {
+        return Err("--assessor-uid is required with --egress-socket".into());
+    }
+    // No destination UID is used when downstream delivery is disabled.
+    let assessor_uid = assessor_uid.unwrap_or(0);
     if allowed_peers.is_empty() {
         return Err("At least one explicitly enrolled --allowed-peer is required".into());
     }
@@ -391,10 +396,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     )?);
     let work_counts = inbound_owner.counts()?;
     eprintln!(
-        "  Durable Inbound Work: {} pending, {} runnable, {} held without a current-boot proof",
+        "  Durable Inbound Work: {} pending, {} runnable, {} held without a current-boot proof, {} held for assessor contract migration, {} held for legacy replay recovery; {} legacy peers",
         work_counts.retained_pending,
         work_counts.runnable,
-        work_counts.held_without_current_boot_proof
+        work_counts.held_without_current_boot_proof,
+        work_counts.held_for_assessor_contract,
+        work_counts.held_for_legacy_replay,
+        validator.held_legacy_replay_peer_count()
     );
 
     let inbound_outbox_path = std::path::PathBuf::from(&state_dir).join("inbound_assessor.spool");
@@ -652,9 +660,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         continue;
                     }
                 };
-                // Same-kernel legacy age check only. Independent-host timing is
-                // still the T04/T12 versioned-proof integration dependency.
-                let disposition = if work.validity_time_ns > 0 && now >= work.validity_time_ns {
+                // Transport retention uses the receiver's persisted arrival, never
+                // an unrelated sender clock. Delivery is remote-only historical
+                // custody; live origin freshness remains a separate proof.
+                let disposition = if work.receiver_delivery_deadline_ns.is_some_and(|deadline| now >= deadline) {
                     Some(kargus_mesh::admission_work::Disposition::Expired)
                 } else {
                     use std::os::fd::AsRawFd;
@@ -667,13 +676,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 assessor_uid,
                             )?;
                             stream
-                                .write_all(&(work.envelope.len() as u32).to_be_bytes())
+                                .write_all(&(work.assessor_request.len() as u32).to_be_bytes())
                                 .await?;
-                            stream.write_all(&work.envelope).await?;
-                            let mut ack = [0; 4];
+                            stream.write_all(&work.assessor_request).await?;
+                            let mut ack = [0; kargus_mesh::assessor_ingress::RECEIPT_BYTES];
                             stream.read_exact(&mut ack).await?;
-                            if ack != [0; 4] {
-                                return Err(std::io::Error::other("assessor refused ownership"));
+                            let receipt=kargus_mesh::assessor_ingress::MeshReceipt::decode(&ack)
+                                .map_err(std::io::Error::other)?;
+                            let request=kargus_mesh::assessor_ingress::MeshIngress::decode(&work.assessor_request)
+                                .map_err(std::io::Error::other)?;
+                            if !receipt.confirms_custody(&request,blake3::hash(&work.assessor_request).as_bytes()) {
+                                return Err(std::io::Error::other("assessor did not confirm exact retained custody"));
                             }
                             Ok::<_, std::io::Error>(())
                         })

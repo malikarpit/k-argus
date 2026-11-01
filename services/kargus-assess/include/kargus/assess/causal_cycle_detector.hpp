@@ -63,22 +63,33 @@ public:
             return GraphValidationResult::ACYCLIC_VALID;
         }
 
+        // Compute min and max ID to evaluate index density
+        uint64_t min_id = UINT64_MAX;
+        uint64_t max_id = 0;
+        bool has_zero_in_degree = false;
+        for (const auto& [id, node] : graph) {
+            if (id < min_id) min_id = id;
+            if (id > max_id) max_id = id;
+            has_zero_in_degree |= node.in_degree == 0;
+        }
+
+        // With no starting vertex, Kahn's traversal cannot process any node.
+        // Preserve its existing cycle result without allocating work buffers or
+        // rescanning the graph to construct an empty starting queue.
+        if (!has_zero_in_degree) return GraphValidationResult::CYCLIC_GRAPH_REJECT;
+
         topological_order_out.reserve(graph.size());
 
         // Pre-allocate queue to avoid heap churn
         std::vector<uint64_t> zero_in_degree_queue;
         zero_in_degree_queue.reserve(graph.size());
 
-        // Compute min and max ID to evaluate index density
-        uint64_t min_id = UINT64_MAX;
-        uint64_t max_id = 0;
-        for (const auto& [id, _] : graph) {
-            if (id < min_id) min_id = id;
-            if (id > max_id) max_id = id;
-        }
-
-        const uint64_t span = (max_id >= min_id) ? (max_id - min_id + 1) : 0;
-        const bool is_dense = (span <= 4 * graph.size() + 1024);
+        // The full uint64 ID range has 2^64 entries, not a zero-sized span.
+        // Route it to sparse storage rather than indexing an empty vector.
+        const uint64_t distance = max_id - min_id;
+        const bool span_overflow = distance == UINT64_MAX;
+        const uint64_t span = span_overflow ? 0 : distance + 1;
+        const bool is_dense = !span_overflow && (span <= 4 * graph.size() + 1024);
 
         if (is_dense) {
             // High-performance dense vector path: single allocation, 0 heap node chasing

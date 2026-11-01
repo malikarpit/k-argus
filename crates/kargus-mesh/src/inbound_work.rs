@@ -29,6 +29,8 @@ struct State {
     // Only current-receiver-boot work is runnable. Uncertain old-boot work
     // remains Pending in the journal without occupying this delivery queue.
     pending: VecDeque<[u8; 32]>,
+    held_for_assessor_contract: usize,
+    held_for_legacy_replay: usize,
     // Exact-frame ownership and semantic replay have different identities.
     // Keep peer-scoped content bindings for all retained admissions, including
     // terminal/held history, after the bounded transport window advances.
@@ -40,6 +42,8 @@ pub struct InboundWorkCounts {
     pub retained_pending: usize,
     pub runnable: usize,
     pub held_without_current_boot_proof: usize,
+    pub held_for_assessor_contract: usize,
+    pub held_for_legacy_replay: usize,
 }
 
 pub struct InboundWorkOwner {
@@ -47,6 +51,7 @@ pub struct InboundWorkOwner {
     enrollment: [u8; 32],
     destination: [u8; 32],
     boot: [u8; 16],
+    requires_assessor_context: bool,
 }
 
 #[derive(Debug)]
@@ -54,6 +59,10 @@ pub struct InboundDelivery {
     pub identity: [u8; 32],
     pub envelope: Vec<u8>,
     pub validity_time_ns: u64,
+    /// Exact remote context + journaled frame for the distinct assessor family.
+    pub assessor_request: Vec<u8>,
+    /// Receiver-local transport lifetime only; never proof of origin freshness.
+    pub receiver_delivery_deadline_ns: Option<u64>,
 }
 
 struct Context<'a> {
@@ -88,11 +97,14 @@ impl InboundWorkOwner {
             state: Mutex::new(State {
                 journal,
                 pending: VecDeque::new(),
+                held_for_assessor_contract: 0,
+                held_for_legacy_replay: 0,
                 retained_evidence: HashSet::new(),
             }),
             enrollment: validator.enrollment_binding(),
             destination: *destination.finalize().as_bytes(),
             boot,
+            requires_assessor_context: destination_socket.is_some(),
         };
         let mut state = owner.lock()?;
         let mut inventory = vec![
@@ -102,10 +114,12 @@ impl InboundWorkOwner {
             };
             state.journal.entry_count()
         ];
-        state.journal.inventory_into(&mut inventory)?;
-        // Replay recovery is ordered by the certified producer dot, not HashMap
-        // iteration. Interleaved peers have independent high watermarks.
+        state.journal.inventory_in_commit_order_into(&mut inventory)?;
+        // Preserve actual local ownership-commit order, not HashMap iteration
+        // or sorted transport dots. Out-of-order accepted dots must not turn
+        // into an impossible forward jump during replay reconstruction.
         let mut ordered = Vec::with_capacity(inventory.len());
+        let mut legacy_history = Vec::new();
         state
             .retained_evidence
             .try_reserve(inventory.len())
@@ -126,31 +140,60 @@ impl InboundWorkOwner {
             }
             let message =
                 MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?;
-            let dot = message
-                .header
-                .as_ref()
-                .ok_or_else(|| invalid("retained frame has no header"))?
-                .sequence_dot;
-            ordered.push((dot, retained_key(parsed.peer, &message)?, entry));
+            if validator.peer_requires_legacy_recovery(parsed.peer) {
+                legacy_history.try_reserve(1).map_err(io::Error::other)?;
+                legacy_history.push(validator.certify_owned_replay(&frame[..read.frame_len], parsed.peer, parsed.arrival)?);
+            }
+            ordered.push((retained_key(parsed.peer, &message)?, entry));
         }
-        ordered.sort_unstable_by_key(|(dot, _, _)| *dot);
+        if validator.held_legacy_replay_peer_count() > 0 {
+            validator.reconcile_legacy_owned_history(&legacy_history)?;
+        }
         state
             .pending
             .try_reserve(runnable_count)
             .map_err(io::Error::other)?;
-        for (_, key, entry) in ordered {
+        for (key, entry) in ordered {
             let read = state
                 .journal
                 .read_into(entry.identity, &mut context, &mut frame)?;
             let parsed = owner.decode_context(&context[..read.context_len])?;
-            validator.reconcile_owned_frame(
+            if validator.peer_requires_legacy_recovery(parsed.peer) {
+                // Authentication above does not supply missing legacy history.
+                // Keep this ownership record, without making it runnable or
+                // changing the ambiguous replay fences for its peer.
+                state.retained_evidence.insert(key);
+                if entry.state == WorkState::Pending && parsed.boot == owner.boot {
+                    state.held_for_legacy_replay += 1;
+                }
+                continue;
+            }
+            let admitted = validator.reconcile_owned_frame(
                 &frame[..read.frame_len],
                 parsed.peer,
                 parsed.arrival,
             )?;
             state.retained_evidence.insert(key);
             if entry.state == WorkState::Pending && parsed.boot == owner.boot {
-                state.pending.push_back(entry.identity);
+                let request = crate::assessor_ingress::MeshIngress {
+                    work_identity: entry.identity,
+                    receiver_boot_id: parsed.boot,
+                    receiver_arrival_monotonic_ns: parsed.arrival,
+                    transport_sender_spiffe_id: &admitted.transport_sender_spiffe_id,
+                    original_observer_id: &admitted.original_observer_id,
+                    original_mesh_frame: &frame[..read.frame_len],
+                };
+                if owner.requires_assessor_context
+                    && !request
+                        .required_body_size()
+                        .is_ok_and(|size| size <= MAX_FRAME_SIZE)
+                {
+                    // Legacy accepted bytes remain authoritative Pending work,
+                    // held for migration without blocking representable records.
+                    state.held_for_assessor_contract += 1;
+                } else {
+                    state.pending.push_back(entry.identity);
+                }
             }
         }
         drop(state);
@@ -165,6 +208,7 @@ impl InboundWorkOwner {
         arrival: u64,
         frame: &[u8],
         message: &MeshEvidenceMessage,
+        original_observer: &str,
     ) -> io::Result<WorkCommitOutcome> {
         if peer.is_empty() || peer.len() > MAX_PEER_BYTES || arrival == 0 {
             return Err(invalid("inbound admission context exceeds bounds"));
@@ -183,12 +227,30 @@ impl InboundWorkOwner {
         if state.retained_evidence.contains(&key) {
             return Ok(WorkCommitOutcome::RetainedReplay);
         }
+        let id = identity(peer, frame);
+        if self.requires_assessor_context {
+            let size = crate::assessor_ingress::MeshIngress {
+                work_identity: id,
+                receiver_boot_id: self.boot,
+                receiver_arrival_monotonic_ns: arrival,
+                transport_sender_spiffe_id: peer,
+                original_observer_id: original_observer,
+                original_mesh_frame: frame,
+            }
+            .required_body_size()
+            .map_err(io::Error::other)?;
+            if size > MAX_FRAME_SIZE {
+                return Ok(WorkCommitOutcome::FrameTooLarge {
+                    size,
+                    ceiling: MAX_FRAME_SIZE,
+                });
+            }
+        }
         state
             .retained_evidence
             .try_reserve(1)
             .map_err(io::Error::other)?;
         state.pending.try_reserve(1).map_err(io::Error::other)?;
-        let id = identity(peer, frame);
         if state
             .journal
             .append(id, &context[..FIXED_CONTEXT + peer.len()], frame)?
@@ -233,10 +295,26 @@ impl InboundWorkOwner {
                 )))
             }
         };
+        let mut assessor_request = Vec::new();
+        crate::assessor_ingress::MeshIngress {
+            work_identity: id,
+            receiver_boot_id: parsed.boot,
+            receiver_arrival_monotonic_ns: parsed.arrival,
+            transport_sender_spiffe_id: &admitted.transport_sender_spiffe_id,
+            original_observer_id: &admitted.original_observer_id,
+            original_mesh_frame: &frame[..read.frame_len],
+        }
+        .encode(&mut assessor_request)
+        .map_err(io::Error::other)?;
+        let receiver_delivery_deadline_ns =
+            crate::validator::extract_payload_ttl_ns(&admitted.payload)
+                .and_then(|ttl| parsed.arrival.checked_add(ttl));
         Ok(Some(InboundDelivery {
             identity: id,
             validity_time_ns: crate::validator::extract_payload_validity_ns(&admitted.payload),
             envelope: admitted.dsse_envelope,
+            assessor_request,
+            receiver_delivery_deadline_ns,
         }))
     }
 
@@ -262,12 +340,14 @@ impl InboundWorkOwner {
         let retained_pending = state.journal.pending_count();
         let runnable = state.pending.len();
         let held_without_current_boot_proof = retained_pending
-            .checked_sub(runnable)
+            .checked_sub(runnable + state.held_for_assessor_contract + state.held_for_legacy_replay)
             .ok_or_else(|| invalid("runnable work exceeds retained ownership"))?;
         Ok(InboundWorkCounts {
             retained_pending,
             runnable,
             held_without_current_boot_proof,
+            held_for_assessor_contract: state.held_for_assessor_contract,
+            held_for_legacy_replay: state.held_for_legacy_replay,
         })
     }
 
@@ -424,6 +504,226 @@ mod tests {
         dir
     }
 
+    fn padded_frame() -> Vec<u8> {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[0x11; 32]);
+        assert_eq!(
+            key.verifying_key().as_bytes().as_slice(),
+            hex("d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737")
+        );
+        let mut message = MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(PAYLOAD).unwrap();
+        value["padding"] = serde_json::Value::String(String::new());
+        message.evidence.as_mut().unwrap().payload = serde_json::to_vec(&value).unwrap();
+        // Leave four bytes for the two protobuf length-prefix width changes.
+        let padding = MAX_FRAME_SIZE - message.encoded_len() - 4;
+        value["padding"] = serde_json::Value::String("x".repeat(padding));
+        let evidence = message.evidence.as_mut().unwrap();
+        evidence.payload = serde_json::to_vec(&value).unwrap();
+        let mut pae = format!(
+            "DSSEv1 {} {} {} ",
+            evidence.payload_type.len(),
+            evidence.payload_type,
+            evidence.payload.len()
+        )
+        .into_bytes();
+        pae.extend(&evidence.payload);
+        evidence.signatures[0].sig = key.sign(&pae).to_bytes().to_vec();
+        message.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
+        message.encode_to_vec()
+    }
+
+    #[test]
+    fn unrepresentable_frame_never_obtains_gateway_custody() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let raw = padded_frame();
+        assert!(raw.len() <= MAX_FRAME_SIZE);
+        assert!(matches!(
+            validator.authenticate_retained_frame(&raw, PEER, 130),
+            ValidationOutcome::Admitted(_)
+        ));
+        let before = fs::read(work.path().join("admission-work.wal")).unwrap();
+        let outcome =
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| {
+                owner.commit(PEER, 130, &raw, message, observer)
+            });
+        assert!(
+            matches!(outcome,ValidationOutcome::Rejected{error:ValidationError::AssessorFrameExceedsCeiling{size,ceiling},..}
+            if size>ceiling&&ceiling==MAX_FRAME_SIZE)
+        );
+        assert_eq!(owner.pending_count().unwrap(), 0);
+        assert_eq!(
+            fs::read(work.path().join("admission-work.wal")).unwrap(),
+            before
+        );
+        let control = frame();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &control,
+                PEER,
+                131,
+                |message, observer| owner.commit(PEER, 131, &control, message, observer)
+            ),
+            ValidationOutcome::Admitted(_)
+        ));
+    }
+
+    #[test]
+    fn rejected_higher_incarnation_cannot_reset_existing_peer_history() {
+        let replay=private_dir();let work=private_dir();let validator=validator(replay.path());
+        let owner=open(work.path(),&validator,1);let first=frame();
+        assert!(matches!(validator.validate_frame_with_retained_commit(&first,PEER,130,
+            |message,observer|owner.commit(PEER,130,&first,message,observer)),ValidationOutcome::Admitted(_)));
+        let before=fs::read(replay.path().join("mesh-replay.wal")).unwrap();
+        let mut higher=MeshEvidenceMessage::decode(padded_frame().as_slice()).unwrap();
+        higher.header.as_mut().unwrap().sender_incarnation=8;let rejected=higher.encode_to_vec();
+        assert!(matches!(validator.validate_frame_with_retained_commit(&rejected,PEER,131,
+            |message,observer|owner.commit(PEER,131,&rejected,message,observer)),
+            ValidationOutcome::Rejected{error:ValidationError::AssessorFrameExceedsCeiling{..},..}));
+        assert_eq!(fs::read(replay.path().join("mesh-replay.wal")).unwrap(),before);
+        let mut control=MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        control.header.as_mut().unwrap().sequence_dot=2;
+        let evidence=control.evidence.as_mut().unwrap();
+        evidence.payload=PAYLOAD.replace("\"NONE\"","\"OBSERVE_NEXT\"").into_bytes();
+        evidence.signatures[0].sig=hex("a1cdfd34fb3778491040eabdaf37644728574f2f360c42e0ed9e27190d513ce3e413d1fbbdf25742b0029a48748c066cc1483a03ceab17b63f4dc6604135800f");
+        control.payload_digest=blake3::hash(&evidence.payload).as_bytes().to_vec();let control=control.encode_to_vec();
+        assert!(matches!(validator.validate_frame_with_retained_commit(&control,PEER,132,
+            |message,observer|owner.commit(PEER,132,&control,message,observer)),ValidationOutcome::Admitted(_)));
+    }
+
+    #[test]
+    fn legacy_unrepresentable_work_is_held_without_starving_fresh_delivery() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let legacy = padded_frame();
+        assert!(legacy.len() <= MAX_FRAME_SIZE);
+        // Construct the prior documented context format with the public journal
+        // writer. This fixture represents work accepted before size preflight.
+        let mut context = Vec::new();
+        context.extend(b"KGMINB01");
+        context.extend((PEER.len() as u16).to_le_bytes());
+        context.extend([0, 0]);
+        context.extend(130u64.to_le_bytes());
+        context.extend([1; 16]);
+        context.extend(validator.enrollment_binding());
+        let mut destination = blake3::Hasher::new();
+        destination.update(b"mesh inbound assessor destination v1\0");
+        destination.update(&501u32.to_le_bytes());
+        destination.update(b"/owned/assessor.sock");
+        context.extend(destination.finalize().as_bytes());
+        context.extend(PEER.as_bytes());
+        {
+            let mut journal = AdmissionJournal::open(
+                work.path(),
+                *blake3::hash(LOCAL.as_bytes()).as_bytes(),
+                DEFAULT_MAX_OUTBOX_BYTES,
+            )
+            .unwrap();
+            assert_eq!(
+                journal
+                    .append(identity(PEER, &legacy), &context, &legacy)
+                    .unwrap(),
+                AppendOutcome::Committed
+            );
+        }
+        let original = fs::read(work.path().join("admission-work.wal")).unwrap();
+        let owner = open(work.path(), &validator, 1);
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 1,
+                runnable: 0,
+                held_without_current_boot_proof: 0,
+                held_for_assessor_contract: 1,
+                held_for_legacy_replay: 0,
+            }
+        );
+        let mut message = MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        message.header.as_mut().unwrap().sequence_dot = 2;
+        message.header.as_mut().unwrap().message_id = "01234567-89ab-4cde-8fab-0123456789ac".into();
+        let fresh = message.encode_to_vec();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &fresh,
+                PEER,
+                140,
+                |message, observer| owner.commit(PEER, 140, &fresh, message, observer)
+            ),
+            ValidationOutcome::Admitted(_)
+        ));
+        assert_eq!(
+            owner.counts().unwrap(),
+            InboundWorkCounts {
+                retained_pending: 2,
+                runnable: 1,
+                held_without_current_boot_proof: 0,
+                held_for_assessor_contract: 1,
+                held_for_legacy_replay: 0,
+            }
+        );
+        let delivery = owner.next_delivery(&validator).unwrap().unwrap();
+        assert_eq!(delivery.identity, identity(PEER, &fresh));
+        assert_eq!(
+            owner.owned_state(PEER, &legacy).unwrap(),
+            Some(WorkState::Pending)
+        );
+        assert!(fs::read(work.path().join("admission-work.wal"))
+            .unwrap()
+            .starts_with(&original));
+        drop(owner);
+        let recovered = open(work.path(), &validator, 1);
+        assert_eq!(recovered.counts().unwrap().held_for_assessor_contract, 1);
+        assert_eq!(
+            recovered
+                .next_delivery(&validator)
+                .unwrap()
+                .unwrap()
+                .identity,
+            delivery.identity
+        );
+    }
+
+    #[test]
+    fn receiver_delivery_window_is_local_and_exact_context_survives_restart() {
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let raw = frame();
+        let arrival = 1_000_000_000_000;
+        let owner = open(work.path(), &validator, 1);
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &raw,
+                PEER,
+                arrival,
+                |message, observer| owner.commit(PEER, arrival, &raw, message, observer)
+            ),
+            ValidationOutcome::Admitted(_)
+        ));
+        let first = owner.next_delivery(&validator).unwrap().unwrap();
+        assert_eq!(first.validity_time_ns, 500); // Sender-local coordinate, never receiver expiry.
+        assert_eq!(first.receiver_delivery_deadline_ns, Some(arrival + 390));
+        let context =
+            crate::assessor_ingress::MeshIngress::decode(&first.assessor_request).unwrap();
+        assert_eq!(context.original_mesh_frame, raw);
+        assert_eq!(context.transport_sender_spiffe_id, PEER);
+        assert_eq!(context.original_observer_id, PEER);
+        assert_eq!(context.receiver_arrival_monotonic_ns, arrival);
+        assert_eq!(context.work_identity, first.identity);
+        drop(owner);
+        let reopened = open(work.path(), &validator, 1);
+        let retained = reopened.next_delivery(&validator).unwrap().unwrap();
+        assert_eq!(retained.assessor_request, first.assessor_request);
+        assert_eq!(
+            retained.receiver_delivery_deadline_ns,
+            first.receiver_delivery_deadline_ns
+        );
+    }
+
     #[test]
     fn replay_index_alone_cannot_prove_work_ownership_and_terminal_proof_does_not_renew_work() {
         let replay = private_dir();
@@ -446,8 +746,8 @@ mod tests {
         let validator = self::validator(fresh_replay.path());
         let owner = open(fresh_work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
-                .commit(PEER, 130, &raw, message)),
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
+                .commit(PEER, 130, &raw, message,observer)),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(
@@ -489,8 +789,8 @@ mod tests {
             let owner = open(work.path(), &receiver, 1);
             let raw = frame();
             assert!(matches!(
-                receiver.validate_frame_with_retained_commit(&raw, PEER, 130, |message| {
-                    owner.commit(PEER, 130, &raw, message)
+                receiver.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| {
+                    owner.commit(PEER, 130, &raw, message,observer)
                 }),
                 ValidationOutcome::Admitted(_)
             ));
@@ -507,7 +807,11 @@ mod tests {
             // The retained frame and the later fresh control below use the
             // independent valid DSSE fixtures and the full receiving gate.
             let tracker = AntiEquivocationTracker::open_persistent(replay.path()).unwrap();
-            for dot in [1_001_u64, 2_001, 2_051] {
+            // Content fences now use accepted-admission ordinals across epochs;
+            // three large slot jumps cannot age out their 2,049-entry horizon.
+            // Advance that real horizon while preserving every rejection,
+            // unchanged-journal and fresh-control assertion below.
+            for dot in 2..=2_051_u64 {
                 let mut control = MeshEvidenceMessage::decode(raw.as_slice()).unwrap();
                 control.header.as_mut().unwrap().sequence_dot = dot;
                 let content = mesh_content_digest("synthetic-window-control", &dot.to_le_bytes());
@@ -539,9 +843,9 @@ mod tests {
                 let before = owner.counts().unwrap();
                 let mut called = false;
                 let outcome =
-                    receiver.validate_frame_with_retained_commit(&reissued, PEER, 140, |message| {
+                    receiver.validate_frame_with_retained_commit(&reissued, PEER, 140, |message,observer| {
                         called = true;
-                        owner.commit(PEER, 140, &reissued, message)
+                        owner.commit(PEER, 140, &reissued, message,observer)
                     });
                 assert!(
                     called,
@@ -572,8 +876,8 @@ mod tests {
             candidate.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
             let fresh = candidate.encode_to_vec();
             assert!(matches!(
-                receiver.validate_frame_with_retained_commit(&fresh, PEER, 140, |message| {
-                    owner.commit(PEER, 140, &fresh, message)
+                receiver.validate_frame_with_retained_commit(&fresh, PEER, 140, |message,observer| {
+                    owner.commit(PEER, 140, &fresh, message,observer)
                 }),
                 ValidationOutcome::Admitted(_)
             ));
@@ -588,8 +892,8 @@ mod tests {
         let old = frame();
         let owner = open(work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&old, PEER, 130, |message| owner
-                .commit(PEER, 130, &old, message)),
+            validator.validate_frame_with_retained_commit(&old, PEER, 130, |message,observer| owner
+                .commit(PEER, 130, &old, message,observer)),
             ValidationOutcome::Admitted(_)
         ));
         drop(owner);
@@ -605,8 +909,8 @@ mod tests {
         let expected = evidence.encode_to_vec();
         let fresh = message.encode_to_vec();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&fresh, PEER, 140, |message| owner
-                .commit(PEER, 140, &fresh, message)),
+            validator.validate_frame_with_retained_commit(&fresh, PEER, 140, |message,observer| owner
+                .commit(PEER, 140, &fresh, message,observer)),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(
@@ -614,7 +918,9 @@ mod tests {
             InboundWorkCounts {
                 retained_pending: 2,
                 runnable: 1,
-                held_without_current_boot_proof: 1
+                held_without_current_boot_proof: 1,
+                held_for_assessor_contract:0,
+                held_for_legacy_replay: 0,
             }
         );
         let delivery = owner.next_delivery(&validator).unwrap().unwrap();
@@ -628,7 +934,9 @@ mod tests {
             InboundWorkCounts {
                 retained_pending: 1,
                 runnable: 0,
-                held_without_current_boot_proof: 1
+                held_without_current_boot_proof: 1,
+                held_for_assessor_contract:0,
+                held_for_legacy_replay: 0,
             }
         );
         drop(owner);
@@ -638,7 +946,9 @@ mod tests {
             InboundWorkCounts {
                 retained_pending: 1,
                 runnable: 0,
-                held_without_current_boot_proof: 1
+                held_without_current_boot_proof: 1,
+                held_for_assessor_contract:0,
+                held_for_legacy_replay: 0,
             }
         );
         assert!(owner.next_delivery(&validator).unwrap().is_none());
@@ -663,7 +973,7 @@ mod tests {
         // Inject a checksummed storage fault: valid journal bytes,
         // invalid origin signature. The recovery path must still reject it.
         owner
-            .commit(PEER, 130, &message.encode_to_vec(), &message)
+            .commit(PEER, 130, &message.encode_to_vec(), &message,PEER)
             .unwrap();
         let before_work = fs::read(work.path().join("admission-work.wal")).unwrap();
         let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
@@ -694,8 +1004,8 @@ mod tests {
         let owner = open(work.path(), &validator, 1);
         let raw = frame();
         let before = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
-        let outcome = validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| {
-            owner.commit(PEER, 130, &raw, message)?;
+        let outcome = validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| {
+            owner.commit(PEER, 130, &raw, message,observer)?;
             // Deterministic cut after work sync, before any replay WAL append.
             Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -778,8 +1088,8 @@ mod tests {
         let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
         fs::set_permissions(&wal, fs::Permissions::from_mode(0o400)).unwrap();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
-                .commit(PEER, 130, &raw, message)),
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
+                .commit(PEER, 130, &raw, message,observer)),
             ValidationOutcome::Rejected {
                 error: ValidationError::ReplayStateUnavailable,
                 ..
@@ -794,8 +1104,8 @@ mod tests {
         fs::set_permissions(&wal, fs::Permissions::from_mode(0o600)).unwrap();
         let owner = open(work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 140, |message| owner
-                .commit(PEER, 140, &raw, message)),
+            validator.validate_frame_with_retained_commit(&raw, PEER, 140, |message,observer| owner
+                .commit(PEER, 140, &raw, message,observer)),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(owner.pending_count().unwrap(), 1);
@@ -809,8 +1119,8 @@ mod tests {
         let owner = open(work.path(), &validator, 1);
         let raw = frame();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message| owner
-                .commit(PEER, 130, &raw, message)),
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
+                .commit(PEER, 130, &raw, message,observer)),
             ValidationOutcome::Admitted(_)
         ));
         let before = fs::read(work.path().join("admission-work.wal")).unwrap();
@@ -824,6 +1134,8 @@ mod tests {
                 retained_pending: 1,
                 runnable: 0,
                 held_without_current_boot_proof: 1,
+                held_for_assessor_contract:0,
+                held_for_legacy_replay: 0,
             }
         );
         assert!(

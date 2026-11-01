@@ -1,4 +1,5 @@
 mod admission_head;
+pub mod assessor_ingress;
 pub mod admission_work;
 pub mod clock_sample;
 pub mod codec;

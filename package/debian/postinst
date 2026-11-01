@@ -36,7 +36,7 @@ case "$1" in
 
         mkdir -p /var/lib/kargus /var/lib/kargus/audit /var/lib/kargus/state \
                  /var/lib/kargus/kargus-auth /var/lib/kargus/kargus-pep \
-                 /var/lib/kargus/kargus-mesh
+                 /var/lib/kargus/kargus-mesh /var/lib/kargus-mesh /var/lib/kargus-obs
         chown root:kargus /var/lib/kargus
         chmod 0750 /var/lib/kargus
         chown _kargus-pep:kargus /var/lib/kargus/audit
@@ -49,6 +49,10 @@ case "$1" in
         chmod 0700 /var/lib/kargus/kargus-pep
         chown _kargus-mesh:kargus /var/lib/kargus/kargus-mesh
         chmod 0700 /var/lib/kargus/kargus-mesh
+        chown _kargus-mesh:kargus /var/lib/kargus-mesh
+        chmod 0700 /var/lib/kargus-mesh
+        chown _kargus-obs:kargus /var/lib/kargus-obs
+        chmod 0700 /var/lib/kargus-obs
 
         # 4. Compatibility Symlinks (/usr/local/bin -> /usr/bin) (R-15)
         mkdir -p /usr/local/bin

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 use kargus_common::{KargusEventRecord, KARGUS_EVENT_EXEC};
-use kargus_obs::backpressure::LossAccountingLedger;
+use kargus_obs::backpressure::{KernelDropCursor, LossAccountingLedger};
 use kargus_obs::egress::{send_legacy, send_local_v2_batch, DrainDeadline, LegacyDelivery, V2Delivery};
 use kargus_obs::frame_pool::FramePool;
 use kargus_obs::local_v2::Binding;
@@ -71,6 +71,7 @@ fn test_hash_store_inode_cache_device_keying() {
 fn test_drop_counter_telemetry_accounting_and_signaling() {
     let ledger = Arc::new(LossAccountingLedger::new());
     let normalizer = ReusableNormalizer::new().with_loss_ledger(Arc::clone(&ledger));
+    let mut drop_cursor = KernelDropCursor::new(0);
 
     assert!(!normalizer.has_drop_state());
     assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 0);
@@ -98,6 +99,9 @@ fn test_drop_counter_telemetry_accounting_and_signaling() {
 
     let _obs2 = normalizer.normalize(&record, 2_500_000).unwrap();
     assert!(normalizer.has_drop_state());
+    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+    // The authoritative map sample, not the event snapshot, accounts for loss.
+    assert_eq!(drop_cursor.record_sample(5, &ledger).unwrap(), 5);
     assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 5);
 
     // Event 3 arrives with dropped_counter = 8 (delta of 3 new drops)
@@ -105,6 +109,8 @@ fn test_drop_counter_telemetry_accounting_and_signaling() {
     record.dropped_counter = 8;
 
     let _obs3 = normalizer.normalize(&record, 3_500_000).unwrap();
+    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 5);
+    assert_eq!(drop_cursor.record_sample(8, &ledger).unwrap(), 8);
     assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 8);
 
     normalizer.clear_drop_state();

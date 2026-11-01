@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Instant;
 
 use kargus_common::{CanonicalProcessAnchor, KargusEventRecord};
-use kargus_obs::backpressure::LossAccountingLedger;
+use kargus_obs::backpressure::{KernelDropCursor, LossAccountingLedger};
 use kargus_obs::egress::{
     send_legacy, send_local_v2_batch, DrainDeadline, LegacyDelivery, V2Delivery,
     LOCAL_V2_BATCH_SIZE,
@@ -154,6 +154,9 @@ fn test_adversarial_peer_zero_framing_rejection() {
 fn test_adversarial_drop_counter_sequence_jumps_and_underflow() {
     let ledger = Arc::new(LossAccountingLedger::new());
     let normalizer = ReusableNormalizer::new().with_loss_ledger(Arc::clone(&ledger));
+    let mut drop_cursor = KernelDropCursor::new(0);
+    // Event snapshots are diagnostic. The corresponding full-width aggregate
+    // samples below own these loss deltas and retain the original count oracles.
 
     let mut record = KargusEventRecord {
         timestamp_ns: 1_000_000,
@@ -176,6 +179,8 @@ fn test_adversarial_drop_counter_sequence_jumps_and_underflow() {
     record.timestamp_ns = 2_000_000;
     record.dropped_counter = 5;
     let _ = normalizer.normalize(&record, 2_500_000).unwrap();
+    assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 0);
+    assert_eq!(drop_cursor.record_sample(5, &ledger).unwrap(), 5);
     assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 5);
     assert!(normalizer.has_drop_state());
 
@@ -183,18 +188,23 @@ fn test_adversarial_drop_counter_sequence_jumps_and_underflow() {
     record.timestamp_ns = 3_000_000;
     record.dropped_counter = 100;
     let _ = normalizer.normalize(&record, 3_500_000).unwrap();
+    assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 5);
+    assert_eq!(drop_cursor.record_sample(100, &ledger).unwrap(), 100);
     assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 100);
 
     // Event 4: sequence jump: 100 -> 1000 (delta = 900)
     record.timestamp_ns = 4_000_000;
     record.dropped_counter = 1000;
     let _ = normalizer.normalize(&record, 4_500_000).unwrap();
+    assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 100);
+    assert_eq!(drop_cursor.record_sample(1000, &ledger).unwrap(), 1000);
     assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 1000);
 
     // Event 5: Duplicate drop counter: 1000 -> 1000 (delta = 0)
     record.timestamp_ns = 5_000_000;
     record.dropped_counter = 1000;
     let _ = normalizer.normalize(&record, 5_500_000).unwrap();
+    assert_eq!(drop_cursor.record_sample(1000, &ledger).unwrap(), 1000);
     assert_eq!(
         ledger.kernel_drops.load(Ordering::Relaxed),
         1000,
@@ -206,6 +216,7 @@ fn test_adversarial_drop_counter_sequence_jumps_and_underflow() {
     record.timestamp_ns = 6_000_000;
     record.dropped_counter = 500;
     let _ = normalizer.normalize(&record, 6_500_000).unwrap();
+    assert!(drop_cursor.record_sample(500, &ledger).is_err());
     assert_eq!(
         ledger.kernel_drops.load(Ordering::Relaxed),
         1000,
@@ -216,6 +227,8 @@ fn test_adversarial_drop_counter_sequence_jumps_and_underflow() {
     record.timestamp_ns = 7_000_000;
     record.dropped_counter = 50_000;
     let _ = normalizer.normalize(&record, 7_500_000).unwrap();
+    assert_eq!(ledger.kernel_drops.load(Ordering::Relaxed), 1000);
+    assert_eq!(drop_cursor.record_sample(50_000, &ledger).unwrap(), 50_000);
     assert_eq!(
         ledger.kernel_drops.load(Ordering::Relaxed),
         50_000,

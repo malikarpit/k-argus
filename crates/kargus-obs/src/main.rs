@@ -10,6 +10,7 @@ use kargus_common::{
     KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
 };
 use kargus_ebpf::BpfObserver;
+use kargus_obs::backpressure::KernelDropCursor;
 use kargus_obs::egress::{
     connect_authenticated, send_legacy, DrainDeadline, LegacyDelivery, LOCAL_V2_BATCH_SIZE,
 };
@@ -877,7 +878,7 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    let mut recorded_drop_delta: u64 = 0;
+    let mut kernel_drop_cursor = KernelDropCursor::new(kernel_drop_baseline);
     let mut last_drop_sample = Instant::now();
     let mut proto_encode_buf = Vec::with_capacity(65536);
     let mut v2_encode_buf = Vec::with_capacity(if config.local_ipc_version == 2 {
@@ -1134,15 +1135,12 @@ fn main() -> std::process::ExitCode {
         if last_drop_sample.elapsed() >= Duration::from_millis(100) {
             match observer
                 .query_drop_count()
-                .ok()
-                .and_then(|count| count.checked_sub(kernel_drop_baseline))
+                .map_err(std::io::Error::other)
+                .and_then(|count| kernel_drop_cursor.record_sample(count, &loss_ledger))
             {
-                Some(delta) if delta >= recorded_drop_delta => {
-                    loss_ledger.record_kernel_batch(0, delta - recorded_drop_delta);
-                    recorded_drop_delta = delta;
-                }
-                _ => {
-                    eprintln!("[ERROR] Kernel drop measurement unavailable or regressed");
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!("[ERROR] Kernel drop measurement unavailable or regressed: {}", error);
                     ingestion_failed = true;
                     break;
                 }
@@ -1179,18 +1177,9 @@ fn main() -> std::process::ExitCode {
 
     let diagnostic_drops = diagnostic_output.finish();
     eprintln!("  Diagnostic Output Drops: {}", diagnostic_drops);
-    let drop_count = observer.query_drop_count().and_then(|count| {
-        count
-            .checked_sub(kernel_drop_baseline)
-            .ok_or_else(|| std::io::Error::other("kernel drop counter regressed").into())
-    });
-    if let Ok(delta) = &drop_count {
-        if *delta >= recorded_drop_delta {
-            loss_ledger.record_kernel_batch(0, *delta - recorded_drop_delta);
-        } else {
-            ingestion_failed = true;
-        }
-    }
+    let drop_count = observer.query_drop_count()
+        .map_err(std::io::Error::other)
+        .and_then(|count| kernel_drop_cursor.record_sample(count, &loss_ledger));
     let accounting_complete = !ingestion_failed && drop_count.is_ok();
     let egress_drops = EGRESS_DROPS.load(Ordering::Relaxed);
     if accounting_complete {
@@ -1204,10 +1193,13 @@ fn main() -> std::process::ExitCode {
         Ok(count) => eprintln!("  Total Dropped Records: {}", count),
         Err(error) => eprintln!("  Total Dropped Records: UNKNOWN ({})", error),
     }
+    eprintln!("  Kernel Drop Scope: broker aggregate-sampling interval (pinned-probe lifetime NOT QUALIFIED)");
     if egress_drops > 0 {
         eprintln!("  Total Egress Drops (Saturated IPC): {}", egress_drops);
     }
     eprintln!("=== Loss Accounting Ledger ===");
+    eprintln!("component=kargus-obs metric=kernel_drop_snapshot_records value={} diagnostic=true",
+        loss_ledger.kernel_drop_snapshot_records.load(Ordering::Relaxed));
     eprintln!(
         "  Kernel Received: {}",
         loss_ledger.kernel_received.load(Ordering::Relaxed)

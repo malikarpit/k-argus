@@ -444,6 +444,18 @@ EvidenceArchive::~EvidenceArchive() = default;
 
 EvidenceArchive::Status EvidenceArchive::status() const noexcept { return impl_->open_status; }
 EvidenceArchive::Status EvidenceArchive::recovery_status() const noexcept { return impl_->recovery; }
+EvidenceArchive::Status EvidenceArchive::sync_committed() {
+  auto& state=*impl_;
+  if(state.open_status!=Status::kOk) return state.open_status;
+  if(state.inspecting) return Status::kBusy;
+  if(state.poisoned||state.recovery==Status::kUnknown||state.pending_active||state.super.has_pending)
+    return Status::kUnknown;
+  auto sync=[](int fd) {int result;do{result=::fsync(fd);}while(result<0&&errno==EINTR);return result==0;};
+  if(!sync(state.fd)||!sync(state.parent_fd)) {
+    state.poisoned=true;state.recovery=Status::kUnknown;return Status::kIoError;
+  }
+  return Status::kOk;
+}
 std::uint32_t EvidenceArchive::recovered_pinned_records() const noexcept {
   return impl_->recovered_pinned_records;
 }

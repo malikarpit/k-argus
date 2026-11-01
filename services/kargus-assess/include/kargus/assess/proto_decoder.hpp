@@ -13,9 +13,11 @@
 #include <optional>
 #include <utility>
 #include "kargus/assess/dag_engine.hpp"
+#include "kargus/assess/mesh_ingress.hpp"
 #include "kargus/assess/socket_connect.hpp"
 #include "kargus/assess/file_open.hpp"
 #include "kargus/assess/lifecycle.hpp"
+#include "kargus/assess/mmap.hpp"
 
 namespace kargus::assess {
 
@@ -56,42 +58,6 @@ struct ParsedProcessExec {
     uint64_t parent_birth_time_ns{0};
     uint32_t parent_host_pid{0};
     uint64_t parent_mnt_ns_id{0};
-};
-
-/**
- * Parsed memory mapping observation extracted from the canonical
- * ObservationEvent (MmapMemoryEvent) wire contract (C05-B04, REQ-OBS-001).
- */
-struct ParsedMmap {
-    std::string event_id;
-    uint64_t kernel_sequence{0};
-    uint32_t syscall_type{0};
-
-    // 5-Tuple Process Anchor (ADR-0017)
-    std::string host_boot_uuid;
-    std::string cgroup_uuid;
-    uint64_t birth_time_ns{0};
-    uint32_t host_pid{0};
-    uint64_t mnt_ns_id{0};
-    uint32_t uid{0};
-    uint32_t gid{0};
-    std::string comm;
-
-    // 5-Point Temporal Coordinate (Section 0.3)
-    uint64_t event_time_ns{0};
-    uint64_t observed_time_ns{0};
-    uint64_t receive_time_ns{0};
-    uint64_t process_time_ns{0};
-    uint64_t validity_time_ns{0};
-    uint32_t clock_dispersion_ns{0};
-
-    // Mmap Attributes
-    std::string backing_path;
-    uint32_t prot{0};
-    uint32_t flags{0};
-    uint32_t mmap_flags{0};
-    uint64_t addr{0};
-    uint64_t len{0};
 };
 
 /**
@@ -136,6 +102,28 @@ private:
     friend class ProtoDecoder;
 };
 
+// Enrollment binds a verification key ID (or enrolled alias) to its observer.
+// Transport sender and observed target identities remain separate from it.
+struct RemoteEvidenceEnrollment {
+    std::unordered_map<std::string,std::array<uint8_t,32>> keys;
+    std::unordered_map<std::string,std::string> sources;
+};
+class VerifiedMeshEvidence {
+public:
+    const MeshIngressView& context() const noexcept { return context_; }
+    const VerifiedEvidence& evidence() const noexcept { return evidence_; }
+    std::span<const uint8_t> request_bytes() const noexcept { return request_; }
+    constexpr bool grants_local_action_authority() const noexcept { return false; }
+private:
+    // Request/context views borrow the caller's original immutable buffer.
+    VerifiedMeshEvidence(std::span<const uint8_t> request,MeshIngressView context,VerifiedEvidence evidence)
+        :request_(request),context_(context),evidence_(std::move(evidence)) {}
+    std::span<const uint8_t> request_;
+    MeshIngressView context_;
+    VerifiedEvidence evidence_;
+    friend class ProtoDecoder;
+};
+
 /**
  * Bounded Protobuf wire decoder and DSSE verifier.
  * Conforms to ADR-0004, ADR-0005, ADR-0006, INV-E01, and INV-E07.
@@ -149,6 +137,10 @@ public:
     static constexpr size_t MAX_FRAME_SIZE = 65536; // 64 KB (INV-E07)
     using TrustedEvidenceKeys = std::unordered_map<std::string, std::array<uint8_t, 32>>;
 
+    // Structural identity validation only; it does not authenticate the source.
+    static bool is_complete_process_identity(const std::string& boot, const std::string& group,
+        uint64_t birth, uint32_t pid, uint64_t mount);
+
     /**
      * Parses and verifies an EvidenceObject before exposing its typed observation.
      * Returns no value for malformed, unsupported, stale-key, or invalidly signed
@@ -160,6 +152,9 @@ public:
     // observations or turn an authentication failure into an admission binding.
     static std::optional<VerifiedEvidence> parse_and_verify_evidence_object(
         const uint8_t* data, size_t len, const TrustedEvidenceKeys& trusted_keys,
+        EvidenceVerificationFailure& failure);
+    static std::optional<VerifiedMeshEvidence> parse_and_verify_mesh_ingress(
+        std::span<const uint8_t> body,const RemoteEvidenceEnrollment& enrollment,
         EvidenceVerificationFailure& failure);
 
     /**
@@ -188,8 +183,12 @@ public:
     static DagNode to_dag_node(const ParsedMmap& mmap);
 
 private:
-    static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len);
-    static bool verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys);
+    static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len,bool remote_ids=false);
+    static bool verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys,
+        const RemoteEvidenceEnrollment* remote=nullptr,std::string_view observer={});
+    static std::optional<VerifiedEvidence> parse_and_verify_evidence_impl(
+        const uint8_t* data,size_t len,const TrustedEvidenceKeys& keys,EvidenceVerificationFailure& failure,
+        const RemoteEvidenceEnrollment* remote=nullptr,std::string_view observer={});
     template <typename T>
     static bool parse_temporal(const uint8_t* data, size_t len, T& out);
     template <typename T>

@@ -11,6 +11,8 @@
 #include <limits>
 #include <atomic>
 #include "kargus/assess/action_translation.hpp"
+#include "kargus/assess/process_lineage.hpp"
+#include "kargus/assess/mesh_receiving.hpp"
 #include <csignal>
 #include <cstdlib>
 #include <cerrno>
@@ -140,6 +142,8 @@ void print_usage(const char* prog) {
               << "  --allowed-peer-mesh-uid <UID>   Allowed peer UID for mesh socket (default: same as local peer UID)\n"
               << "  --allowed-peer-mesh-user <NAME> Resolve and allow this mesh peer account\n"
               << "  --evidence-key-file <PATH>      Root-owned 32-byte Ed25519 public key; repeat for rotation\n"
+              << "  --mesh-evidence-key-file <ID=PATH> Enrolled remote observer SPIFFE ID/public key; repeat per observer\n"
+              << "  --mesh-state-dir <PATH>         Private persistent remote custody directory\n"
               << "  --proposal-socket <PATH>        Path to Zone 3A authority proposal emission UDS\n"
               << "  --pep-socket <PATH>             Path to Zone 3B target PEP actuation UDS\n"
               << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
@@ -1011,6 +1015,8 @@ int main(int argc, char* argv[]) {
     std::optional<uint32_t> allowed_mesh_uid;
     std::string allowed_mesh_user;
     std::vector<std::string> evidence_key_files;
+    std::vector<std::pair<std::string,std::string>> mesh_evidence_key_files;
+    std::string mesh_state_directory;
     bool daemon_mode = false;
     bool demo_mode = false;
 
@@ -1068,6 +1074,16 @@ int main(int argc, char* argv[]) {
             }
             evidence_key_files.emplace_back(argv[++i]);
             daemon_mode = true;
+        } else if (arg == "--mesh-state-dir" && i+1<argc) {
+            if(!mesh_state_directory.empty()) return kUsageError;
+            mesh_state_directory=argv[++i];daemon_mode=true;
+        } else if (arg == "--mesh-evidence-key-file" && i+1<argc) {
+            const std::string entry=argv[++i];const auto separator=entry.find('=');
+            if(separator==std::string::npos||separator<=9||separator>512||separator+1==entry.size()||
+                !entry.starts_with("spiffe://")||mesh_evidence_key_files.size()>=64) return kUsageError;
+            const auto source=entry.substr(0,separator);
+            if(!std::all_of(source.begin(),source.end(),[](unsigned char c){return c>0x20&&c<0x7f;})) return kUsageError;
+            mesh_evidence_key_files.emplace_back(source,entry.substr(separator+1));daemon_mode=true;
         } else if (arg == "--local-state-profile" && i + 1 < argc) {
             if (!local_state_profile_path.empty()) return kUsageError;
             local_state_profile_path = argv[++i];
@@ -1097,7 +1113,7 @@ int main(int argc, char* argv[]) {
     }
 
     if (demo_mode && (daemon_mode || !ipc_socket.empty() || allowed_uid.has_value() ||
-                      !allowed_user.empty() || !evidence_key_files.empty() || !proposal_socket.empty() ||
+                      !allowed_user.empty() || !evidence_key_files.empty() || !mesh_evidence_key_files.empty() || !proposal_socket.empty() ||
                       !pep_socket.empty() || !desired_state_file.empty())) {
         std::cerr << "[ERROR] --demo cannot be combined with daemon or IPC options.\n";
         return kUsageError;
@@ -1133,6 +1149,13 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FATAL] Ingestion mode requires --ipc-socket, exactly one allowed peer UID/user, and at least one --evidence-key-file.\n";
             return kRuntimeUnavailable;
         }
+        if (!peer_socket.empty() && (allowed_mesh_uid.has_value() == !allowed_mesh_user.empty())) {
+            std::cerr << "[FATAL] Peer mesh ingress requires exactly one explicit --allowed-peer-mesh-uid/user.\n";
+            return kRuntimeUnavailable;
+        }
+        if(!peer_socket.empty()&&(mesh_evidence_key_files.empty()||mesh_state_directory.empty())) {
+            std::cerr<<"[FATAL] Peer mesh ingress requires observer/key enrollment and a private persistent --mesh-state-dir.\n";return kRuntimeUnavailable;
+        }
         if (!allowed_user.empty()) {
             allowed_uid = resolve_user_uid(allowed_user);
             if (!allowed_uid.has_value()) {
@@ -1154,6 +1177,18 @@ int main(int argc, char* argv[]) {
                 std::cerr << "[FATAL] Evidence trust bootstrap failed: " << key_error << "\n";
                 return kRuntimeUnavailable;
             }
+        }
+        kargus::assess::RemoteEvidenceEnrollment mesh_enrollment;
+        for(const auto& [source,path]:mesh_evidence_key_files) {
+            kargus::assess::ProtoDecoder::TrustedEvidenceKeys loaded;std::string error;
+            if(!load_evidence_key_file(path,loaded,error)) {
+                std::cerr<<"[FATAL] Remote evidence enrollment failed: "<<error<<"\n";return kRuntimeUnavailable;
+            }
+            const auto& [id,key]=*loaded.begin();
+            if(!mesh_enrollment.keys.emplace(id,key).second||!mesh_enrollment.keys.emplace(source,key).second) {
+                std::cerr<<"[FATAL] Duplicate or ambiguous remote observer/key enrollment\n";return kRuntimeUnavailable;
+            }
+            mesh_enrollment.sources.emplace(id,source);mesh_enrollment.sources.emplace(source,source);
         }
 
         std::cout << "======================================================================\n";
@@ -1208,6 +1243,26 @@ int main(int argc, char* argv[]) {
         if (!kargus::assess::LocalReplayGuard::host_boot_id(local_boot_id)) {
             std::cerr << "[FATAL] Local boot identity unavailable\n";
             return kRuntimeUnavailable;
+        }
+        std::unique_ptr<kargus::assess::MeshReceivingStore> mesh_receiving;
+        if(!peer_socket.empty()) {
+            // Bound disk bytes to the existing mesh spool budget. Metadata and
+            // scratch are preallocated; accepted remote history is never evicted.
+            std::array<uint8_t,16> mesh_boot{};
+            size_t byte=0;
+            auto digit=[](char c)->uint8_t{return static_cast<uint8_t>(c<='9'?c-'0':c-'a'+10);};
+            for(size_t i=0;i<local_boot_id.size();) {
+                if(local_boot_id[i]=='-'){++i;continue;}
+                if(i+1>=local_boot_id.size()||byte>=mesh_boot.size()) return kRuntimeUnavailable;
+                mesh_boot[byte++]=static_cast<uint8_t>((digit(local_boot_id[i])<<4)|digit(local_boot_id[i+1]));i+=2;
+            }
+            if(byte!=mesh_boot.size()) return kRuntimeUnavailable;
+            const auto config=kargus::assess::MeshReceivingStore::directory_config(mesh_state_directory,mesh_boot);
+            if(!config) {std::cerr<<"[FATAL] error_code=DEPENDENCY_UNAVAILABLE remote custody directory/budget invalid\n";return kRuntimeUnavailable;}
+            mesh_receiving=std::make_unique<kargus::assess::MeshReceivingStore>(*config);
+            if(mesh_receiving->status()!=kargus::assess::MeshReceivingStore::Status::Ready) {
+                std::cerr<<"[FATAL] error_code=DEPENDENCY_UNAVAILABLE remote custody archive unavailable\n";return kRuntimeUnavailable;
+            }
         }
         const auto replay_now=kargus::assess::observation_boottime_ns().value_or(0);
         const bool replay_ready=local_ipc_version==2 ?
@@ -1372,7 +1427,20 @@ int main(int argc, char* argv[]) {
             std::cout << "[DAEMON] Operational assessment active (Baseline B0, Causal DAG, Pearl do(A), Model T1 N_eff)\n";
 
             while (g_running.load(std::memory_order_relaxed)) {
-                const int dispatched = listener.poll_and_dispatch_receipts(100, [&](kargus::assess::IngressChannel channel, const uint8_t* data, size_t len) {
+                const int dispatched = listener.poll_and_dispatch_receipts(100, [&](kargus::assess::IngressChannel channel, const uint8_t* data, size_t len)->kargus::assess::IngressReceipt {
+                    if(channel==kargus::assess::IngressChannel::PEER_MESH) {
+                        const auto now=kargus::assess::MeshReceiverTime::capture();
+                        const auto result=mesh_receiving->receive(std::span<const uint8_t>(data,len),mesh_enrollment,
+                            now.value_or(kargus::assess::MeshReceiverTime{}));
+                        // Custody remains remote-only historical work. It cannot
+                        // fall through into the local B0/proposal/actuation path.
+                        std::cerr<<"[MESH_INGRESS] outcome="<<static_cast<unsigned>(result.outcome)
+                            <<" reason="<<static_cast<unsigned>(result.reason)<<" work_id=";
+                        constexpr char hex[]="0123456789abcdef";std::array<char,64> id{};
+                        for(size_t i=0;i<32;++i){id[2*i]=hex[result.work_identity[i]>>4];id[2*i+1]=hex[result.work_identity[i]&15];}
+                        std::cerr.write(id.data(),id.size());std::cerr<<"\n";
+                        return result;
+                    }
                     using kargus::assess::LocalOutcome;
                     using kargus::assess::LocalReason;
                     using kargus::assess::LocalV2Replay;
@@ -1807,6 +1875,28 @@ int main(int argc, char* argv[]) {
                             admitted=true;
                             return;
                         }
+                        if (!v2 && evidence.mmap_payload.has_value()) {
+                            const auto& mmap = *evidence.mmap_payload;
+                            if (!evidence_is_fresh(mmap)) {
+                                receipt.reason=LocalReason::Expired;
+                                return;
+                            }
+                            if (!dag.has_node_capacity_for(mmap) ||
+                                dag.mmap_observation_count() >= kargus::assess::CausalDagEngine::MAX_MMAP_OBSERVATIONS) {
+                                receipt.reason=LocalReason::ResourceLimit;
+                                return;
+                            }
+                            if (!begin_receiving(mmap, true)) return;
+                            if (!dag.record_mmap(mmap)) {
+                                std::cerr << "[INGEST] error_code=" << observation_failure_code(dag.last_observation_failure())
+                                          << " outcome=rejected modality=mmap\n";
+                                return;
+                            }
+                            admission_log << "[VERIFIED_INGEST] component=kargus-assess outcome=accepted modality=mmap event_id="
+                                          << mmap.event_id << " pid=" << mmap.host_pid << "\n";
+                            admitted=true;
+                            return;
+                        }
                         if (!evidence.exec_payload.has_value()) {
                             std::cerr << "[SECURITY_WARN] Unknown payload type or unhandled exec payload: "
                                       << evidence.payload_type << "\n";
@@ -1842,16 +1932,7 @@ int main(int argc, char* argv[]) {
                                     // 1. Spawning parent MUST exist in the same OS boot epoch.
                                     // 2. Temporal causality: parent birth time MUST precede or equal child birth time.
                                     // 3. If parent anchor birth time is known (> 0), it MUST match candidate birth time.
-                                    bool boot_match = (candidate_node.host_boot_uuid.empty() ||
-                                                       exec.host_boot_uuid.empty() ||
-                                                       candidate_node.host_boot_uuid == exec.host_boot_uuid);
-                                    bool causality_valid = (candidate_node.birth_boottime_ns <= exec.birth_time_ns);
-                                    bool birth_match = (exec.parent_birth_time_ns == 0 ||
-                                                        candidate_node.birth_boottime_ns == exec.parent_birth_time_ns ||
-                                                        (exec.parent_birth_time_ns <= 0xFFFFFFFFULL &&
-                                                         (candidate_node.birth_boottime_ns & 0xFFFFFFFFULL) == exec.parent_birth_time_ns));
-
-                                    if (boot_match && causality_valid && birth_match) {
+                                    if (kargus::assess::matches_observed_parent(exec, candidate_node)) {
                                         os_parent_node_id = candidate_id;
                                     } else {
                                         std::cerr << "[LINEAGE] Rejected reused/invalid parent PID " << exec.parent_pid
@@ -1859,8 +1940,6 @@ int main(int argc, char* argv[]) {
                                                   << candidate_node.birth_boottime_ns << " child_birth="
                                                   << exec.birth_time_ns << ")\n";
                                     }
-                                } else {
-                                    os_parent_node_id = candidate_id;
                                 }
                             }
                         }
@@ -1987,7 +2066,7 @@ int main(int argc, char* argv[]) {
                             exec.binary_path,
                             1.0,
                             target_entity,
-                            os_parent_node_id.empty() ? exec.event_id : os_parent_node_id,
+                            exec.event_id,
                             origin_key,
                             forwarded_by,
                             p_digest,
@@ -2002,19 +2081,16 @@ int main(int argc, char* argv[]) {
                             if (dup_h.has_value() && *dup_h != nh) {
                                 evidence_graph->add_edge(*dup_h, nh, kargus::assess::EdgeRelation::DUPLICATES, 1.0);
                             }
-                            if (!os_parent_node_id.empty()) {
-                                auto parent_h = evidence_graph->lookup_by_message_id(os_parent_node_id);
-                                if (parent_h.has_value() && *parent_h != nh) {
-                                    evidence_graph->add_edge(*parent_h, nh, kargus::assess::EdgeRelation::DERIVES_FROM, 1.0);
-                                    evidence_graph->add_edge(*parent_h, nh, kargus::assess::EdgeRelation::CAUSAL_TEMPORAL, 1.0);
-                                }
-                            }
+                            // OS lineage is retained in the process DAG. It is
+                            // neither evidence derivation nor proof of causality (INV-E05).
                         }
 
                         kargus::assess::EvidenceItemView ev_view;
                         ev_view.evidence_id = exec.event_id;
                         ev_view.target_entity_id = !exec.cgroup_uuid.empty() ? exec.cgroup_uuid : node.id;
-                        ev_view.causal_root_id = os_parent_node_id.empty() ? node.id : os_parent_node_id;
+                        // Parentage does not establish an evidence causal root.
+                        // Missing cause stays explicit for conservative independence.
+                        ev_view.causal_root_id.clear();
                         ev_view.source_sensor_id = exec.host_boot_uuid.empty() ? "local-sensor" : exec.host_boot_uuid;
                         ev_view.upstream_input_id = "ebpf-lsm";
                         ev_view.host_identity = exec.host_boot_uuid.empty() ? "local-host" : exec.host_boot_uuid;

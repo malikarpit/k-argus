@@ -19,6 +19,7 @@
 #include "kargus/assess/socket_connect.hpp"
 #include "kargus/assess/file_open.hpp"
 #include "kargus/assess/lifecycle.hpp"
+#include "kargus/assess/mmap.hpp"
 
 
 namespace kargus::assess {
@@ -243,6 +244,7 @@ public:
     static constexpr size_t MAX_EXEC_LABEL_BYTES = 4096;
     static constexpr size_t MAX_EXEC_BINARY_PATH_BYTES = 4096;
     static constexpr size_t MAX_EXEC_PARENT_ID_BYTES = 512;
+    static constexpr size_t MAX_MMAP_OBSERVATIONS = 1024;
     static constexpr std::string_view EXEC_REVISION_ID_PREFIX = "exec-revision:v2:";
 
     // Read-only node preflight shared with recording. The receiver is serial:
@@ -251,6 +253,7 @@ public:
     [[nodiscard]] bool has_node_capacity_for(const ParsedSocketConnect& conn) const;
     [[nodiscard]] bool has_node_capacity_for(const ParsedFileOpen& file) const;
     [[nodiscard]] bool has_node_capacity_for(const ParsedLifecycle& lifecycle) const;
+    [[nodiscard]] bool has_node_capacity_for(const ParsedMmap& mmap) const;
 
     CausalDagEngine() = default;
     ~CausalDagEngine() = default;
@@ -496,6 +499,12 @@ public:
      */
     bool record_file_open(const ParsedFileOpen& file);
 
+    // Legacy local MMAP observations retain exact attributes under the canonical
+    // process identity. They imply neither a file access nor an assessed risk.
+    bool record_mmap(const ParsedMmap& mmap);
+    [[nodiscard]] std::vector<ParsedMmap> get_mmaps(const NodeId& id) const;
+    [[nodiscard]] size_t mmap_observation_count() const noexcept { return mmap_count_; }
+
     /** Queries file open observations for a specific process node ID. */
     [[nodiscard]] std::vector<ParsedFileOpen> get_file_opens(const NodeId& id) const;
 
@@ -635,6 +644,8 @@ private:
     std::unordered_map<NodeId, std::vector<ParsedSocketConnect>> socket_connects_;
     std::unordered_map<NodeId, std::vector<ParsedFileOpen>> file_opens_;
     std::unordered_map<NodeId, std::vector<ParsedLifecycle>> lifecycles_;
+    std::unordered_map<NodeId, std::vector<ParsedMmap>> mmaps_;
+    size_t mmap_count_{0};
     std::optional<PendingProjection> pending_projection_;
     uint64_t next_projection_token_{1};
     bool projected_history_incomplete_{false};

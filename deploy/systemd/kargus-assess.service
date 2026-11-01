@@ -8,7 +8,7 @@ StartLimitIntervalSec=30s
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/kargus/kargus-assess.env
+EnvironmentFile=-/etc/kargus/kargus-assess.env
 ExecStart=/usr/bin/kargus-assess \
     --daemon \
     --ipc-socket /run/kargus-assess/obs.sock \
@@ -17,6 +17,9 @@ ExecStart=/usr/bin/kargus-assess \
     --pep-socket /run/kargus/kargus-pep.sock \
     --desired-state /etc/kargus/desired-state.yaml \
     --allowed-peer-user _kargus-obs \
+    --allowed-peer-mesh-user _kargus-mesh \
+    --mesh-evidence-key-file ${KARGUS_MESH_VERIFY_KEY_ID}=${KARGUS_MESH_VERIFY_KEY_FILE} \
+    --mesh-state-dir /var/lib/kargus-assess \
     --evidence-key-file ${KARGUS_OBS_VERIFY_KEY_FILE}
 # This unit provides authenticated, freshness-checked Zone 1 evidence ingress
 Restart=on-failure
@@ -57,6 +60,8 @@ CPUQuota=20%
 LimitNOFILE=65536
 RuntimeDirectory=kargus-assess
 RuntimeDirectoryMode=0750
+StateDirectory=kargus-assess
+StateDirectoryMode=0700
 # Replay state is per host boot, not per daemon process. Removing this runtime
 # directory on stop/restart would reopen a still-fresh local replay window.
 RuntimeDirectoryPreserve=yes
