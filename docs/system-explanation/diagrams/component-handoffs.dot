@@ -1,0 +1,22 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"bpf" [label="Kernel / BPF"];
+"obs" [label="Observation broker"];
+"evidence" [label="Evidence boundary"];
+"mesh" [label="Mesh receiver / transport"];
+"assess" [label="Analytical core"];
+"auth" [label="Authorization"];
+"pep" [label="Target PEP and scoped\nadapter"];
+"feedback" [label="Effect / audit /\nreconciliation context"];
+"bpf" -> "obs" [label="bounded records"];
+"obs" -> "evidence" [label="validated local input"];
+"evidence" -> "assess" [label="local evidence path"];
+"evidence" -> "mesh" [label="peer exchange path"];
+"mesh" -> "assess" [label="validated remote input"];
+"assess" -> "auth" [label="proposal"];
+"auth" -> "pep" [label="limited grant"];
+"pep" -> "feedback" [label="outcome, not assumed effect"];
+"feedback" -> "assess" [label="observed feedback; no direct\nauthority"];
+}

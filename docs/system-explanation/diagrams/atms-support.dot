@@ -1,0 +1,16 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"ab" [label="Environment: a and b"];
+"c" [label="Environment: c"];
+"opposite" [label="Environment: d"];
+"q" [label="Support for q"];
+"nq" [label="Support for not-q"];
+"context" [label="Current admissibility and\nexplicit conflict"];
+"ab" -> "q" [label="derivation 1"];
+"c" -> "q" [label="alternative derivation 2"];
+"opposite" -> "nq" [label="opposing derivation"];
+"q" -> "context" [label="support is not authority"];
+"nq" -> "context" [label="do not delete disagreement"];
+}

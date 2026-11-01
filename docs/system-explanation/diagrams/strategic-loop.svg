@@ -1,0 +1,106 @@
+<svg role="img" aria-label="Policy adaptation is proposed, evaluated, and admitted under stable constraints" width="417pt" height="705pt"
+ viewBox="0.00 0.00 417.00 705.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 688.8)">
+<title>Policy adaptation is proposed, evaluated, and admitted under stable constraints</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-688.8 401.39,-688.8 401.39,15.84 -15.84,15.84"/>
+<!-- history -->
+<g id="node1" class="node">
+<title>history</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M280.95,-672.96C280.95,-672.96 136.05,-672.96 136.05,-672.96 130.05,-672.96 124.05,-666.96 124.05,-660.96 124.05,-660.96 124.05,-629.28 124.05,-629.28 124.05,-623.28 130.05,-617.28 136.05,-617.28 136.05,-617.28 280.95,-617.28 280.95,-617.28 286.95,-617.28 292.95,-623.28 292.95,-629.28 292.95,-629.28 292.95,-660.96 292.95,-660.96 292.95,-666.96 286.95,-672.96 280.95,-672.96"/>
+<text xml:space="preserve" text-anchor="middle" x="208.5" y="-649.92" font-family="Arial" font-size="16.00" fill="#182e3e">Qualified history and</text>
+<text xml:space="preserve" text-anchor="middle" x="208.5" y="-630.72" font-family="Arial" font-size="16.00" fill="#182e3e">effects</text>
+</g>
+<!-- hypotheses -->
+<g id="node2" class="node">
+<title>hypotheses</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M224.17,-570.88C224.17,-570.88 50.83,-570.88 50.83,-570.88 44.83,-570.88 38.83,-564.88 38.83,-558.88 38.83,-558.88 38.83,-527.2 38.83,-527.2 38.83,-521.2 44.83,-515.2 50.83,-515.2 50.83,-515.2 224.17,-515.2 224.17,-515.2 230.17,-515.2 236.17,-521.2 236.17,-527.2 236.17,-527.2 236.17,-558.88 236.17,-558.88 236.17,-564.88 230.17,-570.88 224.17,-570.88"/>
+<text xml:space="preserve" text-anchor="middle" x="137.5" y="-547.84" font-family="Arial" font-size="16.00" fill="#182e3e">World&#45;state and strategy</text>
+<text xml:space="preserve" text-anchor="middle" x="137.5" y="-528.64" font-family="Arial" font-size="16.00" fill="#182e3e">uncertainty</text>
+</g>
+<!-- history&#45;&gt;hypotheses -->
+<g id="edge1" class="edge">
+<title>history&#45;&gt;hypotheses</title>
+<path fill="none" stroke="#688297" d="M179.33,-616.99C170.19,-608.49 162.44,-601.28 162.44,-601.28 162.44,-601.28 157.89,-590.84 152.68,-578.88"/>
+<polygon fill="#688297" stroke="#688297" points="155.03,-578.15 149.99,-572.71 150.54,-580.1 155.03,-578.15"/>
+<text xml:space="preserve" text-anchor="middle" x="210.47" y="-590.48" font-family="Arial" font-size="12.00" fill="#314e63">retain provenance</text>
+</g>
+<!-- candidate -->
+<g id="node3" class="node">
+<title>candidate</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M229,-454.4C229,-454.4 12,-454.4 12,-454.4 6,-454.4 0,-448.4 0,-442.4 0,-442.4 0,-429.92 0,-429.92 0,-423.92 6,-417.92 12,-417.92 12,-417.92 229,-417.92 229,-417.92 235,-417.92 241,-423.92 241,-429.92 241,-429.92 241,-442.4 241,-442.4 241,-448.4 235,-454.4 229,-454.4"/>
+<text xml:space="preserve" text-anchor="middle" x="120.5" y="-431.36" font-family="Arial" font-size="16.00" fill="#182e3e">Bounded candidate generation</text>
+</g>
+<!-- hypotheses&#45;&gt;candidate -->
+<g id="edge2" class="edge">
+<title>hypotheses&#45;&gt;candidate</title>
+<path fill="none" stroke="#688297" d="M133.08,-514.76C130.49,-498.78 127.24,-478.72 124.69,-463"/>
+<polygon fill="#688297" stroke="#688297" points="127.13,-462.77 123.6,-456.26 122.3,-463.56 127.13,-462.77"/>
+<text xml:space="preserve" text-anchor="middle" x="186.88" y="-488.4" font-family="Arial" font-size="12.00" fill="#314e63">no certainty from one</text>
+<text xml:space="preserve" text-anchor="middle" x="186.88" y="-474" font-family="Arial" font-size="12.00" fill="#314e63">pattern</text>
+</g>
+<!-- evaluate -->
+<g id="node4" class="node">
+<title>evaluate</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M211.2,-371.52C211.2,-371.52 29.8,-371.52 29.8,-371.52 23.8,-371.52 17.8,-365.52 17.8,-359.52 17.8,-359.52 17.8,-327.84 17.8,-327.84 17.8,-321.84 23.8,-315.84 29.8,-315.84 29.8,-315.84 211.2,-315.84 211.2,-315.84 217.2,-315.84 223.2,-321.84 223.2,-327.84 223.2,-327.84 223.2,-359.52 223.2,-359.52 223.2,-365.52 217.2,-371.52 211.2,-371.52"/>
+<text xml:space="preserve" text-anchor="middle" x="120.5" y="-348.48" font-family="Arial" font-size="16.00" fill="#182e3e">Model consequences and</text>
+<text xml:space="preserve" text-anchor="middle" x="120.5" y="-329.28" font-family="Arial" font-size="16.00" fill="#182e3e">possible reactions</text>
+</g>
+<!-- candidate&#45;&gt;evaluate -->
+<g id="edge3" class="edge">
+<title>candidate&#45;&gt;evaluate</title>
+<path fill="none" stroke="#688297" d="M120.5,-417.71C120.5,-407.01 120.5,-392.93 120.5,-379.98"/>
+<polygon fill="#688297" stroke="#688297" points="122.95,-380.2 120.5,-373.2 118.05,-380.2 122.95,-380.2"/>
+<text xml:space="preserve" text-anchor="middle" x="179.87" y="-391.12" font-family="Arial" font-size="12.00" fill="#314e63">candidate is not active</text>
+</g>
+<!-- gate -->
+<g id="node5" class="node">
+<title>gate</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M186.72,-269.44C186.72,-269.44 54.28,-269.44 54.28,-269.44 48.28,-269.44 42.28,-263.44 42.28,-257.44 42.28,-257.44 42.28,-225.76 42.28,-225.76 42.28,-219.76 48.28,-213.76 54.28,-213.76 54.28,-213.76 186.72,-213.76 186.72,-213.76 192.72,-213.76 198.72,-219.76 198.72,-225.76 198.72,-225.76 198.72,-257.44 198.72,-257.44 198.72,-263.44 192.72,-269.44 186.72,-269.44"/>
+<text xml:space="preserve" text-anchor="middle" x="120.5" y="-246.4" font-family="Arial" font-size="16.00" fill="#182e3e">Safety / coverage /</text>
+<text xml:space="preserve" text-anchor="middle" x="120.5" y="-227.2" font-family="Arial" font-size="16.00" fill="#182e3e">authority gates</text>
+</g>
+<!-- evaluate&#45;&gt;gate -->
+<g id="edge4" class="edge">
+<title>evaluate&#45;&gt;gate</title>
+<path fill="none" stroke="#688297" d="M120.5,-315.6C120.5,-304.03 120.5,-290.37 120.5,-278.01"/>
+<polygon fill="#688297" stroke="#688297" points="122.95,-278.22 120.5,-271.22 118.05,-278.22 122.95,-278.22"/>
+<text xml:space="preserve" text-anchor="middle" x="168.54" y="-289.04" font-family="Arial" font-size="12.00" fill="#314e63">qualified evidence</text>
+</g>
+<!-- transition -->
+<g id="node6" class="node">
+<title>transition</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M205.63,-152.96C205.63,-152.96 55.38,-152.96 55.38,-152.96 49.38,-152.96 43.38,-146.96 43.38,-140.96 43.38,-140.96 43.38,-109.28 43.38,-109.28 43.38,-103.28 49.38,-97.28 55.38,-97.28 55.38,-97.28 205.63,-97.28 205.63,-97.28 211.63,-97.28 217.63,-103.28 217.63,-109.28 217.63,-109.28 217.63,-140.96 217.63,-140.96 217.63,-146.96 211.63,-152.96 205.63,-152.96"/>
+<text xml:space="preserve" text-anchor="middle" x="130.5" y="-129.92" font-family="Arial" font-size="16.00" fill="#182e3e">Authorized reachable</text>
+<text xml:space="preserve" text-anchor="middle" x="130.5" y="-110.72" font-family="Arial" font-size="16.00" fill="#182e3e">transition</text>
+</g>
+<!-- gate&#45;&gt;transition -->
+<g id="edge5" class="edge">
+<title>gate&#45;&gt;transition</title>
+<path fill="none" stroke="#688297" d="M120.05,-213.71C119.91,-205.1 119.79,-197.76 119.79,-197.76 119.79,-197.76 119.79,-168.96 119.79,-168.96 119.79,-168.96 120.58,-165.8 121.73,-161.19"/>
+<polygon fill="#688297" stroke="#688297" points="124.09,-161.86 123.41,-154.48 119.33,-160.67 124.09,-161.86"/>
+<text xml:space="preserve" text-anchor="middle" x="189.14" y="-186.96" font-family="Arial" font-size="12.00" fill="#314e63">dwell / hysteresis / current</text>
+<text xml:space="preserve" text-anchor="middle" x="189.14" y="-172.56" font-family="Arial" font-size="12.00" fill="#314e63">scope</text>
+</g>
+<!-- monitor -->
+<g id="node7" class="node">
+<title>monitor</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M283.06,-36.48C283.06,-36.48 123.94,-36.48 123.94,-36.48 117.94,-36.48 111.94,-30.48 111.94,-24.48 111.94,-24.48 111.94,-12 111.94,-12 111.94,-6 117.94,0 123.94,0 123.94,0 283.06,0 283.06,0 289.06,0 295.06,-6 295.06,-12 295.06,-12 295.06,-24.48 295.06,-24.48 295.06,-30.48 289.06,-36.48 283.06,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="203.5" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">Observe and reassess</text>
+</g>
+<!-- transition&#45;&gt;monitor -->
+<g id="edge6" class="edge">
+<title>transition&#45;&gt;monitor</title>
+<path fill="none" stroke="#688297" d="M134.51,-97.04C137.51,-76.75 141.11,-52.48 141.11,-52.48 141.11,-52.48 151.17,-47.12 163.22,-40.7"/>
+<polygon fill="#688297" stroke="#688297" points="164.12,-43 169.14,-37.54 161.81,-38.67 164.12,-43"/>
+<text xml:space="preserve" text-anchor="middle" x="199.8" y="-70.48" font-family="Arial" font-size="12.00" fill="#314e63">local action admission</text>
+<text xml:space="preserve" text-anchor="middle" x="199.8" y="-56.08" font-family="Arial" font-size="12.00" fill="#314e63">remains separate</text>
+</g>
+<!-- monitor&#45;&gt;history -->
+<g id="edge7" class="edge">
+<title>monitor&#45;&gt;history</title>
+<path fill="none" stroke="#688297" d="M233.14,-36.83C246.57,-44.81 259.5,-52.48 259.5,-52.48 259.5,-52.48 275.5,-124.12 275.5,-124.12 275.5,-544.04 275.5,-544.04 275.5,-544.04 275.5,-544.04 259.5,-601.28 259.5,-601.28 259.5,-601.28 254.26,-605.68 247.15,-611.66"/>
+<polygon fill="#688297" stroke="#688297" points="245.74,-609.64 241.96,-616.02 248.89,-613.39 245.74,-609.64"/>
+<text xml:space="preserve" text-anchor="middle" x="330.52" y="-340.08" font-family="Arial" font-size="12.00" fill="#314e63">new historical record</text>
+</g>
+</g>
+</svg>

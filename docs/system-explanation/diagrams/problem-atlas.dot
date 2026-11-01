@@ -1,0 +1,23 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"evidence" [label="P1: Evidence meaning"];
+"support" [label="P2-P3: Scoped support and\nprojection"];
+"consequence" [label="P4: Response consequences"];
+"authority" [label="P5: Capabilities and\nrecovery"];
+"distributed" [label="P6: Distributed state"];
+"composition" [label="P7: Safety composition"];
+"adaptation" [label="P8: Safe policy adaptation"];
+"continuity" [label="P9: Global semantic\ncontinuity"];
+"testing" [label="P10-P13: Adversarial, fault,\nperformance, research"];
+"evidence" -> "support" [label="stable objects"];
+"support" -> "consequence" [label="qualified support and\ndependencies"];
+"consequence" -> "authority" [label="proposal, not authority"];
+"distributed" -> "composition" [label="identity, conflict,\nfreshness"];
+"authority" -> "composition" [label="local admission"];
+"composition" -> "adaptation" [label="stable invariants"];
+"composition" -> "continuity" [label="preserve across boundaries"];
+"adaptation" -> "continuity" [label="controlled policy lineage"];
+"continuity" -> "testing" [label="claims need evidence"];
+}

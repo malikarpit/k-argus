@@ -1,0 +1,19 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"kernel" [label="Linux kernel: hooks, maps,\ncgroups"];
+"broker" [label="Broker process: minimal\nobservation boundary"];
+"analysis" [label="Analytical process:\nunprivileged"];
+"gateway" [label="Gateway / receiver process\nboundary"];
+"issuer" [label="Authorization process\nboundary"];
+"pep" [label="Local target PEP process\nboundary"];
+"peer" [label="Remote peers"];
+"kernel" -> "broker" [label="bounded kernel resources"];
+"broker" -> "analysis" [label="typed local IPC"];
+"peer" -> "gateway" [label="authenticated transport"];
+"gateway" -> "analysis" [label="validated remote context"];
+"analysis" -> "issuer" [label="proposal-only IPC"];
+"issuer" -> "pep" [label="scoped capability"];
+"pep" -> "kernel" [label="only admitted finite actions"];
+}

@@ -1,0 +1,23 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"o0" [label="O0: Kernel observation"];
+"o1" [label="O1: Local normalized record"];
+"o2" [label="O2: Signed evidence\nstatement"];
+"remote" [label="Peers: validated remote\nevidence"];
+"o3" [label="O3: Assessment / claim"];
+"o4" [label="O4: Proposal; no authority"];
+"o5" [label="O5: Bounded capability"];
+"gate" [label="Target admission now"];
+"o6" [label="O6: Enforcement result"];
+"o0" -> "o1" [label="local-only transition"];
+"o1" -> "o2" [label="attribute and protect bytes"];
+"o2" -> "remote" [label="primary evidentiary mesh\nobject"];
+"o2" -> "o3" [label="reason on admitted inputs"];
+"remote" -> "o3" [label="preserve remote provenance"];
+"o3" -> "o4" [label="evaluate a response"];
+"o4" -> "o5" [label="separate authorization"];
+"o5" -> "gate" [label="revalidate use"];
+"gate" -> "o6" [label="record the scoped outcome"];
+}

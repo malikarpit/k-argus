@@ -1,0 +1,83 @@
+<svg role="img" aria-label="Signing protects bytes; truth and authority remain separate" width="283pt" height="579pt"
+ viewBox="0.00 0.00 283.00 579.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 562.72)">
+<title>Signing protects bytes; truth and authority remain separate</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-562.72 267.5,-562.72 267.5,15.84 -15.84,15.84"/>
+<!-- payload -->
+<g id="node1" class="node">
+<title>payload</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M208.51,-546.88C208.51,-546.88 12,-546.88 12,-546.88 6,-546.88 0,-540.88 0,-534.88 0,-534.88 0,-522.4 0,-522.4 0,-516.4 6,-510.4 12,-510.4 12,-510.4 208.51,-510.4 208.51,-510.4 214.51,-510.4 220.51,-516.4 220.51,-522.4 220.51,-522.4 220.51,-534.88 220.51,-534.88 220.51,-540.88 214.51,-546.88 208.51,-546.88"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-523.84" font-family="Arial" font-size="16.00" fill="#182e3e">Attributed evidence payload</text>
+</g>
+<!-- signer -->
+<g id="node2" class="node">
+<title>signer</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M207.18,-464C207.18,-464 13.33,-464 13.33,-464 7.33,-464 1.33,-458 1.33,-452 1.33,-452 1.33,-439.52 1.33,-439.52 1.33,-433.52 7.33,-427.52 13.33,-427.52 13.33,-427.52 207.18,-427.52 207.18,-427.52 213.18,-427.52 219.18,-433.52 219.18,-439.52 219.18,-439.52 219.18,-452 219.18,-452 219.18,-458 213.18,-464 207.18,-464"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-440.96" font-family="Arial" font-size="16.00" fill="#182e3e">Approved signing boundary</text>
+</g>
+<!-- payload&#45;&gt;signer -->
+<g id="edge1" class="edge">
+<title>payload&#45;&gt;signer</title>
+<path fill="none" stroke="#688297" d="M110.25,-510.09C110.25,-499.17 110.25,-484.94 110.25,-472.73"/>
+<polygon fill="#688297" stroke="#688297" points="112.7,-472.79 110.25,-465.79 107.8,-472.79 112.7,-472.79"/>
+<text xml:space="preserve" text-anchor="middle" x="152.61" y="-483.6" font-family="Arial" font-size="12.00" fill="#314e63">statement bytes</text>
+</g>
+<!-- envelope -->
+<g id="node3" class="node">
+<title>envelope</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M191.17,-381.12C191.17,-381.12 29.34,-381.12 29.34,-381.12 23.34,-381.12 17.34,-375.12 17.34,-369.12 17.34,-369.12 17.34,-337.44 17.34,-337.44 17.34,-331.44 23.34,-325.44 29.34,-325.44 29.34,-325.44 191.17,-325.44 191.17,-325.44 197.17,-325.44 203.17,-331.44 203.17,-337.44 203.17,-337.44 203.17,-369.12 203.17,-369.12 203.17,-375.12 197.17,-381.12 191.17,-381.12"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-358.08" font-family="Arial" font-size="16.00" fill="#182e3e">Envelope: payload and</text>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-338.88" font-family="Arial" font-size="16.00" fill="#182e3e">signatures</text>
+</g>
+<!-- signer&#45;&gt;envelope -->
+<g id="edge2" class="edge">
+<title>signer&#45;&gt;envelope</title>
+<path fill="none" stroke="#688297" d="M110.25,-427.31C110.25,-416.61 110.25,-402.53 110.25,-389.58"/>
+<polygon fill="#688297" stroke="#688297" points="112.7,-389.8 110.25,-382.8 107.8,-389.8 112.7,-389.8"/>
+<text xml:space="preserve" text-anchor="middle" x="134.94" y="-400.72" font-family="Arial" font-size="12.00" fill="#314e63">signature</text>
+</g>
+<!-- verify -->
+<g id="node4" class="node">
+<title>verify</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M182.71,-279.04C182.71,-279.04 37.8,-279.04 37.8,-279.04 31.8,-279.04 25.8,-273.04 25.8,-267.04 25.8,-267.04 25.8,-235.36 25.8,-235.36 25.8,-229.36 31.8,-223.36 37.8,-223.36 37.8,-223.36 182.71,-223.36 182.71,-223.36 188.71,-223.36 194.71,-229.36 194.71,-235.36 194.71,-235.36 194.71,-267.04 194.71,-267.04 194.71,-273.04 188.71,-279.04 182.71,-279.04"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-256" font-family="Arial" font-size="16.00" fill="#182e3e">Expected signer and</text>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-236.8" font-family="Arial" font-size="16.00" fill="#182e3e">byte&#45;integrity check</text>
+</g>
+<!-- envelope&#45;&gt;verify -->
+<g id="edge3" class="edge">
+<title>envelope&#45;&gt;verify</title>
+<path fill="none" stroke="#688297" d="M110.25,-325.2C110.25,-313.63 110.25,-299.97 110.25,-287.61"/>
+<polygon fill="#688297" stroke="#688297" points="112.7,-287.82 110.25,-280.82 107.8,-287.82 112.7,-287.82"/>
+<text xml:space="preserve" text-anchor="middle" x="160.95" y="-298.64" font-family="Arial" font-size="12.00" fill="#314e63">received statement</text>
+</g>
+<!-- assessment -->
+<g id="node5" class="node">
+<title>assessment</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M198.72,-176.96C198.72,-176.96 21.79,-176.96 21.79,-176.96 15.79,-176.96 9.79,-170.96 9.79,-164.96 9.79,-164.96 9.79,-114.08 9.79,-114.08 9.79,-108.08 15.79,-102.08 21.79,-102.08 21.79,-102.08 198.72,-102.08 198.72,-102.08 204.72,-102.08 210.72,-108.08 210.72,-114.08 210.72,-114.08 210.72,-164.96 210.72,-164.96 210.72,-170.96 204.72,-176.96 198.72,-176.96"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-153.92" font-family="Arial" font-size="16.00" fill="#182e3e">Separate content, scope,</text>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-134.72" font-family="Arial" font-size="16.00" fill="#182e3e">freshness, and support</text>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">assessment</text>
+</g>
+<!-- verify&#45;&gt;assessment -->
+<g id="edge4" class="edge">
+<title>verify&#45;&gt;assessment</title>
+<path fill="none" stroke="#688297" d="M110.25,-223.09C110.25,-211.74 110.25,-198.25 110.25,-185.5"/>
+<polygon fill="#688297" stroke="#688297" points="112.7,-185.76 110.25,-178.76 107.8,-185.76 112.7,-185.76"/>
+<text xml:space="preserve" text-anchor="middle" x="178.62" y="-196.56" font-family="Arial" font-size="12.00" fill="#314e63">valid signature is not truth</text>
+</g>
+<!-- authority -->
+<g id="node6" class="node">
+<title>authority</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M205.84,-55.68C205.84,-55.68 14.66,-55.68 14.66,-55.68 8.66,-55.68 2.66,-49.68 2.66,-43.68 2.66,-43.68 2.66,-12 2.66,-12 2.66,-6 8.66,0 14.66,0 14.66,0 205.84,0 205.84,0 211.84,0 217.84,-6 217.84,-12 217.84,-12 217.84,-43.68 217.84,-43.68 217.84,-49.68 211.84,-55.68 205.84,-55.68"/>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-32.64" font-family="Arial" font-size="16.00" fill="#182e3e">Separate authorization and</text>
+<text xml:space="preserve" text-anchor="middle" x="110.25" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">target admission</text>
+</g>
+<!-- assessment&#45;&gt;authority -->
+<g id="edge5" class="edge">
+<title>assessment&#45;&gt;authority</title>
+<path fill="none" stroke="#688297" d="M110.25,-101.69C110.25,-89.67 110.25,-76.36 110.25,-64.43"/>
+<polygon fill="#688297" stroke="#688297" points="112.7,-64.54 110.25,-57.54 107.8,-64.54 112.7,-64.54"/>
+<text xml:space="preserve" text-anchor="middle" x="180.96" y="-75.28" font-family="Arial" font-size="12.00" fill="#314e63">evidence is not permission</text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,104 @@
+<svg role="img" aria-label="Optional Part II: choose the mechanism you need" width="561pt" height="416pt"
+ viewBox="0.00 0.00 561.00 416.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 400.32)">
+<title>Optional Part II: choose the mechanism you need</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-400.32 545.09,-400.32 545.09,15.84 -15.84,15.84"/>
+<!-- index -->
+<g id="node1" class="node">
+<title>index</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M169.36,-210.48C169.36,-210.48 12,-210.48 12,-210.48 6,-210.48 0,-204.48 0,-198.48 0,-198.48 0,-186 0,-186 0,-180 6,-174 12,-174 12,-174 169.36,-174 169.36,-174 175.36,-174 181.36,-180 181.36,-186 181.36,-186 181.36,-198.48 181.36,-198.48 181.36,-204.48 175.36,-210.48 169.36,-210.48"/>
+<text xml:space="preserve" text-anchor="middle" x="90.68" y="-187.44" font-family="Arial" font-size="16.00" fill="#182e3e">19: Optional reference</text>
+</g>
+<!-- alg -->
+<g id="node2" class="node">
+<title>alg</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M517.25,-384.48C517.25,-384.48 339.45,-384.48 339.45,-384.48 333.45,-384.48 327.45,-378.48 327.45,-372.48 327.45,-372.48 327.45,-360 327.45,-360 327.45,-354 333.45,-348 339.45,-348 339.45,-348 517.25,-348 517.25,-348 523.25,-348 529.25,-354 529.25,-360 529.25,-360 529.25,-372.48 529.25,-372.48 529.25,-378.48 523.25,-384.48 517.25,-384.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-361.44" font-family="Arial" font-size="16.00" fill="#182e3e">20: Algorithm procedures</text>
+</g>
+<!-- index&#45;&gt;alg -->
+<g id="edge1" class="edge">
+<title>index&#45;&gt;alg</title>
+<path fill="none" stroke="#688297" d="M110.57,-210.83C140.97,-240.75 197.36,-296.24 197.36,-296.24 197.36,-296.24 327.45,-337.24 327.45,-337.24 327.45,-337.24 339.4,-340.71 355.02,-345.24"/>
+<polygon fill="#688297" stroke="#688297" points="354.1,-347.53 361.5,-347.12 355.46,-342.82 354.1,-347.53"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-335.76" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- proof -->
+<g id="node3" class="node">
+<title>proof</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M499.47,-326.48C499.47,-326.48 357.24,-326.48 357.24,-326.48 351.24,-326.48 345.24,-320.48 345.24,-314.48 345.24,-314.48 345.24,-302 345.24,-302 345.24,-296 351.24,-290 357.24,-290 357.24,-290 499.47,-290 499.47,-290 505.47,-290 511.47,-296 511.47,-302 511.47,-302 511.47,-314.48 511.47,-314.48 511.47,-320.48 505.47,-326.48 499.47,-326.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-303.44" font-family="Arial" font-size="16.00" fill="#182e3e">21: ATMS and proof</text>
+</g>
+<!-- index&#45;&gt;proof -->
+<g id="edge2" class="edge">
+<title>index&#45;&gt;proof</title>
+<path fill="none" stroke="#688297" d="M126.28,-210.9C157.1,-227.53 197.36,-249.24 197.36,-249.24 197.36,-249.24 280.32,-270.52 346.59,-287.52"/>
+<polygon fill="#688297" stroke="#688297" points="345.73,-289.83 353.12,-289.2 346.94,-285.08 345.73,-289.83"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-280.57" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- control -->
+<g id="node4" class="node">
+<title>control</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M507.02,-268.48C507.02,-268.48 349.68,-268.48 349.68,-268.48 343.68,-268.48 337.68,-262.48 337.68,-256.48 337.68,-256.48 337.68,-244 337.68,-244 337.68,-238 343.68,-232 349.68,-232 349.68,-232 507.02,-232 507.02,-232 513.02,-232 519.02,-238 519.02,-244 519.02,-244 519.02,-256.48 519.02,-256.48 519.02,-262.48 513.02,-268.48 507.02,-268.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-245.44" font-family="Arial" font-size="16.00" fill="#182e3e">22: CRHC and shields</text>
+</g>
+<!-- index&#45;&gt;control -->
+<g id="edge3" class="edge">
+<title>index&#45;&gt;control</title>
+<path fill="none" stroke="#688297" d="M181.77,-208.44C191.16,-210.13 197.36,-211.24 197.36,-211.24 197.36,-211.24 266.58,-222.98 329.07,-233.57"/>
+<polygon fill="#688297" stroke="#688297" points="328.64,-235.99 335.95,-234.74 329.46,-231.16 328.64,-235.99"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-233.17" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- strategy -->
+<g id="node5" class="node">
+<title>strategy</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M512.38,-210.48C512.38,-210.48 344.33,-210.48 344.33,-210.48 338.33,-210.48 332.33,-204.48 332.33,-198.48 332.33,-198.48 332.33,-186 332.33,-186 332.33,-180 338.33,-174 344.33,-174 344.33,-174 512.38,-174 512.38,-174 518.38,-174 524.38,-180 524.38,-186 524.38,-186 524.38,-198.48 524.38,-198.48 524.38,-204.48 518.38,-210.48 512.38,-210.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-187.44" font-family="Arial" font-size="16.00" fill="#182e3e">23: Strategic adaptation</text>
+</g>
+<!-- index&#45;&gt;strategy -->
+<g id="edge4" class="edge">
+<title>index&#45;&gt;strategy</title>
+<path fill="none" stroke="#688297" d="M181.63,-192.24C225.33,-192.24 278.07,-192.24 323.47,-192.24"/>
+<polygon fill="#688297" stroke="#688297" points="323.35,-194.69 330.35,-192.24 323.35,-189.79 323.35,-194.69"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-195.84" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- graphs -->
+<g id="node6" class="node">
+<title>graphs</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M492.79,-152.48C492.79,-152.48 363.91,-152.48 363.91,-152.48 357.91,-152.48 351.91,-146.48 351.91,-140.48 351.91,-140.48 351.91,-128 351.91,-128 351.91,-122 357.91,-116 363.91,-116 363.91,-116 492.79,-116 492.79,-116 498.79,-116 504.79,-122 504.79,-128 504.79,-128 504.79,-140.48 504.79,-140.48 504.79,-146.48 498.79,-152.48 492.79,-152.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-129.44" font-family="Arial" font-size="16.00" fill="#182e3e">24: Graph families</text>
+</g>
+<!-- index&#45;&gt;graphs -->
+<g id="edge5" class="edge">
+<title>index&#45;&gt;graphs</title>
+<path fill="none" stroke="#688297" d="M181.77,-175.7C191.16,-173.98 197.36,-172.84 197.36,-172.84 197.36,-172.84 277.68,-159.36 343.38,-148.33"/>
+<polygon fill="#688297" stroke="#688297" points="343.74,-150.76 350.23,-147.18 342.92,-145.93 343.74,-150.76"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-176.44" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- kernel -->
+<g id="node7" class="node">
+<title>kernel</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M501.25,-94.48C501.25,-94.48 355.45,-94.48 355.45,-94.48 349.45,-94.48 343.45,-88.48 343.45,-82.48 343.45,-82.48 343.45,-70 343.45,-70 343.45,-64 349.45,-58 355.45,-58 355.45,-58 501.25,-58 501.25,-58 507.25,-58 513.25,-64 513.25,-70 513.25,-70 513.25,-82.48 513.25,-82.48 513.25,-88.48 507.25,-94.48 501.25,-94.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-71.44" font-family="Arial" font-size="16.00" fill="#182e3e">25: Kernel fast paths</text>
+</g>
+<!-- index&#45;&gt;kernel -->
+<g id="edge6" class="edge">
+<title>index&#45;&gt;kernel</title>
+<path fill="none" stroke="#688297" d="M125.99,-173.6C156.85,-156.84 197.36,-134.84 197.36,-134.84 197.36,-134.84 279.8,-113.83 345.97,-96.98"/>
+<polygon fill="#688297" stroke="#688297" points="346.3,-99.42 352.48,-95.32 345.09,-94.67 346.3,-99.42"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-138.44" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+<!-- identity -->
+<g id="node8" class="node">
+<title>identity</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M497.69,-36.48C497.69,-36.48 359.02,-36.48 359.02,-36.48 353.02,-36.48 347.02,-30.48 347.02,-24.48 347.02,-24.48 347.02,-12 347.02,-12 347.02,-6 353.02,0 359.02,0 359.02,0 497.69,0 497.69,0 503.69,0 509.69,-6 509.69,-12 509.69,-12 509.69,-24.48 509.69,-24.48 509.69,-30.48 503.69,-36.48 497.69,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="428.35" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">26: Identity lifecycle</text>
+</g>
+<!-- index&#45;&gt;identity -->
+<g id="edge7" class="edge">
+<title>index&#45;&gt;identity</title>
+<path fill="none" stroke="#688297" d="M110.57,-173.58C140.97,-143.55 197.36,-87.84 197.36,-87.84 197.36,-87.84 327.45,-47.24 327.45,-47.24 327.45,-47.24 339.4,-43.77 355.02,-39.24"/>
+<polygon fill="#688297" stroke="#688297" points="355.46,-41.66 361.5,-37.36 354.1,-36.95 355.46,-41.66"/>
+<text xml:space="preserve" text-anchor="middle" x="254.41" y="-91.44" font-family="Arial" font-size="12.00" fill="#314e63">look up when needed</text>
+</g>
+</g>
+</svg>

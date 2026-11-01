@@ -1,0 +1,110 @@
+<svg role="img" aria-label="Response eligibility and ranking remain separate from execution authority" width="496pt" height="661pt"
+ viewBox="0.00 0.00 496.00 661.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 645.6)">
+<title>Response eligibility and ranking remain separate from execution authority</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-645.6 480.45,-645.6 480.45,15.84 -15.84,15.84"/>
+<!-- candidates -->
+<g id="node1" class="node">
+<title>candidates</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M368.39,-629.76C368.39,-629.76 176.31,-629.76 176.31,-629.76 170.31,-629.76 164.31,-623.76 164.31,-617.76 164.31,-617.76 164.31,-605.28 164.31,-605.28 164.31,-599.28 170.31,-593.28 176.31,-593.28 176.31,-593.28 368.39,-593.28 368.39,-593.28 374.39,-593.28 380.39,-599.28 380.39,-605.28 380.39,-605.28 380.39,-617.76 380.39,-617.76 380.39,-623.76 374.39,-629.76 368.39,-629.76"/>
+<text xml:space="preserve" text-anchor="middle" x="272.35" y="-606.72" font-family="Arial" font-size="16.00" fill="#182e3e">Bounded candidate actions</text>
+</g>
+<!-- hard -->
+<g id="node2" class="node">
+<title>hard</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M345.23,-546.88C345.23,-546.88 199.46,-546.88 199.46,-546.88 193.46,-546.88 187.46,-540.88 187.46,-534.88 187.46,-534.88 187.46,-503.2 187.46,-503.2 187.46,-497.2 193.46,-491.2 199.46,-491.2 199.46,-491.2 345.23,-491.2 345.23,-491.2 351.23,-491.2 357.23,-497.2 357.23,-503.2 357.23,-503.2 357.23,-534.88 357.23,-534.88 357.23,-540.88 351.23,-546.88 345.23,-546.88"/>
+<text xml:space="preserve" text-anchor="middle" x="272.35" y="-523.84" font-family="Arial" font-size="16.00" fill="#182e3e">Gate 1: deterministic</text>
+<text xml:space="preserve" text-anchor="middle" x="272.35" y="-504.64" font-family="Arial" font-size="16.00" fill="#182e3e">constraints</text>
+</g>
+<!-- candidates&#45;&gt;hard -->
+<g id="edge1" class="edge">
+<title>candidates&#45;&gt;hard</title>
+<path fill="none" stroke="#688297" d="M272.35,-593.07C272.35,-582.37 272.35,-568.29 272.35,-555.34"/>
+<polygon fill="#688297" stroke="#688297" points="274.8,-555.56 272.35,-548.56 269.9,-555.56 274.8,-555.56"/>
+<text xml:space="preserve" text-anchor="middle" x="334.05" y="-566.48" font-family="Arial" font-size="12.00" fill="#314e63">pin state/model/context</text>
+</g>
+<!-- robust -->
+<g id="node3" class="node">
+<title>robust</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M352.8,-444.8C352.8,-444.8 191.9,-444.8 191.9,-444.8 185.9,-444.8 179.9,-438.8 179.9,-432.8 179.9,-432.8 179.9,-401.12 179.9,-401.12 179.9,-395.12 185.9,-389.12 191.9,-389.12 191.9,-389.12 352.8,-389.12 352.8,-389.12 358.8,-389.12 364.8,-395.12 364.8,-401.12 364.8,-401.12 364.8,-432.8 364.8,-432.8 364.8,-438.8 358.8,-444.8 352.8,-444.8"/>
+<text xml:space="preserve" text-anchor="middle" x="272.35" y="-421.76" font-family="Arial" font-size="16.00" fill="#182e3e">Gate 2: robust risk and</text>
+<text xml:space="preserve" text-anchor="middle" x="272.35" y="-402.56" font-family="Arial" font-size="16.00" fill="#182e3e">uncertainty</text>
+</g>
+<!-- hard&#45;&gt;robust -->
+<g id="edge2" class="edge">
+<title>hard&#45;&gt;robust</title>
+<path fill="none" stroke="#688297" d="M272.35,-490.96C272.35,-479.39 272.35,-465.73 272.35,-453.37"/>
+<polygon fill="#688297" stroke="#688297" points="274.8,-453.58 272.35,-446.58 269.9,-453.58 274.8,-453.58"/>
+<text xml:space="preserve" text-anchor="middle" x="321.72" y="-464.4" font-family="Arial" font-size="12.00" fill="#314e63">eligible candidates</text>
+</g>
+<!-- rank -->
+<g id="node4" class="node">
+<title>rank</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M213.38,-342.72C213.38,-342.72 13.32,-342.72 13.32,-342.72 7.32,-342.72 1.32,-336.72 1.32,-330.72 1.32,-330.72 1.32,-299.04 1.32,-299.04 1.32,-293.04 7.32,-287.04 13.32,-287.04 13.32,-287.04 213.38,-287.04 213.38,-287.04 219.38,-287.04 225.38,-293.04 225.38,-299.04 225.38,-299.04 225.38,-330.72 225.38,-330.72 225.38,-336.72 219.38,-342.72 213.38,-342.72"/>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-319.68" font-family="Arial" font-size="16.00" fill="#182e3e">Gate 3: Pareto and declared</text>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-300.48" font-family="Arial" font-size="16.00" fill="#182e3e">priorities</text>
+</g>
+<!-- robust&#45;&gt;rank -->
+<g id="edge3" class="edge">
+<title>robust&#45;&gt;rank</title>
+<path fill="none" stroke="#688297" d="M220.37,-388.83C204.09,-380.33 190.28,-373.12 190.28,-373.12 190.28,-373.12 174.06,-361.05 156.51,-347.99"/>
+<polygon fill="#688297" stroke="#688297" points="158.31,-346.28 151.23,-344.06 155.38,-350.21 158.31,-346.28"/>
+<text xml:space="preserve" text-anchor="middle" x="243.31" y="-362.32" font-family="Arial" font-size="12.00" fill="#314e63">safe set established</text>
+</g>
+<!-- hold -->
+<g id="node5" class="node">
+<title>hold</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M419.36,-342.72C419.36,-342.72 259.33,-342.72 259.33,-342.72 253.33,-342.72 247.33,-336.72 247.33,-330.72 247.33,-330.72 247.33,-299.04 247.33,-299.04 247.33,-293.04 253.33,-287.04 259.33,-287.04 259.33,-287.04 419.36,-287.04 419.36,-287.04 425.36,-287.04 431.36,-293.04 431.36,-299.04 431.36,-299.04 431.36,-330.72 431.36,-330.72 431.36,-336.72 425.36,-342.72 419.36,-342.72"/>
+<text xml:space="preserve" text-anchor="middle" x="339.35" y="-319.68" font-family="Arial" font-size="16.00" fill="#182e3e">Qualified hold / probe /</text>
+<text xml:space="preserve" text-anchor="middle" x="339.35" y="-300.48" font-family="Arial" font-size="16.00" fill="#182e3e">escalation proposal</text>
+</g>
+<!-- robust&#45;&gt;hold -->
+<g id="edge4" class="edge">
+<title>robust&#45;&gt;hold</title>
+<path fill="none" stroke="#688297" d="M290.48,-388.88C298.52,-376.86 308.08,-362.59 316.59,-349.87"/>
+<polygon fill="#688297" stroke="#688297" points="318.5,-351.42 320.36,-344.24 314.43,-348.7 318.5,-351.42"/>
+<text xml:space="preserve" text-anchor="middle" x="387.24" y="-362.32" font-family="Arial" font-size="12.00" fill="#314e63">none admissible / incomplete</text>
+</g>
+<!-- proposal -->
+<g id="node6" class="node">
+<title>proposal</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M213.82,-240.64C213.82,-240.64 12.88,-240.64 12.88,-240.64 6.88,-240.64 0.88,-234.64 0.88,-228.64 0.88,-228.64 0.88,-196.96 0.88,-196.96 0.88,-190.96 6.88,-184.96 12.88,-184.96 12.88,-184.96 213.82,-184.96 213.82,-184.96 219.82,-184.96 225.82,-190.96 225.82,-196.96 225.82,-196.96 225.82,-228.64 225.82,-228.64 225.82,-234.64 219.82,-240.64 213.82,-240.64"/>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-217.6" font-family="Arial" font-size="16.00" fill="#182e3e">O4: proposal with evaluation</text>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-198.4" font-family="Arial" font-size="16.00" fill="#182e3e">context</text>
+</g>
+<!-- rank&#45;&gt;proposal -->
+<g id="edge5" class="edge">
+<title>rank&#45;&gt;proposal</title>
+<path fill="none" stroke="#688297" d="M113.35,-286.8C113.35,-275.23 113.35,-261.57 113.35,-249.21"/>
+<polygon fill="#688297" stroke="#688297" points="115.8,-249.42 113.35,-242.42 110.9,-249.42 115.8,-249.42"/>
+<text xml:space="preserve" text-anchor="middle" x="170.71" y="-260.24" font-family="Arial" font-size="12.00" fill="#314e63">recommendation only</text>
+</g>
+<!-- permission -->
+<g id="node7" class="node">
+<title>permission</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M208.94,-138.56C208.94,-138.56 17.76,-138.56 17.76,-138.56 11.76,-138.56 5.76,-132.56 5.76,-126.56 5.76,-126.56 5.76,-94.88 5.76,-94.88 5.76,-88.88 11.76,-82.88 17.76,-82.88 17.76,-82.88 208.94,-82.88 208.94,-82.88 214.94,-82.88 220.94,-88.88 220.94,-94.88 220.94,-94.88 220.94,-126.56 220.94,-126.56 220.94,-132.56 214.94,-138.56 208.94,-138.56"/>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">Separate authorization and</text>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-96.32" font-family="Arial" font-size="16.00" fill="#182e3e">target admission</text>
+</g>
+<!-- proposal&#45;&gt;permission -->
+<g id="edge6" class="edge">
+<title>proposal&#45;&gt;permission</title>
+<path fill="none" stroke="#688297" d="M113.35,-184.72C113.35,-173.15 113.35,-159.49 113.35,-147.13"/>
+<polygon fill="#688297" stroke="#688297" points="115.8,-147.34 113.35,-140.34 110.9,-147.34 115.8,-147.34"/>
+<text xml:space="preserve" text-anchor="middle" x="162.38" y="-158.16" font-family="Arial" font-size="12.00" fill="#314e63">no direct actuation</text>
+</g>
+<!-- effect -->
+<g id="node8" class="node">
+<title>effect</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M214.7,-36.48C214.7,-36.48 12,-36.48 12,-36.48 6,-36.48 0,-30.48 0,-24.48 0,-24.48 0,-12 0,-12 0,-6 6,0 12,0 12,0 214.7,0 214.7,0 220.7,0 226.7,-6 226.7,-12 226.7,-12 226.7,-24.48 226.7,-24.48 226.7,-30.48 220.7,-36.48 214.7,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="113.35" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">Observe effect and reassess</text>
+</g>
+<!-- permission&#45;&gt;effect -->
+<g id="edge7" class="edge">
+<title>permission&#45;&gt;effect</title>
+<path fill="none" stroke="#688297" d="M113.35,-82.57C113.35,-70.79 113.35,-57.05 113.35,-45.39"/>
+<polygon fill="#688297" stroke="#688297" points="115.8,-45.45 113.35,-38.45 110.9,-45.45 115.8,-45.45"/>
+<text xml:space="preserve" text-anchor="middle" x="175.72" y="-56.08" font-family="Arial" font-size="12.00" fill="#314e63">only admitted operation</text>
+</g>
+</g>
+</svg>

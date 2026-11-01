@@ -1,0 +1,66 @@
+<svg role="img" aria-label="A useful algorithm explanation binds assumptions, result meaning, and independent checks" width="478pt" height="336pt"
+ viewBox="0.00 0.00 478.00 336.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 320.16)">
+<title>A useful algorithm explanation binds assumptions, result meaning, and independent checks</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-320.16 462.61,-320.16 462.61,15.84 -15.84,15.84"/>
+<!-- input -->
+<g id="node1" class="node">
+<title>input</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M304.62,-304.32C304.62,-304.32 135.68,-304.32 135.68,-304.32 129.68,-304.32 123.68,-298.32 123.68,-292.32 123.68,-292.32 123.68,-279.84 123.68,-279.84 123.68,-273.84 129.68,-267.84 135.68,-267.84 135.68,-267.84 304.62,-267.84 304.62,-267.84 310.62,-267.84 316.62,-273.84 316.62,-279.84 316.62,-279.84 316.62,-292.32 316.62,-292.32 316.62,-298.32 310.62,-304.32 304.62,-304.32"/>
+<text xml:space="preserve" text-anchor="middle" x="220.15" y="-281.28" font-family="Arial" font-size="16.00" fill="#182e3e">Validated scoped inputs</text>
+</g>
+<!-- compute -->
+<g id="node2" class="node">
+<title>compute</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M289.95,-221.44C289.95,-221.44 150.36,-221.44 150.36,-221.44 144.36,-221.44 138.36,-215.44 138.36,-209.44 138.36,-209.44 138.36,-196.96 138.36,-196.96 138.36,-190.96 144.36,-184.96 150.36,-184.96 150.36,-184.96 289.95,-184.96 289.95,-184.96 295.95,-184.96 301.95,-190.96 301.95,-196.96 301.95,-196.96 301.95,-209.44 301.95,-209.44 301.95,-215.44 295.95,-221.44 289.95,-221.44"/>
+<text xml:space="preserve" text-anchor="middle" x="220.15" y="-198.4" font-family="Arial" font-size="16.00" fill="#182e3e">Bounded procedure</text>
+</g>
+<!-- input&#45;&gt;compute -->
+<g id="edge1" class="edge">
+<title>input&#45;&gt;compute</title>
+<path fill="none" stroke="#688297" d="M220.15,-267.53C220.15,-256.61 220.15,-242.38 220.15,-230.17"/>
+<polygon fill="#688297" stroke="#688297" points="222.6,-230.23 220.15,-223.23 217.7,-230.23 222.6,-230.23"/>
+<text xml:space="preserve" text-anchor="middle" x="273.19" y="-241.04" font-family="Arial" font-size="12.00" fill="#314e63">contract and budget</text>
+</g>
+<!-- result -->
+<g id="node3" class="node">
+<title>result</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M210.31,-128.96C210.31,-128.96 12,-128.96 12,-128.96 6,-128.96 0,-122.96 0,-116.96 0,-116.96 0,-104.48 0,-104.48 0,-98.48 6,-92.48 12,-92.48 12,-92.48 210.31,-92.48 210.31,-92.48 216.31,-92.48 222.31,-98.48 222.31,-104.48 222.31,-104.48 222.31,-116.96 222.31,-116.96 222.31,-122.96 216.31,-128.96 210.31,-128.96"/>
+<text xml:space="preserve" text-anchor="middle" x="111.15" y="-105.92" font-family="Arial" font-size="16.00" fill="#182e3e">Qualified output and lineage</text>
+</g>
+<!-- compute&#45;&gt;result -->
+<g id="edge2" class="edge">
+<title>compute&#45;&gt;result</title>
+<path fill="none" stroke="#688297" d="M198.88,-184.54C181.62,-170.22 157.18,-149.93 138.48,-134.4"/>
+<polygon fill="#688297" stroke="#688297" points="140.49,-132.89 133.54,-130.3 137.36,-136.66 140.49,-132.89"/>
+<text xml:space="preserve" text-anchor="middle" x="237.66" y="-158.16" font-family="Arial" font-size="12.00" fill="#314e63">conditions established</text>
+</g>
+<!-- unknown -->
+<g id="node4" class="node">
+<title>unknown</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M401.6,-138.56C401.6,-138.56 256.71,-138.56 256.71,-138.56 250.71,-138.56 244.71,-132.56 244.71,-126.56 244.71,-126.56 244.71,-94.88 244.71,-94.88 244.71,-88.88 250.71,-82.88 256.71,-82.88 256.71,-82.88 401.6,-82.88 401.6,-82.88 407.6,-82.88 413.6,-88.88 413.6,-94.88 413.6,-94.88 413.6,-126.56 413.6,-126.56 413.6,-132.56 407.6,-138.56 401.6,-138.56"/>
+<text xml:space="preserve" text-anchor="middle" x="329.15" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">Invalid / incomplete /</text>
+<text xml:space="preserve" text-anchor="middle" x="329.15" y="-96.32" font-family="Arial" font-size="16.00" fill="#182e3e">unknown</text>
+</g>
+<!-- compute&#45;&gt;unknown -->
+<g id="edge3" class="edge">
+<title>compute&#45;&gt;unknown</title>
+<path fill="none" stroke="#688297" d="M263.55,-184.61C283.22,-176.63 302.15,-168.96 302.15,-168.96 302.15,-168.96 307.08,-158.52 312.72,-146.56"/>
+<polygon fill="#688297" stroke="#688297" points="314.87,-147.74 315.64,-140.37 310.44,-145.65 314.87,-147.74"/>
+<text xml:space="preserve" text-anchor="middle" x="377.72" y="-158.16" font-family="Arial" font-size="12.00" fill="#314e63">conditions not established</text>
+</g>
+<!-- oracle -->
+<g id="node5" class="node">
+<title>oracle</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M208.52,-36.48C208.52,-36.48 13.79,-36.48 13.79,-36.48 7.79,-36.48 1.79,-30.48 1.79,-24.48 1.79,-24.48 1.79,-12 1.79,-12 1.79,-6 7.79,0 13.79,0 13.79,0 208.52,0 208.52,0 214.52,0 220.52,-6 220.52,-12 220.52,-12 220.52,-24.48 220.52,-24.48 220.52,-30.48 214.52,-36.48 208.52,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="111.15" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">Independent result property</text>
+</g>
+<!-- result&#45;&gt;oracle -->
+<g id="edge4" class="edge">
+<title>result&#45;&gt;oracle</title>
+<path fill="none" stroke="#688297" d="M111.15,-92.27C111.15,-78.97 111.15,-60.42 111.15,-45.35"/>
+<polygon fill="#688297" stroke="#688297" points="113.6,-45.45 111.15,-38.45 108.7,-45.45 113.6,-45.45"/>
+<text xml:space="preserve" text-anchor="middle" x="168.18" y="-56.08" font-family="Arial" font-size="12.00" fill="#314e63">check actual property</text>
+</g>
+</g>
+</svg>

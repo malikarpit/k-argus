@@ -1,0 +1,18 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"a" [label="Original observation A"];
+"copy1" [label="Report A1"];
+"copy2" [label="Report A2"];
+"copy3" [label="Report A3"];
+"b" [label="Separate observation B"];
+"assessment" [label="Scoped assessment: inspect\nlineage and risk"];
+"a" -> "copy1" [label="derived from A"];
+"a" -> "copy2" [label="derived from A"];
+"a" -> "copy3" [label="derived from A"];
+"copy1" -> "assessment" [label="shared origin"];
+"copy2" -> "assessment" [label="shared origin"];
+"copy3" -> "assessment" [label="shared origin"];
+"b" -> "assessment" [label="separate origin; still\nassess independence"];
+}

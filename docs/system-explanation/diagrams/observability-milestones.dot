@@ -1,0 +1,18 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"capture" [label="Captured occurrence"];
+"evidence" [label="Evidence created"];
+"delivery" [label="Peer / local delivery\nmilestone"];
+"admission" [label="Receiving admission"];
+"assessment" [label="Assessment completion"];
+"authorization" [label="Issuer permission and target\nadmission"];
+"effect" [label="Attempt and independently\nobserved effect"];
+"capture" -> "evidence" [label="normalize / attribute"];
+"evidence" -> "delivery" [label="send / queue"];
+"delivery" -> "admission" [label="validate"];
+"admission" -> "assessment" [label="process"];
+"assessment" -> "authorization" [label="proposal then permission\nchecks"];
+"authorization" -> "effect" [label="scoped operation; verify\nresult"];
+}

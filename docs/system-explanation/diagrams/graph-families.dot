@@ -1,0 +1,16 @@
+digraph G {
+graph [rankdir=LR, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"architecture" [label="ADR-0022: Asset / Trust /\nDependency"];
+"support" [label="P7: Derivation / Material\ndependency / Incompatibility"];
+"policy" [label="P8: Validated\npolicy-transition graph"];
+"influence" [label="P8: Typed influence graph"];
+"assurance" [label="P9: Living assurance DAG"];
+"meaning" [label="Shared references preserve\ntype, identity, scope, and\nauthority"];
+"architecture" -> "meaning" [label="state relationships"];
+"support" -> "meaning" [label="claim justification"];
+"policy" -> "meaning" [label="safe authorized transitions"];
+"influence" -> "meaning" [label="permitted state-class\ninfluence"];
+"assurance" -> "meaning" [label="typed claim/evidence\ndependencies"];
+}

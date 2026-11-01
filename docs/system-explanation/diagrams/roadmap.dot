@@ -1,0 +1,12 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"foundation" [label="MVP-0: ENG-00 to ENG-02 /\nfoundation and real\nobservation"];
+"local" [label="MVP-1: ENG-03 to ENG-05 /\nlocal evidence and\nassessment"];
+"mesh" [label="MVP-2: ENG-06 to ENG-11 /\nmesh, capabilities,\nenforcement, failure"];
+"hardening" [label="Post-MVP: ENG-12 to ENG-17 /\ncampaigns, release,\nextensions"];
+"foundation" -> "local" [label="required upstream evidence"];
+"local" -> "mesh" [label="preserve verified gates"];
+"mesh" -> "hardening" [label="research and release gates"];
+}

@@ -1,0 +1,14 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"input" [label="Validated scoped inputs"];
+"compute" [label="Bounded procedure"];
+"result" [label="Qualified output and lineage"];
+"unknown" [label="Invalid / incomplete /\nunknown"];
+"oracle" [label="Independent result property"];
+"input" -> "compute" [label="contract and budget"];
+"compute" -> "result" [label="conditions established"];
+"compute" -> "unknown" [label="conditions not established"];
+"result" -> "oracle" [label="check actual property"];
+}

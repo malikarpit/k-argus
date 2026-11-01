@@ -1,0 +1,23 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"request" [label="Capability use requested"];
+"signature" [label="Expected issuer and\nprotected bytes valid?", shape=diamond, style=filled, fillcolor="#f6f2e9"];
+"binding" [label="Exact target, action, and\nscope match?", shape=diamond, style=filled, fillcolor="#f6f2e9"];
+"fresh" [label="Lease and replay context\nacceptable?", shape=diamond, style=filled, fillcolor="#f6f2e9"];
+"safe" [label="Current local policy and\nsafety allow?", shape=diamond, style=filled, fillcolor="#f6f2e9"];
+"reject" [label="Reject this requested use"];
+"attempt" [label="May attempt only the\npermitted action"];
+"oracle" [label="Record and independently\ncheck outcome"];
+"request" -> "signature" [label=""];
+"signature" -> "binding" [label="yes"];
+"signature" -> "reject" [label="no"];
+"binding" -> "fresh" [label="yes"];
+"binding" -> "reject" [label="no"];
+"fresh" -> "safe" [label="yes"];
+"fresh" -> "reject" [label="no"];
+"safe" -> "attempt" [label="yes"];
+"safe" -> "reject" [label="no"];
+"attempt" -> "oracle" [label=""];
+}

@@ -1,0 +1,19 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"hook" [label="Kernel hook and bounded BPF\npath"];
+"ring" [label="Reserve / fill / submit\nbounded ring record"];
+"drop" [label="Reservation/capture failure\naccounting"];
+"broker" [label="Broker validates records and\ncontext"];
+"active" [label="Active: contracted consume\npath"];
+"idle" [label="Empty: bounded poll/wait\npath"];
+"output" [label="Bounded evidence egress and\nbackpressure"];
+"hook" -> "ring" [label="identity / time / fields"];
+"hook" -> "drop" [label="failure stays visible"];
+"ring" -> "broker" [label="memory-mapped transport"];
+"broker" -> "active" [label="work available"];
+"broker" -> "idle" [label="no work"];
+"active" -> "output" [label="no authority from transport"];
+"idle" -> "broker" [label="wake and recheck"];
+}

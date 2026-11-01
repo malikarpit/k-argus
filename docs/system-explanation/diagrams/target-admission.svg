@@ -1,0 +1,129 @@
+<svg role="img" aria-label="Grouped target-admission questions: conceptual decision tree" width="623pt" height="877pt"
+ viewBox="0.00 0.00 623.00 877.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 860.72)">
+<title>Grouped target-admission questions: conceptual decision tree</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-860.72 606.76,-860.72 606.76,15.84 -15.84,15.84"/>
+<!-- request -->
+<g id="node1" class="node">
+<title>request</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M499.81,-844.88C499.81,-844.88 324.66,-844.88 324.66,-844.88 318.66,-844.88 312.66,-838.88 312.66,-832.88 312.66,-832.88 312.66,-820.4 312.66,-820.4 312.66,-814.4 318.66,-808.4 324.66,-808.4 324.66,-808.4 499.81,-808.4 499.81,-808.4 505.81,-808.4 511.81,-814.4 511.81,-820.4 511.81,-820.4 511.81,-832.88 511.81,-832.88 511.81,-838.88 505.81,-844.88 499.81,-844.88"/>
+<text xml:space="preserve" text-anchor="middle" x="412.24" y="-821.84" font-family="Arial" font-size="16.00" fill="#182e3e">Capability use requested</text>
+</g>
+<!-- signature -->
+<g id="node2" class="node">
+<title>signature</title>
+<polygon fill="#f6f2e9" stroke="#8098a9" points="412.24,-775.4 233.55,-719.72 412.24,-664.04 590.92,-719.72 412.24,-775.4"/>
+<text xml:space="preserve" text-anchor="middle" x="412.24" y="-724.52" font-family="Arial" font-size="16.00" fill="#182e3e">Expected issuer and</text>
+<text xml:space="preserve" text-anchor="middle" x="412.24" y="-705.32" font-family="Arial" font-size="16.00" fill="#182e3e">protected bytes valid?</text>
+</g>
+<!-- request&#45;&gt;signature -->
+<g id="edge1" class="edge">
+<title>request&#45;&gt;signature</title>
+<path fill="none" stroke="#688297" d="M412.24,-808.31C412.24,-801.36 412.24,-792.89 412.24,-783.98"/>
+<polygon fill="#688297" stroke="#688297" points="414.69,-784.22 412.24,-777.22 409.79,-784.22 414.69,-784.22"/>
+</g>
+<!-- binding -->
+<g id="node3" class="node">
+<title>binding</title>
+<polygon fill="#f6f2e9" stroke="#8098a9" points="297.24,-617.64 101.65,-561.96 297.24,-506.28 492.82,-561.96 297.24,-617.64"/>
+<text xml:space="preserve" text-anchor="middle" x="297.24" y="-566.76" font-family="Arial" font-size="16.00" fill="#182e3e">Exact target, action, and</text>
+<text xml:space="preserve" text-anchor="middle" x="297.24" y="-547.56" font-family="Arial" font-size="16.00" fill="#182e3e">scope match?</text>
+</g>
+<!-- signature&#45;&gt;binding -->
+<g id="edge2" class="edge">
+<title>signature&#45;&gt;binding</title>
+<path fill="none" stroke="#688297" d="M379.28,-674.09C365.68,-655.67 349.83,-634.2 335.71,-615.07"/>
+<polygon fill="#688297" stroke="#688297" points="337.82,-613.81 331.69,-609.63 333.88,-616.72 337.82,-613.81"/>
+<text xml:space="preserve" text-anchor="middle" x="367.52" y="-637.24" font-family="Arial" font-size="12.00" fill="#314e63">yes</text>
+</g>
+<!-- reject -->
+<g id="node6" class="node">
+<title>reject</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M538.03,-134.76C538.03,-134.76 358.44,-134.76 358.44,-134.76 352.44,-134.76 346.44,-128.76 346.44,-122.76 346.44,-122.76 346.44,-110.28 346.44,-110.28 346.44,-104.28 352.44,-98.28 358.44,-98.28 358.44,-98.28 538.03,-98.28 538.03,-98.28 544.03,-98.28 550.03,-104.28 550.03,-110.28 550.03,-110.28 550.03,-122.76 550.03,-122.76 550.03,-128.76 544.03,-134.76 538.03,-134.76"/>
+<text xml:space="preserve" text-anchor="middle" x="448.24" y="-111.72" font-family="Arial" font-size="16.00" fill="#182e3e">Reject this requested use</text>
+</g>
+<!-- signature&#45;&gt;reject -->
+<g id="edge3" class="edge">
+<title>signature&#45;&gt;reject</title>
+<path fill="none" stroke="#688297" d="M451.25,-675.85C476.33,-648.3 504.24,-617.64 504.24,-617.64 504.24,-617.64 527.24,-562.96 527.24,-562.96 527.24,-562.96 527.24,-562.96 527.24,-245.44 527.24,-245.44 486.33,-179.2 463.39,-142.05"/>
+<polygon fill="#688297" stroke="#688297" points="465.61,-140.99 459.85,-136.33 461.44,-143.57 465.61,-140.99"/>
+<text xml:space="preserve" text-anchor="middle" x="533.91" y="-400.6" font-family="Arial" font-size="12.00" fill="#314e63">no</text>
+</g>
+<!-- fresh -->
+<g id="node4" class="node">
+<title>fresh</title>
+<polygon fill="#f6f2e9" stroke="#8098a9" points="235.24,-459.88 33.41,-404.2 235.24,-348.52 437.06,-404.2 235.24,-459.88"/>
+<text xml:space="preserve" text-anchor="middle" x="235.24" y="-409" font-family="Arial" font-size="16.00" fill="#182e3e">Lease and replay context</text>
+<text xml:space="preserve" text-anchor="middle" x="235.24" y="-389.8" font-family="Arial" font-size="16.00" fill="#182e3e">acceptable?</text>
+</g>
+<!-- binding&#45;&gt;fresh -->
+<g id="edge4" class="edge">
+<title>binding&#45;&gt;fresh</title>
+<path fill="none" stroke="#688297" d="M277.62,-511.68C271.4,-496.05 264.47,-478.64 258.05,-462.5"/>
+<polygon fill="#688297" stroke="#688297" points="260.36,-461.7 255.5,-456.1 255.81,-463.51 260.36,-461.7"/>
+<text xml:space="preserve" text-anchor="middle" x="277.43" y="-479.48" font-family="Arial" font-size="12.00" fill="#314e63">yes</text>
+</g>
+<!-- binding&#45;&gt;reject -->
+<g id="edge5" class="edge">
+<title>binding&#45;&gt;reject</title>
+<path fill="none" stroke="#688297" d="M354.75,-522.46C397.43,-493.89 448.24,-459.88 448.24,-459.88 448.24,-459.88 449.24,-174.76 449.24,-174.76 449.24,-174.76 449.24,-160.36 449.24,-160.36 449.24,-160.36 449.05,-152.41 448.84,-143.37"/>
+<polygon fill="#688297" stroke="#688297" points="451.29,-143.4 448.68,-136.46 446.39,-143.51 451.29,-143.4"/>
+<text xml:space="preserve" text-anchor="middle" x="455.4" y="-321.72" font-family="Arial" font-size="12.00" fill="#314e63">no</text>
+</g>
+<!-- safe -->
+<g id="node5" class="node">
+<title>safe</title>
+<polygon fill="#f6f2e9" stroke="#8098a9" points="190.24,-302.12 0,-246.44 190.24,-190.76 380.47,-246.44 190.24,-302.12"/>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-251.24" font-family="Arial" font-size="16.00" fill="#182e3e">Current local policy and</text>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-232.04" font-family="Arial" font-size="16.00" fill="#182e3e">safety allow?</text>
+</g>
+<!-- fresh&#45;&gt;safe -->
+<g id="edge6" class="edge">
+<title>fresh&#45;&gt;safe</title>
+<path fill="none" stroke="#688297" d="M220.5,-352.2C216.24,-337.47 211.57,-321.27 207.19,-306.11"/>
+<polygon fill="#688297" stroke="#688297" points="209.64,-305.79 205.35,-299.74 204.94,-307.15 209.64,-305.79"/>
+<text xml:space="preserve" text-anchor="middle" x="223.42" y="-321.72" font-family="Arial" font-size="12.00" fill="#314e63">yes</text>
+</g>
+<!-- fresh&#45;&gt;reject -->
+<g id="edge7" class="edge">
+<title>fresh&#45;&gt;reject</title>
+<path fill="none" stroke="#688297" d="M294.66,-364.7C338.74,-336.13 391.24,-302.12 391.24,-302.12 391.24,-302.12 424.68,-193.82 440.33,-143.12"/>
+<polygon fill="#688297" stroke="#688297" points="442.6,-144.08 442.32,-136.67 437.92,-142.63 442.6,-144.08"/>
+<text xml:space="preserve" text-anchor="middle" x="432.08" y="-242.84" font-family="Arial" font-size="12.00" fill="#314e63">no</text>
+</g>
+<!-- safe&#45;&gt;reject -->
+<g id="edge9" class="edge">
+<title>safe&#45;&gt;reject</title>
+<path fill="none" stroke="#688297" d="M260.05,-210.82C306.42,-187.84 365.8,-158.39 405.33,-138.79"/>
+<polygon fill="#688297" stroke="#688297" points="405.93,-141.23 411.12,-135.92 403.76,-136.84 405.93,-141.23"/>
+<text xml:space="preserve" text-anchor="middle" x="364.09" y="-163.96" font-family="Arial" font-size="12.00" fill="#314e63">no</text>
+</g>
+<!-- attempt -->
+<g id="node7" class="node">
+<title>attempt</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M264.01,-144.36C264.01,-144.36 116.46,-144.36 116.46,-144.36 110.46,-144.36 104.46,-138.36 104.46,-132.36 104.46,-132.36 104.46,-100.68 104.46,-100.68 104.46,-94.68 110.46,-88.68 116.46,-88.68 116.46,-88.68 264.01,-88.68 264.01,-88.68 270.01,-88.68 276.01,-94.68 276.01,-100.68 276.01,-100.68 276.01,-132.36 276.01,-132.36 276.01,-138.36 270.01,-144.36 264.01,-144.36"/>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-121.32" font-family="Arial" font-size="16.00" fill="#182e3e">May attempt only the</text>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-102.12" font-family="Arial" font-size="16.00" fill="#182e3e">permitted action</text>
+</g>
+<!-- safe&#45;&gt;attempt -->
+<g id="edge8" class="edge">
+<title>safe&#45;&gt;attempt</title>
+<path fill="none" stroke="#688297" d="M190.24,-190.45C190.24,-177.82 190.24,-164.72 190.24,-153.16"/>
+<polygon fill="#688297" stroke="#688297" points="192.69,-153.17 190.24,-146.17 187.79,-153.17 192.69,-153.17"/>
+<text xml:space="preserve" text-anchor="middle" x="199.57" y="-163.96" font-family="Arial" font-size="12.00" fill="#314e63">yes</text>
+</g>
+<!-- oracle -->
+<g id="node8" class="node">
+<title>oracle</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M283.16,-55.68C283.16,-55.68 97.31,-55.68 97.31,-55.68 91.31,-55.68 85.31,-49.68 85.31,-43.68 85.31,-43.68 85.31,-12 85.31,-12 85.31,-6 91.31,0 97.31,0 97.31,0 283.16,0 283.16,0 289.16,0 295.16,-6 295.16,-12 295.16,-12 295.16,-43.68 295.16,-43.68 295.16,-49.68 289.16,-55.68 283.16,-55.68"/>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-32.64" font-family="Arial" font-size="16.00" fill="#182e3e">Record and independently</text>
+<text xml:space="preserve" text-anchor="middle" x="190.24" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">check outcome</text>
+</g>
+<!-- attempt&#45;&gt;oracle -->
+<g id="edge10" class="edge">
+<title>attempt&#45;&gt;oracle</title>
+<path fill="none" stroke="#688297" d="M190.24,-88.57C190.24,-80.98 190.24,-72.6 190.24,-64.58"/>
+<polygon fill="#688297" stroke="#688297" points="192.69,-64.59 190.24,-57.59 187.79,-64.59 192.69,-64.59"/>
+</g>
+</g>
+</svg>

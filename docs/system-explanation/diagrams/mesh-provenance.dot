@@ -1,0 +1,17 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"origin" [label="Node A: original signed\nstatement"];
+"direct" [label="Direct delivery"];
+"relay" [label="Node B: relay; same original\nbytes"];
+"receiver" [label="Node C: receiver validation"];
+"remote" [label="Admitted remote evidence;\nsame origin"];
+"analysis" [label="Scoped analysis; copies are\nnot new sources"];
+"origin" -> "direct" [label="route 1"];
+"origin" -> "relay" [label="route 2"];
+"direct" -> "receiver" [label="same statement"];
+"relay" -> "receiver" [label="same statement"];
+"receiver" -> "remote" [label="origin preserved"];
+"remote" -> "analysis" [label="zero action authority"];
+}

@@ -1,0 +1,18 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"running" [label="Operating under validated\ncontext"];
+"interrupted" [label="Interrupted / crash /\nunavailable"];
+"restoring" [label="Process started; restoring\nhistories"];
+"validate" [label="Validate replay, identity,\nstate, and effects"];
+"ready" [label="Validated recovery at\ndeclared scope"];
+"hold" [label="Unresolved / conservative\nhandling"];
+"running" -> "interrupted" [label="fault"];
+"interrupted" -> "restoring" [label="restart"];
+"restoring" -> "validate" [label="load is not validation"];
+"validate" -> "ready" [label="required checks establish\ncontinuity"];
+"validate" -> "hold" [label="missing or conflicting\nevidence"];
+"hold" -> "validate" [label="reconcile with required\nevidence"];
+"ready" -> "running" [label="resume only within permitted\nscope"];
+}

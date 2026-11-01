@@ -1,0 +1,127 @@
+<svg role="img" aria-label="O0-O6 semantic lifecycle: information before authority" width="415pt" height="784pt"
+ viewBox="0.00 0.00 415.00 784.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 768.16)">
+<title>O0-O6 semantic lifecycle: information before authority</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-768.16 398.94,-768.16 398.94,15.84 -15.84,15.84"/>
+<!-- o0 -->
+<g id="node1" class="node">
+<title>o0</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M257.35,-752.32C257.35,-752.32 94.66,-752.32 94.66,-752.32 88.66,-752.32 82.66,-746.32 82.66,-740.32 82.66,-740.32 82.66,-727.84 82.66,-727.84 82.66,-721.84 88.66,-715.84 94.66,-715.84 94.66,-715.84 257.35,-715.84 257.35,-715.84 263.35,-715.84 269.35,-721.84 269.35,-727.84 269.35,-727.84 269.35,-740.32 269.35,-740.32 269.35,-746.32 263.35,-752.32 257.35,-752.32"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-729.28" font-family="Arial" font-size="16.00" fill="#182e3e">O0: Kernel observation</text>
+</g>
+<!-- o1 -->
+<g id="node2" class="node">
+<title>o1</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M276.02,-669.44C276.02,-669.44 76,-669.44 76,-669.44 70,-669.44 64,-663.44 64,-657.44 64,-657.44 64,-644.96 64,-644.96 64,-638.96 70,-632.96 76,-632.96 76,-632.96 276.02,-632.96 276.02,-632.96 282.02,-632.96 288.02,-638.96 288.02,-644.96 288.02,-644.96 288.02,-657.44 288.02,-657.44 288.02,-663.44 282.02,-669.44 276.02,-669.44"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-646.4" font-family="Arial" font-size="16.00" fill="#182e3e">O1: Local normalized record</text>
+</g>
+<!-- o0&#45;&gt;o1 -->
+<g id="edge1" class="edge">
+<title>o0&#45;&gt;o1</title>
+<path fill="none" stroke="#688297" d="M176.01,-715.53C176.01,-704.61 176.01,-690.38 176.01,-678.17"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-678.23 176.01,-671.23 173.56,-678.23 178.46,-678.23"/>
+<text xml:space="preserve" text-anchor="middle" x="227.37" y="-689.04" font-family="Arial" font-size="12.00" fill="#314e63">local&#45;only transition</text>
+</g>
+<!-- o2 -->
+<g id="node3" class="node">
+<title>o2</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M249.8,-586.56C249.8,-586.56 102.21,-586.56 102.21,-586.56 96.21,-586.56 90.21,-580.56 90.21,-574.56 90.21,-574.56 90.21,-542.88 90.21,-542.88 90.21,-536.88 96.21,-530.88 102.21,-530.88 102.21,-530.88 249.8,-530.88 249.8,-530.88 255.8,-530.88 261.8,-536.88 261.8,-542.88 261.8,-542.88 261.8,-574.56 261.8,-574.56 261.8,-580.56 255.8,-586.56 249.8,-586.56"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-563.52" font-family="Arial" font-size="16.00" fill="#182e3e">O2: Signed evidence</text>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-544.32" font-family="Arial" font-size="16.00" fill="#182e3e">statement</text>
+</g>
+<!-- o1&#45;&gt;o2 -->
+<g id="edge2" class="edge">
+<title>o1&#45;&gt;o2</title>
+<path fill="none" stroke="#688297" d="M176.01,-632.75C176.01,-622.05 176.01,-607.97 176.01,-595.02"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-595.24 176.01,-588.24 173.56,-595.24 178.46,-595.24"/>
+<text xml:space="preserve" text-anchor="middle" x="245.38" y="-606.16" font-family="Arial" font-size="12.00" fill="#314e63">attribute and protect bytes</text>
+</g>
+<!-- remote -->
+<g id="node4" class="node">
+<title>remote</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M180.02,-470.08C180.02,-470.08 12,-470.08 12,-470.08 6,-470.08 0,-464.08 0,-458.08 0,-458.08 0,-426.4 0,-426.4 0,-420.4 6,-414.4 12,-414.4 12,-414.4 180.02,-414.4 180.02,-414.4 186.02,-414.4 192.02,-420.4 192.02,-426.4 192.02,-426.4 192.02,-458.08 192.02,-458.08 192.02,-464.08 186.02,-470.08 180.02,-470.08"/>
+<text xml:space="preserve" text-anchor="middle" x="96.01" y="-447.04" font-family="Arial" font-size="16.00" fill="#182e3e">Peers: validated remote</text>
+<text xml:space="preserve" text-anchor="middle" x="96.01" y="-427.84" font-family="Arial" font-size="16.00" fill="#182e3e">evidence</text>
+</g>
+<!-- o2&#45;&gt;remote -->
+<g id="edge3" class="edge">
+<title>o2&#45;&gt;remote</title>
+<path fill="none" stroke="#688297" d="M134.18,-530.59C121.07,-522.09 109.96,-514.88 109.96,-514.88 109.96,-514.88 106.41,-496.63 102.89,-478.55"/>
+<polygon fill="#688297" stroke="#688297" points="105.32,-478.21 101.57,-471.81 100.51,-479.15 105.32,-478.21"/>
+<text xml:space="preserve" text-anchor="middle" x="176.99" y="-504.08" font-family="Arial" font-size="12.00" fill="#314e63">primary evidentiary mesh</text>
+<text xml:space="preserve" text-anchor="middle" x="176.99" y="-489.68" font-family="Arial" font-size="12.00" fill="#314e63">object</text>
+</g>
+<!-- o3 -->
+<g id="node5" class="node">
+<title>o3</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M259.55,-368C259.55,-368 92.46,-368 92.46,-368 86.46,-368 80.46,-362 80.46,-356 80.46,-356 80.46,-343.52 80.46,-343.52 80.46,-337.52 86.46,-331.52 92.46,-331.52 92.46,-331.52 259.55,-331.52 259.55,-331.52 265.55,-331.52 271.55,-337.52 271.55,-343.52 271.55,-343.52 271.55,-356 271.55,-356 271.55,-362 265.55,-368 259.55,-368"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-344.96" font-family="Arial" font-size="16.00" fill="#182e3e">O3: Assessment / claim</text>
+</g>
+<!-- o2&#45;&gt;o3 -->
+<g id="edge4" class="edge">
+<title>o2&#45;&gt;o3</title>
+<path fill="none" stroke="#688297" d="M219.71,-530.59C233.4,-522.09 245.01,-514.88 245.01,-514.88 245.01,-514.88 245.01,-384 245.01,-384 245.01,-384 233.67,-378.54 220.18,-372.04"/>
+<polygon fill="#688297" stroke="#688297" points="221.26,-369.84 213.89,-369.01 219.14,-374.26 221.26,-369.84"/>
+<text xml:space="preserve" text-anchor="middle" x="314.05" y="-438.64" font-family="Arial" font-size="12.00" fill="#314e63">reason on admitted inputs</text>
+</g>
+<!-- remote&#45;&gt;o3 -->
+<g id="edge5" class="edge">
+<title>remote&#45;&gt;o3</title>
+<path fill="none" stroke="#688297" d="M92.61,-414.35C91.52,-405.74 90.59,-398.4 90.59,-398.4 90.59,-398.4 90.59,-384 90.59,-384 90.59,-384 105.69,-378.13 123.19,-371.31"/>
+<polygon fill="#688297" stroke="#688297" points="123.75,-373.72 129.39,-368.9 121.98,-369.16 123.75,-373.72"/>
+<text xml:space="preserve" text-anchor="middle" x="167.3" y="-387.6" font-family="Arial" font-size="12.00" fill="#314e63">preserve remote provenance</text>
+</g>
+<!-- o4 -->
+<g id="node6" class="node">
+<title>o4</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M268.47,-285.12C268.47,-285.12 83.55,-285.12 83.55,-285.12 77.55,-285.12 71.55,-279.12 71.55,-273.12 71.55,-273.12 71.55,-260.64 71.55,-260.64 71.55,-254.64 77.55,-248.64 83.55,-248.64 83.55,-248.64 268.47,-248.64 268.47,-248.64 274.47,-248.64 280.47,-254.64 280.47,-260.64 280.47,-260.64 280.47,-273.12 280.47,-273.12 280.47,-279.12 274.47,-285.12 268.47,-285.12"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-262.08" font-family="Arial" font-size="16.00" fill="#182e3e">O4: Proposal; no authority</text>
+</g>
+<!-- o3&#45;&gt;o4 -->
+<g id="edge6" class="edge">
+<title>o3&#45;&gt;o4</title>
+<path fill="none" stroke="#688297" d="M176.01,-331.21C176.01,-320.29 176.01,-306.06 176.01,-293.85"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-293.91 176.01,-286.91 173.56,-293.91 178.46,-293.91"/>
+<text xml:space="preserve" text-anchor="middle" x="230.05" y="-304.72" font-family="Arial" font-size="12.00" fill="#314e63">evaluate a response</text>
+</g>
+<!-- o5 -->
+<g id="node7" class="node">
+<title>o5</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M258.25,-202.24C258.25,-202.24 93.77,-202.24 93.77,-202.24 87.77,-202.24 81.77,-196.24 81.77,-190.24 81.77,-190.24 81.77,-177.76 81.77,-177.76 81.77,-171.76 87.77,-165.76 93.77,-165.76 93.77,-165.76 258.25,-165.76 258.25,-165.76 264.25,-165.76 270.25,-171.76 270.25,-177.76 270.25,-177.76 270.25,-190.24 270.25,-190.24 270.25,-196.24 264.25,-202.24 258.25,-202.24"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-179.2" font-family="Arial" font-size="16.00" fill="#182e3e">O5: Bounded capability</text>
+</g>
+<!-- o4&#45;&gt;o5 -->
+<g id="edge7" class="edge">
+<title>o4&#45;&gt;o5</title>
+<path fill="none" stroke="#688297" d="M176.01,-248.33C176.01,-237.41 176.01,-223.18 176.01,-210.97"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-211.03 176.01,-204.03 173.56,-211.03 178.46,-211.03"/>
+<text xml:space="preserve" text-anchor="middle" x="235.38" y="-221.84" font-family="Arial" font-size="12.00" fill="#314e63">separate authorization</text>
+</g>
+<!-- gate -->
+<g id="node8" class="node">
+<title>gate</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M253.79,-119.36C253.79,-119.36 98.23,-119.36 98.23,-119.36 92.23,-119.36 86.23,-113.36 86.23,-107.36 86.23,-107.36 86.23,-94.88 86.23,-94.88 86.23,-88.88 92.23,-82.88 98.23,-82.88 98.23,-82.88 253.79,-82.88 253.79,-82.88 259.79,-82.88 265.79,-88.88 265.79,-94.88 265.79,-94.88 265.79,-107.36 265.79,-107.36 265.79,-113.36 259.79,-119.36 253.79,-119.36"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-96.32" font-family="Arial" font-size="16.00" fill="#182e3e">Target admission now</text>
+</g>
+<!-- o5&#45;&gt;gate -->
+<g id="edge8" class="edge">
+<title>o5&#45;&gt;gate</title>
+<path fill="none" stroke="#688297" d="M176.01,-165.45C176.01,-154.53 176.01,-140.3 176.01,-128.09"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-128.15 176.01,-121.15 173.56,-128.15 178.46,-128.15"/>
+<text xml:space="preserve" text-anchor="middle" x="213.36" y="-138.96" font-family="Arial" font-size="12.00" fill="#314e63">revalidate use</text>
+</g>
+<!-- o6 -->
+<g id="node9" class="node">
+<title>o6</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M257.79,-36.48C257.79,-36.48 94.23,-36.48 94.23,-36.48 88.23,-36.48 82.23,-30.48 82.23,-24.48 82.23,-24.48 82.23,-12 82.23,-12 82.23,-6 88.23,0 94.23,0 94.23,0 257.79,0 257.79,0 263.79,0 269.79,-6 269.79,-12 269.79,-12 269.79,-24.48 269.79,-24.48 269.79,-30.48 263.79,-36.48 257.79,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="176.01" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">O6: Enforcement result</text>
+</g>
+<!-- gate&#45;&gt;o6 -->
+<g id="edge9" class="edge">
+<title>gate&#45;&gt;o6</title>
+<path fill="none" stroke="#688297" d="M176.01,-82.57C176.01,-71.65 176.01,-57.42 176.01,-45.21"/>
+<polygon fill="#688297" stroke="#688297" points="178.46,-45.27 176.01,-38.27 173.56,-45.27 178.46,-45.27"/>
+<text xml:space="preserve" text-anchor="middle" x="248.72" y="-56.08" font-family="Arial" font-size="12.00" fill="#314e63">record the scoped outcome</text>
+</g>
+</g>
+</svg>

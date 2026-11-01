@@ -1,0 +1,98 @@
+<svg role="img" aria-label="Candidate policy is gated before any active promotion" width="457pt" height="649pt"
+ viewBox="0.00 0.00 457.00 649.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 632.8)">
+<title>Candidate policy is gated before any active promotion</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-632.8 440.83,-632.8 440.83,15.84 -15.84,15.84"/>
+<!-- history -->
+<g id="node1" class="node">
+<title>history</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M290.72,-616.96C290.72,-616.96 134.26,-616.96 134.26,-616.96 128.26,-616.96 122.26,-610.96 122.26,-604.96 122.26,-604.96 122.26,-573.28 122.26,-573.28 122.26,-567.28 128.26,-561.28 134.26,-561.28 134.26,-561.28 290.72,-561.28 290.72,-561.28 296.72,-561.28 302.72,-567.28 302.72,-573.28 302.72,-573.28 302.72,-604.96 302.72,-604.96 302.72,-610.96 296.72,-616.96 290.72,-616.96"/>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-593.92" font-family="Arial" font-size="16.00" fill="#182e3e">Interaction history and</text>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-574.72" font-family="Arial" font-size="16.00" fill="#182e3e">observed outcomes</text>
+</g>
+<!-- candidate -->
+<g id="node2" class="node">
+<title>candidate</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M299.63,-514.88C299.63,-514.88 125.36,-514.88 125.36,-514.88 119.36,-514.88 113.36,-508.88 113.36,-502.88 113.36,-502.88 113.36,-490.4 113.36,-490.4 113.36,-484.4 119.36,-478.4 125.36,-478.4 125.36,-478.4 299.63,-478.4 299.63,-478.4 305.63,-478.4 311.63,-484.4 311.63,-490.4 311.63,-490.4 311.63,-502.88 311.63,-502.88 311.63,-508.88 305.63,-514.88 299.63,-514.88"/>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-491.84" font-family="Arial" font-size="16.00" fill="#182e3e">Candidate policy change</text>
+</g>
+<!-- history&#45;&gt;candidate -->
+<g id="edge1" class="edge">
+<title>history&#45;&gt;candidate</title>
+<path fill="none" stroke="#688297" d="M212.49,-560.97C212.49,-549.19 212.49,-535.45 212.49,-523.79"/>
+<polygon fill="#688297" stroke="#688297" points="214.94,-523.85 212.49,-516.85 210.04,-523.85 214.94,-523.85"/>
+<text xml:space="preserve" text-anchor="middle" x="263.2" y="-534.48" font-family="Arial" font-size="12.00" fill="#314e63">suggest adaptation</text>
+</g>
+<!-- evaluation -->
+<g id="node3" class="node">
+<title>evaluation</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M316.98,-417.6C316.98,-417.6 108,-417.6 108,-417.6 102,-417.6 96,-411.6 96,-405.6 96,-405.6 96,-373.92 96,-373.92 96,-367.92 102,-361.92 108,-361.92 108,-361.92 316.98,-361.92 316.98,-361.92 322.98,-361.92 328.98,-367.92 328.98,-373.92 328.98,-373.92 328.98,-405.6 328.98,-405.6 328.98,-411.6 322.98,-417.6 316.98,-417.6"/>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-394.56" font-family="Arial" font-size="16.00" fill="#182e3e">Bounded evaluation / shadow</text>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-375.36" font-family="Arial" font-size="16.00" fill="#182e3e">context</text>
+</g>
+<!-- candidate&#45;&gt;evaluation -->
+<g id="edge2" class="edge">
+<title>candidate&#45;&gt;evaluation</title>
+<path fill="none" stroke="#688297" d="M212.49,-478.32C212.49,-464.22 212.49,-443.85 212.49,-426.31"/>
+<polygon fill="#688297" stroke="#688297" points="214.94,-426.47 212.49,-419.47 210.04,-426.47 214.94,-426.47"/>
+<text xml:space="preserve" text-anchor="middle" x="264.19" y="-451.6" font-family="Arial" font-size="12.00" fill="#314e63">no automatic active</text>
+<text xml:space="preserve" text-anchor="middle" x="264.19" y="-437.2" font-family="Arial" font-size="12.00" fill="#314e63">authority</text>
+</g>
+<!-- gate -->
+<g id="node4" class="node">
+<title>gate</title>
+<polygon fill="#f6f2e9" stroke="#8098a9" points="212.49,-315.52 0,-259.84 212.49,-204.16 424.99,-259.84 212.49,-315.52"/>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-264.64" font-family="Arial" font-size="16.00" fill="#182e3e">Stable safety and authority</text>
+<text xml:space="preserve" text-anchor="middle" x="212.49" y="-245.44" font-family="Arial" font-size="16.00" fill="#182e3e">gates</text>
+</g>
+<!-- evaluation&#45;&gt;gate -->
+<g id="edge3" class="edge">
+<title>evaluation&#45;&gt;gate</title>
+<path fill="none" stroke="#688297" d="M212.49,-361.63C212.49,-350.58 212.49,-337.3 212.49,-324.06"/>
+<polygon fill="#688297" stroke="#688297" points="214.94,-324.36 212.49,-317.36 210.04,-324.36 214.94,-324.36"/>
+<text xml:space="preserve" text-anchor="middle" x="269.21" y="-335.12" font-family="Arial" font-size="12.00" fill="#314e63">evidence and lineage</text>
+</g>
+<!-- active -->
+<g id="node5" class="node">
+<title>active</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M171.39,-157.76C171.39,-157.76 25.6,-157.76 25.6,-157.76 19.6,-157.76 13.6,-151.76 13.6,-145.76 13.6,-145.76 13.6,-114.08 13.6,-114.08 13.6,-108.08 19.6,-102.08 25.6,-102.08 25.6,-102.08 171.39,-102.08 171.39,-102.08 177.39,-102.08 183.39,-108.08 183.39,-114.08 183.39,-114.08 183.39,-145.76 183.39,-145.76 183.39,-151.76 177.39,-157.76 171.39,-157.76"/>
+<text xml:space="preserve" text-anchor="middle" x="98.49" y="-134.72" font-family="Arial" font-size="16.00" fill="#182e3e">Promoted only in the</text>
+<text xml:space="preserve" text-anchor="middle" x="98.49" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">permitted scope</text>
+</g>
+<!-- gate&#45;&gt;active -->
+<g id="edge4" class="edge">
+<title>gate&#45;&gt;active</title>
+<path fill="none" stroke="#688297" d="M159.51,-217.73C139.48,-202.18 121.41,-188.16 121.41,-188.16 121.41,-188.16 117.31,-177.92 112.58,-166.1"/>
+<polygon fill="#688297" stroke="#688297" points="114.86,-165.19 109.98,-159.6 110.31,-167.01 114.86,-165.19"/>
+<text xml:space="preserve" text-anchor="middle" x="186.45" y="-177.36" font-family="Arial" font-size="12.00" fill="#314e63">required conditions pass</text>
+</g>
+<!-- reject -->
+<g id="node6" class="node">
+<title>reject</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M365.71,-157.76C365.71,-157.76 217.27,-157.76 217.27,-157.76 211.27,-157.76 205.27,-151.76 205.27,-145.76 205.27,-145.76 205.27,-114.08 205.27,-114.08 205.27,-108.08 211.27,-102.08 217.27,-102.08 217.27,-102.08 365.71,-102.08 365.71,-102.08 371.71,-102.08 377.71,-108.08 377.71,-114.08 377.71,-114.08 377.71,-145.76 377.71,-145.76 377.71,-151.76 371.71,-157.76 365.71,-157.76"/>
+<text xml:space="preserve" text-anchor="middle" x="291.49" y="-134.72" font-family="Arial" font-size="16.00" fill="#182e3e">Reject / revise / keep</text>
+<text xml:space="preserve" text-anchor="middle" x="291.49" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">candidate status</text>
+</g>
+<!-- gate&#45;&gt;reject -->
+<g id="edge5" class="edge">
+<title>gate&#45;&gt;reject</title>
+<path fill="none" stroke="#688297" d="M241.69,-211.57C251.19,-196.18 261.56,-179.4 270.36,-165.15"/>
+<polygon fill="#688297" stroke="#688297" points="272.41,-166.48 274.01,-159.23 268.24,-163.9 272.41,-166.48"/>
+<text xml:space="preserve" text-anchor="middle" x="332.73" y="-177.36" font-family="Arial" font-size="12.00" fill="#314e63">conditions not established</text>
+</g>
+<!-- target -->
+<g id="node7" class="node">
+<title>target</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M183.85,-55.68C183.85,-55.68 13.14,-55.68 13.14,-55.68 7.14,-55.68 1.14,-49.68 1.14,-43.68 1.14,-43.68 1.14,-12 1.14,-12 1.14,-6 7.14,0 13.14,0 13.14,0 183.85,0 183.85,0 189.85,0 195.85,-6 195.85,-12 195.85,-12 195.85,-43.68 195.85,-43.68 195.85,-49.68 189.85,-55.68 183.85,-55.68"/>
+<text xml:space="preserve" text-anchor="middle" x="98.49" y="-32.64" font-family="Arial" font-size="16.00" fill="#182e3e">Action authorization and</text>
+<text xml:space="preserve" text-anchor="middle" x="98.49" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">target checks still apply</text>
+</g>
+<!-- active&#45;&gt;target -->
+<g id="edge6" class="edge">
+<title>active&#45;&gt;target</title>
+<path fill="none" stroke="#688297" d="M98.49,-101.84C98.49,-90.27 98.49,-76.61 98.49,-64.25"/>
+<polygon fill="#688297" stroke="#688297" points="100.94,-64.46 98.49,-57.46 96.04,-64.46 100.94,-64.46"/>
+<text xml:space="preserve" text-anchor="middle" x="175.2" y="-75.28" font-family="Arial" font-size="12.00" fill="#314e63">no bypass of local admission</text>
+</g>
+</g>
+</svg>

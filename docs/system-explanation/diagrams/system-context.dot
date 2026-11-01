@@ -1,0 +1,17 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"workload" [label="Managed workloads"];
+"kernel" [label="Linux observation and\ncontrol"];
+"node" [label="Local K-ARGUS\nresponsibilities"];
+"peer" [label="Other participating nodes"];
+"operator" [label="Operator and approved policy"];
+"effect" [label="Independently observed\neffects"];
+"workload" -> "kernel" [label="activity and syscalls"];
+"kernel" -> "node" [label="observations"];
+"peer" -> "node" [label="remote evidence through\nvalidation"];
+"operator" -> "node" [label="declared policy and managed\nscope"];
+"node" -> "kernel" [label="only admitted bounded\nactions"];
+"kernel" -> "effect" [label="actual state and behavior"];
+}

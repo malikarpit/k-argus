@@ -1,0 +1,18 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"kernel" [label="Zone 0: Kernel observation"];
+"broker" [label="Zone 1: Broker and evidence\nboundary"];
+"analysis" [label="Zone 2: Unprivileged\nanalysis"];
+"issuer" [label="Zone 3: Independent\nauthorization"];
+"target" [label="Zone 3: Local target\nadmission"];
+"adapter" [label="Scoped action adapter"];
+"oracle" [label="Independent effect\nobservation"];
+"kernel" -> "broker" [label="local record"];
+"broker" -> "analysis" [label="admitted evidence"];
+"analysis" -> "issuer" [label="proposal: zero authority"];
+"issuer" -> "target" [label="limited capability"];
+"target" -> "adapter" [label="only if current checks admit"];
+"adapter" -> "oracle" [label="attempt versus confirmed\neffect"];
+}

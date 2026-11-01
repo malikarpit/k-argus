@@ -1,0 +1,20 @@
+digraph G {
+graph [rankdir=LR, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"index" [label="19: Optional reference"];
+"alg" [label="20: Algorithm procedures"];
+"proof" [label="21: ATMS and proof"];
+"control" [label="22: CRHC and shields"];
+"strategy" [label="23: Strategic adaptation"];
+"graphs" [label="24: Graph families"];
+"kernel" [label="25: Kernel fast paths"];
+"identity" [label="26: Identity lifecycle"];
+"index" -> "alg" [label="look up when needed"];
+"index" -> "proof" [label="look up when needed"];
+"index" -> "control" [label="look up when needed"];
+"index" -> "strategy" [label="look up when needed"];
+"index" -> "graphs" [label="look up when needed"];
+"index" -> "kernel" [label="look up when needed"];
+"index" -> "identity" [label="look up when needed"];
+}

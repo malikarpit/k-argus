@@ -1,0 +1,73 @@
+<svg role="img" aria-label="Five coordinates identify a process instance" width="786pt" height="136pt"
+ viewBox="0.00 0.00 786.00 136.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 119.8)">
+<title>Five coordinates identify a process instance</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-119.8 770.51,-119.8 770.51,15.84 -15.84,15.84"/>
+<!-- boot -->
+<g id="node1" class="node">
+<title>boot</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M134.66,-103.96C134.66,-103.96 12,-103.96 12,-103.96 6,-103.96 0,-97.96 0,-91.96 0,-91.96 0,-79.48 0,-79.48 0,-73.48 6,-67.48 12,-67.48 12,-67.48 134.66,-67.48 134.66,-67.48 140.66,-67.48 146.66,-73.48 146.66,-79.48 146.66,-79.48 146.66,-91.96 146.66,-91.96 146.66,-97.96 140.66,-103.96 134.66,-103.96"/>
+<text xml:space="preserve" text-anchor="middle" x="73.33" y="-80.92" font-family="Arial" font-size="16.00" fill="#182e3e">Host boot identity</text>
+</g>
+<!-- anchor -->
+<g id="node6" class="node">
+<title>anchor</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M478.24,-36.48C478.24,-36.48 308.43,-36.48 308.43,-36.48 302.43,-36.48 296.43,-30.48 296.43,-24.48 296.43,-24.48 296.43,-12 296.43,-12 296.43,-6 302.43,0 308.43,0 308.43,0 478.24,0 478.24,0 484.24,0 490.24,-6 490.24,-12 490.24,-12 490.24,-24.48 490.24,-24.48 490.24,-30.48 484.24,-36.48 478.24,-36.48"/>
+<text xml:space="preserve" text-anchor="middle" x="393.33" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">Bound process instance</text>
+</g>
+<!-- boot&#45;&gt;anchor -->
+<g id="edge1" class="edge">
+<title>boot&#45;&gt;anchor</title>
+<path fill="none" stroke="#688297" d="M147.03,-69.59C153.31,-68.3 157.33,-67.48 157.33,-67.48 157.33,-67.48 233.15,-51.98 298.84,-38.55"/>
+<polygon fill="#688297" stroke="#688297" points="298.94,-41.03 305.31,-37.23 297.96,-36.23 298.94,-41.03"/>
+</g>
+<!-- cgroup -->
+<g id="node2" class="node">
+<title>cgroup</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M283.88,-103.96C283.88,-103.96 180.78,-103.96 180.78,-103.96 174.78,-103.96 168.78,-97.96 168.78,-91.96 168.78,-91.96 168.78,-79.48 168.78,-79.48 168.78,-73.48 174.78,-67.48 180.78,-67.48 180.78,-67.48 283.88,-67.48 283.88,-67.48 289.88,-67.48 295.88,-73.48 295.88,-79.48 295.88,-79.48 295.88,-91.96 295.88,-91.96 295.88,-97.96 289.88,-103.96 283.88,-103.96"/>
+<text xml:space="preserve" text-anchor="middle" x="232.33" y="-80.92" font-family="Arial" font-size="16.00" fill="#182e3e">cgroup identity</text>
+</g>
+<!-- cgroup&#45;&gt;anchor -->
+<g id="edge2" class="edge">
+<title>cgroup&#45;&gt;anchor</title>
+<path fill="none" stroke="#688297" d="M275.9,-67C296.3,-58.7 320.75,-48.76 342.04,-40.1"/>
+<polygon fill="#688297" stroke="#688297" points="342.77,-42.45 348.33,-37.54 340.92,-37.91 342.77,-42.45"/>
+</g>
+<!-- birth -->
+<g id="node3" class="node">
+<title>birth</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M456.87,-103.96C456.87,-103.96 329.79,-103.96 329.79,-103.96 323.79,-103.96 317.79,-97.96 317.79,-91.96 317.79,-91.96 317.79,-79.48 317.79,-79.48 317.79,-73.48 323.79,-67.48 329.79,-67.48 329.79,-67.48 456.87,-67.48 456.87,-67.48 462.87,-67.48 468.87,-73.48 468.87,-79.48 468.87,-79.48 468.87,-91.96 468.87,-91.96 468.87,-97.96 462.87,-103.96 456.87,-103.96"/>
+<text xml:space="preserve" text-anchor="middle" x="393.33" y="-80.92" font-family="Arial" font-size="16.00" fill="#182e3e">Process birth time</text>
+</g>
+<!-- birth&#45;&gt;anchor -->
+<g id="edge3" class="edge">
+<title>birth&#45;&gt;anchor</title>
+<path fill="none" stroke="#688297" d="M393.33,-67.17C393.33,-60.42 393.33,-52.56 393.33,-45.18"/>
+<polygon fill="#688297" stroke="#688297" points="395.78,-45.35 393.33,-38.35 390.88,-45.35 395.78,-45.35"/>
+</g>
+<!-- pid -->
+<g id="node4" class="node">
+<title>pid</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M565.86,-103.96C565.86,-103.96 502.8,-103.96 502.8,-103.96 496.8,-103.96 490.8,-97.96 490.8,-91.96 490.8,-91.96 490.8,-79.48 490.8,-79.48 490.8,-73.48 496.8,-67.48 502.8,-67.48 502.8,-67.48 565.86,-67.48 565.86,-67.48 571.86,-67.48 577.86,-73.48 577.86,-79.48 577.86,-79.48 577.86,-91.96 577.86,-91.96 577.86,-97.96 571.86,-103.96 565.86,-103.96"/>
+<text xml:space="preserve" text-anchor="middle" x="534.33" y="-80.92" font-family="Arial" font-size="16.00" fill="#182e3e">Host PID</text>
+</g>
+<!-- pid&#45;&gt;anchor -->
+<g id="edge4" class="edge">
+<title>pid&#45;&gt;anchor</title>
+<path fill="none" stroke="#688297" d="M496.18,-67C478.62,-58.85 457.65,-49.11 439.24,-40.56"/>
+<polygon fill="#688297" stroke="#688297" points="440.27,-38.34 432.89,-37.61 438.21,-42.78 440.27,-38.34"/>
+</g>
+<!-- namespace -->
+<g id="node5" class="node">
+<title>namespace</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M742.67,-103.96C742.67,-103.96 612,-103.96 612,-103.96 606,-103.96 600,-97.96 600,-91.96 600,-91.96 600,-79.48 600,-79.48 600,-73.48 606,-67.48 612,-67.48 612,-67.48 742.67,-67.48 742.67,-67.48 748.67,-67.48 754.67,-73.48 754.67,-79.48 754.67,-79.48 754.67,-91.96 754.67,-91.96 754.67,-97.96 748.67,-103.96 742.67,-103.96"/>
+<text xml:space="preserve" text-anchor="middle" x="677.33" y="-80.92" font-family="Arial" font-size="16.00" fill="#182e3e">Mount namespace</text>
+</g>
+<!-- namespace&#45;&gt;anchor -->
+<g id="edge5" class="edge">
+<title>namespace&#45;&gt;anchor</title>
+<path fill="none" stroke="#688297" d="M600.48,-67C562.75,-58.3 517.19,-47.8 478.41,-38.86"/>
+<polygon fill="#688297" stroke="#688297" points="479.09,-36.5 471.72,-37.31 477.99,-41.27 479.09,-36.5"/>
+</g>
+</g>
+</svg>

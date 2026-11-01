@@ -1,0 +1,16 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"payload" [label="Attributed evidence payload"];
+"signer" [label="Approved signing boundary"];
+"envelope" [label="Envelope: payload and\nsignatures"];
+"verify" [label="Expected signer and\nbyte-integrity check"];
+"assessment" [label="Separate content, scope,\nfreshness, and support\nassessment"];
+"authority" [label="Separate authorization and\ntarget admission"];
+"payload" -> "signer" [label="statement bytes"];
+"signer" -> "envelope" [label="signature"];
+"envelope" -> "verify" [label="received statement"];
+"verify" -> "assessment" [label="valid signature is not truth"];
+"assessment" -> "authority" [label="evidence is not permission"];
+}

@@ -1,0 +1,130 @@
+<svg role="img" aria-label="P1-P13 responsibility map: semantic safety plus empirical validation" width="447pt" height="754pt"
+ viewBox="0.00 0.00 447.00 754.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(15.84 738.08)">
+<title>P1-P13 responsibility map: semantic safety plus empirical validation</title><desc>Conceptual design view. Read the accompanying chapter for edge semantics and proof limits.</desc>
+<polygon fill="white" stroke="none" points="-15.84,15.84 -15.84,-738.08 431.51,-738.08 431.51,15.84 -15.84,15.84"/>
+<!-- evidence -->
+<g id="node1" class="node">
+<title>evidence</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M195.16,-722.24C195.16,-722.24 36.02,-722.24 36.02,-722.24 30.02,-722.24 24.02,-716.24 24.02,-710.24 24.02,-710.24 24.02,-697.76 24.02,-697.76 24.02,-691.76 30.02,-685.76 36.02,-685.76 36.02,-685.76 195.16,-685.76 195.16,-685.76 201.16,-685.76 207.16,-691.76 207.16,-697.76 207.16,-697.76 207.16,-710.24 207.16,-710.24 207.16,-716.24 201.16,-722.24 195.16,-722.24"/>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-699.2" font-family="Arial" font-size="16.00" fill="#182e3e">P1: Evidence meaning</text>
+</g>
+<!-- support -->
+<g id="node2" class="node">
+<title>support</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M213.4,-639.36C213.4,-639.36 17.78,-639.36 17.78,-639.36 11.78,-639.36 5.78,-633.36 5.78,-627.36 5.78,-627.36 5.78,-595.68 5.78,-595.68 5.78,-589.68 11.78,-583.68 17.78,-583.68 17.78,-583.68 213.4,-583.68 213.4,-583.68 219.4,-583.68 225.4,-589.68 225.4,-595.68 225.4,-595.68 225.4,-627.36 225.4,-627.36 225.4,-633.36 219.4,-639.36 213.4,-639.36"/>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-616.32" font-family="Arial" font-size="16.00" fill="#182e3e">P2&#45;P3: Scoped support and</text>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-597.12" font-family="Arial" font-size="16.00" fill="#182e3e">projection</text>
+</g>
+<!-- evidence&#45;&gt;support -->
+<g id="edge1" class="edge">
+<title>evidence&#45;&gt;support</title>
+<path fill="none" stroke="#688297" d="M115.59,-685.55C115.59,-674.85 115.59,-660.77 115.59,-647.82"/>
+<polygon fill="#688297" stroke="#688297" points="118.04,-648.04 115.59,-641.04 113.14,-648.04 118.04,-648.04"/>
+<text xml:space="preserve" text-anchor="middle" x="152.28" y="-658.96" font-family="Arial" font-size="12.00" fill="#314e63">stable objects</text>
+</g>
+<!-- consequence -->
+<g id="node3" class="node">
+<title>consequence</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M219.18,-522.88C219.18,-522.88 12,-522.88 12,-522.88 6,-522.88 0,-516.88 0,-510.88 0,-510.88 0,-498.4 0,-498.4 0,-492.4 6,-486.4 12,-486.4 12,-486.4 219.18,-486.4 219.18,-486.4 225.18,-486.4 231.18,-492.4 231.18,-498.4 231.18,-498.4 231.18,-510.88 231.18,-510.88 231.18,-516.88 225.18,-522.88 219.18,-522.88"/>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-499.84" font-family="Arial" font-size="16.00" fill="#182e3e">P4: Response consequences</text>
+</g>
+<!-- support&#45;&gt;consequence -->
+<g id="edge2" class="edge">
+<title>support&#45;&gt;consequence</title>
+<path fill="none" stroke="#688297" d="M115.59,-583.24C115.59,-567.26 115.59,-547.2 115.59,-531.48"/>
+<polygon fill="#688297" stroke="#688297" points="118.04,-531.76 115.59,-524.76 113.14,-531.76 118.04,-531.76"/>
+<text xml:space="preserve" text-anchor="middle" x="171.3" y="-556.88" font-family="Arial" font-size="12.00" fill="#314e63">qualified support and</text>
+<text xml:space="preserve" text-anchor="middle" x="171.3" y="-542.48" font-family="Arial" font-size="12.00" fill="#314e63">dependencies</text>
+</g>
+<!-- authority -->
+<g id="node4" class="node">
+<title>authority</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M186.27,-440C186.27,-440 44.91,-440 44.91,-440 38.91,-440 32.91,-434 32.91,-428 32.91,-428 32.91,-396.32 32.91,-396.32 32.91,-390.32 38.91,-384.32 44.91,-384.32 44.91,-384.32 186.27,-384.32 186.27,-384.32 192.27,-384.32 198.27,-390.32 198.27,-396.32 198.27,-396.32 198.27,-428 198.27,-428 198.27,-434 192.27,-440 186.27,-440"/>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-416.96" font-family="Arial" font-size="16.00" fill="#182e3e">P5: Capabilities and</text>
+<text xml:space="preserve" text-anchor="middle" x="115.59" y="-397.76" font-family="Arial" font-size="16.00" fill="#182e3e">recovery</text>
+</g>
+<!-- consequence&#45;&gt;authority -->
+<g id="edge3" class="edge">
+<title>consequence&#45;&gt;authority</title>
+<path fill="none" stroke="#688297" d="M115.59,-486.19C115.59,-475.49 115.59,-461.41 115.59,-448.46"/>
+<polygon fill="#688297" stroke="#688297" points="118.04,-448.68 115.59,-441.68 113.14,-448.68 118.04,-448.68"/>
+<text xml:space="preserve" text-anchor="middle" x="174.96" y="-459.6" font-family="Arial" font-size="12.00" fill="#314e63">proposal, not authority</text>
+</g>
+<!-- composition -->
+<g id="node6" class="node">
+<title>composition</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M290.93,-323.52C290.93,-323.52 128.25,-323.52 128.25,-323.52 122.25,-323.52 116.25,-317.52 116.25,-311.52 116.25,-311.52 116.25,-299.04 116.25,-299.04 116.25,-293.04 122.25,-287.04 128.25,-287.04 128.25,-287.04 290.93,-287.04 290.93,-287.04 296.93,-287.04 302.93,-293.04 302.93,-299.04 302.93,-299.04 302.93,-311.52 302.93,-311.52 302.93,-317.52 296.93,-323.52 290.93,-323.52"/>
+<text xml:space="preserve" text-anchor="middle" x="209.59" y="-300.48" font-family="Arial" font-size="16.00" fill="#182e3e">P7: Safety composition</text>
+</g>
+<!-- authority&#45;&gt;composition -->
+<g id="edge5" class="edge">
+<title>authority&#45;&gt;composition</title>
+<path fill="none" stroke="#688297" d="M130.7,-384.08C142.02,-363.79 155.55,-339.52 155.55,-339.52 155.55,-339.52 163.79,-334.45 173.83,-328.28"/>
+<polygon fill="#688297" stroke="#688297" points="175.02,-330.42 179.7,-324.67 172.45,-326.25 175.02,-330.42"/>
+<text xml:space="preserve" text-anchor="middle" x="196.57" y="-350.32" font-family="Arial" font-size="12.00" fill="#314e63">local admission</text>
+</g>
+<!-- distributed -->
+<g id="node5" class="node">
+<title>distributed</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M375.15,-430.4C375.15,-430.4 232.04,-430.4 232.04,-430.4 226.04,-430.4 220.04,-424.4 220.04,-418.4 220.04,-418.4 220.04,-405.92 220.04,-405.92 220.04,-399.92 226.04,-393.92 232.04,-393.92 232.04,-393.92 375.15,-393.92 375.15,-393.92 381.15,-393.92 387.15,-399.92 387.15,-405.92 387.15,-405.92 387.15,-418.4 387.15,-418.4 387.15,-424.4 381.15,-430.4 375.15,-430.4"/>
+<text xml:space="preserve" text-anchor="middle" x="303.59" y="-407.36" font-family="Arial" font-size="16.00" fill="#182e3e">P6: Distributed state</text>
+</g>
+<!-- distributed&#45;&gt;composition -->
+<g id="edge4" class="edge">
+<title>distributed&#45;&gt;composition</title>
+<path fill="none" stroke="#688297" d="M288.51,-393.45C270.45,-372.24 242.59,-339.52 242.59,-339.52 242.59,-339.52 238.24,-335.13 232.69,-329.55"/>
+<polygon fill="#688297" stroke="#688297" points="234.6,-327.99 227.93,-324.75 231.12,-331.45 234.6,-327.99"/>
+<text xml:space="preserve" text-anchor="middle" x="308.52" y="-357.52" font-family="Arial" font-size="12.00" fill="#314e63">identity, conflict,</text>
+<text xml:space="preserve" text-anchor="middle" x="308.52" y="-343.12" font-family="Arial" font-size="12.00" fill="#314e63">freshness</text>
+</g>
+<!-- adaptation -->
+<g id="node7" class="node">
+<title>adaptation</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M228.06,-240.64C228.06,-240.64 43.12,-240.64 43.12,-240.64 37.12,-240.64 31.12,-234.64 31.12,-228.64 31.12,-228.64 31.12,-216.16 31.12,-216.16 31.12,-210.16 37.12,-204.16 43.12,-204.16 43.12,-204.16 228.06,-204.16 228.06,-204.16 234.06,-204.16 240.06,-210.16 240.06,-216.16 240.06,-216.16 240.06,-228.64 240.06,-228.64 240.06,-234.64 234.06,-240.64 228.06,-240.64"/>
+<text xml:space="preserve" text-anchor="middle" x="135.59" y="-217.6" font-family="Arial" font-size="16.00" fill="#182e3e">P8: Safe policy adaptation</text>
+</g>
+<!-- composition&#45;&gt;adaptation -->
+<g id="edge6" class="edge">
+<title>composition&#45;&gt;adaptation</title>
+<path fill="none" stroke="#688297" d="M193.53,-286.73C182.87,-275.07 168.74,-259.63 157.1,-246.91"/>
+<polygon fill="#688297" stroke="#688297" points="159.17,-245.54 152.64,-242.03 155.56,-248.85 159.17,-245.54"/>
+<text xml:space="preserve" text-anchor="middle" x="220.38" y="-260.24" font-family="Arial" font-size="12.00" fill="#314e63">stable invariants</text>
+</g>
+<!-- continuity -->
+<g id="node8" class="node">
+<title>continuity</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M280.7,-157.76C280.7,-157.76 138.48,-157.76 138.48,-157.76 132.48,-157.76 126.48,-151.76 126.48,-145.76 126.48,-145.76 126.48,-114.08 126.48,-114.08 126.48,-108.08 132.48,-102.08 138.48,-102.08 138.48,-102.08 280.7,-102.08 280.7,-102.08 286.7,-102.08 292.7,-108.08 292.7,-114.08 292.7,-114.08 292.7,-145.76 292.7,-145.76 292.7,-151.76 286.7,-157.76 280.7,-157.76"/>
+<text xml:space="preserve" text-anchor="middle" x="209.59" y="-134.72" font-family="Arial" font-size="16.00" fill="#182e3e">P9: Global semantic</text>
+<text xml:space="preserve" text-anchor="middle" x="209.59" y="-115.52" font-family="Arial" font-size="16.00" fill="#182e3e">continuity</text>
+</g>
+<!-- composition&#45;&gt;continuity -->
+<g id="edge7" class="edge">
+<title>composition&#45;&gt;continuity</title>
+<path fill="none" stroke="#688297" d="M240.29,-286.69C254.2,-278.71 267.59,-271.04 267.59,-271.04 267.59,-271.04 267.59,-173.76 267.59,-173.76 267.59,-173.76 261.39,-169.18 253.05,-163.02"/>
+<polygon fill="#688297" stroke="#688297" points="254.63,-161.14 247.54,-158.95 251.72,-165.08 254.63,-161.14"/>
+<text xml:space="preserve" text-anchor="middle" x="341.63" y="-218.8" font-family="Arial" font-size="12.00" fill="#314e63">preserve across boundaries</text>
+</g>
+<!-- adaptation&#45;&gt;continuity -->
+<g id="edge8" class="edge">
+<title>adaptation&#45;&gt;continuity</title>
+<path fill="none" stroke="#688297" d="M136.68,-203.66C137.51,-190.12 138.51,-173.76 138.51,-173.76 138.51,-173.76 146.71,-168.82 157.54,-162.29"/>
+<polygon fill="#688297" stroke="#688297" points="158.55,-164.54 163.28,-158.83 156.02,-160.35 158.55,-164.54"/>
+<text xml:space="preserve" text-anchor="middle" x="202.55" y="-177.36" font-family="Arial" font-size="12.00" fill="#314e63">controlled policy lineage</text>
+</g>
+<!-- testing -->
+<g id="node9" class="node">
+<title>testing</title>
+<path fill="#eef3f6" stroke="#8098a9" d="M306.49,-55.68C306.49,-55.68 112.69,-55.68 112.69,-55.68 106.69,-55.68 100.69,-49.68 100.69,-43.68 100.69,-43.68 100.69,-12 100.69,-12 100.69,-6 106.69,0 112.69,0 112.69,0 306.49,0 306.49,0 312.49,0 318.49,-6 318.49,-12 318.49,-12 318.49,-43.68 318.49,-43.68 318.49,-49.68 312.49,-55.68 306.49,-55.68"/>
+<text xml:space="preserve" text-anchor="middle" x="209.59" y="-32.64" font-family="Arial" font-size="16.00" fill="#182e3e">P10&#45;P13: Adversarial, fault,</text>
+<text xml:space="preserve" text-anchor="middle" x="209.59" y="-13.44" font-family="Arial" font-size="16.00" fill="#182e3e">performance, research</text>
+</g>
+<!-- continuity&#45;&gt;testing -->
+<g id="edge9" class="edge">
+<title>continuity&#45;&gt;testing</title>
+<path fill="none" stroke="#688297" d="M209.59,-101.84C209.59,-90.27 209.59,-76.61 209.59,-64.25"/>
+<polygon fill="#688297" stroke="#688297" points="212.04,-64.46 209.59,-57.46 207.14,-64.46 212.04,-64.46"/>
+<text xml:space="preserve" text-anchor="middle" x="267.29" y="-75.28" font-family="Arial" font-size="12.00" fill="#314e63">claims need evidence</text>
+</g>
+</g>
+</svg>

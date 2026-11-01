@@ -1,0 +1,15 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"frontend" [label="Frontend accepts requests"];
+"jobs" [label="Jobs wait for processing"];
+"worker" [label="Managed worker: proposed\nrestriction"];
+"storage" [label="Storage service"];
+"timeouts" [label="Timeouts and retries may add\nload"];
+"frontend" -> "jobs" [label="submits jobs"];
+"jobs" -> "worker" [label="depends on processing\ncapacity"];
+"worker" -> "storage" [label="depends on data service"];
+"worker" -> "timeouts" [label="restriction may delay work"];
+"timeouts" -> "jobs" [label="retry feedback; conceptual\ndependency view"];
+}

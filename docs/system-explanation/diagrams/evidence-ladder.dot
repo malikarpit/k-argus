@@ -1,0 +1,14 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"e1" [label="E1: Exists and builds"];
+"e2" [label="E2: Component function\ntested"];
+"e3" [label="E3: Real end-to-end path in\ndeclared testbed"];
+"e4" [label="E4: Controlled repeated runs\nand manifests"];
+"e5" [label="E5: Comparative research\nwith valid baselines"];
+"e1" -> "e2" [label="behavioral tests"];
+"e2" -> "e3" [label="actual boundaries and effect\noracle"];
+"e3" -> "e4" [label="frozen protocol and\nrepetitions"];
+"e4" -> "e5" [label="fair comparisons and bounded\nclaims"];
+}

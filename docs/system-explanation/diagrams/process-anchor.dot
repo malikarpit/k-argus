@@ -1,0 +1,16 @@
+digraph G {
+graph [rankdir=TB, bgcolor="white", pad="0.22", nodesep="0.3", ranksep="0.43", splines=polyline, fontname="Arial"];
+node [shape=box, style="rounded,filled", fillcolor="#eef3f6", color="#8098a9", fontcolor="#182e3e", fontname="Arial", fontsize=16, margin="0.16,0.12"];
+edge [color="#688297", fontcolor="#314e63", fontname="Arial", fontsize=12, arrowsize=0.7];
+"boot" [label="Host boot identity"];
+"cgroup" [label="cgroup identity"];
+"birth" [label="Process birth time"];
+"pid" [label="Host PID"];
+"namespace" [label="Mount namespace"];
+"anchor" [label="Bound process instance"];
+"boot" -> "anchor" [label=""];
+"cgroup" -> "anchor" [label=""];
+"birth" -> "anchor" [label=""];
+"pid" -> "anchor" [label=""];
+"namespace" -> "anchor" [label=""];
+}
