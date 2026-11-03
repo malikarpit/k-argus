@@ -1,0 +1,66 @@
+{
+  "title": "K—ARGUS / Faculty Challenge Lab",
+  "mode": "OFFLINE COMPONENT EVIDENCE",
+  "cases": [
+    {
+      "id": "rogue_peer",
+      "number": "01",
+      "title": "A stranger joins the mesh",
+      "question": "What if a rogue node claims a valid peer identity?",
+      "setup": "An unenrolled or spoofed peer attempts to join an authenticated exchange.",
+      "expected": "Mutual peer identity checks reject admission.",
+      "faculty_line": "A TLS channel does not make a self-asserted identity trustworthy. Peer enrollment is independently checked.",
+      "limit": "Local two-node Rust test; not a production PKI or full-fleet penetration test."
+    },
+    {
+      "id": "key_revocation",
+      "number": "02",
+      "title": "A formerly trusted key returns",
+      "question": "What happens when a peer's signing key is rotated or revoked?",
+      "setup": "An old identity credential is tried after the peer's trust material changes.",
+      "expected": "Old or invalid signatures are refused while updated enrolled keys can be admitted.",
+      "faculty_line": "Trust is a lifecycle, not a permanent boolean. The enrolled key state matters at verification time.",
+      "limit": "Component fixture for rotation/revocation; not an operational key-distribution service."
+    },
+    {
+      "id": "immutable_relay",
+      "number": "03",
+      "title": "Evidence crosses a relay",
+      "question": "Can node B alter node A's observation before C receives it?",
+      "setup": "A local A → B → C relay carries a signed evidence object through an intermediate node.",
+      "expected": "Exact evidence bytes are preserved and no remote action authority is acquired.",
+      "faculty_line": "The mesh distributes a claim with provenance. Routing that claim must not transform it into permission to act.",
+      "limit": "Local daemon integration test; not three independent Linux hosts or fault domains."
+    },
+    {
+      "id": "expiry_gate",
+      "number": "04",
+      "title": "Old evidence arrives late",
+      "question": "What prevents an expired event from becoming a fresh alarm?",
+      "setup": "A relay encounters evidence past the validity gate during attempted transmission.",
+      "expected": "Expired evidence is withheld from live transmission.",
+      "faculty_line": "A correct signature does not make stale information timely or safe to act on.",
+      "limit": "Scoped relay test; cross-host clock leases and full production freshness integration remain open."
+    },
+    {
+      "id": "wrong_scope",
+      "number": "05",
+      "title": "A capability targets the wrong scope",
+      "question": "If upstream authority approves a proposal, can the target still refuse?",
+      "setup": "A dry-run action arrives with a scope that the target must not accept.",
+      "expected": "Target-side admission rejects the mis-scoped request.",
+      "faculty_line": "Authorization issuance and target admission are two separate trust decisions. Local veto is not optional.",
+      "limit": "Dry-run PEP rejection; no kernel containment effect was performed."
+    },
+    {
+      "id": "ack_vs_effect",
+      "number": "06",
+      "title": "A receipt is not a containment",
+      "question": "Does an ACK prove the target admitted or executed a response?",
+      "setup": "The protocol acknowledges a delivery, but the target retains its separate admission/effect boundary.",
+      "expected": "The test refuses to equate delivery acknowledgement with admission guarantee.",
+      "faculty_line": "The difference between message delivery, local admission and measured effect protects the entire evidence story.",
+      "limit": "Component dry-run semantics; no measured production enforcement effect."
+    }
+  ]
+}
