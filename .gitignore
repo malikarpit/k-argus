@@ -109,3 +109,12 @@ specs/Core_Problems/10_Problem_10_Adversarial_Component_Testing/
 specs/Core_Problems/11_Problem_11_Failure_and_Partition_Testing/
 specs/Core_Problems/12_Problem_12_Performance_and_Scalability/
 specs/Core_Problems/13_Problem_13_Empirical_Research_Evaluation/
+
+# Owner-approved Phase II agent plan; keep all other local agent material private.
+!/.agents/
+/.agents/*
+!/.agents/plans/
+/.agents/plans/*
+!/.agents/plans/phase-2-demo.md
+!/.agents/plans/phase-2-demo-guide.md
+!/.agents/plans/phase-2-demo-state.json
