@@ -28,7 +28,7 @@ impl PinnedBpfMapManager {
             fs::set_permissions(&base_dir, perms)?;
         }
 
-        let meta = fs::metadata(&base_dir)?;
+        let meta = fs::symlink_metadata(&base_dir)?;
         if !meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -46,10 +46,13 @@ impl PinnedBpfMapManager {
             }
         }
 
-        let lock_path = base_dir.join("pinned_maps.lock");
+        // bpffs accepts pinned BPF objects, not regular lock files. Lock the
+        // directory inode itself, keeping one writer without another pathname.
         let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).mode(0o600);
-        let lock_file = options.open(&lock_path)?;
+        options
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW);
+        let lock_file = options.open(&base_dir)?;
 
         #[cfg(unix)]
         {

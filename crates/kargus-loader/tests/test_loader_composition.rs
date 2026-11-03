@@ -68,6 +68,10 @@ fn test_pinned_map_manager_exclusive_locking() {
     // First manager acquires exclusive lock
     let manager1 = PinnedBpfMapManager::open_or_init(&pin_dir)
         .expect("First manager acquires exclusive advisory lock");
+    assert!(
+        !pin_dir.join("pinned_maps.lock").exists(),
+        "bpffs cannot hold ordinary lock files"
+    );
     assert_eq!(
         manager1.map_path("kargus_events"),
         pin_dir.join("kargus_events")
