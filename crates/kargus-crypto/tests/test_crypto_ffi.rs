@@ -315,11 +315,10 @@ fn test_batch_maximum_capacity_64() {
             message_len: msg.len(),
         });
         let mut results_overflow = [0i32; 65];
-        let outcome_overflow = kargus_verify_dsse_batch(items.as_ptr(), 65, results_overflow.as_mut_ptr());
+        let outcome_overflow =
+            kargus_verify_dsse_batch(items.as_ptr(), 65, results_overflow.as_mut_ptr());
         assert_eq!(outcome_overflow, KargusVerifyResult::BufferTooLarge as i32);
 
         kargus_verifying_key_destroy(key);
     }
 }
-
-

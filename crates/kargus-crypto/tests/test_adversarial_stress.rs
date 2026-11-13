@@ -300,11 +300,7 @@ fn test_adversarial_empty_payload_in_toto_semantics() {
             },
         ];
         let mut batch_results = [999i32; 3];
-        let outcome = kargus_verify_dsse_batch(
-            batch_items.as_ptr(),
-            3,
-            batch_results.as_mut_ptr(),
-        );
+        let outcome = kargus_verify_dsse_batch(batch_items.as_ptr(), 3, batch_results.as_mut_ptr());
         assert_eq!(outcome, KargusVerifyResult::Ok as i32);
         assert_eq!(batch_results[0], KargusVerifyResult::Ok as i32);
         assert_eq!(batch_results[1], KargusVerifyResult::Ok as i32);
@@ -397,7 +393,8 @@ fn test_adversarial_batch_boundary_cases() {
 
         // Boundary 7: count = usize::MAX (Integer overflow protection)
         let mut dummy_res = [999i32; 1];
-        let res_overflow = kargus_verify_dsse_batch(items_64.as_ptr(), usize::MAX, dummy_res.as_mut_ptr());
+        let res_overflow =
+            kargus_verify_dsse_batch(items_64.as_ptr(), usize::MAX, dummy_res.as_mut_ptr());
         assert_eq!(res_overflow, KargusVerifyResult::BufferTooLarge as i32);
 
         kargus_verifying_key_destroy(key_ptr);
@@ -603,7 +600,8 @@ fn test_adversarial_concurrent_stress() {
                             message_len: m.len(),
                         }];
                         let mut results = [999i32; 1];
-                        let outcome = kargus_verify_dsse_batch(items.as_ptr(), 1, results.as_mut_ptr());
+                        let outcome =
+                            kargus_verify_dsse_batch(items.as_ptr(), 1, results.as_mut_ptr());
                         assert_eq!(outcome, KargusVerifyResult::Ok as i32);
                         assert_eq!(results[0], KargusVerifyResult::Ok as i32);
                     }

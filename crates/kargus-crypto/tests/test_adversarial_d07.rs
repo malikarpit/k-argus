@@ -24,7 +24,10 @@ fn test_d07_adversarial_malformed_public_keys() {
             break;
         }
     }
-    assert!(found_fail, "Expected at least one non-decompressible point byte");
+    assert!(
+        found_fail,
+        "Expected at least one non-decompressible point byte"
+    );
 }
 
 #[test]
