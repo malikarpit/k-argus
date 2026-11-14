@@ -1,10 +1,10 @@
 {
-  "timestamp": "2026-10-31T14:29:34Z",
-  "total_suites": 57,
-  "total_tests": 235,
-  "passed": 235,
-  "failed": 0,
-  "duration_sec": 0.494037208998634,
+  "timestamp": "2026-11-14T14:43:52Z",
+  "total_suites": 124,
+  "total_tests": 454,
+  "passed": 452,
+  "failed": 2,
+  "duration_sec": 3.198171916999854,
   "suites": [
     {
       "file": "e2e/tier1_feature/test_f01_sec_audit.py",
@@ -12,7 +12,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 28.34774999973888,
+      "duration_ms": 11.313458002405241,
       "failures": []
     },
     {
@@ -21,7 +21,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 1.284042000406771,
+      "duration_ms": 0.9856669930741191,
       "failures": []
     },
     {
@@ -30,7 +30,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 1.014708999719005,
+      "duration_ms": 0.7502920052502304,
       "failures": []
     },
     {
@@ -39,7 +39,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.5560829995374661,
+      "duration_ms": 0.4248750046826899,
       "failures": []
     },
     {
@@ -48,7 +48,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.27445799969427753,
+      "duration_ms": 0.3497500147204846,
       "failures": []
     },
     {
@@ -57,7 +57,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.5620000010821968,
+      "duration_ms": 0.49020801088772714,
       "failures": []
     },
     {
@@ -66,7 +66,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 125.33162500039907,
+      "duration_ms": 102.01883298577741,
       "failures": []
     },
     {
@@ -75,7 +75,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 1.9083340012002736,
+      "duration_ms": 1.347499986877665,
       "failures": []
     },
     {
@@ -84,7 +84,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 8.78625000041211,
+      "duration_ms": 3.5648749908432364,
       "failures": []
     },
     {
@@ -93,7 +93,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 20.53808399978152,
+      "duration_ms": 19.54341700184159,
       "failures": []
     },
     {
@@ -102,7 +102,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 3.5726659989450127,
+      "duration_ms": 2.854291000403464,
       "failures": []
     },
     {
@@ -111,7 +111,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.313750000714208,
+      "duration_ms": 0.16804199549369514,
       "failures": []
     },
     {
@@ -120,7 +120,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 2.155791000404861,
+      "duration_ms": 1.9141249940730631,
       "failures": []
     },
     {
@@ -129,7 +129,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.4609160005202284,
+      "duration_ms": 0.3658749919850379,
       "failures": []
     },
     {
@@ -138,7 +138,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.3159580010105856,
+      "duration_ms": 0.17775001469999552,
       "failures": []
     },
     {
@@ -147,7 +147,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.5344999990484212,
+      "duration_ms": 0.11233301484026015,
       "failures": []
     },
     {
@@ -156,7 +156,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 33.101666000220575,
+      "duration_ms": 26.020083983894438,
       "failures": []
     },
     {
@@ -165,7 +165,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.4462080014491221,
+      "duration_ms": 0.25275000371038914,
       "failures": []
     },
     {
@@ -174,7 +174,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.3298339997854782,
+      "duration_ms": 0.25454198475927114,
       "failures": []
     },
     {
@@ -183,7 +183,587 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.2755409987003077,
+      "duration_ms": 0.24366701836697757,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d01_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 5.044291989179328,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d02_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 8.625582995591685,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d02_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 16.024167009163648,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d03_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.3945829996373504,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d03_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.035958994179964,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d04_d05.py",
+      "status": "PASS",
+      "passed": 16,
+      "failed": 0,
+      "total": 16,
+      "duration_ms": 22.112749982625246,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d04_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 4.820374975679442,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d04_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 22.360583010595292,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d05_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.1711669978685677,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d05_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.576041006250307,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d06.py",
+      "status": "PASS",
+      "passed": 10,
+      "failed": 0,
+      "total": 10,
+      "duration_ms": 1.8527499923948199,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d06_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.4229999796953052,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d07.py",
+      "status": "PASS",
+      "passed": 9,
+      "failed": 0,
+      "total": 9,
+      "duration_ms": 2.3406250111293048,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d07_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.8963749753311276,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d08.py",
+      "status": "PASS",
+      "passed": 13,
+      "failed": 0,
+      "total": 13,
+      "duration_ms": 9.028415981447324,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d08_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 6.768500024918467,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d09.py",
+      "status": "PASS",
+      "passed": 8,
+      "failed": 0,
+      "total": 8,
+      "duration_ms": 1.5932499954942614,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d09_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.305583009729162,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d09_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.1131250250618905,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d10_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.657374989008531,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d10_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.6882919881027192,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d11_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.1810419857501984,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d11_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.294874982908368,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d12.py",
+      "status": "PASS",
+      "passed": 7,
+      "failed": 0,
+      "total": 7,
+      "duration_ms": 1.6998749924823642,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d12_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 0.9734579944051802,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d12_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.505416992586106,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d13.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 1.9878340244758874,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d13_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.6087090189103037,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d14_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.6048749967012554,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d15.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 2.275542006827891,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d15_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.9988329731859267,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d16.py",
+      "status": "PASS",
+      "passed": 6,
+      "failed": 0,
+      "total": 6,
+      "duration_ms": 1.2709579896181822,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d16_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 340.5947920109611,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d17.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 5.356084002414718,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d17_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 6.053791992599145,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d17_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 6.486792000941932,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d18.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 2.8752080106642097,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d18_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 3.9867500017862767,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d18_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 3.4411669766996056,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d19.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 1.8619580077938735,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d19_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 3.1347920012194663,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d20_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.515000000130385,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d21_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.840874978573993,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d22.py",
+      "status": "PASS",
+      "passed": 6,
+      "failed": 0,
+      "total": 6,
+      "duration_ms": 62.004667008295655,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d22_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 4.801541974302381,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d22_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 8.983500010799617,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d23_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 0.43395900866016746,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d24.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 27.98879100009799,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d24_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 73.43729201238602,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d24_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 16.688125004293397,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d25.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 0.37174997851252556,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d25_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 4.8299580230377614,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d25_m3.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 138.79550001001917,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d25_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 6.721750018186867,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d25_m5.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 7.479082996724173,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d26.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 2.2739579726476222,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d26_m2.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 6.2864999927114695,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d26_m4.py",
+      "status": "FAIL",
+      "passed": 1,
+      "failed": 1,
+      "total": 2,
+      "duration_ms": 2.9468330030795187,
+      "failures": [
+        "test_d26_m4_bundle_manifest_and_m4_exit_gate: E2EAssertionError: [FAIL] Milestone M4 exit gate should be certified"
+      ]
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d26_m5.py",
+      "status": "FAIL",
+      "passed": 1,
+      "failed": 1,
+      "total": 2,
+      "duration_ms": 2.0341250055935234,
+      "failures": [
+        "test_d26_m5_audit_milestone_m4_and_m5_packets: E2EAssertionError: [FAIL] Milestone M4 packets should pass full audit\n  Expected: 'PASS'\n  Actual:   'FAIL'"
+      ]
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d27.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 5.761875014286488,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d27_m4.py",
+      "status": "PASS",
+      "passed": 2,
+      "failed": 0,
+      "total": 2,
+      "duration_ms": 1.8190410046372563,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d27_m5.py",
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "duration_ms": 7.133167004212737,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d28_m5.py",
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "duration_ms": 6.645667017437518,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier1_feature/test_tier1_phase2_d29_m5.py",
+      "status": "PASS",
+      "passed": 1,
+      "failed": 0,
+      "total": 1,
+      "duration_ms": 12.041666981531307,
       "failures": []
     },
     {
@@ -192,7 +772,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.519041999723413,
+      "duration_ms": 0.5752079887315631,
       "failures": []
     },
     {
@@ -201,7 +781,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.1918340003612684,
+      "duration_ms": 0.2117919793818146,
       "failures": []
     },
     {
@@ -210,7 +790,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.6279579993133666,
+      "duration_ms": 0.7934999885037541,
       "failures": []
     },
     {
@@ -219,7 +799,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.13504099842975847,
+      "duration_ms": 0.1298749994020909,
       "failures": []
     },
     {
@@ -228,7 +808,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.23020800108497497,
+      "duration_ms": 0.24029100313782692,
       "failures": []
     },
     {
@@ -237,7 +817,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.23637499907636084,
+      "duration_ms": 0.2160410222131759,
       "failures": []
     },
     {
@@ -246,7 +826,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 189.918416999717,
+      "duration_ms": 169.73774999496527,
       "failures": []
     },
     {
@@ -255,7 +835,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 1.1626670002442552,
+      "duration_ms": 1.0961249936372042,
       "failures": []
     },
     {
@@ -264,7 +844,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 13.449250000121538,
+      "duration_ms": 13.04758299374953,
       "failures": []
     },
     {
@@ -273,7 +853,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 1.0241250001854496,
+      "duration_ms": 0.6792919884901494,
       "failures": []
     },
     {
@@ -282,7 +862,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.23400000100082252,
+      "duration_ms": 0.2234170096926391,
       "failures": []
     },
     {
@@ -291,7 +871,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.2721250002650777,
+      "duration_ms": 0.27312501333653927,
       "failures": []
     },
     {
@@ -300,7 +880,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 2.7307910004310543,
+      "duration_ms": 3.390958998352289,
       "failures": []
     },
     {
@@ -309,7 +889,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 3.3576659989194013,
+      "duration_ms": 2.583916997537017,
       "failures": []
     },
     {
@@ -318,7 +898,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.2567080009612255,
+      "duration_ms": 0.22074999287724495,
       "failures": []
     },
     {
@@ -327,7 +907,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.19070800044573843,
+      "duration_ms": 0.16862500342540443,
       "failures": []
     },
     {
@@ -336,7 +916,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 4.830875001061941,
+      "duration_ms": 4.447916988283396,
       "failures": []
     },
     {
@@ -345,7 +925,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.3348339996591676,
+      "duration_ms": 0.31025000498630106,
       "failures": []
     },
     {
@@ -354,7 +934,7 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.13845800094713923,
+      "duration_ms": 0.11670897947624326,
       "failures": []
     },
     {
@@ -363,7 +943,16 @@
       "passed": 5,
       "failed": 0,
       "total": 5,
-      "duration_ms": 0.18529199951444753,
+      "duration_ms": 0.20620800205506384,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier2_boundary/test_tier2_phase2_boundaries.py",
+      "status": "PASS",
+      "passed": 10,
+      "failed": 0,
+      "total": 10,
+      "duration_ms": 144.50737499282695,
       "failures": []
     },
     {
@@ -372,7 +961,7 @@
       "passed": 3,
       "failed": 0,
       "total": 3,
-      "duration_ms": 0.707499999407446,
+      "duration_ms": 1.0745830077212304,
       "failures": []
     },
     {
@@ -381,7 +970,7 @@
       "passed": 3,
       "failed": 0,
       "total": 3,
-      "duration_ms": 0.22941699899092782,
+      "duration_ms": 0.3002909943461418,
       "failures": []
     },
     {
@@ -390,7 +979,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.23758300085319206,
+      "duration_ms": 0.22233399795368314,
       "failures": []
     },
     {
@@ -399,7 +988,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 1.5906669996184064,
+      "duration_ms": 1.8392920028418303,
       "failures": []
     },
     {
@@ -408,7 +997,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.3383329985808814,
+      "duration_ms": 0.2138339914381504,
       "failures": []
     },
     {
@@ -417,7 +1006,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.21229199955996592,
+      "duration_ms": 0.25029201060533524,
       "failures": []
     },
     {
@@ -426,7 +1015,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 32.86220800146111,
+      "duration_ms": 30.29208298539743,
       "failures": []
     },
     {
@@ -435,7 +1024,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.32174999978451524,
+      "duration_ms": 0.4435419978108257,
       "failures": []
     },
     {
@@ -444,7 +1033,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.7605419996252749,
+      "duration_ms": 0.8262080082204193,
       "failures": []
     },
     {
@@ -453,7 +1042,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.2795000000332948,
+      "duration_ms": 0.367375003406778,
       "failures": []
     },
     {
@@ -462,7 +1051,7 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.12845799938077107,
+      "duration_ms": 0.1301660086028278,
       "failures": []
     },
     {
@@ -471,7 +1060,16 @@
       "passed": 2,
       "failed": 0,
       "total": 2,
-      "duration_ms": 0.11066699880757369,
+      "duration_ms": 0.13441700139082968,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier3_cross_feature/test_tier3_phase2_cross_feature.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 3.8700830191373825,
       "failures": []
     },
     {
@@ -480,7 +1078,7 @@
       "passed": 3,
       "failed": 0,
       "total": 3,
-      "duration_ms": 0.7831250004528556,
+      "duration_ms": 1.2624579831026495,
       "failures": []
     },
     {
@@ -489,7 +1087,7 @@
       "passed": 3,
       "failed": 0,
       "total": 3,
-      "duration_ms": 1.2527919989224756,
+      "duration_ms": 2.63591599650681,
       "failures": []
     },
     {
@@ -498,7 +1096,7 @@
       "passed": 1,
       "failed": 0,
       "total": 1,
-      "duration_ms": 2.207875000749482,
+      "duration_ms": 2.509124984499067,
       "failures": []
     },
     {
@@ -507,7 +1105,7 @@
       "passed": 1,
       "failed": 0,
       "total": 1,
-      "duration_ms": 0.35074999868811574,
+      "duration_ms": 0.4716250114142895,
       "failures": []
     },
     {
@@ -516,7 +1114,16 @@
       "passed": 1,
       "failed": 0,
       "total": 1,
-      "duration_ms": 0.25204099983966444,
+      "duration_ms": 0.26120798429474235,
+      "failures": []
+    },
+    {
+      "file": "e2e/tier4_realworld/test_tier4_phase2_scenarios.py",
+      "status": "PASS",
+      "passed": 5,
+      "failed": 0,
+      "total": 5,
+      "duration_ms": 1714.774166001007,
       "failures": []
     }
   ]
