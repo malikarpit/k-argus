@@ -35,6 +35,7 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
 void kargus_bpf_set_callback(struct kargus_bpf_context *ctx, kargus_sample_cb cb, void *cb_ctx);
 int kargus_bpf_poll(struct kargus_bpf_context *ctx, int timeout_ms);
 int kargus_bpf_consume(struct kargus_bpf_context *ctx);
+int kargus_bpf_quiesce(struct kargus_bpf_context *ctx);
 unsigned long long kargus_bpf_get_drops(struct kargus_bpf_context *ctx);
 /* Checked measurement: 0 on success, negative errno on unavailable/error.
  * Writes *out only on success, including a genuinely measured zero.

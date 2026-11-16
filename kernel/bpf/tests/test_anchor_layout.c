@@ -127,6 +127,7 @@ int main(void) {
     assert(KARGUS_MMAP_FLAG_WX_VIOLATION == (1U << 0));
     assert(KARGUS_MMAP_FLAG_FILELESS == (1U << 1));
     assert(KARGUS_MMAP_FLAG_PATH_TRUNCATED == (1U << 2));
+    assert(KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE == (1U << 3));
     printf("    [PASS] ABI v2 constants and bitmask flags verified\n");
 
     printf("\n======================================================================\n");

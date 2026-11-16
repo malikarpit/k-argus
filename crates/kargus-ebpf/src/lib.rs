@@ -52,6 +52,7 @@ extern "C" {
         timeout_ms: std::os::raw::c_int,
     ) -> std::os::raw::c_int;
     fn kargus_bpf_consume(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
+    fn kargus_bpf_quiesce(ctx: *mut std::ffi::c_void) -> std::os::raw::c_int;
     fn kargus_bpf_get_drops_checked(
         ctx: *mut std::ffi::c_void,
         out: *mut u64,
@@ -116,6 +117,29 @@ pub struct BpfObserver {
 unsafe impl Send for BpfObserver {}
 
 impl BpfObserver {
+    /// Detaches the links owned by this observer while keeping its ring buffer open for draining.
+    pub fn quiesce(&mut self) -> Result<(), BpfObserverError> {
+        #[cfg(target_os = "linux")]
+        {
+            let result = unsafe { kargus_bpf_quiesce(self.raw_ctx) };
+            if result == 0 {
+                Ok(())
+            } else {
+                Err(BpfObserverError::InitFailed(format!(
+                    "BPF observer quiesce failed: {}",
+                    result
+                )))
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Err(BpfObserverError::Io(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "BPF observer quiesce requires Linux",
+            )))
+        }
+    }
+
     /// Loads only the exact exec LSM program without pinning or reusing pinned maps.
     ///
     /// This opt-in diagnostic profile requires Linux privileges and observes the
@@ -446,6 +470,15 @@ impl Drop for BpfObserver {
         #[cfg(target_os = "linux")]
         {
             if !self.raw_ctx.is_null() {
+                // Release this observer's pinned links before its descriptors.
+                // Early broker error returns must not leave a live producer.
+                let result = unsafe { kargus_bpf_quiesce(self.raw_ctx) };
+                if result < 0 {
+                    eprintln!(
+                        "component=kargus-ebpf error_code=PARTIAL_OR_UNKNOWN_EFFECT operation=drop_quiesce errno={}",
+                        -result
+                    );
+                }
                 unsafe { kargus_bpf_close(self.raw_ctx) };
                 self.raw_ctx = std::ptr::null_mut();
             }

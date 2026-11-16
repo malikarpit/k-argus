@@ -6,6 +6,7 @@ import ctypes
 import json
 from pathlib import Path
 import os
+import re
 import selectors
 import subprocess
 import tempfile
@@ -16,6 +17,12 @@ import hashlib
 
 ROOT=Path(__file__).resolve().parents[3]
 HEADER='\n#ifndef TEST_LIBBPF_H\n#define TEST_LIBBPF_H\n#include <stdbool.h>\n#include <stdarg.h>\n#include <stddef.h>\n#include <string.h>\nenum libbpf_print_level { LIBBPF_WARN, LIBBPF_INFO, LIBBPF_DEBUG };\nenum bpf_prog_type { BPF_PROG_TYPE_UNSPEC, BPF_PROG_TYPE_LSM = 29 };\nstruct bpf_object; struct bpf_program; struct bpf_map;\nstruct bpf_link; struct ring_buffer;\nstruct bpf_object_open_opts; struct ring_buffer_opts;\ntypedef int (*libbpf_print_fn_t)(enum libbpf_print_level, const char *, va_list);\nlibbpf_print_fn_t libbpf_set_print(libbpf_print_fn_t fn);\nstruct bpf_object *bpf_object__open_file(const char *, const struct bpf_object_open_opts *);\nint bpf_object__load(struct bpf_object *);\nvoid bpf_object__close(struct bpf_object *);\nstruct bpf_program *bpf_object__next_program(const struct bpf_object *, struct bpf_program *);\n#define bpf_object__for_each_program(p, o) \\\n for ((p)=bpf_object__next_program((o),NULL); (p); (p)=bpf_object__next_program((o),(p)))\nstruct bpf_program *bpf_object__find_program_by_name(const struct bpf_object *, const char *);\nconst char *bpf_program__name(const struct bpf_program *);\nconst char *bpf_program__section_name(const struct bpf_program *);\nenum bpf_prog_type bpf_program__type(const struct bpf_program *);\nint bpf_program__set_autoload(struct bpf_program *, bool);\nstruct bpf_link *bpf_program__attach(const struct bpf_program *);\nint bpf_link__destroy(struct bpf_link *);\nint bpf_link__pin(struct bpf_link *, const char *);\nstruct bpf_map *bpf_object__next_map(const struct bpf_object *, const struct bpf_map *);\n#define bpf_object__for_each_map(m, o) \\\n for ((m)=bpf_object__next_map((o),NULL); (m); (m)=bpf_object__next_map((o),(m)))\nstruct bpf_map *bpf_object__find_map_by_name(const struct bpf_object *, const char *);\nint bpf_object__find_map_fd_by_name(const struct bpf_object *, const char *);\nint bpf_map__set_pin_path(struct bpf_map *, const char *);\nconst char *bpf_map__pin_path(const struct bpf_map *);\nint bpf_map__pin(struct bpf_map *, const char *);\nstruct ring_buffer *ring_buffer__new(int, int (*)(void *,void *,size_t), void *, const struct ring_buffer_opts *);\nvoid ring_buffer__free(struct ring_buffer *);\nint ring_buffer__poll(struct ring_buffer *, int);\nint ring_buffer__consume(struct ring_buffer *);\nint libbpf_num_possible_cpus(void);\nint bpf_map_lookup_elem(int, const void *, void *);\n#endif\n'
+HEADER = HEADER.replace(
+    "int bpf_link__pin(struct bpf_link *, const char *);\n",
+    "int bpf_link__pin(struct bpf_link *, const char *);\n"
+    "const char *bpf_link__pin_path(const struct bpf_link *);\n"
+    "int bpf_link__unpin(struct bpf_link *);\n",
+)
 C_SOURCE=r'''
 #include <assert.h>
 #include <errno.h>
@@ -81,6 +88,12 @@ int bpf_map__pin(struct bpf_map*m,const char*n){(void)m;(void)n;NEVER();}
 struct ring_buffer *ring_buffer__new(int fd,int(*cb)(void*,void*,size_t),void*c,const struct ring_buffer_opts*o){(void)fd;(void)cb;(void)c;(void)o;NEVER();}
 void ring_buffer__free(struct ring_buffer*r){(void)r;NEVER();}
 '''
+C_SOURCE = C_SOURCE.replace(
+    "int bpf_link__pin(struct bpf_link*p,const char*n){(void)p;(void)n;NEVER();}\n",
+    "int bpf_link__pin(struct bpf_link*p,const char*n){(void)p;(void)n;NEVER();}\n"
+    "const char *bpf_link__pin_path(const struct bpf_link*p){(void)p;NEVER();}\n"
+    "int bpf_link__unpin(struct bpf_link*p){(void)p;NEVER();}\n",
+)
 
 def bounded(argv,cwd):
     p=subprocess.Popen(argv,cwd=cwd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
@@ -159,7 +172,12 @@ class BrokerTerminationStatus(unittest.TestCase):
         start = source.index("        if let Err(e) = poll_res {")
         end = source.index("        if last_drop_sample", start)
         branch = source[start:end]
-        tail = source[source.index("    let drop_count = observer.query_drop_count()"):]
+        tail_start = re.search(
+            r"\blet\s+drop_count\s*=\s*observer\s*\.\s*query_drop_count\s*\(\s*\)",
+            source,
+        )
+        self.assertIsNotNone(tail_start, "could not locate the formatted shutdown drop-count query")
+        tail = source[tail_start.start():]
         signature = source[source.index("fn main()"):].splitlines()[0]
         accounting = (ROOT / "crates/kargus-obs/src/backpressure.rs").read_text()
         cursor_start = accounting.index("#[derive(Debug)]\npub struct KernelDropCursor")
@@ -195,6 +213,8 @@ pub struct LossAccountingLedger {
     kernel_received:AtomicU64,kernel_drops:AtomicU64,
     kernel_drop_snapshot_records:AtomicU64,
     broker_validated:AtomicU64,broker_rejected:AtomicU64,
+    observation_scope_excluded:AtomicU64,
+    broker_queue_drops:AtomicU64,
     dedup_duplicates:AtomicU64,egress_sent:AtomicU64,egress_drops:AtomicU64,
     egress_rejected:AtomicU64,egress_abandoned:AtomicU64,egress_unknown:AtomicU64,
     mesh_egress_abandoned:AtomicU64,mesh_egress_unknown:AtomicU64
@@ -221,6 +241,8 @@ impl LossAccountingLedger {
    kernel_received:AtomicU64::new(1),kernel_drops:AtomicU64::new(0),
    kernel_drop_snapshot_records:AtomicU64::new(0),
    broker_validated:AtomicU64::new(1),broker_rejected:AtomicU64::new(0),
+   observation_scope_excluded:AtomicU64::new(0),
+   broker_queue_drops:AtomicU64::new(0),
    dedup_duplicates:AtomicU64::new(0),egress_sent:AtomicU64::new(0),
    egress_drops:AtomicU64::new(0),
    egress_rejected:AtomicU64::new(0),egress_abandoned:AtomicU64::new(0),egress_unknown:AtomicU64::new(0),

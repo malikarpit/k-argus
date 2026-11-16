@@ -841,6 +841,9 @@ int BPF_PROG(kargus_mmap_file, struct file *file, unsigned long reqprot,
         record->mmap_payload.mmap_flags |= KARGUS_MMAP_FLAG_WX_VIOLATION;
     }
 
+    /* mmap_file exposes reqprot/prot/flags but no requested address or length. */
+    record->mmap_payload.mmap_flags |= KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+
     if (file) {
         long path_len = bpf_d_path(&file->f_path, record->mmap_payload.path, sizeof(record->mmap_payload.path));
         if (path_len > 0) {
@@ -1066,13 +1069,11 @@ static __always_inline int scheduler_anchor(struct task_struct *task,
     struct task_struct *leader = BPF_CORE_READ(task, group_leader);
     if (!leader)
         return 0;
+    __builtin_memset(anchor, 0, sizeof(*anchor));
     __u64 birth = BPF_CORE_READ(leader, start_boottime);
     __u32 pid = BPF_CORE_READ(task, tgid);
     __u64 mount_ns = BPF_CORE_READ(task, nsproxy, mnt_ns, ns.inum);
     __u64 cgroup_id = BPF_CORE_READ(task, cgroups, dfl_cgrp, kn, id);
-    if (!birth || !pid || !mount_ns || !cgroup_id)
-        return 0; /* No invented birth, namespace or scope on incomplete reads. */
-    __builtin_memset(anchor, 0, sizeof(*anchor));
     anchor->host_pid = pid;
     anchor->pidfd_birth_nsec = birth;
     anchor->mnt_ns_id = mount_ns;
@@ -1086,6 +1087,8 @@ static __always_inline int scheduler_anchor(struct task_struct *task,
     anchor->reserved0 = (__u32)parent_birth;
     *(__u64 *)&anchor->cgroup_uuid[0] = cgroup_id;
     *(__u64 *)&anchor->cgroup_uuid[8] = parent_birth;
+    if (!birth || !pid || !mount_ns || !cgroup_id)
+        return 0; /* Preserve known fields for diagnostics; never invent missing identity. */
     return 1;
 }
 

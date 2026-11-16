@@ -41,6 +41,8 @@ int bpf_program__set_autoload(struct bpf_program *, bool);
 struct bpf_link *bpf_program__attach(const struct bpf_program *);
 int bpf_link__destroy(struct bpf_link *);
 int bpf_link__pin(struct bpf_link *, const char *);
+const char *bpf_link__pin_path(const struct bpf_link *);
+int bpf_link__unpin(struct bpf_link *);
 struct bpf_map *bpf_object__next_map(const struct bpf_object *, const struct bpf_map *);
 #define bpf_object__for_each_map(m, o) \
  for ((m)=bpf_object__next_map((o),NULL); (m); (m)=bpf_object__next_map((o),(m)))
@@ -70,7 +72,7 @@ extern struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *
 static const char *scenario;
 static bool legacy;
 static int opened, loaded, closed, attached, destroyed, rings, freed, cleared;
-static int pins, unlinks, env_reads, stats;
+static int pins, unpins, unlinks, env_reads, stats;
 struct bpf_program { const char *name, *section; enum bpf_prog_type type; bool autoload, configured; };
 struct bpf_map { const char *name, *pin; bool configured; };
 struct bpf_object { int unused; };
@@ -144,6 +146,8 @@ struct bpf_link *bpf_program__attach(const struct bpf_program *p) {
  links[i].index=i; links[i].live=true; return &links[i];
 }
 int bpf_link__destroy(struct bpf_link *l) { assert(l->live); l->live=false; destroyed++; return 0; }
+const char *bpf_link__pin_path(const struct bpf_link *l) { assert(l && l->live); return NULL; }
+int bpf_link__unpin(struct bpf_link *l) { assert(l && l->live); unpins++; return 0; }
 void bpf_object__close(struct bpf_object *o) { assert(o==&object); closed++; assert(closed==1); }
 int bpf_object__find_map_fd_by_name(const struct bpf_object *o,const char *n) {
  assert(o==&object && loaded);
@@ -163,7 +167,14 @@ void ring_buffer__free(struct ring_buffer *r) { assert(r==&ring && rings==1); fr
 int ring_buffer__poll(struct ring_buffer *r,int timeout) { assert(r==&ring && timeout==1); return 0; }
 int ring_buffer__consume(struct ring_buffer *r) { assert(r==&ring); return 0; }
 int libbpf_num_possible_cpus(void) { return 1; }
-int bpf_map_lookup_elem(int fd,const void *k,void *v) { (void)fd;(void)k;(void)v;return -1; }
+int bpf_map_lookup_elem(int fd,const void *k,void *v) {
+ (void)k;
+ if (is_case("quiesce")) {
+  assert(fd==12); unsigned long long *drop=(unsigned long long *)v;
+  drop[0]=0; drop[1]=0; return 0;
+ }
+ (void)v; return -1;
+}
 int bpf_map__pin(struct bpf_map *m,const char *p) { (void)m;(void)p;pins++;return 0; }
 int bpf_link__pin(struct bpf_link *l,const char *p) { (void)l;(void)p;pins++;return 0; }
 /* Intercept legacy libc effects too; the process cannot touch shared pin paths. */
@@ -192,17 +203,25 @@ int main(int argc,char **argv) {
  if (is_case("exec_initially_disabled")) programs[0].autoload=false;
  struct kargus_bpf_context *ctx=legacy ? kargus_bpf_init_with_pins("owned-object",NULL) :
    kargus_bpf_init_exec_only_no_pins(is_case("null_path") ? NULL : is_case("empty_path") ? "" : "owned-object");
- bool success=is_case("success") || is_case("exec_initially_disabled") || legacy;
+ bool success=is_case("success") || is_case("exec_initially_disabled") || is_case("quiesce") || legacy;
  assert((ctx!=NULL)==success);
  if (ctx) {
   assert(kargus_bpf_get_denied_map_fd(ctx)==(legacy?11:-1));
+  if (is_case("quiesce")) {
+   unsigned long long drops=999;
+   assert(kargus_bpf_quiesce(ctx)==0 && destroyed==attached);
+   assert(kargus_bpf_quiesce(ctx)==0 && destroyed==attached);
+   assert(kargus_bpf_consume(ctx)==0 && kargus_bpf_poll(ctx,1)==0);
+   assert(kargus_bpf_get_drops_checked(ctx,&drops)==0 && drops==0);
+   assert(rings==1 && freed==0 && closed==0);
+  }
   assert(kargus_bpf_consume(ctx)==0 && kargus_bpf_poll(ctx,1)==0);
   kargus_bpf_close(ctx);
  }
  assert(closed==(opened && !is_case("open_fail") ? 1 : 0));
  assert(destroyed==(attached && !is_case("attach_fail") ? attached : 0));
  assert(freed==rings);
- assert(!pins && !unlinks);
+ assert(!pins && !unpins && !unlinks);
  assert(legacy ? env_reads==1 && stats==1 : !env_reads && !stats);
  if (success) assert(loaded==1 && attached==(legacy?6:1) && rings==1);
  if (is_case("absent_exec") || is_case("wrong_section") || is_case("missing_section") ||
@@ -249,7 +268,7 @@ class ExecOnlyInitializerTests(unittest.TestCase):
         print(f"HOST_STUB_SCRATCH_BYTES={total}")
 
     def test_selective_no_pin_success_and_failure_cleanup(self):
-        for scenario in ["success", "exec_initially_disabled", "null_path", "empty_path",
+        for scenario in ["success", "exec_initially_disabled", "quiesce", "null_path", "empty_path",
                          "alloc_fail", "open_fail", "absent_exec",
                          "wrong_section", "missing_section", "wrong_type", "duplicate_exec",
                          "autoload_fail", "unknown_map_clear_fail", "unknown_map_stays_pinned",

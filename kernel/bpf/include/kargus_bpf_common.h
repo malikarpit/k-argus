@@ -58,6 +58,7 @@
 #define KARGUS_MMAP_FLAG_WX_VIOLATION     (1U << 0) /* Simultaneous PROT_WRITE | PROT_EXEC */
 #define KARGUS_MMAP_FLAG_FILELESS         (1U << 1) /* Anonymous or memfd_create mapping */
 #define KARGUS_MMAP_FLAG_PATH_TRUNCATED   (1U << 2) /* File path exceeded buffer capacity */
+#define KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE (1U << 3) /* mmap_file ABI provides no requested address or length */
 
 #ifndef PROT_READ
 #define PROT_READ  0x1

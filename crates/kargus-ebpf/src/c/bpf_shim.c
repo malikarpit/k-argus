@@ -216,6 +216,10 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
 rollback:
     for (int i = 0; i < KARGUS_HOOK_COUNT; i++) {
         if (kctx->links[i]) {
+            if (bpf_link__pin_path(kctx->links[i]) && bpf_link__unpin(kctx->links[i]) < 0) {
+                fprintf(stderr, "[BPF-SHIM] Rollback could not unpin owned link '%s': %s\n",
+                        g_link_pin_subpaths[i], strerror(errno));
+            }
             bpf_link__destroy(kctx->links[i]);
             kctx->links[i] = NULL;
         }
@@ -243,6 +247,24 @@ int kargus_bpf_poll(struct kargus_bpf_context *ctx, int timeout_ms) {
 int kargus_bpf_consume(struct kargus_bpf_context *ctx) {
     if (!ctx || !ctx->rb) return -EINVAL;
     return ring_buffer__consume(ctx->rb);
+}
+
+int kargus_bpf_quiesce(struct kargus_bpf_context *ctx) {
+    if (!ctx) return -EINVAL;
+    int first_error = 0;
+    for (int i = 0; i < KARGUS_HOOK_COUNT; i++) {
+        struct bpf_link *link = ctx->links[i];
+        if (!link) continue;
+        if (bpf_link__pin_path(link) && bpf_link__unpin(link) < 0) {
+            int error = errno > 0 ? errno : EIO;
+            if (!first_error) first_error = -error;
+            continue;
+        }
+        int result = bpf_link__destroy(link);
+        ctx->links[i] = NULL;
+        if (result < 0 && !first_error) first_error = result;
+    }
+    return first_error;
 }
 
 int kargus_bpf_get_drops_checked(struct kargus_bpf_context *ctx, unsigned long long *out) {
@@ -305,6 +327,7 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
 void kargus_bpf_set_callback(struct kargus_bpf_context *ctx, kargus_sample_cb cb, void *cb_ctx) { (void)ctx; (void)cb; (void)cb_ctx; }
 int kargus_bpf_poll(struct kargus_bpf_context *ctx, int timeout_ms) { (void)ctx; (void)timeout_ms; return 0; }
 int kargus_bpf_consume(struct kargus_bpf_context *ctx) { (void)ctx; return 0; }
+int kargus_bpf_quiesce(struct kargus_bpf_context *ctx) { (void)ctx; return -ENOTSUP; }
 unsigned long long kargus_bpf_get_drops(struct kargus_bpf_context *ctx) { (void)ctx; return 0; }
 int kargus_bpf_get_drops_checked(struct kargus_bpf_context *ctx, unsigned long long *out) { (void)ctx; (void)out; return -ENOTSUP; }
 int kargus_bpf_get_denied_map_fd(struct kargus_bpf_context *ctx) { (void)ctx; return -1; }
