@@ -474,6 +474,7 @@ dependencies = [
  "libc",
  "prost",
  "serde",
+ "serde_json",
  "thiserror",
  "x509-parser",
  "zeroize",
@@ -596,6 +597,7 @@ dependencies = [
  "futures-util",
  "kargus-auth",
  "kargus-common",
+ "kargus-protocol",
  "libc",
  "pem",
  "prost",
@@ -623,6 +625,7 @@ dependencies = [
  "kargus-common",
  "kargus-ebpf",
  "kargus-loader",
+ "kargus-protocol",
  "libc",
  "prost",
  "serde",
@@ -661,6 +664,18 @@ dependencies = [
  "kargus-pep",
  "libc",
  "prost",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
+name = "kargus-protocol"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "kargus-common",
+ "libc",
  "serde",
  "serde_json",
  "thiserror",

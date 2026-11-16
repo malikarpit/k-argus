@@ -61,7 +61,7 @@ message MmapMemoryEvent {
   string backing_path = 2;
   uint32 prot = 3;
   uint32 flags = 4;
-  uint32 mmap_flags = 5;
+  uint32 mmap_flags = 5; // KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE means addr and len are unavailable, not zero-sized.
   uint64 addr = 6;
   uint64 len = 7;
 }

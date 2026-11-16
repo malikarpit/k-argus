@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/kargus-common",
+    "crates/kargus-protocol",
     "crates/kargus-ebpf",
     "crates/kargus-obs",
     "crates/kargus-assess",
@@ -37,3 +38,9 @@ serde = { version = "1.0", default-features = false, features = ["derive"] }
 serde_json = "1.0"
 zeroize = { version = "1.8", default-features = false }
 libc = "0.2"
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0
