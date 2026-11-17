@@ -17,7 +17,8 @@ use crate::validator::{ReceiverValidator, ValidationOutcome};
 use prost::Message;
 use std::collections::{HashSet, VecDeque};
 use std::io;
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 const CONTEXT_MAGIC: &[u8; 8] = b"KGMINB01";
@@ -26,6 +27,9 @@ const MAX_PEER_BYTES: usize = 512;
 
 struct State {
     journal: AdmissionJournal,
+    origin_owner: Option<crate::durable_freshness::DurableFreshnessOwner>,
+    origin_sampler: Option<crate::clock_sample::SystemClockSampler>,
+    origin_frames: std::collections::HashMap<[u8; 32], [u8; 32]>,
     // Only current-receiver-boot work is runnable. Uncertain old-boot work
     // remains Pending in the journal without occupying this delivery queue.
     pending: VecDeque<[u8; 32]>,
@@ -52,6 +56,7 @@ pub struct InboundWorkOwner {
     destination: [u8; 32],
     boot: [u8; 16],
     requires_assessor_context: bool,
+    origin_root: PathBuf,
 }
 
 #[derive(Debug)]
@@ -63,6 +68,8 @@ pub struct InboundDelivery {
     pub assessor_request: Vec<u8>,
     /// Receiver-local transport lifetime only; never proof of origin freshness.
     pub receiver_delivery_deadline_ns: Option<u64>,
+    /// Selected V2 live deadline in this receiver's BOOTTIME; zero = expired.
+    pub origin_delivery_deadline_boottime_ns: Option<u64>,
 }
 
 struct Context<'a> {
@@ -96,6 +103,9 @@ impl InboundWorkOwner {
         let owner = Self {
             state: Mutex::new(State {
                 journal,
+                origin_owner: None,
+                origin_sampler: None,
+                origin_frames: std::collections::HashMap::new(),
                 pending: VecDeque::new(),
                 held_for_assessor_contract: 0,
                 held_for_legacy_replay: 0,
@@ -105,6 +115,7 @@ impl InboundWorkOwner {
             destination: *destination.finalize().as_bytes(),
             boot,
             requires_assessor_context: destination_socket.is_some(),
+            origin_root: root.join("origin-freshness"),
         };
         let mut state = owner.lock()?;
         let mut inventory = vec![
@@ -114,7 +125,9 @@ impl InboundWorkOwner {
             };
             state.journal.entry_count()
         ];
-        state.journal.inventory_in_commit_order_into(&mut inventory)?;
+        state
+            .journal
+            .inventory_in_commit_order_into(&mut inventory)?;
         // Preserve actual local ownership-commit order, not HashMap iteration
         // or sorted transport dots. Out-of-order accepted dots must not turn
         // into an impossible forward jump during replay reconstruction.
@@ -142,7 +155,11 @@ impl InboundWorkOwner {
                 MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?;
             if validator.peer_requires_legacy_recovery(parsed.peer) {
                 legacy_history.try_reserve(1).map_err(io::Error::other)?;
-                legacy_history.push(validator.certify_owned_replay(&frame[..read.frame_len], parsed.peer, parsed.arrival)?);
+                legacy_history.push(validator.certify_owned_replay(
+                    &frame[..read.frame_len],
+                    parsed.peer,
+                    parsed.arrival,
+                )?);
             }
             ordered.push((retained_key(parsed.peer, &message)?, entry));
         }
@@ -174,6 +191,22 @@ impl InboundWorkOwner {
                 parsed.arrival,
             )?;
             state.retained_evidence.insert(key);
+            let message =
+                MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?;
+            if let Some(raw) = exact_v2_dsse(&frame[..read.frame_len], &message)? {
+                owner.ensure_origin_owner(&mut state, true)?;
+                if !state
+                    .origin_owner
+                    .as_mut()
+                    .unwrap()
+                    .verify_retained_binding(raw)?
+                {
+                    return Err(invalid("retained V2 custody is missing its selected first lease; historical bytes retained"));
+                }
+                state
+                    .origin_frames
+                    .insert(*blake3::hash(raw).as_bytes(), entry.identity);
+            }
             if entry.state == WorkState::Pending && parsed.boot == owner.boot {
                 let request = crate::assessor_ingress::MeshIngress {
                     work_identity: entry.identity,
@@ -246,6 +279,18 @@ impl InboundWorkOwner {
                 });
             }
         }
+        let origin_raw = exact_v2_dsse(frame, message)?;
+        if let Some(raw) = origin_raw {
+            if self.check_origin(&mut state, raw)? == 0 {
+                return Err(invalid(
+                    "selected original expiry has elapsed; no new custody receipt",
+                ));
+            }
+            state
+                .origin_frames
+                .try_reserve(1)
+                .map_err(io::Error::other)?;
+        }
         state
             .retained_evidence
             .try_reserve(1)
@@ -259,6 +304,11 @@ impl InboundWorkOwner {
             state.pending.push_back(id);
         }
         state.retained_evidence.insert(key);
+        if let Some(raw) = origin_raw {
+            state
+                .origin_frames
+                .insert(*blake3::hash(raw).as_bytes(), id);
+        }
         Ok(WorkCommitOutcome::Committed)
     }
 
@@ -309,13 +359,145 @@ impl InboundWorkOwner {
         let receiver_delivery_deadline_ns =
             crate::validator::extract_payload_ttl_ns(&admitted.payload)
                 .and_then(|ttl| parsed.arrival.checked_add(ttl));
+        let origin_delivery_deadline_boottime_ns = if let Some(raw) = exact_v2_dsse(
+            &frame[..read.frame_len],
+            &MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?,
+        )? {
+            let mut state = self.lock()?;
+            if state.pending.front() != Some(&id) {
+                return Err(invalid("inbound delivery head changed"));
+            }
+            Some(self.check_origin(&mut state, raw)?)
+        } else {
+            None
+        };
         Ok(Some(InboundDelivery {
+            origin_delivery_deadline_boottime_ns,
             identity: id,
             validity_time_ns: crate::validator::extract_payload_validity_ns(&admitted.payload),
             envelope: admitted.dsse_envelope,
             assessor_request,
             receiver_delivery_deadline_ns,
         }))
+    }
+
+    /// Recheck exact already-owned original evidence for live relay/assessor I/O.
+    /// Caller-supplied bytes cannot create custody or a first lease here.
+    pub fn check_retained_origin_freshness(
+        &self,
+        raw: &[u8],
+        validator: &ReceiverValidator,
+    ) -> io::Result<Option<u64>> {
+        if raw.is_empty() || raw.len() > MAX_FRAME_SIZE {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "retained origin envelope exceeds unchanged frame bounds",
+            ));
+        }
+        let evidence =
+            crate::types::proto::EvidenceObject::decode(raw).map_err(io::Error::other)?;
+        if evidence.payload_type != crate::observation_v2::PAYLOAD_TYPE {
+            return Ok(None);
+        }
+        let mut state = self.lock()?;
+        let digest = *blake3::hash(raw).as_bytes();
+        let id = *state
+            .origin_frames
+            .get(&digest)
+            .ok_or_else(|| invalid("V2 origin has no retained admission/lease"))?;
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        let mut frame = vec![0; MAX_FRAME_SIZE];
+        let read = state.journal.read_into(id, &mut context, &mut frame)?;
+        let parsed = self.decode_context(&context[..read.context_len])?;
+        let peer = parsed.peer.to_owned();
+        let arrival = parsed.arrival;
+        drop(state);
+        let admitted = validator
+            .authenticate_retained_frame(&frame[..read.frame_len], &peer, arrival)
+            .into_result()
+            .map_err(io::Error::other)?;
+        let message =
+            MeshEvidenceMessage::decode(&frame[..read.frame_len]).map_err(io::Error::other)?;
+        if exact_v2_dsse(&frame[..read.frame_len], &message)? != Some(raw)
+            || admitted.dsse_envelope != raw
+        {
+            return Err(invalid("retained original envelope changed"));
+        }
+        let mut state = self.lock()?;
+        Ok(Some(self.check_origin(&mut state, raw)?))
+    }
+
+    fn ensure_origin_owner(&self, state: &mut State, required: bool) -> io::Result<()> {
+        if state.origin_owner.is_some() {
+            return Ok(());
+        }
+        if required {
+            std::fs::symlink_metadata(&self.origin_root)?;
+        } else {
+            match std::fs::DirBuilder::new()
+                .mode(0o700)
+                .create(&self.origin_root)
+            {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let mut binding = blake3::Hasher::new();
+        binding.update(b"kargus inbound origin freshness owner v1\0");
+        binding.update(&self.enrollment);
+        binding.update(&self.destination);
+        state.origin_owner = Some(crate::durable_freshness::DurableFreshnessOwner::open(
+            &self.origin_root,
+            *binding.finalize().as_bytes(),
+            DEFAULT_MAX_OUTBOX_BYTES,
+        )?);
+        Ok(())
+    }
+
+    fn check_origin(&self, state: &mut State, raw: &[u8]) -> io::Result<u64> {
+        let evidence =
+            crate::types::proto::EvidenceObject::decode(raw).map_err(io::Error::other)?;
+        let outer = crate::observation_v2::decode(&evidence.payload_type, &evidence.payload)
+            .map_err(io::Error::other)?;
+        let context = outer.validate_observation().map_err(io::Error::other)?;
+        if state.origin_sampler.is_none() {
+            state.origin_sampler = Some(crate::clock_sample::SystemClockSampler::new()?);
+        }
+        let sample = state
+            .origin_sampler
+            .as_ref()
+            .unwrap()
+            .capture()
+            .map_err(io::Error::other)?;
+        if sample.boot_id() != self.boot {
+            return Err(invalid(
+                "actual receiver boot does not match admission owner",
+            ));
+        }
+        let receiver = sample.receiver_sample().map_err(io::Error::other)?;
+        self.ensure_origin_owner(state, false)?;
+        let domain = match outer.timing.origin_clock_domain {
+            1 => crate::freshness::OriginClockDomain::Monotonic,
+            2 => crate::freshness::OriginClockDomain::Boottime,
+            _ => return Err(invalid("unsupported signed origin domain")),
+        };
+        match state.origin_owner.as_mut().unwrap().check_authenticated(
+            raw,
+            &outer.timing,
+            context.origin_boot_id,
+            domain,
+            context.validity_time_ns,
+            &receiver,
+        ) {
+            Ok(deadline) => Ok(deadline),
+            Err(crate::durable_freshness::DurableFreshnessError::Freshness(
+                crate::freshness::FreshnessError::Expired
+                | crate::freshness::FreshnessError::Invalidated,
+            ))
+            | Err(crate::durable_freshness::DurableFreshnessError::Closed) => Ok(0),
+            Err(error) => Err(io::Error::other(error)),
+        }
     }
 
     pub fn retire(&self, identity: [u8; 32], disposition: Disposition) -> io::Result<()> {
@@ -406,6 +588,60 @@ impl InboundWorkOwner {
             .lock()
             .map_err(|_| io::Error::other("inbound work owner lock poisoned"))
     }
+}
+
+// The selected observer emits canonical DSSE protobuf. Refuse a selected V2
+// envelope whose framing would be changed by the existing relay serializer,
+// rather than silently dropping original envelope fields on a live path.
+fn exact_v2_dsse<'a>(
+    frame: &'a [u8],
+    message: &MeshEvidenceMessage,
+) -> io::Result<Option<&'a [u8]>> {
+    let evidence = message
+        .evidence
+        .as_ref()
+        .ok_or_else(|| invalid("missing original evidence"))?;
+    if evidence.payload_type != crate::observation_v2::PAYLOAD_TYPE {
+        return Ok(None);
+    }
+    let mut cursor = crate::observation_v2::Cursor(frame);
+    let mut original = None;
+    while !cursor.0.is_empty() {
+        let key = cursor.integer().map_err(io::Error::other)?;
+        if key >> 3 == 0 {
+            return Err(invalid("invalid mesh field"));
+        }
+        if key >> 3 == 2 {
+            if key & 7 != 2 || original.is_some() {
+                return Err(invalid("ambiguous original envelope"));
+            }
+            original = Some(cursor.bytes().map_err(io::Error::other)?);
+        } else {
+            match key & 7 {
+                0 => {
+                    cursor.integer().map_err(io::Error::other)?;
+                }
+                2 => {
+                    cursor.bytes().map_err(io::Error::other)?;
+                }
+                1 | 5 => {
+                    let n = if key & 7 == 1 { 8 } else { 4 };
+                    if cursor.0.len() < n {
+                        return Err(invalid("truncated mesh field"));
+                    }
+                    cursor.0 = &cursor.0[n..];
+                }
+                _ => return Err(invalid("unsupported mesh field")),
+            }
+        }
+    }
+    let original = original.ok_or_else(|| invalid("missing original envelope bytes"))?;
+    if original != evidence.encode_to_vec() {
+        return Err(invalid(
+            "selected V2 envelope must preserve canonical original DSSE bytes",
+        ));
+    }
+    Ok(Some(original))
 }
 
 fn identity(peer: &str, frame: &[u8]) -> [u8; 32] {
@@ -573,25 +809,56 @@ mod tests {
 
     #[test]
     fn rejected_higher_incarnation_cannot_reset_existing_peer_history() {
-        let replay=private_dir();let work=private_dir();let validator=validator(replay.path());
-        let owner=open(work.path(),&validator,1);let first=frame();
-        assert!(matches!(validator.validate_frame_with_retained_commit(&first,PEER,130,
-            |message,observer|owner.commit(PEER,130,&first,message,observer)),ValidationOutcome::Admitted(_)));
-        let before=fs::read(replay.path().join("mesh-replay.wal")).unwrap();
-        let mut higher=MeshEvidenceMessage::decode(padded_frame().as_slice()).unwrap();
-        higher.header.as_mut().unwrap().sender_incarnation=8;let rejected=higher.encode_to_vec();
-        assert!(matches!(validator.validate_frame_with_retained_commit(&rejected,PEER,131,
-            |message,observer|owner.commit(PEER,131,&rejected,message,observer)),
-            ValidationOutcome::Rejected{error:ValidationError::AssessorFrameExceedsCeiling{..},..}));
-        assert_eq!(fs::read(replay.path().join("mesh-replay.wal")).unwrap(),before);
-        let mut control=MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
-        control.header.as_mut().unwrap().sequence_dot=2;
-        let evidence=control.evidence.as_mut().unwrap();
-        evidence.payload=PAYLOAD.replace("\"NONE\"","\"OBSERVE_NEXT\"").into_bytes();
+        let replay = private_dir();
+        let work = private_dir();
+        let validator = validator(replay.path());
+        let owner = open(work.path(), &validator, 1);
+        let first = frame();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &first,
+                PEER,
+                130,
+                |message, observer| owner.commit(PEER, 130, &first, message, observer)
+            ),
+            ValidationOutcome::Admitted(_)
+        ));
+        let before = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
+        let mut higher = MeshEvidenceMessage::decode(padded_frame().as_slice()).unwrap();
+        higher.header.as_mut().unwrap().sender_incarnation = 8;
+        let rejected = higher.encode_to_vec();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &rejected,
+                PEER,
+                131,
+                |message, observer| owner.commit(PEER, 131, &rejected, message, observer)
+            ),
+            ValidationOutcome::Rejected {
+                error: ValidationError::AssessorFrameExceedsCeiling { .. },
+                ..
+            }
+        ));
+        assert_eq!(
+            fs::read(replay.path().join("mesh-replay.wal")).unwrap(),
+            before
+        );
+        let mut control = MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        control.header.as_mut().unwrap().sequence_dot = 2;
+        let evidence = control.evidence.as_mut().unwrap();
+        evidence.payload = PAYLOAD.replace("\"NONE\"", "\"OBSERVE_NEXT\"").into_bytes();
         evidence.signatures[0].sig=hex("a1cdfd34fb3778491040eabdaf37644728574f2f360c42e0ed9e27190d513ce3e413d1fbbdf25742b0029a48748c066cc1483a03ceab17b63f4dc6604135800f");
-        control.payload_digest=blake3::hash(&evidence.payload).as_bytes().to_vec();let control=control.encode_to_vec();
-        assert!(matches!(validator.validate_frame_with_retained_commit(&control,PEER,132,
-            |message,observer|owner.commit(PEER,132,&control,message,observer)),ValidationOutcome::Admitted(_)));
+        control.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
+        let control = control.encode_to_vec();
+        assert!(matches!(
+            validator.validate_frame_with_retained_commit(
+                &control,
+                PEER,
+                132,
+                |message, observer| owner.commit(PEER, 132, &control, message, observer)
+            ),
+            ValidationOutcome::Admitted(_)
+        ));
     }
 
     #[test]
@@ -746,8 +1013,9 @@ mod tests {
         let validator = self::validator(fresh_replay.path());
         let owner = open(fresh_work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
-                .commit(PEER, 130, &raw, message,observer)),
+            validator
+                .validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| owner
+                    .commit(PEER, 130, &raw, message, observer)),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(
@@ -789,9 +1057,12 @@ mod tests {
             let owner = open(work.path(), &receiver, 1);
             let raw = frame();
             assert!(matches!(
-                receiver.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| {
-                    owner.commit(PEER, 130, &raw, message,observer)
-                }),
+                receiver.validate_frame_with_retained_commit(
+                    &raw,
+                    PEER,
+                    130,
+                    |message, observer| { owner.commit(PEER, 130, &raw, message, observer) }
+                ),
                 ValidationOutcome::Admitted(_)
             ));
             if terminal {
@@ -842,11 +1113,15 @@ mod tests {
                 let owner = open(work.path(), &receiver, 1);
                 let before = owner.counts().unwrap();
                 let mut called = false;
-                let outcome =
-                    receiver.validate_frame_with_retained_commit(&reissued, PEER, 140, |message,observer| {
+                let outcome = receiver.validate_frame_with_retained_commit(
+                    &reissued,
+                    PEER,
+                    140,
+                    |message, observer| {
                         called = true;
-                        owner.commit(PEER, 140, &reissued, message,observer)
-                    });
+                        owner.commit(PEER, 140, &reissued, message, observer)
+                    },
+                );
                 assert!(
                     called,
                     "control did not reach the durable retained-work gate"
@@ -876,9 +1151,12 @@ mod tests {
             candidate.payload_digest = blake3::hash(&evidence.payload).as_bytes().to_vec();
             let fresh = candidate.encode_to_vec();
             assert!(matches!(
-                receiver.validate_frame_with_retained_commit(&fresh, PEER, 140, |message,observer| {
-                    owner.commit(PEER, 140, &fresh, message,observer)
-                }),
+                receiver.validate_frame_with_retained_commit(
+                    &fresh,
+                    PEER,
+                    140,
+                    |message, observer| { owner.commit(PEER, 140, &fresh, message, observer) }
+                ),
                 ValidationOutcome::Admitted(_)
             ));
         }
@@ -892,8 +1170,9 @@ mod tests {
         let old = frame();
         let owner = open(work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&old, PEER, 130, |message,observer| owner
-                .commit(PEER, 130, &old, message,observer)),
+            validator
+                .validate_frame_with_retained_commit(&old, PEER, 130, |message, observer| owner
+                    .commit(PEER, 130, &old, message, observer)),
             ValidationOutcome::Admitted(_)
         ));
         drop(owner);
@@ -909,8 +1188,12 @@ mod tests {
         let expected = evidence.encode_to_vec();
         let fresh = message.encode_to_vec();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&fresh, PEER, 140, |message,observer| owner
-                .commit(PEER, 140, &fresh, message,observer)),
+            validator.validate_frame_with_retained_commit(
+                &fresh,
+                PEER,
+                140,
+                |message, observer| owner.commit(PEER, 140, &fresh, message, observer)
+            ),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(
@@ -919,7 +1202,7 @@ mod tests {
                 retained_pending: 2,
                 runnable: 1,
                 held_without_current_boot_proof: 1,
-                held_for_assessor_contract:0,
+                held_for_assessor_contract: 0,
                 held_for_legacy_replay: 0,
             }
         );
@@ -935,7 +1218,7 @@ mod tests {
                 retained_pending: 1,
                 runnable: 0,
                 held_without_current_boot_proof: 1,
-                held_for_assessor_contract:0,
+                held_for_assessor_contract: 0,
                 held_for_legacy_replay: 0,
             }
         );
@@ -947,7 +1230,7 @@ mod tests {
                 retained_pending: 1,
                 runnable: 0,
                 held_without_current_boot_proof: 1,
-                held_for_assessor_contract:0,
+                held_for_assessor_contract: 0,
                 held_for_legacy_replay: 0,
             }
         );
@@ -973,7 +1256,7 @@ mod tests {
         // Inject a checksummed storage fault: valid journal bytes,
         // invalid origin signature. The recovery path must still reject it.
         owner
-            .commit(PEER, 130, &message.encode_to_vec(), &message,PEER)
+            .commit(PEER, 130, &message.encode_to_vec(), &message, PEER)
             .unwrap();
         let before_work = fs::read(work.path().join("admission-work.wal")).unwrap();
         let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
@@ -1004,14 +1287,15 @@ mod tests {
         let owner = open(work.path(), &validator, 1);
         let raw = frame();
         let before = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
-        let outcome = validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| {
-            owner.commit(PEER, 130, &raw, message,observer)?;
-            // Deterministic cut after work sync, before any replay WAL append.
-            Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "injected admission cut",
-            ))
-        });
+        let outcome =
+            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| {
+                owner.commit(PEER, 130, &raw, message, observer)?;
+                // Deterministic cut after work sync, before any replay WAL append.
+                Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "injected admission cut",
+                ))
+            });
         assert!(matches!(
             outcome,
             ValidationOutcome::Rejected {
@@ -1088,8 +1372,9 @@ mod tests {
         let before_replay = fs::read(replay.path().join("mesh-replay.wal")).unwrap();
         fs::set_permissions(&wal, fs::Permissions::from_mode(0o400)).unwrap();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
-                .commit(PEER, 130, &raw, message,observer)),
+            validator
+                .validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| owner
+                    .commit(PEER, 130, &raw, message, observer)),
             ValidationOutcome::Rejected {
                 error: ValidationError::ReplayStateUnavailable,
                 ..
@@ -1104,8 +1389,9 @@ mod tests {
         fs::set_permissions(&wal, fs::Permissions::from_mode(0o600)).unwrap();
         let owner = open(work.path(), &validator, 1);
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 140, |message,observer| owner
-                .commit(PEER, 140, &raw, message,observer)),
+            validator
+                .validate_frame_with_retained_commit(&raw, PEER, 140, |message, observer| owner
+                    .commit(PEER, 140, &raw, message, observer)),
             ValidationOutcome::Admitted(_)
         ));
         assert_eq!(owner.pending_count().unwrap(), 1);
@@ -1119,8 +1405,9 @@ mod tests {
         let owner = open(work.path(), &validator, 1);
         let raw = frame();
         assert!(matches!(
-            validator.validate_frame_with_retained_commit(&raw, PEER, 130, |message,observer| owner
-                .commit(PEER, 130, &raw, message,observer)),
+            validator
+                .validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| owner
+                    .commit(PEER, 130, &raw, message, observer)),
             ValidationOutcome::Admitted(_)
         ));
         let before = fs::read(work.path().join("admission-work.wal")).unwrap();
@@ -1134,7 +1421,7 @@ mod tests {
                 retained_pending: 1,
                 runnable: 0,
                 held_without_current_boot_proof: 1,
-                held_for_assessor_contract:0,
+                held_for_assessor_contract: 0,
                 held_for_legacy_replay: 0,
             }
         );
@@ -1169,5 +1456,156 @@ mod tests {
             fs::read(work.path().join("admission-work.wal")).unwrap(),
             before
         );
+    }
+    fn v2_frame() -> Vec<u8> {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[0x11; 32]);
+        let anchor = [
+            b"\x0a\x24".as_slice(),
+            b"01010101-0101-0101-0101-010101010101",
+            b"\x12\x02",
+            b"42",
+            b"\x18\x01\x20\x2a\x28\x09",
+        ]
+        .concat();
+        let mut exec = vec![];
+        prost::encoding::bytes::encode(1, &anchor, &mut exec);
+        prost::encoding::string::encode(2, &"/usr/bin/sleep".to_string(), &mut exec);
+        let mut inner =
+            b"\x0a\x01x\x12\x0a\x08\x01\x10\x02\x18\x03\x20\x04\x28\x09\x18\x01\x20\x01".to_vec();
+        prost::encoding::bytes::encode(5, &exec, &mut inner);
+        let timing = crate::freshness::OriginTimingBinding {
+            origin_boot_id: [1; 16],
+            origin_clock_domain: 2,
+            sample_origin_ns: 7,
+            sample_utc_ns: 18,
+            clock_uncertainty_ns: 0,
+            sample_span_ns: 0,
+            valid_until_utc_ns: 20,
+            clock_quality: 1,
+        };
+        let mut payload = vec![];
+        crate::observation_v2::encode(
+            crate::observation_v2::ObservationEncoding::V1Proto,
+            &inner,
+            &timing,
+            &mut payload,
+        )
+        .unwrap();
+        let mut message = MeshEvidenceMessage::decode(frame().as_slice()).unwrap();
+        message.payload_digest = blake3::hash(&payload).as_bytes().to_vec();
+        let evidence = message.evidence.as_mut().unwrap();
+        evidence.payload_type = crate::observation_v2::PAYLOAD_TYPE.into();
+        evidence.payload = payload;
+        evidence.signatures[0].sig = key
+            .sign(&crate::validator::compute_dsse_pae(
+                &evidence.payload_type,
+                &evidence.payload,
+            ))
+            .to_bytes()
+            .to_vec();
+        message.encode_to_vec()
+    }
+    #[test]
+    fn explicit_origin_domain_never_subtracts_transport_monotonic_from_boottime() {
+        let replay = private_dir();
+        let receiver = validator(replay.path());
+        let result = receiver.authenticate_retained_frame(&v2_frame(), PEER, 130);
+        assert!(
+            matches!(result, ValidationOutcome::Admitted(_)),
+            "{result:?}"
+        );
+        let admitted = result.unwrap();
+        assert_eq!(admitted.trust_status, TrustStatus::RemoteObservationOnly);
+        assert!(!admitted.grants_local_action_authority);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn unknown_actual_clock_cannot_commit_v2_custody_or_consume_replay() {
+        let replay = private_dir();
+        let work = private_dir();
+        let receiver = validator(replay.path());
+        let owner = open(work.path(), &receiver, 1);
+        let raw = v2_frame();
+        let before = fs::read(work.path().join("admission-work.wal")).unwrap();
+        let result =
+            receiver.validate_frame_with_retained_commit(&raw, PEER, 130, |message, observer| {
+                owner.commit(PEER, 130, &raw, message, observer)
+            });
+        assert!(result.is_rejected(), "{result:?}");
+        assert_eq!(owner.pending_count().unwrap(), 0);
+        assert_eq!(
+            fs::read(work.path().join("admission-work.wal")).unwrap(),
+            before
+        );
+        // Public admission still accepts the same transport dot after the failed
+        // custody transaction; historical authentication alone bypasses replay.
+        assert!(receiver.validate_frame(&raw, PEER, 130).is_admitted());
+    }
+
+    #[test]
+    fn historical_v2_custody_without_first_lease_cannot_be_promoted_on_reopen() {
+        let replay = private_dir();
+        let work = private_dir();
+        let receiver = validator(replay.path());
+        let owner = open(work.path(), &receiver, 1);
+        let raw = v2_frame();
+        let mut context = [0; MAX_CONTEXT_BYTES];
+        context[..8].copy_from_slice(CONTEXT_MAGIC);
+        context[8..10].copy_from_slice(&(PEER.len() as u16).to_le_bytes());
+        context[12..20].copy_from_slice(&130u64.to_le_bytes());
+        context[20..36].copy_from_slice(&[1; 16]);
+        context[36..68].copy_from_slice(&owner.enrollment);
+        context[68..100].copy_from_slice(&owner.destination);
+        context[FIXED_CONTEXT..FIXED_CONTEXT + PEER.len()].copy_from_slice(PEER.as_bytes());
+        owner
+            .lock()
+            .unwrap()
+            .journal
+            .append(
+                identity(PEER, &raw),
+                &context[..FIXED_CONTEXT + PEER.len()],
+                &raw,
+            )
+            .unwrap();
+        drop(owner);
+        let before = fs::read(work.path().join("admission-work.wal")).unwrap();
+        assert!(InboundWorkOwner::open(
+            work.path(),
+            &receiver,
+            Some("/owned/assessor.sock"),
+            501,
+            [1; 16]
+        )
+        .is_err());
+        assert_eq!(
+            fs::read(work.path().join("admission-work.wal")).unwrap(),
+            before
+        );
+        assert!(!work.path().join("origin-freshness").exists());
+    }
+    #[test]
+    fn retained_relay_entry_refuses_empty_or_over_limit_before_decoding() {
+        let replay = private_dir();
+        let work = private_dir();
+        let receiver = validator(replay.path());
+        let owner = open(work.path(), &receiver, 1);
+        let before = fs::read(work.path().join("admission-work.wal")).unwrap();
+        let oversized = EvidenceObject {
+            payload_type: "application/vnd.kargus.observation.v1+proto".into(),
+            payload: vec![0; 65536],
+            signatures: vec![],
+        }
+        .encode_to_vec();
+        for raw in [vec![], oversized] {
+            assert!(owner
+                .check_retained_origin_freshness(&raw, &receiver)
+                .is_err());
+            assert_eq!(
+                fs::read(work.path().join("admission-work.wal")).unwrap(),
+                before
+            );
+        }
     }
 }

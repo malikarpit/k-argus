@@ -2,7 +2,7 @@ use bytes::{Buf, BufMut, BytesMut};
 use thiserror::Error;
 use tokio_util::codec::{Decoder, Encoder};
 
-pub const MAX_FRAME_SIZE: usize = 65_536; // 64 KB wire ceiling (INV-E07)
+pub use kargus_protocol::MAX_FRAME_SIZE;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CodecError {

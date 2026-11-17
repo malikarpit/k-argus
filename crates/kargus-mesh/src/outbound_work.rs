@@ -9,17 +9,22 @@
 use crate::admission_work::{
     AdmissionJournal, Disposition, WorkIdentity, WorkState, MAX_CONTEXT_BYTES,
 };
+use crate::clock_sample::SystemClockSampler;
 use crate::codec::MAX_FRAME_SIZE;
+use crate::durable_freshness::{DurableFreshnessError, DurableFreshnessOwner};
 use crate::equivocation::{mesh_content_digest, MAX_TRACKED_PEERS};
+use crate::freshness::FreshnessError;
+use crate::observation_v2;
 use crate::observation_v2::Cursor;
 use crate::outbound_attempt::{self, AckOutcome, AttemptContext, OutboundAttempt};
 use crate::types::proto::{MeshEvidenceMessage, MeshHeader};
 use ed25519_dalek::{Signature, VerifyingKey};
+use kargus_protocol::freshness::OriginClockDomain;
 use prost::Message;
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use thiserror::Error;
 
@@ -63,6 +68,10 @@ pub enum OutboundError {
     DeliveryUnavailable,
     #[error("downstream ACK does not match one pending authenticated recipient attempt")]
     InvalidAcknowledgement,
+    #[error("selected origin evidence is expired")]
+    OriginExpired,
+    #[error("selected origin freshness is unavailable: {0}")]
+    OriginFreshness(String),
 }
 impl OutboundError {
     pub fn local_ack_status(&self) -> u32 {
@@ -76,8 +85,17 @@ impl OutboundError {
             Self::Storage(_) => 11,
             Self::DeliveryUnavailable => 11,
             Self::InvalidAcknowledgement => 4,
+            Self::OriginExpired => 6,
+            Self::OriginFreshness(_) => 11,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutboundFreshness {
+    Legacy,
+    Live { deadline_boottime_ns: u64 },
+    Expired,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +112,8 @@ struct State {
     delivery_rows: Option<HashMap<[u8; 32], DeliveryRow>>,
     recipient_dots: HashMap<String, u64>,
     sender_incarnation: Option<u64>,
+    origin_clock: Option<SystemClockSampler>,
+    origin_freshness: Option<DurableFreshnessOwner>,
 }
 struct PreparedAttempt {
     id: [u8; 32],
@@ -110,6 +130,8 @@ struct RecoveryConfig {
     max_wire_overhead: usize,
     policy_hash: [u8; 32],
     peers: Vec<OutboundPeer>,
+    origin_freshness_root: PathBuf,
+    max_bytes: usize,
 }
 #[derive(Clone, Debug)]
 enum DeliveryRow {
@@ -135,6 +157,8 @@ pub struct OutboundWorkOwner {
     policy_hash: [u8; 32],
     peers: Vec<OutboundPeer>,
     delivery_mode: bool,
+    origin_freshness_root: PathBuf,
+    max_bytes: usize,
 }
 
 impl OutboundWorkOwner {
@@ -249,6 +273,8 @@ impl OutboundWorkOwner {
                 delivery_rows: delivery_mode.then(HashMap::new),
                 recipient_dots: HashMap::with_capacity(peers.len()),
                 sender_incarnation: None,
+                origin_clock: None,
+                origin_freshness: None,
             }),
             mesh_id: local_id.into(),
             observer_id: observer.identity,
@@ -263,6 +289,8 @@ impl OutboundWorkOwner {
             policy_hash,
             peers,
             delivery_mode,
+            origin_freshness_root: root.join("origin-freshness"),
+            max_bytes,
         };
         let recovery = RecoveryConfig {
             mesh_id: owner.mesh_id.clone(),
@@ -273,6 +301,8 @@ impl OutboundWorkOwner {
             max_wire_overhead: owner.max_wire_overhead,
             policy_hash: owner.policy_hash,
             peers: owner.peers.clone(),
+            origin_freshness_root: owner.origin_freshness_root.clone(),
+            max_bytes: owner.max_bytes,
         };
         let state = owner
             .state
@@ -727,7 +757,9 @@ impl OutboundWorkOwner {
     /// Allocates the next sequence dot for a recipient peer.
     /// Synchronizes dot sequences between direct outbound delivery and mesh relaying.
     pub fn allocate_sequence_dot(&self, recipient_id: &str) -> io::Result<u64> {
-        let mut state = self.lock().map_err(|e| io::Error::other(format!("{e:?}")))?;
+        let mut state = self
+            .lock()
+            .map_err(|e| io::Error::other(format!("{e:?}")))?;
         let dot = state
             .recipient_dots
             .get(recipient_id)
@@ -1031,23 +1063,57 @@ impl OutboundWorkOwner {
             if magic != *MAGIC && magic != *DELIVERY_MAGIC {
                 return Err(invalid("unknown outbound journal context; input retained"));
             }
-            let evidence = verify_envelope(
-                &config.observer_id,
-                &config.key_hash,
-                &config.observer_key,
-                &state.frame[..read.frame_len],
-                config.max_wire_overhead,
-                &mut state.pae,
-            )
-            .map_err(|_| {
-                invalid("retained outbound evidence authentication failed; input preserved")
-            })?;
-            let content = mesh_content_digest(evidence.mime, evidence.payload);
+            let (content, selected_origin_timing) = {
+                let evidence = verify_envelope(
+                    &config.observer_id,
+                    &config.key_hash,
+                    &config.observer_key,
+                    &state.frame[..read.frame_len],
+                    config.max_wire_overhead,
+                    &mut state.pae,
+                )
+                .map_err(|_| {
+                    invalid("retained outbound evidence authentication failed; input preserved")
+                })?;
+                let selected = if evidence.mime == observation_v2::PAYLOAD_TYPE {
+                    observation_v2::decode(observation_v2::PAYLOAD_TYPE, evidence.payload)
+                        .and_then(|envelope| envelope.validate_observation().map(|_| ()))
+                        .map_err(|_| {
+                            invalid("retained origin timing envelope invalid; input preserved")
+                        })?;
+                    true
+                } else {
+                    false
+                };
+                (
+                    mesh_content_digest(evidence.mime, evidence.payload),
+                    selected,
+                )
+            };
             verify_context(&config.context, &context[..read.context_len], content)?;
             if identity(&config.observer_id, content) != entry.identity {
                 return Err(invalid(
                     "outbound evidence identity mismatch; input preserved",
                 ));
+            }
+            if selected_origin_timing {
+                if state.origin_freshness.is_none() {
+                    state.origin_freshness = Some(DurableFreshnessOwner::open(
+                        &config.origin_freshness_root,
+                        config.policy_hash,
+                        config.max_bytes,
+                    )?);
+                }
+                if !state
+                    .origin_freshness
+                    .as_mut()
+                    .expect("origin freshness owner initialized")
+                    .verify_retained_binding(&state.frame[..read.frame_len])?
+                {
+                    return Err(invalid(
+                        "retained selected origin timing has no durable first lease; input retained",
+                    ));
+                }
             }
             rows.insert(
                 entry.identity,
@@ -1292,6 +1358,9 @@ impl OutboundWorkOwner {
             });
         }
         if self.delivery_mode {
+            if self.check_origin_timing(&mut state, raw, &evidence)? == OutboundFreshness::Expired {
+                return Err(OutboundError::OriginExpired);
+            }
             self.prepare_new_delivery(
                 &mut state,
                 id,
@@ -1319,6 +1388,217 @@ impl OutboundWorkOwner {
             state: WorkState::Pending,
         })
     }
+
+    /// Reauthenticate one retained parent and exact pending recipient attempt,
+    /// then persist/recheck its selected origin lease before the caller sends.
+    /// Legacy MIME keeps its historical deadline path without clock sampling.
+    pub fn check_attempt_freshness(
+        &self,
+        attempt: &OutboundAttempt,
+    ) -> Result<OutboundFreshness, OutboundError> {
+        if !self.delivery_mode {
+            return Err(OutboundError::DeliveryUnavailable);
+        }
+        let mut state = self.lock()?;
+        let attempt_id = outbound_attempt::attempt_id(attempt.work_id, &attempt.recipient_identity);
+        let expected_context = match state
+            .delivery_rows
+            .as_ref()
+            .and_then(|rows| rows.get(&attempt_id))
+        {
+            Some(DeliveryRow::Attempt {
+                state: WorkState::Pending,
+                context,
+            }) => context.clone(),
+            _ => return Err(OutboundError::InvalidEnvelope),
+        };
+        let mut attempt_context_bytes = [0; MAX_CONTEXT_BYTES];
+        let (attempt_context_len, attempt_frame) = {
+            let State { journal, frame, .. } = &mut *state;
+            let read = journal
+                .read_into(attempt_id, &mut attempt_context_bytes, frame)
+                .map_err(storage)?;
+            (read.context_len, frame[..read.frame_len].to_vec())
+        };
+        let persisted_context =
+            outbound_attempt::decode_context(&attempt_context_bytes[..attempt_context_len])
+                .map_err(storage)?;
+        if persisted_context != expected_context {
+            return Err(OutboundError::InvalidEnvelope);
+        }
+        let persisted_attempt = OutboundAttempt {
+            work_id: persisted_context.work_id,
+            recipient_identity: persisted_context.recipient_identity.clone(),
+            message_id: persisted_context.message_id.clone(),
+            sequence_dot: persisted_context.sequence_dot,
+            sender_incarnation: persisted_context.sender_incarnation,
+            evidence_digest: persisted_context.evidence_digest,
+            send_timestamp_ns: persisted_context.send_timestamp_ns,
+            frame_bytes: attempt_frame.clone(),
+        };
+        if &persisted_attempt != attempt
+            || persisted_context.policy_hash != self.policy_hash
+            || self
+                .peers
+                .get(usize::from(persisted_context.recipient_index))
+                .is_none_or(|peer| peer.identity != persisted_context.recipient_identity)
+        {
+            return Err(OutboundError::InvalidEnvelope);
+        }
+
+        let (parent_content, parent_frame_len, parent_state) = match state
+            .delivery_rows
+            .as_ref()
+            .and_then(|rows| rows.get(&attempt.work_id))
+        {
+            Some(DeliveryRow::Parent {
+                state,
+                content,
+                frame_len,
+            }) => (*content, *frame_len, *state),
+            _ => return Err(OutboundError::InvalidEnvelope),
+        };
+        if parent_state != WorkState::Pending
+            || persisted_context.work_id != attempt.work_id
+            || persisted_context.evidence_digest != parent_content
+        {
+            return Err(OutboundError::InvalidEnvelope);
+        }
+        let mut parent_context = [0; MAX_CONTEXT_BYTES];
+        let parent_raw = {
+            let State { journal, frame, .. } = &mut *state;
+            let read = journal
+                .read_into(attempt.work_id, &mut parent_context, frame)
+                .map_err(storage)?;
+            if read.context_len != self.context.len() || read.frame_len != parent_frame_len {
+                return Err(OutboundError::Storage(invalid(
+                    "retained outbound parent length changed",
+                )));
+            }
+            verify_context(
+                &self.context,
+                &parent_context[..read.context_len],
+                parent_content,
+            )
+            .map_err(storage)?;
+            frame[..read.frame_len].to_vec()
+        };
+        let evidence = verify_envelope(
+            &self.observer_id,
+            &self.key_hash,
+            &self.observer_key,
+            &parent_raw,
+            self.max_wire_overhead,
+            &mut state.pae,
+        )?;
+        if mesh_content_digest(evidence.mime, evidence.payload) != parent_content {
+            return Err(OutboundError::Storage(invalid(
+                "retained outbound parent identity changed",
+            )));
+        }
+        let payload_digest = *blake3::hash(evidence.payload).as_bytes();
+        let header = MeshHeader {
+            message_id: persisted_context.message_id.clone(),
+            sender_spiffe_id: self.mesh_id.clone(),
+            recipient_spiffe_id: persisted_context.recipient_identity.clone(),
+            sequence_dot: persisted_context.sequence_dot,
+            sender_incarnation: persisted_context.sender_incarnation,
+            send_timestamp_ns: persisted_context.send_timestamp_ns,
+        };
+        outbound_attempt::validate_frame(
+            &attempt_frame,
+            &header,
+            &parent_raw,
+            &payload_digest,
+            &trace_id(persisted_context.sequence_dot),
+        )
+        .map_err(storage)?;
+        self.check_origin_timing(&mut state, &parent_raw, &evidence)
+    }
+
+    fn check_origin_timing(
+        &self,
+        state: &mut State,
+        raw: &[u8],
+        evidence: &Evidence<'_>,
+    ) -> Result<OutboundFreshness, OutboundError> {
+        if evidence.mime != observation_v2::PAYLOAD_TYPE {
+            return Ok(OutboundFreshness::Legacy);
+        }
+        let envelope = observation_v2::decode(observation_v2::PAYLOAD_TYPE, evidence.payload)
+            .map_err(|_| OutboundError::InvalidEnvelope)?;
+        let context = envelope
+            .validate_observation()
+            .map_err(|_| OutboundError::InvalidEnvelope)?;
+        let domain = match envelope.timing.origin_clock_domain {
+            1 => OriginClockDomain::Monotonic,
+            2 => OriginClockDomain::Boottime,
+            _ => return Err(OutboundError::InvalidEnvelope),
+        };
+
+        if state.origin_clock.is_none() {
+            state.origin_clock = Some(
+                SystemClockSampler::new()
+                    .map_err(|error| OutboundError::OriginFreshness(error.to_string()))?,
+            );
+        }
+        let snapshot = state
+            .origin_clock
+            .as_ref()
+            .expect("origin sampler initialized")
+            .capture()
+            .map_err(|error| OutboundError::OriginFreshness(error.to_string()))?;
+        let expected_receiver_boot: [u8; 16] = self.context[16..32].try_into().unwrap();
+        if snapshot.boot_id() != expected_receiver_boot {
+            return Err(OutboundError::OriginFreshness(
+                "sampled kernel boot does not match outbound owner boot".into(),
+            ));
+        }
+        let receiver = snapshot
+            .receiver_sample()
+            .map_err(|error| OutboundError::OriginFreshness(error.to_string()))?;
+
+        if state.origin_freshness.is_none() {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            match builder.create(&self.origin_freshness_root) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(storage(error)),
+            }
+            state.origin_freshness = Some(
+                DurableFreshnessOwner::open(
+                    &self.origin_freshness_root,
+                    self.policy_hash,
+                    self.max_bytes,
+                )
+                .map_err(storage)?,
+            );
+        }
+        let owner = state
+            .origin_freshness
+            .as_mut()
+            .expect("origin freshness owner initialized");
+        match owner.check_authenticated(
+            raw,
+            &envelope.timing,
+            context.origin_boot_id,
+            domain,
+            context.validity_time_ns,
+            &receiver,
+        ) {
+            Ok(deadline_boottime_ns) => Ok(OutboundFreshness::Live {
+                deadline_boottime_ns,
+            }),
+            Err(DurableFreshnessError::Closed)
+            | Err(DurableFreshnessError::Freshness(FreshnessError::Expired)) => {
+                Ok(OutboundFreshness::Expired)
+            }
+            Err(error) => Err(OutboundError::OriginFreshness(error.to_string())),
+        }
+    }
+
     pub fn pending_count(&self) -> io::Result<usize> {
         let state = self
             .state

@@ -390,7 +390,7 @@ impl ReceiverValidator {
             raw_bytes,
             peer_session_svid,
             current_time_ns,
-            |message,_observer| commit_work(message).map(|()| WorkCommitOutcome::Committed),
+            |message, _observer| commit_work(message).map(|()| WorkCommitOutcome::Committed),
         )
     }
 
@@ -401,7 +401,7 @@ impl ReceiverValidator {
         raw_bytes: &[u8],
         peer_session_svid: &str,
         current_time_ns: u64,
-        commit_work: impl FnOnce(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>,
+        commit_work: impl FnOnce(&MeshEvidenceMessage, &str) -> std::io::Result<WorkCommitOutcome>,
     ) -> ValidationOutcome {
         self.validate_inner(
             raw_bytes,
@@ -423,7 +423,7 @@ impl ReceiverValidator {
             raw_bytes,
             peer,
             arrival,
-            None::<fn(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>>,
+            None::<fn(&MeshEvidenceMessage, &str) -> std::io::Result<WorkCommitOutcome>>,
         )
     }
 
@@ -445,24 +445,41 @@ impl ReceiverValidator {
     }
 
     pub(crate) fn peer_requires_legacy_recovery(&self, peer: &str) -> bool {
-        self.equivocation_tracker.peer_requires_legacy_recovery(peer)
+        self.equivocation_tracker
+            .peer_requires_legacy_recovery(peer)
     }
 
-    pub(crate) fn certify_owned_replay(&self, raw: &[u8], peer: &str, arrival: u64)
-        -> std::io::Result<crate::equivocation::OwnedReplayDot> {
+    pub(crate) fn certify_owned_replay(
+        &self,
+        raw: &[u8],
+        peer: &str,
+        arrival: u64,
+    ) -> std::io::Result<crate::equivocation::OwnedReplayDot> {
         let admitted = match self.authenticate_retained_frame(raw, peer, arrival) {
             ValidationOutcome::Admitted(admitted) => admitted,
-            ValidationOutcome::Rejected { error, .. } => return Err(std::io::Error::other(
-                format!("retained legacy admission authentication failed: {error}"))),
+            ValidationOutcome::Rejected { error, .. } => {
+                return Err(std::io::Error::other(format!(
+                    "retained legacy admission authentication failed: {error}"
+                )))
+            }
         };
         let message = MeshEvidenceMessage::decode(raw).map_err(std::io::Error::other)?;
-        let evidence = message.evidence.as_ref().expect("authenticated original frame has evidence");
-        Ok(crate::equivocation::OwnedReplayDot { peer: admitted.transport_sender_spiffe_id,
-            incarnation: admitted.sender_incarnation, slot: admitted.sequence_dot,
-            content_digest: mesh_content_digest(&evidence.payload_type, &evidence.payload) })
+        let evidence = message
+            .evidence
+            .as_ref()
+            .expect("authenticated original frame has evidence");
+        Ok(crate::equivocation::OwnedReplayDot {
+            peer: admitted.transport_sender_spiffe_id,
+            incarnation: admitted.sender_incarnation,
+            slot: admitted.sequence_dot,
+            content_digest: mesh_content_digest(&evidence.payload_type, &evidence.payload),
+        })
     }
 
-    pub(crate) fn reconcile_legacy_owned_history(&self, history: &[crate::equivocation::OwnedReplayDot]) -> std::io::Result<()> {
+    pub(crate) fn reconcile_legacy_owned_history(
+        &self,
+        history: &[crate::equivocation::OwnedReplayDot],
+    ) -> std::io::Result<()> {
         self.equivocation_tracker.reconcile_legacy_history(history)
     }
 
@@ -504,7 +521,7 @@ impl ReceiverValidator {
         peer_session_svid: &str,
         current_time_ns: u64,
         commit_work: Option<
-            impl FnOnce(&MeshEvidenceMessage,&str) -> std::io::Result<WorkCommitOutcome>,
+            impl FnOnce(&MeshEvidenceMessage, &str) -> std::io::Result<WorkCommitOutcome>,
         >,
     ) -> ValidationOutcome {
         // Stage 1: Wire Frame Ceiling Check O(1) [INV-E07]
@@ -571,7 +588,9 @@ impl ReceiverValidator {
         }
         if header.sender_incarnation == 0 {
             return ValidationOutcome::Rejected {
-                error: ValidationError::SchemaViolation("sender_incarnation must be nonzero".into()),
+                error: ValidationError::SchemaViolation(
+                    "sender_incarnation must be nonzero".into(),
+                ),
                 authenticated_header: None,
             };
         }
@@ -770,7 +789,10 @@ impl ReceiverValidator {
                 }
             }
         } else if evidence.payload_type == crate::observation_v2::PAYLOAD_TYPE {
-            match crate::observation_v2::decode(crate::observation_v2::PAYLOAD_TYPE, &evidence.payload) {
+            match crate::observation_v2::decode(
+                crate::observation_v2::PAYLOAD_TYPE,
+                &evidence.payload,
+            ) {
                 Ok(envelope) => match envelope.validate_observation() {
                     Ok(ctx) => {
                         if ctx.event_time_ns == 0 || ctx.observe_time_ns == 0 {
@@ -839,7 +861,8 @@ impl ReceiverValidator {
                     if ctx.validity_time_ns == 0 {
                         return ValidationOutcome::Rejected {
                             error: ValidationError::SchemaViolation(
-                                "Local V2 observation payload missing mandatory validity_time_ns".into()
+                                "Local V2 observation payload missing mandatory validity_time_ns"
+                                    .into(),
                             ),
                             authenticated_header: Some(auth_header),
                         };
@@ -920,7 +943,14 @@ impl ReceiverValidator {
             })
             .unwrap_or(false);
 
-        if is_direct_observation {
+        // ObservationEnvelopeV2 declares its original clock domain explicitly.
+        // The transport header is MONOTONIC, while the observer can use BOOTTIME
+        // even on this same host. Strict inner ordering/context is checked above;
+        // selected durable UTC leases, not cross-domain subtraction, gate live V2
+        // release in the admission owner. Historical authentication grants none.
+        let legacy_direct_clock =
+            is_direct_observation && evidence.payload_type != crate::observation_v2::PAYLOAD_TYPE;
+        if legacy_direct_clock {
             // Direct origin observation: observation must not postdate transmission,
             // and origin cannot transmit evidence that was already stale in its own
             // clock domain by more than the configured drift bound.
@@ -954,7 +984,7 @@ impl ReceiverValidator {
                     authenticated_header: Some(auth_header),
                 };
             }
-            if is_direct_observation && send_time > tv {
+            if legacy_direct_clock && send_time > tv {
                 return ValidationOutcome::Rejected {
                     error: ValidationError::TemporalDriftExceeded {
                         diff_ns: signed_delta(send_time - tv),
@@ -1014,15 +1044,17 @@ impl ReceiverValidator {
             (peer_session_svid.to_string(), pubkey)
         } else if let Some(forwarded_pubkey) = self.enrolled_keys.get(&sig_entry.key_id) {
             (sig_entry.key_id.clone(), forwarded_pubkey)
-        } else if let Some((forwarded_id, forwarded_pubkey)) = self.enrolled_keys.iter().find(|(id, _)| {
-            self.enrolled_key_hash_ids.get(*id).is_some_and(|expected| {
-                sig_entry.key_id.as_str() == expected.as_str()
-                    || expected.strip_prefix("blake3:").is_some_and(|hex| {
-                        sig_entry.key_id.as_str() == hex
-                            || (hex.len() >= 32 && sig_entry.key_id.as_str() == &hex[..32])
-                    })
+        } else if let Some((forwarded_id, forwarded_pubkey)) =
+            self.enrolled_keys.iter().find(|(id, _)| {
+                self.enrolled_key_hash_ids.get(*id).is_some_and(|expected| {
+                    sig_entry.key_id.as_str() == expected.as_str()
+                        || expected.strip_prefix("blake3:").is_some_and(|hex| {
+                            sig_entry.key_id.as_str() == hex
+                                || (hex.len() >= 32 && sig_entry.key_id.as_str() == &hex[..32])
+                        })
+                })
             })
-        }) {
+        {
             (forwarded_id.clone(), forwarded_pubkey)
         } else {
             return ValidationOutcome::Rejected {
@@ -1087,7 +1119,7 @@ impl ReceiverValidator {
                         message: &msg,
                         detected_timestamp_ns: current_time_ns,
                     },
-                    || commit_work(&msg,&observer_id),
+                    || commit_work(&msg, &observer_id),
                 ) {
                 Ok(()) => {}
                 Err(EquivocationError::EquivocationDetected(proof)) => {
@@ -1161,9 +1193,11 @@ impl ReceiverValidator {
                         authenticated_header: Some(auth_header),
                     };
                 }
-                Err(EquivocationError::FrameTooLarge{size,ceiling})=>{
-                    return ValidationOutcome::Rejected{error:ValidationError::AssessorFrameExceedsCeiling{size,ceiling},
-                        authenticated_header:Some(auth_header)};
+                Err(EquivocationError::FrameTooLarge { size, ceiling }) => {
+                    return ValidationOutcome::Rejected {
+                        error: ValidationError::AssessorFrameExceedsCeiling { size, ceiling },
+                        authenticated_header: Some(auth_header),
+                    };
                 }
                 Err(EquivocationError::PeerIdentityTooLong { max_bytes }) => {
                     return ValidationOutcome::Rejected {

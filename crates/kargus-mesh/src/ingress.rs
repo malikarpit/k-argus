@@ -351,7 +351,8 @@ impl Drop for LocalObserverIngress {
 
 fn safe_unlink_socket(path: &Path, expected_dev: u64, expected_ino: u64) {
     if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if meta.file_type().is_socket() && meta.dev() == expected_dev && meta.ino() == expected_ino {
+        if meta.file_type().is_socket() && meta.dev() == expected_dev && meta.ino() == expected_ino
+        {
             let _ = std::fs::remove_file(path);
         }
     }

@@ -279,10 +279,17 @@ impl AdmissionJournal {
 
     /// Verified inventory in original ownership-commit order, including terminal
     /// history. Transport sequence numbers do not establish this local order.
-    pub fn inventory_in_commit_order_into(&mut self, output: &mut [WorkIdentity]) -> io::Result<usize> {
+    pub fn inventory_in_commit_order_into(
+        &mut self,
+        output: &mut [WorkIdentity],
+    ) -> io::Result<usize> {
         let count = self.inventory_into(output)?;
-        output[..count].sort_unstable_by_key(|work|
-            self.entries.get(&work.identity).expect("verified inventory came from entries").offset);
+        output[..count].sort_unstable_by_key(|work| {
+            self.entries
+                .get(&work.identity)
+                .expect("verified inventory came from entries")
+                .offset
+        });
         Ok(count)
     }
 

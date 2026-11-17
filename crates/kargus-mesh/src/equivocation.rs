@@ -40,8 +40,8 @@ const MAX_DURABLE_DOTS: usize = MAX_TRACKED_PEERS * (MAX_EQUIVOCATION_WINDOW as 
 const WAL_MAX_BYTES: u64 = 16 * 1024 * 1024;
 // A held legacy peer cannot append. Its opaque constraints are bounded by the
 // previous snapshot plus one WAL; compaction must not require dropping them.
-const MAX_SNAPSHOT_ENTRIES: usize = MAX_DURABLE_DOTS
-    + ((WAL_MAX_BYTES as usize - WAL_HEADER_LEN) / WAL_RECORD_LEN);
+const MAX_SNAPSHOT_ENTRIES: usize =
+    MAX_DURABLE_DOTS + ((WAL_MAX_BYTES as usize - WAL_HEADER_LEN) / WAL_RECORD_LEN);
 const SNAPSHOT_MAX_BYTES: u64 =
     SNAPSHOT_HEADER_LEN as u64 + MAX_SNAPSHOT_ENTRIES as u64 * SNAPSHOT_ENTRY_LEN_V2 as u64;
 const SNAPSHOT_HELD: u8 = 1;
@@ -108,16 +108,21 @@ impl Default for PeerEquivocationState {
 
 impl PeerEquivocationState {
     fn hold_legacy_recovery(&mut self) {
-        if self.legacy_hold { return; }
+        if self.legacy_hold {
+            return;
+        }
         self.legacy_hold = true;
         // A canonical v2 snapshot may precede an ambiguous legacy WAL row.
         // Preserve its bounded fences as well as the original legacy rows.
         let mut fences: Vec<_> = self.replay_digests.values().collect();
         fences.sort_unstable_by_key(|fence| fence.ordinal);
-        self.legacy_history.extend(fences.into_iter().map(|fence| LegacyReplayDot {
-            incarnation: Some(fence.incarnation), slot: fence.slot, content_digest: fence.content_digest,
-            source: LegacyReplaySource::CanonicalFence(fence.ordinal),
-        }));
+        self.legacy_history
+            .extend(fences.into_iter().map(|fence| LegacyReplayDot {
+                incarnation: Some(fence.incarnation),
+                slot: fence.slot,
+                content_digest: fence.content_digest,
+                source: LegacyReplaySource::CanonicalFence(fence.ordinal),
+            }));
     }
 }
 
@@ -147,7 +152,7 @@ pub struct AuthenticatedAdmission<'a> {
 pub(crate) enum WorkCommitOutcome {
     Committed,
     RetainedReplay,
-    FrameTooLarge { size:usize,ceiling:usize },
+    FrameTooLarge { size: usize, ceiling: usize },
 }
 
 #[derive(Debug)]
@@ -181,7 +186,10 @@ pub enum EquivocationError {
         max_bytes: usize,
     },
     PersistenceUnavailable,
-    FrameTooLarge { size:usize,ceiling:usize },
+    FrameTooLarge {
+        size: usize,
+        ceiling: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -242,21 +250,40 @@ impl AntiEquivocationTracker {
     }
 
     pub fn held_legacy_peer_count(&self) -> usize {
-        self.peers.read().unwrap().values().filter(|state| state.legacy_hold).count()
+        self.peers
+            .read()
+            .unwrap()
+            .values()
+            .filter(|state| state.legacy_hold)
+            .count()
     }
 
     pub(crate) fn peer_requires_legacy_recovery(&self, peer: &str) -> bool {
-        self.peers.read().unwrap().get(peer).is_some_and(|state| state.legacy_hold)
+        self.peers
+            .read()
+            .unwrap()
+            .get(peer)
+            .is_some_and(|state| state.legacy_hold)
     }
 
     pub(crate) fn reconcile_legacy_history(&self, history: &[OwnedReplayDot]) -> io::Result<()> {
         let mut peers = self.peers.write().unwrap();
-        let mut store = self.store.as_ref().ok_or_else(|| invalid_store("durable replay owner unavailable"))?
-            .lock().map_err(|_| invalid_store("durable replay owner poisoned"))?;
-        if store.poisoned { return Err(invalid_store("durable replay owner poisoned")); }
+        let mut store = self
+            .store
+            .as_ref()
+            .ok_or_else(|| invalid_store("durable replay owner unavailable"))?
+            .lock()
+            .map_err(|_| invalid_store("durable replay owner poisoned"))?;
+        if store.poisoned {
+            return Err(invalid_store("durable replay owner poisoned"));
+        }
         let mut replacements = HashMap::new();
         for (peer, state) in peers.iter().filter(|(_, state)| state.legacy_hold) {
-            if state.legacy_history.iter().any(|dot| matches!(dot.source, LegacyReplaySource::LegacySnapshot(_))) {
+            if state
+                .legacy_history
+                .iter()
+                .any(|dot| matches!(dot.source, LegacyReplaySource::LegacySnapshot(_)))
+            {
                 // V1 lost both epoch/order and a checksum-bound generation.
                 // Matching content alone cannot prove which owned admission a
                 // snapshot row denotes, or its overlap with the retained WAL.
@@ -264,21 +291,35 @@ impl AntiEquivocationTracker {
                 continue;
             }
             let rows: Vec<_> = history.iter().filter(|row| &row.peer == peer).collect();
-            let certified: HashSet<_> = rows.iter().flat_map(|row| [
-                (Some(row.incarnation), row.slot, row.content_digest),
-                (None, row.slot, row.content_digest),
-            ]).collect();
-            if state.legacy_history.iter().any(|dot|
-                !certified.contains(&(dot.incarnation, dot.slot, dot.content_digest))) {
+            let certified: HashSet<_> = rows
+                .iter()
+                .flat_map(|row| {
+                    [
+                        (Some(row.incarnation), row.slot, row.content_digest),
+                        (None, row.slot, row.content_digest),
+                    ]
+                })
+                .collect();
+            if state
+                .legacy_history
+                .iter()
+                .any(|dot| !certified.contains(&(dot.incarnation, dot.slot, dot.content_digest)))
+            {
                 // Partial evidence cannot remove a legacy fence or invent order.
                 continue;
             }
             let mut next_owned = 0;
             let mut complete = true;
-            for dot in state.legacy_history.iter().filter(|dot| matches!(dot.source, LegacyReplaySource::WalCommit(_))) {
-                let Some(offset) = rows[next_owned..].iter().position(|row|
-                    dot.incarnation.is_none_or(|epoch| epoch == row.incarnation) &&
-                    dot.slot == row.slot && dot.content_digest == row.content_digest) else {
+            for dot in state
+                .legacy_history
+                .iter()
+                .filter(|dot| matches!(dot.source, LegacyReplaySource::WalCommit(_)))
+            {
+                let Some(offset) = rows[next_owned..].iter().position(|row| {
+                    dot.incarnation.is_none_or(|epoch| epoch == row.incarnation)
+                        && dot.slot == row.slot
+                        && dot.content_digest == row.content_digest
+                }) else {
                     complete = false;
                     break;
                 };
@@ -286,12 +327,23 @@ impl AntiEquivocationTracker {
                 // in the same order. Set membership loses multiplicity.
                 next_owned += offset + 1;
             }
-            if !complete { continue; }
+            if !complete {
+                continue;
+            }
             let mut rebuilt = HashMap::new();
             let mut consistent = true;
             for row in rows {
-                if restore_wal_dot(&mut rebuilt, row.peer.clone(), row.incarnation, row.slot,
-                    row.content_digest, self.window_size, self.max_forward_jump).is_err() {
+                if restore_wal_dot(
+                    &mut rebuilt,
+                    row.peer.clone(),
+                    row.incarnation,
+                    row.slot,
+                    row.content_digest,
+                    self.window_size,
+                    self.max_forward_jump,
+                )
+                .is_err()
+                {
                     // The old restart bug could commit regressed epochs. Exact
                     // ownership proves custody, not a valid replay chronology.
                     // Keep that peer held without stopping unrelated recovery.
@@ -299,14 +351,25 @@ impl AntiEquivocationTracker {
                     break;
                 }
             }
-            if !consistent { continue; }
-            if let Some(state) = rebuilt.remove(peer) { replacements.insert(peer.clone(), state); }
+            if !consistent {
+                continue;
+            }
+            if let Some(state) = rebuilt.remove(peer) {
+                replacements.insert(peer.clone(), state);
+            }
         }
-        if replacements.is_empty() { return Ok(()); }
-        for (peer, state) in replacements { peers.insert(peer, state); }
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        for (peer, state) in replacements {
+            peers.insert(peer, state);
+        }
         // Resolved peers become canonical; other peers retain opaque held
         // constraints in the same self-contained, checksum-bound generation.
-        if let Err(error) = store.compact(&peers) { store.poisoned = true; return Err(error); }
+        if let Err(error) = store.compact(&peers) {
+            store.poisoned = true;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -431,20 +494,36 @@ impl AntiEquivocationTracker {
         {
             let peers = self.peers.read().unwrap();
             if let Some(state) = peers.get(admission.peer_id) {
-                if state.legacy_hold { return Err(EquivocationError::PersistenceUnavailable); }
-                let incarnation = admission.message.header.as_ref().map(|header| header.sender_incarnation).unwrap_or(0);
+                if state.legacy_hold {
+                    return Err(EquivocationError::PersistenceUnavailable);
+                }
+                let incarnation = admission
+                    .message
+                    .header
+                    .as_ref()
+                    .map(|header| header.sender_incarnation)
+                    .unwrap_or(0);
                 // A previously owned older-epoch record is historical custody,
                 // not an attempt to reopen that epoch for live network input.
-                if incarnation < state.sender_incarnation { return Ok(()); }
-                if incarnation == state.sender_incarnation && state.digests.get(&admission.slot) == Some(&admission.content_digest)
-                    && state.replay_digests.get(&admission.replay_digest)
-                        .is_some_and(|fence| fence.slot == admission.slot && fence.incarnation == incarnation)
+                if incarnation < state.sender_incarnation {
+                    return Ok(());
+                }
+                if incarnation == state.sender_incarnation
+                    && state.digests.get(&admission.slot) == Some(&admission.content_digest)
+                    && state
+                        .replay_digests
+                        .get(&admission.replay_digest)
+                        .is_some_and(|fence| {
+                            fence.slot == admission.slot && fence.incarnation == incarnation
+                        })
                 {
                     return Ok(());
                 }
                 // Older certified admissions remain rejected by the unchanged
                 // high watermark; do not reinsert them into the live window.
-                if incarnation == state.sender_incarnation && admission.slot < state.high_watermark.saturating_sub(self.window_size) {
+                if incarnation == state.sender_incarnation
+                    && admission.slot < state.high_watermark.saturating_sub(self.window_size)
+                {
                     return Ok(());
                 }
             }
@@ -514,7 +593,11 @@ impl AntiEquivocationTracker {
                 max_peers: MAX_TRACKED_PEERS,
             });
         }
-        let msg_incarnation = message.header.as_ref().map(|h|h.sender_incarnation).unwrap_or(0);
+        let msg_incarnation = message
+            .header
+            .as_ref()
+            .map(|h| h.sender_incarnation)
+            .unwrap_or(0);
         let is_new_dot = {
             let state = map.entry(peer_id.to_string()).or_default();
             if state.legacy_hold {
@@ -526,7 +609,8 @@ impl AntiEquivocationTracker {
             // A newer incarnation has logically empty slot history, while
             // content replay history still applies. Do not publish its reset
             // until the work owner actually commits the candidate.
-            let reset_slots = state.high_watermark > 0 && msg_incarnation > state.sender_incarnation;
+            let reset_slots =
+                state.high_watermark > 0 && msg_incarnation > state.sender_incarnation;
             self.check_without_commit(
                 state,
                 CheckedDot {
@@ -542,8 +626,13 @@ impl AntiEquivocationTracker {
             )?
         };
         if is_new_dot {
-            if map.get(peer_id).is_some_and(|state| state.insert_count == u64::MAX) {
-                if new_peer { map.remove(peer_id); }
+            if map
+                .get(peer_id)
+                .is_some_and(|state| state.insert_count == u64::MAX)
+            {
+                if new_peer {
+                    map.remove(peer_id);
+                }
                 return Err(EquivocationError::PersistenceUnavailable);
             }
             match commit_work() {
@@ -556,7 +645,9 @@ impl AntiEquivocationTracker {
                         Ok(WorkCommitOutcome::RetainedReplay) => replay_digest
                             .map(EquivocationError::ReplayDetected)
                             .unwrap_or(EquivocationError::PersistenceUnavailable),
-                        Ok(WorkCommitOutcome::FrameTooLarge{size,ceiling})=>EquivocationError::FrameTooLarge{size,ceiling},
+                        Ok(WorkCommitOutcome::FrameTooLarge { size, ceiling }) => {
+                            EquivocationError::FrameTooLarge { size, ceiling }
+                        }
                         _ => EquivocationError::PersistenceUnavailable,
                     });
                 }
@@ -570,7 +661,9 @@ impl AntiEquivocationTracker {
                     return Err(EquivocationError::PersistenceUnavailable);
                 }
             }
-            let state = map.get_mut(peer_id).expect("checked peer remains under exclusive lock");
+            let state = map
+                .get_mut(peer_id)
+                .expect("checked peer remains under exclusive lock");
             if msg_incarnation > 0 {
                 if state.high_watermark > 0 && msg_incarnation > state.sender_incarnation {
                     // Peer restarted with higher incarnation: advance incarnation and reset slot sequence
@@ -614,9 +707,12 @@ impl AntiEquivocationTracker {
             message,
             detected_timestamp_ns,
         } = dot;
-        if let Some(hash) = replay_digest.or_else(|| durable_store.map(|_| mesh_replay_digest(&content_digest))) {
-            let identical_unchecked_dot = replay_digest.is_none() && !reset_slots &&
-                state.digests.get(&slot) == Some(&content_digest);
+        if let Some(hash) =
+            replay_digest.or_else(|| durable_store.map(|_| mesh_replay_digest(&content_digest)))
+        {
+            let identical_unchecked_dot = replay_digest.is_none()
+                && !reset_slots
+                && state.digests.get(&slot) == Some(&content_digest);
             if state.replay_digests.contains_key(&hash) && !identical_unchecked_dot {
                 return Err(EquivocationError::ReplayDetected(hash));
             }
@@ -717,8 +813,15 @@ impl AntiEquivocationTracker {
             state.high_watermark = state.high_watermark.max(slot);
             state.insert_count += 1; // Exhaustion was checked before work commitment.
         }
-        state.replay_digests.entry(replay_digest.unwrap_or_else(|| mesh_replay_digest(&content_digest)))
-            .or_insert(ReplayFence { incarnation: msg_incarnation, slot, ordinal: state.insert_count, content_digest });
+        state
+            .replay_digests
+            .entry(replay_digest.unwrap_or_else(|| mesh_replay_digest(&content_digest)))
+            .or_insert(ReplayFence {
+                incarnation: msg_incarnation,
+                slot,
+                ordinal: state.insert_count,
+                content_digest,
+            });
 
         // Retain only the active dot window. This both caps memory and ensures
         // a dot pruned from the digest map cannot later be accepted as new.
@@ -729,7 +832,9 @@ impl AntiEquivocationTracker {
         // Slots in different incarnations are incomparable. Bound content
         // replay by committed admissions instead of resetting its horizon.
         let replay_cutoff = state.insert_count.saturating_sub(window_size);
-        state.replay_digests.retain(|_, fence| fence.ordinal >= replay_cutoff);
+        state
+            .replay_digests
+            .retain(|_, fence| fence.ordinal >= replay_cutoff);
         state
             .recent_messages
             .retain(|(existing_slot, _)| *existing_slot >= cutoff);
@@ -968,12 +1073,20 @@ impl PersistentEquivocationStore {
         }
 
         let vault = DurableEquivocationProofStore::open(&directory).ok();
-        let (mut peers, snapshot_generation, legacy_snapshot) = load_snapshot(&directory, window_size)?;
+        let (mut peers, snapshot_generation, legacy_snapshot) =
+            load_snapshot(&directory, window_size)?;
         let mut wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
         let mut wal_len = wal_file.metadata()?.len();
         if wal_len == 0 {
             drop(wal_file);
-            replace_wal(&directory, if legacy_snapshot { 0 } else { snapshot_generation })?;
+            replace_wal(
+                &directory,
+                if legacy_snapshot {
+                    0
+                } else {
+                    snapshot_generation
+                },
+            )?;
             wal_file = open_private_file(&directory.join("mesh-replay.wal"), true, false)?;
             wal_len = wal_file.metadata()?.len();
         }
@@ -989,7 +1102,11 @@ impl PersistentEquivocationStore {
         // V1 did not bind its generation to its checksum. Preserve/read every
         // WAL record as an opaque legacy constraint rather than trusting that
         // field to make a generation obsolete. The WAL header is checksummed.
-        let generation = if legacy_snapshot { wal_generation } else { snapshot_generation };
+        let generation = if legacy_snapshot {
+            wal_generation
+        } else {
+            snapshot_generation
+        };
         if !legacy_snapshot && wal_generation > snapshot_generation {
             return Err(invalid_store(
                 "mesh replay WAL generation is newer than its snapshot",
@@ -1005,19 +1122,28 @@ impl PersistentEquivocationStore {
                 let mut record = [0u8; WAL_RECORD_LEN];
                 wal_file.read_exact(&mut record)?;
                 let (peer_id, incarnation, slot, digest) = parse_wal_record(&record)?;
-                if slot == 0 || (!peers.contains_key(&peer_id) && peers.len() >= MAX_TRACKED_PEERS) {
-                    return Err(invalid_store("mesh replay WAL contains invalid legacy peer/sequence bounds"));
+                if slot == 0 || (!peers.contains_key(&peer_id) && peers.len() >= MAX_TRACKED_PEERS)
+                {
+                    return Err(invalid_store(
+                        "mesh replay WAL contains invalid legacy peer/sequence bounds",
+                    ));
                 }
                 let legacy = incarnation.is_none();
                 let state = peers.entry(peer_id.clone()).or_default();
-                if legacy_snapshot || legacy { state.hold_legacy_recovery(); }
+                if legacy_snapshot || legacy {
+                    state.hold_legacy_recovery();
+                }
                 if legacy || state.legacy_hold {
                     state.legacy_history.push(LegacyReplayDot {
                         // A v1 row never encoded an epoch. A vault filename can
                         // have been reused across epochs; only owned exact
                         // frames may certify the migration constraint's epoch.
-                        incarnation: if legacy { None } else { incarnation }, slot, content_digest: digest,
-                        source: LegacyReplaySource::WalCommit(WAL_HEADER_LEN as u64 + record_index * WAL_RECORD_LEN as u64),
+                        incarnation: if legacy { None } else { incarnation },
+                        slot,
+                        content_digest: digest,
+                        source: LegacyReplaySource::WalCommit(
+                            WAL_HEADER_LEN as u64 + record_index * WAL_RECORD_LEN as u64,
+                        ),
                     });
                 }
                 if state.legacy_hold || incarnation.is_none() {
@@ -1050,7 +1176,9 @@ impl PersistentEquivocationStore {
         }
 
         for state in peers.values_mut() {
-            if !state.legacy_hold { state.legacy_history.clear(); }
+            if !state.legacy_hold {
+                state.legacy_history.clear();
+            }
         }
         Ok((
             peers,
@@ -1088,7 +1216,11 @@ impl PersistentEquivocationStore {
         if next_len > WAL_MAX_BYTES {
             self.compact(peers)?;
         }
-        let incarnation = message.header.as_ref().map(|header| header.sender_incarnation).unwrap_or(0);
+        let incarnation = message
+            .header
+            .as_ref()
+            .map(|header| header.sender_incarnation)
+            .unwrap_or(0);
         let record = make_wal_record(peer_id, incarnation, slot, &digest)?;
         self.wal_file.write_all(&record)?;
         self.wal_file.sync_data()?;
@@ -1122,7 +1254,9 @@ impl PersistentEquivocationStore {
 
         if let Some(vault) = &self.vault {
             for (peer_id, p_state) in peers {
-                if p_state.legacy_hold { continue; }
+                if p_state.legacy_hold {
+                    continue;
+                }
                 let cutoff = p_state
                     .high_watermark
                     .saturating_sub(DEFAULT_EQUIVOCATION_WINDOW);
@@ -1280,9 +1414,14 @@ fn parse_entry(entry: &[u8]) -> io::Result<(String, u64, u64, [u8; 32])> {
 }
 
 fn decode_snapshot_peer(entry: &[u8], flags: u8) -> io::Result<String> {
-    if entry.len() < 520 || entry[2] != flags ||
-        (flags == 0 && entry[3] != 0) || entry[4..8].iter().any(|byte| *byte != 0) {
-        return Err(invalid_store("mesh replay peer has invalid framing or reserved bytes"));
+    if entry.len() < 520
+        || entry[2] != flags
+        || (flags == 0 && entry[3] != 0)
+        || entry[4..8].iter().any(|byte| *byte != 0)
+    {
+        return Err(invalid_store(
+            "mesh replay peer has invalid framing or reserved bytes",
+        ));
     }
     let peer_len = u16::from_be_bytes(entry[0..2].try_into().unwrap()) as usize;
     if peer_len == 0
@@ -1313,7 +1452,12 @@ fn parse_wal_record(record: &[u8]) -> io::Result<(String, Option<u64>, u64, [u8;
             "mesh replay WAL record contains an invalid watermark",
         ));
     }
-    Ok((peer_id, v2.then_some(recorded_epoch_or_watermark), slot, digest))
+    Ok((
+        peer_id,
+        v2.then_some(recorded_epoch_or_watermark),
+        slot,
+        digest,
+    ))
 }
 
 fn write_snapshot(
@@ -1326,7 +1470,9 @@ fn write_snapshot(
         .try_fold(0usize, |total, state| {
             total.checked_add(if state.legacy_hold {
                 state.legacy_history.len()
-            } else { state.replay_digests.len() })
+            } else {
+                state.replay_digests.len()
+            })
         })
         .ok_or_else(|| invalid_store("mesh replay snapshot entry count overflow"))?;
     if peers.len() > MAX_TRACKED_PEERS || entry_count > MAX_SNAPSHOT_ENTRIES {
@@ -1357,13 +1503,20 @@ fn write_snapshot(
         let state = peers.get(peer_id).expect("peer key came from map");
         if state.legacy_hold {
             if state.legacy_history.is_empty() {
-                return Err(invalid_store("held mesh peer has no retained replay constraints"));
+                return Err(invalid_store(
+                    "held mesh peer has no retained replay constraints",
+                ));
             }
             for (index, dot) in state.legacy_history.iter().enumerate() {
                 let peer = encode_snapshot_entry(peer_id, 0, 0, &dot.content_digest)?;
                 let mut entry = [0; SNAPSHOT_ENTRY_LEN_V2];
                 entry[..520].copy_from_slice(&peer[..520]);
-                entry[2] = SNAPSHOT_HELD | if dot.incarnation.is_some() { SNAPSHOT_KNOWN_EPOCH } else { 0 };
+                entry[2] = SNAPSHOT_HELD
+                    | if dot.incarnation.is_some() {
+                        SNAPSHOT_KNOWN_EPOCH
+                    } else {
+                        0
+                    };
                 let (kind, position) = match dot.source {
                     LegacyReplaySource::CanonicalFence(ordinal) => (1, ordinal),
                     LegacyReplaySource::LegacySnapshot(index) => (2, index),
@@ -1387,8 +1540,14 @@ fn write_snapshot(
             let peer = encode_snapshot_entry(peer_id, 0, 0, &fence.content_digest)?;
             let mut entry = [0; SNAPSHOT_ENTRY_LEN_V2];
             entry[..520].copy_from_slice(&peer[..520]);
-            for (offset, value) in [(520, state.sender_incarnation), (528, state.high_watermark),
-                (536, state.insert_count), (544, fence.incarnation), (552, fence.slot), (560, fence.ordinal)] {
+            for (offset, value) in [
+                (520, state.sender_incarnation),
+                (528, state.high_watermark),
+                (536, state.insert_count),
+                (544, fence.incarnation),
+                (552, fence.slot),
+                (560, fence.ordinal),
+            ] {
                 entry[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
             }
             entry[568..600].copy_from_slice(&fence.content_digest);
@@ -1413,7 +1572,9 @@ fn load_snapshot(
         .open(&path)
     {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((HashMap::new(), 0, false)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((HashMap::new(), 0, false))
+        }
         Err(error) => return Err(error),
     };
     validate_private_file(&file)?;
@@ -1438,7 +1599,12 @@ fn load_snapshot(
         .checked_mul(entry_len)
         .ok_or_else(|| invalid_store("mesh replay snapshot entry count overflow"))?
         as u64;
-    if count > if version == 1 { MAX_DURABLE_DOTS } else { MAX_SNAPSHOT_ENTRIES }
+    if count
+        > if version == 1 {
+            MAX_DURABLE_DOTS
+        } else {
+            MAX_SNAPSHOT_ENTRIES
+        }
         || payload_len != expected_len
         || length != SNAPSHOT_HEADER_LEN as u64 + payload_len
     {
@@ -1448,7 +1614,9 @@ fn load_snapshot(
     }
     let mut peers = HashMap::new();
     let mut hasher = blake3::Hasher::new();
-    if version == 2 { hasher.update(&header[..32]); }
+    if version == 2 {
+        hasher.update(&header[..32]);
+    }
     let mut entry_buffer = [0u8; SNAPSHOT_ENTRY_LEN_V2];
     let mut previous: Option<(String, u64)> = None;
     for entry_index in 0..count {
@@ -1457,7 +1625,9 @@ fn load_snapshot(
         hasher.update(entry);
         let flags = if version == 2 { entry[2] } else { 0 };
         if flags != 0 && flags != SNAPSHOT_HELD && flags != SNAPSHOT_HELD | SNAPSHOT_KNOWN_EPOCH {
-            return Err(invalid_store("mesh replay snapshot has unknown entry flags"));
+            return Err(invalid_store(
+                "mesh replay snapshot has unknown entry flags",
+            ));
         }
         let peer_id = decode_snapshot_peer(entry, flags)?;
         if !peers.contains_key(&peer_id) && peers.len() >= MAX_TRACKED_PEERS {
@@ -1467,45 +1637,84 @@ fn load_snapshot(
             let read = |start| u64::from_be_bytes(entry[start..start + 8].try_into().unwrap());
             let index = read(560);
             let source = match (entry[3], read(528)) {
-                (1, ordinal) if ordinal > 0 && flags & SNAPSHOT_KNOWN_EPOCH != 0 => LegacyReplaySource::CanonicalFence(ordinal),
-                (2, index) if index > 0 && index <= MAX_DURABLE_DOTS as u64 => LegacyReplaySource::LegacySnapshot(index),
-                (3, offset) if offset >= WAL_HEADER_LEN as u64 &&
-                    offset <= WAL_MAX_BYTES - WAL_RECORD_LEN as u64 &&
-                    (offset - WAL_HEADER_LEN as u64).is_multiple_of(WAL_RECORD_LEN as u64) => LegacyReplaySource::WalCommit(offset),
-                _ => return Err(invalid_store("held mesh replay constraint has invalid source provenance")),
+                (1, ordinal) if ordinal > 0 && flags & SNAPSHOT_KNOWN_EPOCH != 0 => {
+                    LegacyReplaySource::CanonicalFence(ordinal)
+                }
+                (2, index) if index > 0 && index <= MAX_DURABLE_DOTS as u64 => {
+                    LegacyReplaySource::LegacySnapshot(index)
+                }
+                (3, offset)
+                    if offset >= WAL_HEADER_LEN as u64
+                        && offset <= WAL_MAX_BYTES - WAL_RECORD_LEN as u64
+                        && (offset - WAL_HEADER_LEN as u64)
+                            .is_multiple_of(WAL_RECORD_LEN as u64) =>
+                {
+                    LegacyReplaySource::WalCommit(offset)
+                }
+                _ => {
+                    return Err(invalid_store(
+                        "held mesh replay constraint has invalid source provenance",
+                    ))
+                }
             };
-            if entry[520..528].iter().chain(entry[536..544].iter()).any(|byte| *byte != 0) || read(552) == 0 ||
-                (flags & SNAPSHOT_KNOWN_EPOCH == 0 && read(544) != 0) ||
-                previous.as_ref().is_some_and(|(peer, prior)| peer > &peer_id ||
-                    (peer == &peer_id && *prior >= index)) {
-                return Err(invalid_store("held mesh replay constraint has invalid metadata or ordering"));
+            if entry[520..528]
+                .iter()
+                .chain(entry[536..544].iter())
+                .any(|byte| *byte != 0)
+                || read(552) == 0
+                || (flags & SNAPSHOT_KNOWN_EPOCH == 0 && read(544) != 0)
+                || previous.as_ref().is_some_and(|(peer, prior)| {
+                    peer > &peer_id || (peer == &peer_id && *prior >= index)
+                })
+            {
+                return Err(invalid_store(
+                    "held mesh replay constraint has invalid metadata or ordering",
+                ));
             }
-            let state = peers.entry(peer_id.clone()).or_insert_with(PeerEquivocationState::default);
+            let state = peers
+                .entry(peer_id.clone())
+                .or_insert_with(PeerEquivocationState::default);
             if !state.replay_digests.is_empty() || index != state.legacy_history.len() as u64 + 1 {
-                return Err(invalid_store("held mesh replay constraints mix with canonical state or omit an index"));
+                return Err(invalid_store(
+                    "held mesh replay constraints mix with canonical state or omit an index",
+                ));
             }
             state.legacy_hold = true;
             state.legacy_history.push(LegacyReplayDot {
                 incarnation: (flags & SNAPSHOT_KNOWN_EPOCH != 0).then(|| read(544)),
-                slot: read(552), content_digest: entry[568..600].try_into().unwrap(),
+                slot: read(552),
+                content_digest: entry[568..600].try_into().unwrap(),
                 source,
             });
             previous = Some((peer_id, index));
             continue;
         }
         if version == 2 && peers.get(&peer_id).is_some_and(|state| state.legacy_hold) {
-            return Err(invalid_store("canonical mesh replay state mixes with held constraints"));
+            return Err(invalid_store(
+                "canonical mesh replay state mixes with held constraints",
+            ));
         }
         let (incarnation, high_watermark, ordinal, fence) = if version == 2 {
             let read = |start| u64::from_be_bytes(entry[start..start + 8].try_into().unwrap());
             let ordinal = read(536);
-            let fence = ReplayFence { incarnation: read(544), slot: read(552), ordinal: read(560),
-                content_digest: entry[568..600].try_into().unwrap() };
-            if fence.slot == 0 || fence.ordinal == 0 || fence.ordinal > ordinal ||
-                ordinal - fence.ordinal > window_size || fence.incarnation > read(520) ||
-                previous.as_ref().is_some_and(|(peer, prior)| peer > &peer_id ||
-                    (peer == &peer_id && *prior >= fence.ordinal)) {
-                return Err(invalid_store("mesh replay snapshot has invalid replay fence ordering or horizon"));
+            let fence = ReplayFence {
+                incarnation: read(544),
+                slot: read(552),
+                ordinal: read(560),
+                content_digest: entry[568..600].try_into().unwrap(),
+            };
+            if fence.slot == 0
+                || fence.ordinal == 0
+                || fence.ordinal > ordinal
+                || ordinal - fence.ordinal > window_size
+                || fence.incarnation > read(520)
+                || previous.as_ref().is_some_and(|(peer, prior)| {
+                    peer > &peer_id || (peer == &peer_id && *prior >= fence.ordinal)
+                })
+            {
+                return Err(invalid_store(
+                    "mesh replay snapshot has invalid replay fence ordering or horizon",
+                ));
             }
             previous = Some((peer_id.clone(), fence.ordinal));
             (read(520), read(528), ordinal, fence)
@@ -1515,11 +1724,23 @@ fn load_snapshot(
             // proof-vault frame establishes that missing chronology. Keep the
             // fences held with an explicit unknown-order marker until the
             // authoritative ownership journal can reconstruct them.
-            (0, high_watermark, 0, ReplayFence { incarnation: 0, slot, ordinal: 0, content_digest: digest })
+            (
+                0,
+                high_watermark,
+                0,
+                ReplayFence {
+                    incarnation: 0,
+                    slot,
+                    ordinal: 0,
+                    content_digest: digest,
+                },
+            )
         };
         let cutoff = high_watermark.saturating_sub(window_size);
-        if high_watermark == 0 || (fence.incarnation == incarnation && fence.slot > high_watermark) ||
-            (version == 1 && fence.slot < cutoff) {
+        if high_watermark == 0
+            || (fence.incarnation == incarnation && fence.slot > high_watermark)
+            || (version == 1 && fence.slot < cutoff)
+        {
             return Err(invalid_store(
                 "mesh replay snapshot dot is outside its active window",
             ));
@@ -1531,7 +1752,8 @@ fn load_snapshot(
             state.legacy_hold = true;
             state.legacy_history.push(LegacyReplayDot {
                 incarnation: None,
-                slot: fence.slot, content_digest: fence.content_digest,
+                slot: fence.slot,
+                content_digest: fence.content_digest,
                 source: LegacyReplaySource::LegacySnapshot(entry_index as u64 + 1),
             });
         }
@@ -1539,16 +1761,26 @@ fn load_snapshot(
             state.high_watermark = high_watermark;
             state.sender_incarnation = incarnation;
             state.insert_count = ordinal;
-        } else if state.high_watermark != high_watermark || state.sender_incarnation != incarnation ||
-            (version == 2 && state.insert_count != ordinal) {
+        } else if state.high_watermark != high_watermark
+            || state.sender_incarnation != incarnation
+            || (version == 2 && state.insert_count != ordinal)
+        {
             return Err(invalid_store(
                 "mesh replay snapshot has inconsistent peer watermarks",
             ));
         }
         state.insert_count = ordinal;
-        if (fence.incarnation == incarnation && fence.slot >= cutoff &&
-            state.digests.insert(fence.slot, fence.content_digest).is_some()) ||
-            state.replay_digests.insert(mesh_replay_digest(&fence.content_digest), fence).is_some() {
+        if (fence.incarnation == incarnation
+            && fence.slot >= cutoff
+            && state
+                .digests
+                .insert(fence.slot, fence.content_digest)
+                .is_some())
+            || state
+                .replay_digests
+                .insert(mesh_replay_digest(&fence.content_digest), fence)
+                .is_some()
+        {
             return Err(invalid_store(
                 "mesh replay snapshot contains duplicate sequence or digest state",
             ));
@@ -1560,15 +1792,22 @@ fn load_snapshot(
         ));
     }
     for state in peers.values_mut() {
-        if version == 2 && state.legacy_hold { continue; }
+        if version == 2 && state.legacy_hold {
+            continue;
+        }
         if !state.digests.contains_key(&state.high_watermark) {
             return Err(invalid_store(
                 "mesh replay snapshot omits its high-watermark digest",
             ));
         }
-        if version == 2 && !state.replay_digests.values().any(|fence|
-            fence.ordinal == state.insert_count && fence.incarnation == state.sender_incarnation) {
-            return Err(invalid_store("mesh replay snapshot omits its last admission fence"));
+        if version == 2
+            && !state.replay_digests.values().any(|fence| {
+                fence.ordinal == state.insert_count && fence.incarnation == state.sender_incarnation
+            })
+        {
+            return Err(invalid_store(
+                "mesh replay snapshot omits its last admission fence",
+            ));
         }
     }
     let mut trailing = [0u8; 1];
@@ -1599,7 +1838,9 @@ fn restore_wal_dot(
     }
     let state = peers.entry(peer_id).or_default();
     if incarnation < state.sender_incarnation {
-        return Err(invalid_store("mesh replay WAL contains a regressed sender incarnation"));
+        return Err(invalid_store(
+            "mesh replay WAL contains a regressed sender incarnation",
+        ));
     }
     if state.high_watermark > 0 && incarnation > state.sender_incarnation {
         state.high_watermark = 0;
@@ -1623,16 +1864,27 @@ fn restore_wal_dot(
     }
     state.digests.insert(slot, digest);
     state.high_watermark = state.high_watermark.max(slot);
-    state.insert_count = state.insert_count.checked_add(1)
+    state.insert_count = state
+        .insert_count
+        .checked_add(1)
         .ok_or_else(|| invalid_store("mesh replay admission ordinal exhausted"))?;
-    state.replay_digests.insert(replay_digest, ReplayFence { incarnation, slot,
-        ordinal: state.insert_count, content_digest: digest });
+    state.replay_digests.insert(
+        replay_digest,
+        ReplayFence {
+            incarnation,
+            slot,
+            ordinal: state.insert_count,
+            content_digest: digest,
+        },
+    );
     let cutoff = state.high_watermark.saturating_sub(window_size);
     state
         .digests
         .retain(|existing_slot, _| *existing_slot >= cutoff);
     let replay_cutoff = state.insert_count.saturating_sub(window_size);
-    state.replay_digests.retain(|_, fence| fence.ordinal >= replay_cutoff);
+    state
+        .replay_digests
+        .retain(|_, fence| fence.ordinal >= replay_cutoff);
     Ok(())
 }
 

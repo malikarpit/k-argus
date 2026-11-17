@@ -20,6 +20,15 @@ use tokio_util::codec::Framed;
 const MAX_MESSAGE_COUNT: usize = 65_536;
 const MAX_EVIDENCE_PAYLOAD_BYTES: usize = 65_536;
 
+fn message_id_for_dot(dot: u64) -> String {
+    // Preserve existing small-counter IDs and all 64 bits without widening the UUID tail.
+    format!(
+        "550e{:04x}-e29b-41d4-a716-{:012x}",
+        0x8400 ^ (dot >> 48),
+        dot & 0xffff_ffff_ffff
+    )
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<String> = std::env::args().collect();
@@ -296,7 +305,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .checked_add((m_idx - 1) as u64)
             .ok_or("sequence dot overflow")?;
 
-        let msg_id = format!("550e8400-e29b-41d4-a716-{:012x}", current_dot);
+        let msg_id = message_id_for_dot(current_dot);
         let message = MeshEvidenceMessage {
             header: Some(MeshHeader {
                 message_id: msg_id.clone(),
@@ -374,4 +383,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     println!("Transport accepted {} explicitly supplied signed evidence message(s); assessment and enforcement were not exercised.", message_count);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::message_id_for_dot;
+
+    #[test]
+    fn full_width_dots_keep_valid_distinct_uuid_fields() {
+        let dots = [1, (1u64 << 48) - 1, 1u64 << 48, u64::MAX];
+        let ids: Vec<_> = dots.iter().map(|dot| message_id_for_dot(*dot)).collect();
+        assert_eq!(ids[0], "550e8400-e29b-41d4-a716-000000000001");
+        for (dot, id) in dots.iter().zip(&ids) {
+            let fields: Vec<_> = id.split('-').collect();
+            assert_eq!(id.len(), 36);
+            assert_eq!(
+                fields.iter().map(|s| s.len()).collect::<Vec<_>>(),
+                [8, 4, 4, 4, 12]
+            );
+            assert!(fields
+                .iter()
+                .all(|s| s.bytes().all(|b| b.is_ascii_hexdigit())));
+            assert_eq!(fields[2], "41d4");
+            assert_eq!(fields[3], "a716");
+            let restored = ((u64::from_str_radix(&fields[0][4..], 16).unwrap() ^ 0x8400) << 48)
+                | u64::from_str_radix(fields[4], 16).unwrap();
+            assert_eq!(restored, *dot);
+        }
+        assert_eq!(
+            ids.iter().collect::<std::collections::HashSet<_>>().len(),
+            dots.len()
+        );
+    }
 }

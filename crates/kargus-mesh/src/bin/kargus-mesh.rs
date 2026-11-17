@@ -7,7 +7,45 @@ use kargus_mesh::transport::{MeshServer, DEFAULT_MAX_QUEUE_CAPACITY};
 use kargus_mesh::validator::ReceiverValidator;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+
+static TRACE_DEMO_RECEIPTS: AtomicBool = AtomicBool::new(false);
+static DEMO_RECEIPTS_CAPTURED: AtomicUsize = AtomicUsize::new(0);
+
+// Public custody receipts only, after the caller authenticates and binds them.
+// The process-wide ceiling includes both ingress and outbound worker traces.
+fn trace_demo_receipt(direction: &str, identity: &[u8; 32], raw: &[u8]) {
+    if !TRACE_DEMO_RECEIPTS.load(Ordering::Relaxed)
+        || !matches!(direction, "assessor_rx" | "peer_rx")
+        || raw.is_empty()
+        || raw.len() > 128
+        || DEMO_RECEIPTS_CAPTURED
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < 256).then_some(count + 1)
+            })
+            .is_err()
+    {
+        return;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut id = [0; 64];
+    let mut bytes = [0; 256];
+    for (index, byte) in identity.iter().enumerate() {
+        id[2 * index] = HEX[(byte >> 4) as usize];
+        id[2 * index + 1] = HEX[(byte & 15) as usize];
+    }
+    for (index, byte) in raw.iter().enumerate() {
+        bytes[2 * index] = HEX[(byte >> 4) as usize];
+        bytes[2 * index + 1] = HEX[(byte & 15) as usize];
+    }
+    eprintln!(
+        "component=kargus-mesh event=DEMO_RECEIPT direction={} identity={} raw_hex={}",
+        direction,
+        std::str::from_utf8(&id).expect("hex is ASCII"),
+        std::str::from_utf8(&bytes[..raw.len() * 2]).expect("hex is ASCII"),
+    );
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -38,6 +76,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--trace-demo-receipts" => {
+                TRACE_DEMO_RECEIPTS.store(true, Ordering::Relaxed);
+                i += 1;
+            }
             "--listen" if i + 1 < args.len() => {
                 listen_addr = args[i + 1].clone();
                 i += 2;
@@ -67,9 +109,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--assessor-uid" if i + 1 < args.len() => {
-                assessor_uid = Some(args[i + 1]
-                    .parse()
-                    .map_err(|e| format!("Invalid --assessor-uid: {e}"))?);
+                assessor_uid = Some(
+                    args[i + 1]
+                        .parse()
+                        .map_err(|e| format!("Invalid --assessor-uid: {e}"))?,
+                );
                 i += 2;
             }
             "--ingress-socket" if i + 1 < args.len() => {
@@ -162,6 +206,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 i += 2;
             }
             "--help" | "-h" => {
+                eprintln!("--trace-demo-receipts captures up to 256 validated public custody receipts on stderr");
                 eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR] [--egress-socket PATH] [--assessor-uid UID] [--ingress-socket PATH --allowed-observer-uid UID --observer-identity SPIFFE_ID --observer-key RAW_PUBLIC_KEY --outbound-peer SPIFFE_ID=IP:PORT ...]");
                 return Ok(());
             }
@@ -562,6 +607,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let local_spiffe_clone = local_spiffe_id.clone();
         let shutdown_clone = shutdown_rx.clone();
         let dot_allocator_clone = dot_allocator.clone();
+        let relay_owner = inbound_owner.clone();
+        let relay_validator = validator.clone();
 
         tokio::spawn(async move {
             run_relay_peer_worker(
@@ -571,7 +618,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 connector,
                 relay_rx,
                 shutdown_clone,
-                dot_allocator_clone,
+                RelayDeliveryContext {
+                    dot_allocator: dot_allocator_clone,
+                    origin_owner: relay_owner,
+                    origin_validator: relay_validator,
+                },
             )
             .await;
         });
@@ -604,7 +655,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     && peer_id != &admitted.original_observer_id
                     && peer_id != &local_spiffe_id_for_queue
                 {
-                    match tokio::time::timeout(std::time::Duration::from_millis(50), tx.send(admitted.clone())).await {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_millis(50),
+                        tx.send(admitted.clone()),
+                    )
+                    .await
+                    {
                         Ok(Ok(())) => {}
                         Ok(Err(_)) => {
                             eprintln!(
@@ -652,7 +708,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         continue;
                     }
                 };
-                let now = match kargus_common::try_monotonic_now_ns() {
+                let io_start = tokio::time::Instant::now();
+                let now = match if work.origin_delivery_deadline_boottime_ns.is_some() {
+                    kargus_common::try_boottime_now_ns()
+                } else {
+                    kargus_common::try_monotonic_now_ns()
+                } {
                     Ok(now) => now,
                     Err(error) => {
                         eprintln!("[MESH-WORK] Clock unavailable; work retained: {error}");
@@ -663,34 +724,76 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 // Transport retention uses the receiver's persisted arrival, never
                 // an unrelated sender clock. Delivery is remote-only historical
                 // custody; live origin freshness remains a separate proof.
-                let disposition = if work.receiver_delivery_deadline_ns.is_some_and(|deadline| now >= deadline) {
+                let delivery_deadline = work
+                    .origin_delivery_deadline_boottime_ns
+                    .or(work.receiver_delivery_deadline_ns);
+                let io_budget = std::time::Duration::from_nanos(
+                    delivery_deadline
+                        .map_or(1_000_000_000, |deadline| deadline.saturating_sub(now)),
+                )
+                .min(std::time::Duration::from_secs(1));
+                let disposition = if delivery_deadline.is_some_and(|deadline| now >= deadline) {
                     Some(kargus_mesh::admission_work::Disposition::Expired)
                 } else {
                     use std::os::fd::AsRawFd;
                     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-                    let delivered =
-                        tokio::time::timeout(std::time::Duration::from_millis(1000), async {
-                            let mut stream = tokio::net::UnixStream::connect(&sock_path).await?;
-                            kargus_common::verify_socket_peer_credentials(
-                                stream.as_raw_fd(),
-                                assessor_uid,
-                            )?;
+                    let delivered = tokio::time::timeout_at(io_start + io_budget, async {
+                        let mut stream = tokio::net::UnixStream::connect(&sock_path).await?;
+                        kargus_common::verify_socket_peer_credentials(
+                            stream.as_raw_fd(),
+                            assessor_uid,
+                        )?;
+                        // Resample real quality after connect, before release
+                        // of any selected live bytes. No arrival-based lifetime.
+                        let selected_deadline = retained_origin_io_deadline(
+                            owner.clone(),
+                            validator.clone(),
+                            work.envelope.clone(),
+                            std::time::Duration::from_secs(1),
+                        )
+                        .await?
+                        .unwrap_or(io_start + io_budget);
+                        tokio::time::timeout_at(selected_deadline, async {
                             stream
                                 .write_all(&(work.assessor_request.len() as u32).to_be_bytes())
                                 .await?;
                             stream.write_all(&work.assessor_request).await?;
                             let mut ack = [0; kargus_mesh::assessor_ingress::RECEIPT_BYTES];
                             stream.read_exact(&mut ack).await?;
-                            let receipt=kargus_mesh::assessor_ingress::MeshReceipt::decode(&ack)
+                            let receipt = kargus_mesh::assessor_ingress::MeshReceipt::decode(&ack)
                                 .map_err(std::io::Error::other)?;
-                            let request=kargus_mesh::assessor_ingress::MeshIngress::decode(&work.assessor_request)
-                                .map_err(std::io::Error::other)?;
-                            if !receipt.confirms_custody(&request,blake3::hash(&work.assessor_request).as_bytes()) {
-                                return Err(std::io::Error::other("assessor did not confirm exact retained custody"));
+                            let request = kargus_mesh::assessor_ingress::MeshIngress::decode(
+                                &work.assessor_request,
+                            )
+                            .map_err(std::io::Error::other)?;
+                            if !receipt.confirms_custody(
+                                &request,
+                                blake3::hash(&work.assessor_request).as_bytes(),
+                            ) {
+                                return Err(std::io::Error::other(
+                                    "assessor did not confirm exact retained custody",
+                                ));
                             }
+                            trace_demo_receipt("assessor_rx", &work.identity, &ack);
                             Ok::<_, std::io::Error>(())
                         })
-                        .await;
+                        .await
+                        .map_err(|_| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "original evidence deadline elapsed during assessor I/O",
+                            )
+                        })??;
+                        retained_origin_io_deadline(
+                            owner.clone(),
+                            validator.clone(),
+                            work.envelope.clone(),
+                            std::time::Duration::from_secs(1),
+                        )
+                        .await?;
+                        Ok::<_, std::io::Error>(())
+                    })
+                    .await;
                     matches!(delivered, Ok(Ok(())))
                         .then_some(kargus_mesh::admission_work::Disposition::DownstreamOwned)
                 };
@@ -794,9 +897,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     Ok(())
 }
 
-// This bounds transmission against the existing declared v1 deadline. It
-// does not establish the origin/boot/clock mapping or selected durable lease
-// required by T04/T12; that separate activation remains mandatory.
+// Selected V2 is released only under the durably selected origin lease.
+// Legacy payloads retain their existing compatibility branch; its magnitude
+// heuristic is not origin-clock proof and is never used for selected V2.
 fn outbound_send_deadline(
     owner: &kargus_mesh::outbound_work::OutboundWorkOwner,
     attempt: &kargus_mesh::outbound_attempt::OutboundAttempt,
@@ -812,6 +915,43 @@ fn outbound_send_deadline(
             "retained outbound attempt has no evidence",
         )
     })?;
+    // Selected V2 uses only its authenticated persisted origin lease. A
+    // failed actual clock sample never falls through to legacy heuristics.
+    let timer = tokio::time::Instant::now();
+    let selected = owner
+        .check_attempt_freshness(attempt)
+        .map_err(std::io::Error::other)?;
+    match selected {
+        kargus_mesh::outbound_work::OutboundFreshness::Legacy => {}
+        kargus_mesh::outbound_work::OutboundFreshness::Live {
+            deadline_boottime_ns,
+        } => {
+            let now = kargus_common::try_boottime_now_ns()?;
+            if let Some(remaining) = deadline_boottime_ns.checked_sub(now).filter(|n| *n > 0) {
+                return Ok(Some(
+                    timer + std::time::Duration::from_nanos(remaining).min(maximum_io),
+                ));
+            }
+            owner
+                .record_attempt_expired(
+                    &attempt.recipient_identity,
+                    &attempt.message_id,
+                    attempt.sequence_dot,
+                )
+                .map_err(std::io::Error::other)?;
+            return Ok(None);
+        }
+        kargus_mesh::outbound_work::OutboundFreshness::Expired => {
+            owner
+                .record_attempt_expired(
+                    &attempt.recipient_identity,
+                    &attempt.message_id,
+                    attempt.sequence_dot,
+                )
+                .map_err(std::io::Error::other)?;
+            return Ok(None);
+        }
+    }
     let validity = kargus_mesh::validator::extract_payload_validity_ns(&evidence.payload);
     if validity == 0 {
         return Err(std::io::Error::new(
@@ -1192,6 +1332,20 @@ async fn run_outbound_peer_worker(
             ack.status,
         ) {
             Ok(AckOutcome::Recorded) => {
+                // Canonical accepted ACKs contain public identifiers only.
+                // Unknown fields or diagnostic strings stay out of capture.
+                if TRACE_DEMO_RECEIPTS.load(Ordering::Relaxed)
+                    && DEMO_RECEIPTS_CAPTURED.load(Ordering::Relaxed) < 256
+                    && ack.error_detail.is_empty()
+                    && ack_bytes.len() <= 128
+                    && ack.encode_to_vec() == ack_bytes
+                {
+                    trace_demo_receipt(
+                        "peer_rx",
+                        blake3::hash(&attempt.frame_bytes).as_bytes(),
+                        &ack_bytes,
+                    );
+                }
                 eprintln!(
                     "[OUTBOUND-WORKER] Successfully delivered and journaled ACK for peer {} dot={}",
                     peer_identity, attempt.sequence_dot
@@ -1234,11 +1388,9 @@ enum PeerDotAllocator {
 impl PeerDotAllocator {
     pub async fn next_dot(&self, peer_id: &str) -> u64 {
         match self {
-            PeerDotAllocator::OutboundOwner(owner) => {
-                owner.allocate_sequence_dot(peer_id).unwrap_or_else(|_| {
-                    owner.current_recipient_dot(peer_id).saturating_add(1)
-                })
-            }
+            PeerDotAllocator::OutboundOwner(owner) => owner
+                .allocate_sequence_dot(peer_id)
+                .unwrap_or_else(|_| owner.current_recipient_dot(peer_id).saturating_add(1)),
             PeerDotAllocator::Shared(map) => {
                 let mut guard = map.lock().await;
                 let dot = guard.entry(peer_id.to_string()).or_insert(0);
@@ -1249,6 +1401,42 @@ impl PeerDotAllocator {
     }
 }
 
+async fn retained_origin_io_deadline(
+    owner: Arc<kargus_mesh::inbound_work::InboundWorkOwner>,
+    validator: Arc<kargus_mesh::validator::ReceiverValidator>,
+    raw: Vec<u8>,
+    maximum_io: std::time::Duration,
+) -> std::io::Result<Option<tokio::time::Instant>> {
+    let timer = tokio::time::Instant::now();
+    let deadline = tokio::task::spawn_blocking(move || {
+        owner.check_retained_origin_freshness(&raw, &validator)
+    })
+    .await
+    .map_err(std::io::Error::other)??;
+    let Some(deadline) = deadline else {
+        return Ok(None);
+    };
+    let now = kargus_common::try_boottime_now_ns()?;
+    let remaining = deadline
+        .checked_sub(now)
+        .filter(|n| *n > 0)
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "selected original evidence expired; history retained",
+            )
+        })?;
+    Ok(Some(
+        timer + std::time::Duration::from_nanos(remaining).min(maximum_io),
+    ))
+}
+
+struct RelayDeliveryContext {
+    dot_allocator: PeerDotAllocator,
+    origin_owner: Arc<kargus_mesh::inbound_work::InboundWorkOwner>,
+    origin_validator: Arc<kargus_mesh::validator::ReceiverValidator>,
+}
+
 async fn run_relay_peer_worker(
     peer_identity: String,
     peer_addr: SocketAddr,
@@ -1256,11 +1444,18 @@ async fn run_relay_peer_worker(
     connector: tokio_rustls::TlsConnector,
     mut relay_rx: tokio::sync::mpsc::Receiver<kargus_mesh::types::AdmittedEvidence>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
-    dot_allocator: PeerDotAllocator,
+    delivery: RelayDeliveryContext,
 ) {
+    let RelayDeliveryContext {
+        dot_allocator,
+        origin_owner,
+        origin_validator,
+    } = delivery;
     use futures_util::{SinkExt, StreamExt};
     use kargus_mesh::codec::MeshLengthPrefixedCodec;
-    use kargus_mesh::types::proto::{EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus};
+    use kargus_mesh::types::proto::{
+        EvidenceObject, MeshAckMessage, MeshEvidenceMessage, MeshHeader, MeshStatus,
+    };
     use prost::Message;
     use rustls::pki_types::ServerName;
     use std::time::Duration;
@@ -1310,6 +1505,30 @@ async fn run_relay_peer_worker(
             }
         };
 
+        // 2. Decode original DSSE evidence envelope to relay IMMUTABLY (without re-signing)
+        let orig_evidence = match EvidenceObject::decode(admitted.dsse_envelope.as_slice()) {
+            Ok(ev) => ev,
+            Err(e) => {
+                eprintln!("[RELAY-WORKER] Failed to decode original DSSE envelope: {e}");
+                continue;
+            }
+        };
+
+        let origin_v2 = orig_evidence.payload_type == kargus_mesh::observation_v2::PAYLOAD_TYPE;
+        if origin_v2 {
+            if let Err(error) = retained_origin_io_deadline(
+                origin_owner.clone(),
+                origin_validator.clone(),
+                admitted.dsse_envelope.clone(),
+                SEND_TIMEOUT,
+            )
+            .await
+            {
+                eprintln!("[RELAY-WORKER] Selected origin freshness unavailable; retained work held: {error}");
+                continue;
+            }
+        }
+
         // 1. Check if evidence has expired before transmission.
         // For forwarded evidence, compute expiry against the local arrival timestamp (t_r)
         // using the payload's declared TTL, avoiding illegal cross-host monotonic clock subtraction.
@@ -1324,7 +1543,9 @@ async fn run_relay_peer_worker(
             }
         };
 
-        let is_expired = if admitted.receiver_arrival_timestamp_ns > 0 {
+        let is_expired = if origin_v2 {
+            false
+        } else if admitted.receiver_arrival_timestamp_ns > 0 {
             if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
                 let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
                 now >= relay_deadline
@@ -1345,15 +1566,6 @@ async fn run_relay_peer_worker(
             );
             continue;
         }
-
-        // 2. Decode original DSSE evidence envelope to relay IMMUTABLY (without re-signing)
-        let orig_evidence = match EvidenceObject::decode(admitted.dsse_envelope.as_slice()) {
-            Ok(ev) => ev,
-            Err(e) => {
-                eprintln!("[RELAY-WORKER] Failed to decode original DSSE envelope: {e}");
-                continue;
-            }
-        };
 
         let current_dot = dot_allocator.next_dot(&peer_identity).await;
         let now_ns = match kargus_common::try_monotonic_now_ns() {
@@ -1392,6 +1604,19 @@ async fn run_relay_peer_worker(
                 return;
             }
 
+            if origin_v2 {
+                if let Err(error) = retained_origin_io_deadline(
+                    origin_owner.clone(),
+                    origin_validator.clone(),
+                    admitted.dsse_envelope.clone(),
+                    SEND_TIMEOUT,
+                )
+                .await
+                {
+                    eprintln!("[RELAY-WORKER] Original lease refused during retry; history retained: {error}");
+                    break;
+                }
+            }
             // Check if attempt has expired during reconnection backoff
             let now = match kargus_common::try_monotonic_now_ns() {
                 Ok(t) if t > 0 => t,
@@ -1403,15 +1628,19 @@ async fn run_relay_peer_worker(
                     break;
                 }
             };
-            let is_expired = if admitted.receiver_arrival_timestamp_ns > 0 {
-                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
+            let is_expired = if origin_v2 {
+                false
+            } else if admitted.receiver_arrival_timestamp_ns > 0 {
+                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload)
+                {
                     let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
                     now >= relay_deadline
                 } else {
                     false
                 }
             } else if admitted.original_observer_id == local_spiffe_id {
-                let validity = kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
+                let validity =
+                    kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
                 validity > 0 && now >= validity
             } else {
                 false
@@ -1480,15 +1709,19 @@ async fn run_relay_peer_worker(
                     break;
                 }
             };
-            let is_expired_post_conn = if admitted.receiver_arrival_timestamp_ns > 0 {
-                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload) {
+            let is_expired_post_conn = if origin_v2 {
+                false
+            } else if admitted.receiver_arrival_timestamp_ns > 0 {
+                if let Some(ttl) = kargus_mesh::validator::extract_payload_ttl_ns(&admitted.payload)
+                {
                     let relay_deadline = admitted.receiver_arrival_timestamp_ns.saturating_add(ttl);
                     now_post_conn >= relay_deadline
                 } else {
                     false
                 }
             } else if admitted.original_observer_id == local_spiffe_id {
-                let validity = kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
+                let validity =
+                    kargus_mesh::validator::extract_payload_validity_ns(&admitted.payload);
                 validity > 0 && now_post_conn >= validity
             } else {
                 false
@@ -1501,8 +1734,25 @@ async fn run_relay_peer_worker(
                 break;
             }
 
-            // 4. Transmit frame
-            match tokio::time::timeout(SEND_TIMEOUT, transport.send(frame_bytes.clone())).await {
+            let selected_deadline = match retained_origin_io_deadline(
+                origin_owner.clone(),
+                origin_validator.clone(),
+                admitted.dsse_envelope.clone(),
+                SEND_TIMEOUT,
+            )
+            .await
+            {
+                Ok(deadline) => deadline,
+                Err(error) => {
+                    eprintln!("[RELAY-WORKER] Original freshness refused before send: {error}");
+                    break;
+                }
+            };
+            let send_deadline =
+                selected_deadline.unwrap_or_else(|| tokio::time::Instant::now() + SEND_TIMEOUT);
+            // 4. Transmit frame under the unchanged original expiry.
+            match tokio::time::timeout_at(send_deadline, transport.send(frame_bytes.clone())).await
+            {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     eprintln!(
@@ -1537,7 +1787,11 @@ async fn run_relay_peer_worker(
             }
 
             // 5. Read ACK
-            match tokio::time::timeout(ACK_TIMEOUT, transport.next()).await {
+            let ack_deadline = selected_deadline.map_or_else(
+                || tokio::time::Instant::now() + ACK_TIMEOUT,
+                |deadline| deadline.min(tokio::time::Instant::now() + ACK_TIMEOUT),
+            );
+            match tokio::time::timeout_at(ack_deadline, transport.next()).await {
                 Ok(Some(Ok(ack_bytes))) => match MeshAckMessage::decode(ack_bytes.as_slice()) {
                     Ok(ack) => {
                         if ack.ack_message_id != admitted.message_id {
@@ -1557,6 +1811,17 @@ async fn run_relay_peer_worker(
                             continue;
                         }
                         if ack.status == MeshStatus::Accepted as i32 {
+                            if let Err(error) = retained_origin_io_deadline(
+                                origin_owner.clone(),
+                                origin_validator.clone(),
+                                admitted.dsse_envelope.clone(),
+                                ACK_TIMEOUT,
+                            )
+                            .await
+                            {
+                                eprintln!("[RELAY-WORKER] Original freshness unavailable at receipt: {error}");
+                                break;
+                            }
                             eprintln!(
                                 "[RELAY-WORKER] Successfully relayed msg_id={} origin={} to peer {} (dot={})",
                                 admitted.message_id, admitted.original_observer_id, peer_identity, current_dot
