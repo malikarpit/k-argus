@@ -53,7 +53,7 @@ fn envelope(fresh: bool) -> Vec<u8> {
 fn dir() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in("/tmp")
         .unwrap()
 }
 fn open(root: &Path) -> OutboundWorkOwner {
@@ -441,13 +441,21 @@ async fn d08_ingress_refuses_to_unlink_regular_file_and_preserves_foreign_replac
     let uid = unsafe { libc::geteuid() };
 
     // 1. Attempting to bind over an existing regular file must fail and preserve file bytes
-    let bind_res = kargus_mesh::LocalObserverIngress::bind_durable(&regular_file, uid, 1, owner.clone()).await;
+    let bind_res =
+        kargus_mesh::LocalObserverIngress::bind_durable(&regular_file, uid, 1, owner.clone()).await;
     assert!(bind_res.is_err(), "Binding over a regular file must fail");
-    assert_eq!(fs::read(&regular_file).unwrap(), content, "Regular file bytes must be preserved");
+    assert_eq!(
+        fs::read(&regular_file).unwrap(),
+        content,
+        "Regular file bytes must be preserved"
+    );
 
     // 2. Successful binding on valid socket path
     let sock_path = temp.path().join("real_socket.sock");
-    let (ingress, _rx) = kargus_mesh::LocalObserverIngress::bind_durable(&sock_path, uid, 1, owner.clone()).await.unwrap();
+    let (ingress, _rx) =
+        kargus_mesh::LocalObserverIngress::bind_durable(&sock_path, uid, 1, owner.clone())
+            .await
+            .unwrap();
     assert!(sock_path.exists());
 
     // 3. Simulate foreign replacement: remove the socket and replace it with a regular file
@@ -457,6 +465,13 @@ async fn d08_ingress_refuses_to_unlink_regular_file_and_preserves_foreign_replac
 
     // 4. Dropping the ingress must NOT delete the replaced regular file
     drop(ingress);
-    assert!(sock_path.exists(), "Replaced regular file must not be unlinked on ingress drop");
-    assert_eq!(fs::read(&sock_path).unwrap(), foreign_content, "Replaced file bytes must remain intact");
+    assert!(
+        sock_path.exists(),
+        "Replaced regular file must not be unlinked on ingress drop"
+    );
+    assert_eq!(
+        fs::read(&sock_path).unwrap(),
+        foreign_content,
+        "Replaced file bytes must remain intact"
+    );
 }

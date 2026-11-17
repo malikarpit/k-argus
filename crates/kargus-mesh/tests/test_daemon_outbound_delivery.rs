@@ -41,6 +41,7 @@ impl DaemonProcess {
         let stderr = File::create(&log).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
         command
+            .arg("--trace-demo-receipts")
             .env_remove("KARGUS_ASSESS_SOCKET")
             .env_remove("KARGUS_MESH_INGRESS_SOCKET")
             .env_remove("KARGUS_OBSERVER_UID")
@@ -106,6 +107,7 @@ impl DaemonProcess {
         let stderr = File::create(&log).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
         command
+            .arg("--trace-demo-receipts")
             .env_remove("KARGUS_ASSESS_SOCKET")
             .env_remove("KARGUS_MESH_INGRESS_SOCKET")
             .env_remove("KARGUS_OBSERVER_UID")
@@ -133,7 +135,10 @@ impl DaemonProcess {
                 .arg(format!("{peer_id}={peer_addr}"));
         }
 
-        command.stdout(Stdio::null()).stderr(stderr);
+        command
+            .arg("--trace-demo-receipts")
+            .stdout(Stdio::null())
+            .stderr(stderr);
 
         let child = command.spawn().unwrap();
         let mut daemon = Self { child, log, addr };
@@ -193,9 +198,16 @@ impl Consumer {
         let listener = UnixListener::bind(socket_path).unwrap();
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut retained=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600)
-            .open(socket_path.with_extension("retained")).unwrap();
-        std::fs::File::open(socket_path.parent().unwrap()).unwrap().sync_all().unwrap();
+        let mut retained = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(socket_path.with_extension("retained"))
+            .unwrap();
+        std::fs::File::open(socket_path.parent().unwrap())
+            .unwrap()
+            .sync_all()
+            .unwrap();
         let envelopes = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::new(AtomicUsize::new(0));
         let captured = envelopes.clone();
@@ -214,14 +226,28 @@ impl Consumer {
                     if stream.read_exact(&mut frame).await.is_err() {
                         break;
                     }
-                    use kargus_mesh::assessor_ingress::{MeshIngress,MeshReceipt,ReceiptOutcome,ReceiptReason};
-                    let request=MeshIngress::decode(&frame).unwrap();
-                    let evidence=kargus_mesh::types::proto::MeshEvidenceMessage::decode(request.original_mesh_frame).unwrap().evidence.unwrap();
-                    retained.write_all(&length).unwrap();retained.write_all(&frame).unwrap();retained.sync_all().unwrap();
-                    let receipt=MeshReceipt{outcome:ReceiptOutcome::Retained,reason:ReceiptReason::None,
-                        receiver_boot_id:request.receiver_boot_id,work_identity:request.work_identity,
-                        request_digest:*blake3::hash(&frame).as_bytes()}.encode();
-                    assert!(counter.fetch_add(1, Ordering::SeqCst)<32);
+                    use kargus_mesh::assessor_ingress::{
+                        MeshIngress, MeshReceipt, ReceiptOutcome, ReceiptReason,
+                    };
+                    let request = MeshIngress::decode(&frame).unwrap();
+                    let evidence = kargus_mesh::types::proto::MeshEvidenceMessage::decode(
+                        request.original_mesh_frame,
+                    )
+                    .unwrap()
+                    .evidence
+                    .unwrap();
+                    retained.write_all(&length).unwrap();
+                    retained.write_all(&frame).unwrap();
+                    retained.sync_all().unwrap();
+                    let receipt = MeshReceipt {
+                        outcome: ReceiptOutcome::Retained,
+                        reason: ReceiptReason::None,
+                        receiver_boot_id: request.receiver_boot_id,
+                        work_identity: request.work_identity,
+                        request_digest: *blake3::hash(&frame).as_bytes(),
+                    }
+                    .encode();
+                    assert!(counter.fetch_add(1, Ordering::SeqCst) < 32);
                     captured.lock().unwrap().push(evidence.encode_to_vec());
                     if stream.write_all(&receipt).await.is_err() {
                         break;
@@ -399,6 +425,17 @@ async fn automatic_delivery_worker_transmits_ingress_event_to_peer_and_retires_c
     // Stop daemons and inspect WAL state
     daemon_a.kill();
     daemon_b.kill();
+
+    let peer_trace = fs::read_to_string(&daemon_a.log).unwrap();
+    let assessor_trace = fs::read_to_string(&daemon_b.log).unwrap();
+    assert!(
+        peer_trace.contains("event=DEMO_RECEIPT direction=peer_rx"),
+        "{peer_trace}"
+    );
+    assert!(
+        assessor_trace.contains("event=DEMO_RECEIPT direction=assessor_rx"),
+        "{assessor_trace}"
+    );
 
     // Verify Daemon A's WAL retired the child attempt
     let wal_path = state_a.join("outbound-work/admission-work.wal");

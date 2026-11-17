@@ -30,7 +30,9 @@ fn test_spool_single_writer_ownership_and_release() {
 
     // Now Instance 3 can open the spool successfully
     let mut spool3 = DurableSpool::open(&spool_path, 4096).expect("open spool 3 after release");
-    spool3.enqueue(b"persisted_payload").expect("enqueue payload");
+    spool3
+        .enqueue(b"persisted_payload")
+        .expect("enqueue payload");
     assert!(spool3.pending_bytes().unwrap() > 0);
 }
 
@@ -68,7 +70,8 @@ fn test_spool_standalone_disk_compaction() {
         .expect("enqueue valid2");
 
     let initial_bytes = spool.pending_bytes().unwrap();
-    let expected_retained_bytes = (HEADER_LEN + payload_valid1.len() + HEADER_LEN + payload_valid2.len()) as u64;
+    let expected_retained_bytes =
+        (HEADER_LEN + payload_valid1.len() + HEADER_LEN + payload_valid2.len()) as u64;
 
     assert!(initial_bytes > expected_retained_bytes);
 
@@ -79,7 +82,10 @@ fn test_spool_standalone_disk_compaction() {
     assert_eq!(summary.compacted_bytes, expected_retained_bytes);
     assert_eq!(summary.retained_records, 2);
     assert_eq!(summary.expired_dropped_records, 2);
-    assert_eq!(summary.reclaimed_bytes, initial_bytes - expected_retained_bytes);
+    assert_eq!(
+        summary.reclaimed_bytes,
+        initial_bytes - expected_retained_bytes
+    );
     assert_eq!(spool.pending_bytes().unwrap(), expected_retained_bytes);
 
     // Reopen spool and ensure data integrity

@@ -97,7 +97,7 @@ fn build_test_mesh_frame(
 #[tokio::test]
 async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
     let temp_dir =
-        std::env::temp_dir().join(format!("kargus_test_c06_b03_sep_{}", std::process::id()));
+        std::path::PathBuf::from("/tmp").join(format!("kargus_c06_b03_sep_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
 
@@ -134,8 +134,8 @@ async fn test_c06_b03_separate_outbox_vs_retry_spool_isolation() {
 
 #[tokio::test]
 async fn test_c06_b03_persist_before_ack_and_crash_safety() {
-    let temp_dir =
-        std::env::temp_dir().join(format!("kargus_test_c06_b03_crash_{}", std::process::id()));
+    let temp_dir = std::path::PathBuf::from("/tmp")
+        .join(format!("kargus_c06_b03_crash_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
     let spool_path = temp_dir.join("persist_ack.spool");
@@ -186,7 +186,7 @@ async fn test_c06_b03_persist_before_ack_and_crash_safety() {
 #[tokio::test]
 async fn test_c06_b03_queue_expiry_dropped_while_queued() {
     let temp_dir =
-        std::env::temp_dir().join(format!("kargus_test_c06_b03_expiry_{}", std::process::id()));
+        std::path::PathBuf::from("/tmp").join(format!("kargus_c06_b03_exp_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
     let spool_path = temp_dir.join("expiry.spool");
@@ -237,10 +237,8 @@ async fn test_c06_b03_queue_expiry_dropped_while_queued() {
 
 #[tokio::test]
 async fn test_c06_b03_crash_restart_idempotent_admission_history() {
-    let temp_dir = std::env::temp_dir().join(format!(
-        "kargus_test_c06_b03_history_{}",
-        std::process::id()
-    ));
+    let temp_dir = std::path::PathBuf::from("/tmp")
+        .join(format!("kargus_c06_b03_hist_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&temp_dir);
     let _ = std::fs::create_dir_all(&temp_dir);
 

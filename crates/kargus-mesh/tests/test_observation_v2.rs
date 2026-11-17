@@ -79,15 +79,21 @@ fn timing(domain: u32) -> OriginTimingBinding {
 }
 
 fn context_anchor() -> Vec<u8> {
-    // Independent literal of the five protobuf anchor fields.
-    [
-        b"\x0a\x24".as_slice(),
-        b"01010101-0101-0101-0101-010101010101",
-        b"\x12\x24",
-        b"02020202-0202-0202-0202-020202020202",
-        b"\x18\x01\x20\x2a\x28\x09",
-    ]
-    .concat()
+    context_anchor_with_cgroup("42")
+}
+
+fn context_anchor_with_cgroup(cgroup_id: &str) -> Vec<u8> {
+    let mut anchor = vec![];
+    prost::encoding::string::encode(
+        1,
+        &"01010101-0101-0101-0101-010101010101".to_string(),
+        &mut anchor,
+    );
+    prost::encoding::string::encode(2, &cgroup_id.to_string(), &mut anchor);
+    prost::encoding::uint64::encode(3, &1, &mut anchor);
+    prost::encoding::uint32::encode(4, &42, &mut anchor);
+    prost::encoding::uint64::encode(5, &9, &mut anchor);
+    anchor
 }
 
 fn context_proto(kind: u32, sequence: u64) -> Vec<u8> {
@@ -172,7 +178,7 @@ fn bound_context(
 
 fn context_json(kind: u32) -> Vec<u8> {
     let name = ["Exec", "Connect", "File", "Lifecycle", "Mmap"][(kind - 1) as usize];
-    format!(r#"{{"event_id":"x","temporal":{{"event_time_ns":1,"observe_time_ns":2,"receive_time_ns":3,"process_time_ns":4,"validity_time_ns":9,"clock_dispersion_ns":0}},"syscall_type":{kind},"kernel_sequence":18014398509481989,"payload":{{"{name}":{{"anchor":{{"host_boot_uuid":"01010101-0101-0101-0101-010101010101","cgroup_uuid":"02020202-0202-0202-0202-020202020202","pidfd_birth_nsec":1,"host_pid":42,"mnt_ns_id":9}}}}}}}}"#).into_bytes()
+    format!(r#"{{"event_id":"x","temporal":{{"event_time_ns":1,"observe_time_ns":2,"receive_time_ns":3,"process_time_ns":4,"validity_time_ns":9,"clock_dispersion_ns":0}},"syscall_type":{kind},"kernel_sequence":18014398509481989,"payload":{{"{name}":{{"anchor":{{"host_boot_uuid":"01010101-0101-0101-0101-010101010101","cgroup_uuid":"42","pidfd_birth_nsec":1,"host_pid":42,"mnt_ns_id":9}}}}}}}}"#).into_bytes()
 }
 
 #[test]
@@ -326,6 +332,17 @@ fn ambiguous_inner_fields_bad_shapes_and_every_incomplete_prefix_refuse() {
             "01010101-0101-0101-0101-010101010101",
             "01010101-0101-0101-0101-01010101010A",
         ),
+        String::from_utf8(json.clone())
+            .unwrap()
+            .replace("\"cgroup_uuid\":\"42\"", "\"cgroup_uuid\":\"0\""),
+        String::from_utf8(json.clone()).unwrap().replace(
+            "\"cgroup_uuid\":\"42\"",
+            "\"cgroup_uuid\":\"18446744073709551616\"",
+        ),
+        String::from_utf8(json.clone()).unwrap().replace(
+            "\"cgroup_uuid\":\"42\"",
+            "\"cgroup_uuid\":\"02020202-0202-0202-0202-020202020202\"",
+        ),
         "{\"event_time_ns\":1,\"observe_time_ns\":2,\"validity_time_ns\":9}".into(),
     ] {
         assert!(bound_context(ObservationEncoding::V1Json, text.as_bytes(), &timing(2)).is_err());
@@ -377,13 +394,14 @@ fn origin_binding_requires_a_complete_unambiguous_five_tuple_anchor() {
     let mut uppercase = original.clone();
     uppercase[2] = b'A';
     invalid.push(uppercase);
-    let mut zero_cgroup = original.clone();
-    for value in &mut zero_cgroup[40..76] {
-        if *value != b'-' {
-            *value = b'0';
-        }
+    for cgroup_id in [
+        "0",
+        "18446744073709551616",
+        "42x",
+        "02020202-0202-0202-0202-020202020202",
+    ] {
+        invalid.push(context_anchor_with_cgroup(cgroup_id));
     }
-    invalid.push(zero_cgroup);
     let mut overflow = original[..original.len() - 4].to_vec();
     prost::encoding::uint64::encode(4, &(1_u64 << 32), &mut overflow);
     prost::encoding::uint64::encode(5, &9, &mut overflow);
@@ -412,6 +430,46 @@ fn origin_binding_requires_a_complete_unambiguous_five_tuple_anchor() {
         &timing(2)
     )
     .is_err());
+}
+
+#[test]
+fn incomplete_exec_parent_hint_preserves_only_same_boot_without_claiming_identity() {
+    let mut parent = vec![];
+    prost::encoding::string::encode(
+        1,
+        &"01010101-0101-0101-0101-010101010101".to_string(),
+        &mut parent,
+    );
+    prost::encoding::uint32::encode(4, &41, &mut parent);
+    let mut body = vec![];
+    prost::encoding::bytes::encode(1, &context_anchor(), &mut body);
+    prost::encoding::bytes::encode(10, &parent, &mut body);
+    let proto = context_event(1, 1, &body);
+    assert!(bound_context(ObservationEncoding::V1Proto, &proto, &timing(2)).is_ok());
+
+    let mut wrong_boot_parent = parent.clone();
+    wrong_boot_parent[2] = b'3';
+    let mut body = vec![];
+    prost::encoding::bytes::encode(1, &context_anchor(), &mut body);
+    prost::encoding::bytes::encode(10, &wrong_boot_parent, &mut body);
+    assert!(bound_context(
+        ObservationEncoding::V1Proto,
+        &context_event(1, 1, &body),
+        &timing(2)
+    )
+    .is_err());
+
+    let mut json: serde_json::Value = serde_json::from_slice(&context_json(1)).unwrap();
+    json["payload"]["Exec"]["parent_anchor"] = serde_json::json!({
+        "host_boot_uuid": "01010101-0101-0101-0101-010101010101",
+        "host_pid": 41
+    });
+    assert!(bound_context(
+        ObservationEncoding::V1Json,
+        &serde_json::to_vec(&json).unwrap(),
+        &timing(1)
+    )
+    .is_ok());
 }
 
 fn literal() -> Vec<u8> {
@@ -727,10 +785,10 @@ fn independent_protoc_observation_vectors_match_and_bind_without_reencoding() {
     // Generated by protoc from the repository v1 schema, not this decoder.
     // Commands/textproto/bytes are retained in TEN-20261029-T02-CONTEXT.
     const VECTORS: [&str; 4] = [
-        "0a0178120a08011002180320042809180120012a620a520a2430313031303130312d303130312d303130312d303130312d303130313031303130313031122430323032303230322d303230322d303230322d303230322d3032303230323032303230321801202a2809120c2f746d702f66697874757265",
-        "0a0178120a080110021803200428091802200132640a520a2430313031303130312d303130312d303130312d303130312d303130313031303130313031122430323032303230322d303230322d303230322d303230322d3032303230323032303230321801202a280910021a093132372e302e302e3120bb03",
-        "0a0178120a08011002180320042809180320013a620a520a2430313031303130312d303130312d303130312d303130312d303130313031303130313031122430323032303230322d303230322d303230322d303230322d3032303230323032303230321801202a2809120c2f746d702f66697874757265",
-        "0a0178120a080110021803200428091804200142560a520a2430313031303130312d303130312d303130312d303130312d303130313031303130313031122430323032303230322d303230322d303230322d303230322d3032303230323032303230321801202a28091002",
+        "0a0178120a08011002180320042809180120012a400a300a2430313031303130312d303130312d303130312d303130312d303130313031303130313031120234321801202a2809120c2f746d702f66697874757265",
+        "0a0178120a080110021803200428091802200132420a300a2430313031303130312d303130312d303130312d303130312d303130313031303130313031120234321801202a280910021a093132372e302e302e3120bb03",
+        "0a0178120a08011002180320042809180320013a400a300a2430313031303130312d303130312d303130312d303130312d303130313031303130313031120234321801202a2809120c2f746d702f66697874757265",
+        "0a0178120a080110021803200428091804200142340a300a2430313031303130312d303130312d303130312d303130312d303130313031303130313031120234321801202a28091002",
     ];
     for (index, text) in VECTORS.into_iter().enumerate() {
         let bytes: Vec<u8> = text

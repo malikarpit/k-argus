@@ -27,16 +27,23 @@ const A: &str = "spiffe://kargus.mesh/node/node-a";
 const B: &str = "spiffe://kargus.mesh/node/node-b";
 
 fn evidence_from_request(body: &[u8]) -> EvidenceObject {
-    let request=kargus_mesh::assessor_ingress::MeshIngress::decode(body).unwrap();
+    let request = kargus_mesh::assessor_ingress::MeshIngress::decode(body).unwrap();
     kargus_mesh::types::proto::MeshEvidenceMessage::decode(request.original_mesh_frame)
-        .unwrap().evidence.unwrap()
+        .unwrap()
+        .evidence
+        .unwrap()
 }
-fn custody_receipt(body: &[u8]) -> [u8;88] {
-    use kargus_mesh::assessor_ingress::{MeshIngress,MeshReceipt,ReceiptOutcome,ReceiptReason};
-    let request=MeshIngress::decode(body).unwrap();
-    MeshReceipt {outcome:ReceiptOutcome::Retained,reason:ReceiptReason::None,
-        receiver_boot_id:request.receiver_boot_id,work_identity:request.work_identity,
-        request_digest:*blake3::hash(body).as_bytes()}.encode()
+fn custody_receipt(body: &[u8]) -> [u8; 88] {
+    use kargus_mesh::assessor_ingress::{MeshIngress, MeshReceipt, ReceiptOutcome, ReceiptReason};
+    let request = MeshIngress::decode(body).unwrap();
+    MeshReceipt {
+        outcome: ReceiptOutcome::Retained,
+        reason: ReceiptReason::None,
+        receiver_boot_id: request.receiver_boot_id,
+        work_identity: request.work_identity,
+        request_digest: *blake3::hash(body).as_bytes(),
+    }
+    .encode()
 }
 
 struct Daemon {
@@ -257,16 +264,16 @@ async fn incomplete_assessor_ack_retains_work_for_a_fresh_consumer() {
         let original_file = owned.path().join("original.json");
         let original = fixture(&original_file, "partial-receipt-original", 10_000_000_000);
         let sent = send(&certs, daemon.address(), &original_file, 1).await;
-        assert!(sent.status.success(), "partial receipt case={ack_bytes}: {}",
-            String::from_utf8_lossy(&sent.stderr));
+        assert!(
+            sent.status.success(),
+            "partial receipt case={ack_bytes}: {}",
+            String::from_utf8_lossy(&sent.stderr)
+        );
         let frame = tokio::time::timeout(Duration::from_secs(2), partial)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            evidence_from_request(&frame).payload,
-            original
-        );
+        assert_eq!(evidence_from_request(&frame).payload, original);
         let spool = state.join("inbound-work/admission-work.wal");
         let retained = tokio::time::timeout(Duration::from_secs(2), async {
             loop {
@@ -524,7 +531,8 @@ async fn exchange_exact(
         framed.send(raw.to_vec()).await.unwrap();
         let receipt = kargus_mesh::types::proto::MeshAckMessage::decode(
             framed.next().await.unwrap().unwrap().as_slice(),
-        ).unwrap();
+        )
+        .unwrap();
         if deliver_ack_to_sender {
             Some(receipt)
         } else {
@@ -532,7 +540,10 @@ async fn exchange_exact(
             // then discard the receipt before the logical sender can see it.
             // Merely seeing WAL file growth could kill a still-uncommitted
             // append and incorrectly require ALREADY_DURABLY_OWNED on retry.
-            assert_eq!(receipt.status, kargus_mesh::types::proto::MeshStatus::Accepted as i32);
+            assert_eq!(
+                receipt.status,
+                kargus_mesh::types::proto::MeshStatus::Accepted as i32
+            );
             None
         }
     })
@@ -1536,7 +1547,7 @@ async fn storage_refusal_and_restart(refuse_work: bool) {
     let owned = tempfile::Builder::new()
         .prefix("kargus-daemon-delivery-")
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in("/tmp")
         .unwrap();
     let state = owned.path().join("state");
     fs::create_dir(&state).unwrap();
@@ -1627,7 +1638,7 @@ async fn evidence_expired_while_assessor_unavailable_is_not_delivered_live() {
     let owned = tempfile::Builder::new()
         .prefix("kargus-daemon-expiry-")
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
+        .tempdir_in("/tmp")
         .unwrap();
     let state = owned.path().join("state");
     fs::create_dir(&state).unwrap();

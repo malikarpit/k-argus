@@ -85,9 +85,16 @@ impl Consumer {
         let listener = UnixListener::bind(socket_path).unwrap();
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut retained=std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600)
-            .open(socket_path.with_extension("retained")).unwrap();
-        std::fs::File::open(socket_path.parent().unwrap()).unwrap().sync_all().unwrap();
+        let mut retained = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(socket_path.with_extension("retained"))
+            .unwrap();
+        std::fs::File::open(socket_path.parent().unwrap())
+            .unwrap()
+            .sync_all()
+            .unwrap();
         let envelopes = Arc::new(Mutex::new(Vec::new()));
         let received = Arc::new(AtomicUsize::new(0));
         let captured = envelopes.clone();
@@ -106,15 +113,29 @@ impl Consumer {
                     if stream.read_exact(&mut body).await.is_err() {
                         break;
                     }
-                    use kargus_mesh::assessor_ingress::{MeshIngress,MeshReceipt,ReceiptOutcome,ReceiptReason};
-                    let request=MeshIngress::decode(&body).unwrap();
-                    let evidence=kargus_mesh::types::proto::MeshEvidenceMessage::decode(request.original_mesh_frame).unwrap().evidence.unwrap();
-                    retained.write_all(&length).unwrap();retained.write_all(&body).unwrap();retained.sync_all().unwrap();
-                    let receipt=MeshReceipt {outcome:ReceiptOutcome::Retained,reason:ReceiptReason::None,
-                        receiver_boot_id:request.receiver_boot_id,work_identity:request.work_identity,
-                        request_digest:*blake3::hash(&body).as_bytes()}.encode();
+                    use kargus_mesh::assessor_ingress::{
+                        MeshIngress, MeshReceipt, ReceiptOutcome, ReceiptReason,
+                    };
+                    let request = MeshIngress::decode(&body).unwrap();
+                    let evidence = kargus_mesh::types::proto::MeshEvidenceMessage::decode(
+                        request.original_mesh_frame,
+                    )
+                    .unwrap()
+                    .evidence
+                    .unwrap();
+                    retained.write_all(&length).unwrap();
+                    retained.write_all(&body).unwrap();
+                    retained.sync_all().unwrap();
+                    let receipt = MeshReceipt {
+                        outcome: ReceiptOutcome::Retained,
+                        reason: ReceiptReason::None,
+                        receiver_boot_id: request.receiver_boot_id,
+                        work_identity: request.work_identity,
+                        request_digest: *blake3::hash(&body).as_bytes(),
+                    }
+                    .encode();
                     captured.lock().unwrap().push(evidence.encode_to_vec());
-                    assert!(counter.fetch_add(1, Ordering::SeqCst)<32);
+                    assert!(counter.fetch_add(1, Ordering::SeqCst) < 32);
                     if stream.write_all(&receipt).await.is_err() {
                         break;
                     }
@@ -151,7 +172,12 @@ fn reserve_addr() -> SocketAddr {
     addr
 }
 
-fn create_signed_envelope(certs: &Path, node_name: &str, node_spiffe: &str, payload: &[u8]) -> Vec<u8> {
+fn create_signed_envelope(
+    certs: &Path,
+    node_name: &str,
+    node_spiffe: &str,
+    payload: &[u8],
+) -> Vec<u8> {
     let key = SigningKey::from_bytes(
         &fs::read(certs.join(format!("{node_name}.raw.key")))
             .unwrap()
@@ -203,14 +229,22 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_c.to_string(), "--spiffe-id", NODE_3])
-        .arg("--cert").arg(certs.join("node-3.crt"))
-        .arg("--key").arg(certs.join("node-3.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_c)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
-        .arg("--egress-socket").arg(&egress_c)
-        .arg("--assessor-uid").arg(uid.to_string())
+        .arg("--cert")
+        .arg(certs.join("node-3.crt"))
+        .arg("--key")
+        .arg(certs.join("node-3.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_c)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .arg("--egress-socket")
+        .arg(&egress_c)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
         .stdout(Stdio::null())
         .stderr(stderr_c);
 
@@ -235,12 +269,18 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_b.to_string(), "--spiffe-id", NODE_2])
-        .arg("--cert").arg(certs.join("node-2.crt"))
-        .arg("--key").arg(certs.join("node-2.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_b)
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
-        .args(["--allowed-peer", NODE_3, "--peer-key"]).arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-2.crt"))
+        .arg("--key")
+        .arg(certs.join("node-2.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_b)
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--allowed-peer", NODE_3, "--peer-key"])
+        .arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
         .args(["--relay-peer", &format!("{NODE_3}={addr_c}")])
         .stdout(Stdio::null())
         .stderr(stderr_b);
@@ -267,15 +307,23 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_a.to_string(), "--spiffe-id", NODE_1])
-        .arg("--cert").arg(certs.join("node-1.crt"))
-        .arg("--key").arg(certs.join("node-1.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_a)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-1.crt"))
+        .arg("--key")
+        .arg(certs.join("node-1.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_a)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
         .args(["--outbound-peer", &format!("{NODE_2}={addr_b}")])
-        .arg("--ingress-socket").arg(&ingress_a)
-        .arg("--allowed-observer-uid").arg(uid.to_string())
-        .args(["--observer-identity", NODE_1, "--observer-key"]).arg(certs.join("node-1.pub"))
+        .arg("--ingress-socket")
+        .arg(&ingress_a)
+        .arg("--allowed-observer-uid")
+        .arg(uid.to_string())
+        .args(["--observer-identity", NODE_1, "--observer-key"])
+        .arg(certs.join("node-1.pub"))
         .stdout(Stdio::null())
         .stderr(stderr_a);
 
@@ -303,7 +351,8 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
     .to_string()
     .into_bytes();
 
-    let signed_dsse_envelope = create_signed_envelope(&certs, "node-1", NODE_1, &observation_payload);
+    let signed_dsse_envelope =
+        create_signed_envelope(&certs, "node-1", NODE_1, &observation_payload);
 
     let mut ingress_stream = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -319,11 +368,17 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
     let mut length_prefix = [0u8; 4];
     length_prefix.copy_from_slice(&(signed_dsse_envelope.len() as u32).to_be_bytes());
     ingress_stream.write_all(&length_prefix).await.unwrap();
-    ingress_stream.write_all(&signed_dsse_envelope).await.unwrap();
+    ingress_stream
+        .write_all(&signed_dsse_envelope)
+        .await
+        .unwrap();
 
     let mut ack = [0u8; 4];
     ingress_stream.read_exact(&mut ack).await.unwrap();
-    assert_eq!(ack, [0u8; 4], "Local observer ingress must receive accepted ACK");
+    assert_eq!(
+        ack, [0u8; 4],
+        "Local observer ingress must receive accepted ACK"
+    );
 
     // 5. Wait for Node 3's consumer to receive the relayed envelope
     let delivered = tokio::time::timeout(Duration::from_secs(5), async {
@@ -344,9 +399,13 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
     );
 
     // 6. Byte-for-Byte Immutability Proof
-    let received_envelope = consumer_c.first_envelope().expect("must have received envelope");
-    let received_evidence = EvidenceObject::decode(received_envelope.as_slice()).expect("decode EvidenceObject");
-    let original_evidence = EvidenceObject::decode(signed_dsse_envelope.as_slice()).expect("decode original EvidenceObject");
+    let received_envelope = consumer_c
+        .first_envelope()
+        .expect("must have received envelope");
+    let received_evidence =
+        EvidenceObject::decode(received_envelope.as_slice()).expect("decode EvidenceObject");
+    let original_evidence = EvidenceObject::decode(signed_dsse_envelope.as_slice())
+        .expect("decode original EvidenceObject");
 
     assert_eq!(
         received_evidence.payload, original_evidence.payload,
@@ -357,7 +416,8 @@ async fn immutable_relay_a_to_b_to_c_preserves_exact_bytes_and_zero_authority() 
         "Relayed payload_type must match Node A's original payload_type"
     );
     assert_eq!(
-        received_evidence.signatures.len(), 1,
+        received_evidence.signatures.len(),
+        1,
         "Relayed evidence must retain exactly one signature"
     );
     assert_eq!(
@@ -440,12 +500,18 @@ async fn relay_drops_expired_evidence_without_live_transmission() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_b.to_string(), "--spiffe-id", NODE_2])
-        .arg("--cert").arg(certs.join("node-2.crt"))
-        .arg("--key").arg(certs.join("node-2.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_b)
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
-        .args(["--allowed-peer", NODE_3, "--peer-key"]).arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-2.crt"))
+        .arg("--key")
+        .arg(certs.join("node-2.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_b)
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--allowed-peer", NODE_3, "--peer-key"])
+        .arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
         .args(["--relay-peer", &format!("{NODE_3}={addr_c}")])
         .stdout(Stdio::null())
         .stderr(stderr_b);
@@ -472,15 +538,23 @@ async fn relay_drops_expired_evidence_without_live_transmission() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_a.to_string(), "--spiffe-id", NODE_1])
-        .arg("--cert").arg(certs.join("node-1.crt"))
-        .arg("--key").arg(certs.join("node-1.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_a)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-1.crt"))
+        .arg("--key")
+        .arg(certs.join("node-1.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_a)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
         .args(["--outbound-peer", &format!("{NODE_2}={addr_b}")])
-        .arg("--ingress-socket").arg(&ingress_a)
-        .arg("--allowed-observer-uid").arg(uid.to_string())
-        .args(["--observer-identity", NODE_1, "--observer-key"]).arg(certs.join("node-1.pub"))
+        .arg("--ingress-socket")
+        .arg(&ingress_a)
+        .arg("--allowed-observer-uid")
+        .arg(uid.to_string())
+        .args(["--observer-identity", NODE_1, "--observer-key"])
+        .arg(certs.join("node-1.pub"))
         .stdout(Stdio::null())
         .stderr(stderr_a);
 
@@ -563,14 +637,22 @@ async fn relay_drops_expired_evidence_without_live_transmission() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_c.to_string(), "--spiffe-id", NODE_3])
-        .arg("--cert").arg(certs.join("node-3.crt"))
-        .arg("--key").arg(certs.join("node-3.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_c)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
-        .arg("--egress-socket").arg(&egress_c)
-        .arg("--assessor-uid").arg(uid.to_string())
+        .arg("--cert")
+        .arg(certs.join("node-3.crt"))
+        .arg("--key")
+        .arg(certs.join("node-3.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_c)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .arg("--egress-socket")
+        .arg(&egress_c)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
         .stdout(Stdio::null())
         .stderr(stderr_c);
 
@@ -585,7 +667,8 @@ async fn relay_drops_expired_evidence_without_live_transmission() {
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     assert_eq!(
-        consumer_c.count(), 0,
+        consumer_c.count(),
+        0,
         "Node C must NOT receive expired evidence relayed across hops"
     );
 
@@ -623,14 +706,21 @@ async fn relay_rejects_unenrolled_origin_on_final_receiver() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_c.to_string(), "--spiffe-id", NODE_3])
-        .arg("--cert").arg(certs.join("node-3.crt"))
-        .arg("--key").arg(certs.join("node-3.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_c)
+        .arg("--cert")
+        .arg(certs.join("node-3.crt"))
+        .arg("--key")
+        .arg(certs.join("node-3.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_c)
         // ONLY ENROLL NODE 2, OMIT NODE 1!
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
-        .arg("--egress-socket").arg(&egress_c)
-        .arg("--assessor-uid").arg(uid.to_string())
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .arg("--egress-socket")
+        .arg(&egress_c)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
         .stdout(Stdio::null())
         .stderr(stderr_c);
 
@@ -655,12 +745,18 @@ async fn relay_rejects_unenrolled_origin_on_final_receiver() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_b.to_string(), "--spiffe-id", NODE_2])
-        .arg("--cert").arg(certs.join("node-2.crt"))
-        .arg("--key").arg(certs.join("node-2.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_b)
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
-        .args(["--allowed-peer", NODE_3, "--peer-key"]).arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-2.crt"))
+        .arg("--key")
+        .arg(certs.join("node-2.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_b)
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--allowed-peer", NODE_3, "--peer-key"])
+        .arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
         .args(["--relay-peer", &format!("{NODE_3}={addr_c}")])
         .stdout(Stdio::null())
         .stderr(stderr_b);
@@ -687,15 +783,23 @@ async fn relay_rejects_unenrolled_origin_on_final_receiver() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_a.to_string(), "--spiffe-id", NODE_1])
-        .arg("--cert").arg(certs.join("node-1.crt"))
-        .arg("--key").arg(certs.join("node-1.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_a)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-1.crt"))
+        .arg("--key")
+        .arg(certs.join("node-1.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_a)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
         .args(["--outbound-peer", &format!("{NODE_2}={addr_b}")])
-        .arg("--ingress-socket").arg(&ingress_a)
-        .arg("--allowed-observer-uid").arg(uid.to_string())
-        .args(["--observer-identity", NODE_1, "--observer-key"]).arg(certs.join("node-1.pub"))
+        .arg("--ingress-socket")
+        .arg(&ingress_a)
+        .arg("--allowed-observer-uid")
+        .arg(uid.to_string())
+        .args(["--observer-identity", NODE_1, "--observer-key"])
+        .arg(certs.join("node-1.pub"))
         .stdout(Stdio::null())
         .stderr(stderr_a);
 
@@ -763,7 +867,11 @@ async fn relay_rejects_unenrolled_origin_on_final_receiver() {
         fs::read_to_string(&log_c).unwrap_or_default()
     );
 
-    assert_eq!(consumer_c.count(), 0, "Node C must never admit unenrolled origin evidence");
+    assert_eq!(
+        consumer_c.count(),
+        0,
+        "Node C must never admit unenrolled origin evidence"
+    );
 
     daemon_a.kill();
     daemon_b.kill();
@@ -799,11 +907,16 @@ async fn relay_loop_prevention_never_bounces_frame_back_to_sender() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_b.to_string(), "--spiffe-id", NODE_2])
-        .arg("--cert").arg(certs.join("node-2.crt"))
-        .arg("--key").arg(certs.join("node-2.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_b)
-        .args(["--allowed-peer", NODE_1, "--peer-key"]).arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-2.crt"))
+        .arg("--key")
+        .arg(certs.join("node-2.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_b)
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
         // Relay configured to point back to Node 1!
         .args(["--relay-peer", &format!("{NODE_1}={addr_a}")])
         .stdout(Stdio::null())
@@ -832,17 +945,27 @@ async fn relay_loop_prevention_never_bounces_frame_back_to_sender() {
         .env_remove("KARGUS_MESH_INGRESS_SOCKET")
         .env_remove("KARGUS_OBSERVER_UID")
         .args(["--listen", &addr_a.to_string(), "--spiffe-id", NODE_1])
-        .arg("--cert").arg(certs.join("node-1.crt"))
-        .arg("--key").arg(certs.join("node-1.key"))
-        .arg("--ca").arg(certs.join("mesh-ca.crt"))
-        .arg("--state-dir").arg(&state_a)
-        .args(["--allowed-peer", NODE_2, "--peer-key"]).arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .arg("--cert")
+        .arg(certs.join("node-1.crt"))
+        .arg("--key")
+        .arg(certs.join("node-1.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_a)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
         .args(["--outbound-peer", &format!("{NODE_2}={addr_b}")])
-        .arg("--ingress-socket").arg(&ingress_a)
-        .arg("--allowed-observer-uid").arg(uid.to_string())
-        .args(["--observer-identity", NODE_1, "--observer-key"]).arg(certs.join("node-1.pub"))
-        .arg("--egress-socket").arg(&egress_a)
-        .arg("--assessor-uid").arg(uid.to_string())
+        .arg("--ingress-socket")
+        .arg(&ingress_a)
+        .arg("--allowed-observer-uid")
+        .arg(uid.to_string())
+        .args(["--observer-identity", NODE_1, "--observer-key"])
+        .arg(certs.join("node-1.pub"))
+        .arg("--egress-socket")
+        .arg(&egress_a)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
         .stdout(Stdio::null())
         .stderr(stderr_a);
 

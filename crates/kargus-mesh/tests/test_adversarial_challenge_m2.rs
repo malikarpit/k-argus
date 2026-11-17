@@ -13,13 +13,9 @@ use kargus_mesh::equivocation::{
     mesh_content_digest, mesh_replay_digest, AntiEquivocationTracker, AuthenticatedAdmission,
     EquivocationError,
 };
+use kargus_mesh::outbound_work::{LocalObserverIdentity, OutboundPeer, OutboundWorkOwner};
 use kargus_mesh::outbox::{DurableSpool, HEADER_LEN as SPOOL_HEADER_LEN};
-use kargus_mesh::outbound_work::{
-    LocalObserverIdentity, OutboundPeer, OutboundWorkOwner,
-};
-use kargus_mesh::types::proto::{
-    EvidenceObject, MeshEvidenceMessage, MeshHeader, SignatureEntry,
-};
+use kargus_mesh::types::proto::{EvidenceObject, MeshEvidenceMessage, MeshHeader, SignatureEntry};
 use kargus_mesh::validator::{compute_dsse_pae, extract_payload_validity_ns};
 use prost::Message;
 use std::fs;
@@ -80,7 +76,8 @@ fn build_mesh_message(
     event_id: &str,
     validity_time_ns: u64,
 ) -> MeshEvidenceMessage {
-    let (payload, _) = build_signed_dsse_envelope(sender_id, signing_key, event_id, validity_time_ns);
+    let (payload, _) =
+        build_signed_dsse_envelope(sender_id, signing_key, event_id, validity_time_ns);
     let mime = "application/vnd.kargus.observation.v1+json";
     let pae = compute_dsse_pae(mime, &payload);
     let sig = signing_key.sign(&pae).to_bytes().to_vec();
@@ -121,10 +118,15 @@ fn challenge_m01_spool_append_disk_io_error_typed_and_retry() {
     let spool_path = temp_dir.path().join("io_fail.spool");
 
     let mut spool = DurableSpool::open(&spool_path, 8192).expect("open spool");
-    spool.enqueue(b"first-valid-record").expect("first append ok");
+    spool
+        .enqueue(b"first-valid-record")
+        .expect("first append ok");
 
     let first_len = spool.pending_bytes().unwrap();
-    assert_eq!(first_len, (SPOOL_HEADER_LEN + b"first-valid-record".len()) as u64);
+    assert_eq!(
+        first_len,
+        (SPOOL_HEADER_LEN + b"first-valid-record".len()) as u64
+    );
 
     // Simulate disk I/O error by marking the spool file read-only (0o400)
     fs::set_permissions(&spool_path, fs::Permissions::from_mode(0o400)).unwrap();
@@ -147,7 +149,9 @@ fn challenge_m01_spool_append_disk_io_error_typed_and_retry() {
     );
 
     // Retry append after storage permissions restored: must succeed cleanly
-    spool.enqueue(b"second-refused-record").expect("retry append must succeed");
+    spool
+        .enqueue(b"second-refused-record")
+        .expect("retry append must succeed");
     let second_len = spool.pending_bytes().unwrap();
     assert_eq!(
         second_len,
@@ -175,7 +179,14 @@ fn challenge_m01_admission_journal_storage_refusal_leaves_sequence_dot_retryable
 
     let peer = "spiffe://kargus.mesh/node/adversarial-sender";
     let (key, _) = create_test_keys(1);
-    let msg = build_mesh_message(peer, "spiffe://kargus.mesh/node/local", 1, &key, "event-01", 100_000_000);
+    let msg = build_mesh_message(
+        peer,
+        "spiffe://kargus.mesh/node/local",
+        1,
+        &key,
+        "event-01",
+        100_000_000,
+    );
     let ev = msg.evidence.as_ref().unwrap();
     let content = mesh_content_digest(&ev.payload_type, &ev.payload);
 
@@ -233,7 +244,10 @@ fn challenge_m01_admission_journal_storage_refusal_leaves_sequence_dot_retryable
     );
 
     let after_replay = fs::read(&replay_wal).unwrap();
-    assert!(after_replay.len() > before_replay.len(), "Replay WAL must now reflect committed dot");
+    assert!(
+        after_replay.len() > before_replay.len(),
+        "Replay WAL must now reflect committed dot"
+    );
 
     // 4. Duplicate attempt of the same dot: MUST be rejected as replay
     let dup_called = std::cell::Cell::new(false);
@@ -246,10 +260,20 @@ fn challenge_m01_admission_journal_storage_refusal_leaves_sequence_dot_retryable
         "Duplicate sequence dot must be rejected as ReplayDetected, got {:?}",
         dup_outcome
     );
-    assert!(!dup_called.get(), "Duplicate retry must never invoke commit callback");
+    assert!(
+        !dup_called.get(),
+        "Duplicate retry must never invoke commit callback"
+    );
 
     // 5. Conflicting attempt with SAME dot but DIFFERENT payload: MUST be rejected as equivocation
-    let msg_conflict = build_mesh_message(peer, "spiffe://kargus.mesh/node/local", 1, &key, "event-CONFLICT", 100_000_000);
+    let msg_conflict = build_mesh_message(
+        peer,
+        "spiffe://kargus.mesh/node/local",
+        1,
+        &key,
+        "event-CONFLICT",
+        100_000_000,
+    );
     let ev_conflict = msg_conflict.evidence.as_ref().unwrap();
     let content_conflict = mesh_content_digest(&ev_conflict.payload_type, &ev_conflict.payload);
     let conflict_admission = AuthenticatedAdmission {
@@ -311,16 +335,28 @@ async fn challenge_m02_outbound_transport_drop_reconnect_drain_no_duplication() 
         data1
     });
 
-    let delivered_1 = spool.drain_to_socket_with_time(&sock_str, 100_000).await.unwrap();
-    assert_eq!(delivered_1, 1, "Phase 1 must deliver exactly 1 record before connection drop");
+    let delivered_1 = spool
+        .drain_to_socket_with_time(&sock_str, 100_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivered_1, 1,
+        "Phase 1 must deliver exactly 1 record before connection drop"
+    );
 
     let rec1_received = session_1_task.await.unwrap();
-    assert_eq!(&rec1_received, rec1, "Received record 1 must match exact payload");
+    assert_eq!(
+        &rec1_received, rec1,
+        "Received record 1 must match exact payload"
+    );
 
     // Verify spool retained only remaining un-ACKed records (Record 2 and Record 3)
     let remaining_pending = spool.pending_bytes().unwrap();
     let expected_remaining = (SPOOL_HEADER_LEN + rec2.len() + SPOOL_HEADER_LEN + rec3.len()) as u64;
-    assert_eq!(remaining_pending, expected_remaining, "Spool must retain exactly records 2 and 3");
+    assert_eq!(
+        remaining_pending, expected_remaining,
+        "Spool must retain exactly records 2 and 3"
+    );
 
     // Clean up socket for reconnect
     let _ = fs::remove_file(&sock_path);
@@ -345,16 +381,32 @@ async fn challenge_m02_outbound_transport_drop_reconnect_drain_no_duplication() 
         received
     });
 
-    let delivered_2 = spool.drain_to_socket_with_time(&sock_str, 100_000).await.unwrap();
-    assert_eq!(delivered_2, 2, "Phase 2 must deliver remaining 2 records upon reconnection");
+    let delivered_2 = spool
+        .drain_to_socket_with_time(&sock_str, 100_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivered_2, 2,
+        "Phase 2 must deliver remaining 2 records upon reconnection"
+    );
 
     let rec2_3_received = session_2_task.await.unwrap();
     assert_eq!(rec2_3_received.len(), 2);
-    assert_eq!(&rec2_3_received[0], rec2, "Record 2 received on reconnect without duplication");
-    assert_eq!(&rec2_3_received[1], rec3, "Record 3 received on reconnect without duplication");
+    assert_eq!(
+        &rec2_3_received[0], rec2,
+        "Record 2 received on reconnect without duplication"
+    );
+    assert_eq!(
+        &rec2_3_received[1], rec3,
+        "Record 3 received on reconnect without duplication"
+    );
 
     // Spool must now be completely drained
-    assert_eq!(spool.pending_bytes().unwrap(), 0, "Spool must be empty after full drain");
+    assert_eq!(
+        spool.pending_bytes().unwrap(),
+        0,
+        "Spool must be empty after full drain"
+    );
     assert_eq!(spool.metrics().records_delivered.load(Ordering::Relaxed), 3);
 }
 
@@ -422,7 +474,10 @@ async fn challenge_m03_spool_enqueue_signed_dsse_envelope_gap() {
     });
 
     // Drain at current time t = 100_000 ns (expired if t_v was bound!)
-    let delivered = spool.drain_to_socket_with_time(&sock_str, 100_000).await.unwrap();
+    let delivered = spool
+        .drain_to_socket_with_time(&sock_str, 100_000)
+        .await
+        .unwrap();
 
     // EMPIRICAL CHALLENGE FINDING:
     // Because extract_payload_validity_ns only parses raw payload, passing envelope_bytes
@@ -455,8 +510,12 @@ async fn challenge_m03_spool_outbox_expired_dsse_envelope_drop_on_drain() {
     let (_, env_expired) =
         build_signed_dsse_envelope("spiffe://kargus.mesh/node/node-a", &key, "exp-01", 50_000);
     // Envelope 2: FRESH/VALID (validity t_v = 500_000 ns, test drain time = 100_000 ns)
-    let (_, env_fresh) =
-        build_signed_dsse_envelope("spiffe://kargus.mesh/node/node-a", &key, "fresh-02", 500_000);
+    let (_, env_fresh) = build_signed_dsse_envelope(
+        "spiffe://kargus.mesh/node/node-a",
+        &key,
+        "fresh-02",
+        500_000,
+    );
     // Envelope 3: INDEFINITE (validity t_v = 0)
     let (_, env_indefinite) =
         build_signed_dsse_envelope("spiffe://kargus.mesh/node/node-a", &key, "indef-03", 0);
@@ -493,8 +552,14 @@ async fn challenge_m03_spool_outbox_expired_dsse_envelope_drop_on_drain() {
     // - Envelope 1 (t_v = 50_000) is EXPIRED: MUST BE DROPPED
     // - Envelope 2 (t_v = 500_000) is ACTIVE: MUST BE DELIVERED
     // - Envelope 3 (t_v = 0) is INDEFINITE: MUST BE DELIVERED
-    let delivered_count = spool.drain_to_socket_with_time(&sock_str, 100_000).await.unwrap();
-    assert_eq!(delivered_count, 2, "Must deliver exactly 2 valid envelopes (expired envelope dropped)");
+    let delivered_count = spool
+        .drain_to_socket_with_time(&sock_str, 100_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        delivered_count, 2,
+        "Must deliver exactly 2 valid envelopes (expired envelope dropped)"
+    );
 
     let metrics = spool.metrics();
     assert_eq!(
@@ -510,11 +575,21 @@ async fn challenge_m03_spool_outbox_expired_dsse_envelope_drop_on_drain() {
 
     let delivered_data = consumer_task.await.unwrap();
     assert_eq!(delivered_data.len(), 2);
-    assert_eq!(delivered_data[0], env_fresh, "Envelope 2 delivered without corruption");
-    assert_eq!(delivered_data[1], env_indefinite, "Envelope 3 delivered without corruption");
+    assert_eq!(
+        delivered_data[0], env_fresh,
+        "Envelope 2 delivered without corruption"
+    );
+    assert_eq!(
+        delivered_data[1], env_indefinite,
+        "Envelope 3 delivered without corruption"
+    );
 
     // Spool on disk must have discarded the expired envelope and truncated the delivered ones
-    assert_eq!(spool.pending_bytes().unwrap(), 0, "Spool must be empty after drain");
+    assert_eq!(
+        spool.pending_bytes().unwrap(),
+        0,
+        "Spool must be empty after drain"
+    );
 }
 
 #[test]
@@ -570,10 +645,7 @@ fn challenge_m03_outbound_work_owner_expired_attempt_disposition() {
             attempt.sequence_dot,
         )
         .unwrap();
-    assert_eq!(
-        outcome,
-        kargus_mesh::outbound_attempt::AckOutcome::Recorded
-    );
+    assert_eq!(outcome, kargus_mesh::outbound_attempt::AckOutcome::Recorded);
 
     // After expiration retirement:
     // 1. Pending count drops to 0 (parent and attempt both retired)
@@ -585,7 +657,10 @@ fn challenge_m03_outbound_work_owner_expired_attempt_disposition() {
 
     // 2. next_pending_attempt_for_peer returns None (never delivered live)
     assert!(
-        owner.next_pending_attempt_for_peer(node_peer).unwrap().is_none(),
+        owner
+            .next_pending_attempt_for_peer(node_peer)
+            .unwrap()
+            .is_none(),
         "Expired attempt must not be returned for delivery"
     );
 
@@ -619,9 +694,10 @@ fn challenge_m03_outbound_work_owner_expired_attempt_disposition() {
     .expect("reopen outbound owner");
 
     assert_eq!(recovered_owner.pending_count().unwrap(), 0);
-    assert!(
-        recovered_owner.next_pending_attempt_for_peer(node_peer).unwrap().is_none()
-    );
+    assert!(recovered_owner
+        .next_pending_attempt_for_peer(node_peer)
+        .unwrap()
+        .is_none());
     let readmit_recovered = recovered_owner.admit(uid, &dsse_env, 200).unwrap();
     assert_eq!(
         readmit_recovered.state,

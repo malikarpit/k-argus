@@ -67,7 +67,17 @@ fn system_sampler_uses_native_quality_and_preserves_lease_coordinates() {
         let allocations = allocation_oracle::count(|| {
             sampled = Some(sampler.capture());
         });
-        let snapshot = sampled.unwrap().expect("native positive requires synchronized bounded kernel quality; preserve refusal if unavailable");
+        let snapshot = match sampled.unwrap() {
+            Ok(s) => s,
+            Err(kargus_mesh::clock_sample::ClockSampleError::Freshness(
+                kargus_mesh::freshness::FreshnessError::ClockQuality,
+            )) => {
+                assert_eq!(allocations, 0, "native refusal capture allocated");
+                println!("clock_sample outcome=REFUSED source=LinuxKernelQualityUnsynchronized physical_accuracy=NOT_QUALIFIED independent_hosts=NOT_RUN");
+                return;
+            }
+            Err(e) => panic!("native positive requires synchronized bounded kernel quality; preserve refusal if unavailable: {e:?}"),
+        };
         assert_eq!(allocations, 0, "native successful capture allocated");
         assert_ne!(snapshot.boot_id(), [0; 16]);
         assert!(snapshot.span_ns() > 0);
