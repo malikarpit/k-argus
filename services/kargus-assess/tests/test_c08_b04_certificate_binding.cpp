@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <limits>
 #include "kargus/assess/counterfactual_evaluator.hpp"
 #include "kargus/assess/consequence_certificate.hpp"
 #include "kargus/assess/dag_engine.hpp"
@@ -107,6 +108,45 @@ int main() {
         assert(vres.is_admitted());
         assert(vres.can_mint_autonomous_authority);
         assert(!vres.require_human_override);
+
+        auto scope_changed = ConsequenceCertificateValidator::verify(
+            res.certificate, anchor, 1, res.certificate.affected_subgraph_size + 1, "",
+            now_ns + 50'000'000ULL, policy.max_allowed_outage_prob, false
+        );
+        assert(scope_changed.status == CertificateVerificationStatus::REJECT_FIELD_MISMATCH_SCOPE);
+        assert(!scope_changed.can_mint_autonomous_authority);
+
+        auto duplicate_scope = res.certificate;
+        assert(!duplicate_scope.affected_node_ids.empty());
+        duplicate_scope.affected_node_ids.push_back(res.certificate.affected_node_ids.front());
+        ++duplicate_scope.affected_subgraph_size;
+        duplicate_scope.compute_canonical_digest();
+        auto repeated_node = ConsequenceCertificateValidator::verify(
+            duplicate_scope, anchor, 1, duplicate_scope.affected_subgraph_size, "",
+            now_ns + 50'000'000ULL, policy.max_allowed_outage_prob, false
+        );
+        assert(repeated_node.status == CertificateVerificationStatus::REJECT_FIELD_MISMATCH_SCOPE);
+        assert(!repeated_node.can_mint_autonomous_authority);
+
+        auto missing_id = res.certificate;
+        missing_id.affected_node_ids.front().clear();
+        missing_id.compute_canonical_digest();
+        auto missing_node = ConsequenceCertificateValidator::verify(
+            missing_id, anchor, 1, missing_id.affected_subgraph_size, "",
+            now_ns + 50'000'000ULL, policy.max_allowed_outage_prob, false
+        );
+        assert(missing_node.status == CertificateVerificationStatus::REJECT_FIELD_MISMATCH_SCOPE);
+        assert(!missing_node.can_mint_autonomous_authority);
+
+        auto unavailable_bound = res.certificate;
+        unavailable_bound.robust_worst_case_outage_prob = std::numeric_limits<double>::quiet_NaN();
+        unavailable_bound.compute_canonical_digest();
+        auto unbounded = ConsequenceCertificateValidator::verify(
+            unavailable_bound, anchor, 1, unavailable_bound.affected_subgraph_size, "",
+            now_ns + 50'000'000ULL, policy.max_allowed_outage_prob, false
+        );
+        assert(unbounded.status == CertificateVerificationStatus::REJECT_SLO_BREACH);
+        assert(!unbounded.can_mint_autonomous_authority);
         std::cout << "  ✔ Stage 1 Passed: Valid proved certificate independently admitted for autonomous minting\n";
     }
 

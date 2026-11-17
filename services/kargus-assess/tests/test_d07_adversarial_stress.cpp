@@ -13,17 +13,7 @@
 
 #include "kargus_crypto.h"
 
-// Expose private members of ProtoDecoder for direct unit inspection
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wkeyword-macro"
-#endif
-#define private public
 #include "kargus/assess/proto_decoder.hpp"
-#undef private
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
 
 #include "blake3.h"
 #include <openssl/evp.h>
@@ -533,7 +523,7 @@ void test_assessor_unsupported_payload_types() {
     }
 
     // Supported types must proceed to signature verification and succeed when signed
-    for (const std::string& valid_type : {
+    for (const std::string valid_type : {
         "application/vnd.kargus.observation.v1+proto",
         "application/vnd.kargus.local-observation.v2+proto"
     }) {

@@ -21,6 +21,7 @@ class ReplayAtCapacity(unittest.TestCase):
 #include "kargus/assess/local_v2_replay.hpp"
 #include "kargus/assess/local_ipc_v2.hpp"
 #include <optional>
+#include <span>
 #include <string>
 #include <iostream>
 #include <filesystem>
@@ -28,13 +29,16 @@ class ReplayAtCapacity(unittest.TestCase):
 namespace kargus::assess { inline std::optional<uint64_t> observation_boottime_ns() { return 1000; } }
 using namespace kargus::assess;
 struct Observation { uint64_t birth_time_ns=10,event_time_ns=20; std::string host_boot_uuid="12345678-1234-1234-1234-123456789abc"; bool is_exit()const{return false;} };
-struct Evidence { bool exec_payload=true; std::optional<Observation> lifecycle_payload; };
+struct Evidence { bool exec_payload=true; std::optional<Observation> lifecycle_payload; std::string verified_signer_key_id="fixture-signer"; };
 struct Graph { size_t active_node_count()const{return 10000;} };
 int main(int argc, char** argv) {
  if(argc!=2)return 2;
  const auto* dir=argv[1];
  bool v2=true;int channel=0;Evidence evidence;Graph evidence_graph_value;Graph* evidence_graph=&evidence_graph_value;
- auto admit_local_once=[](const auto&,int){return true;};
+ bool runtime_failed=false;
+ const uint8_t frame[]{1};const auto* data=frame;const size_t len=sizeof(frame);
+ std::optional<int> v1_custody_reference;
+ auto admit_local_once=[](const auto&,int,std::span<const uint8_t>,const std::string&,std::optional<int>&){ std::abort();return false; };
  LocalV2Replay local_v2_replay;LocalReceipt receipt;std::optional<LocalV2Replay::Ticket> transaction;
  receipt.epoch=1;receipt.sequence=1;receipt.signer[0]=3;receipt.payload[0]=9;
  std::string error;Observation observation;

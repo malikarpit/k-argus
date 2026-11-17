@@ -6,9 +6,11 @@
 #include "kargus/assess/historical_verification.hpp"
 #include "kargus/assess/process_lineage.hpp"
 #include "kargus/assess/mesh_receiving.hpp"
+#include "kargus/assess/remote_projection.hpp"
 #include "blake3.h"
 #include <openssl/evp.h>
 #include <cassert>
+#include <algorithm>
 #include <array>
 #include <iostream>
 #include <memory>
@@ -143,6 +145,254 @@ void test_reject_legacy_process_exec_payload() {
         evidence_bytes.data(), evidence_bytes.size(), no_trusted_keys);
     assert(!result.has_value());
     std::cout << "  ✔ PASS: legacy unanchored payload rejected.\n";
+}
+
+void test_origin_observation_envelope_v2() {
+    using Bytes = std::vector<uint8_t>;
+    constexpr const char* boot = "123e4567-e89b-12d3-a456-426614174000";
+    constexpr const char* mime = "application/vnd.kargus.observation.v2+proto";
+    auto field = [](uint32_t tag, const Bytes& value, Bytes& out) {
+        encode_tag(tag, 2, out);
+        encode_varint(value.size(), out);
+        out.insert(out.end(), value.begin(), value.end());
+    };
+    auto observation = [&]() {
+        Bytes anchor;
+        encode_string_field(1, boot, anchor);
+        encode_string_field(2, "42", anchor);
+        encode_varint_field(3, 100, anchor);
+        encode_varint_field(4, 42, anchor);
+        encode_varint_field(5, 4026531840ULL, anchor);
+        Bytes event;
+        field(1, anchor, event);
+        encode_string_field(2, "/usr/bin/fixture", event);
+        Bytes temporal;
+        encode_varint_field(1, 1'000'000, temporal);
+        encode_varint_field(2, 1'100'000, temporal);
+        encode_varint_field(3, 1'150'000, temporal);
+        encode_varint_field(4, 1'200'000, temporal);
+        encode_varint_field(5, 12'000'000, temporal);
+        Bytes out;
+        encode_string_field(1, "origin-v2-fixture", out);
+        field(2, temporal, out);
+        encode_varint_field(3, 1, out);
+        encode_varint_field(4, 1, out);
+        field(5, event, out);
+        return out;
+    };
+    auto wrapper = [&](const Bytes& inner, uint32_t encoding = 1,
+                       uint32_t domain = 2, const std::string& boot_id = "123e4567-e89b-12d3-a456-426614174000",
+                       uint64_t sample_origin = 2'000'000,
+                       uint64_t sample_utc = 100'000'000,
+                       uint64_t valid_until = 110'000'000,
+                       uint64_t uncertainty = 1'000'000,
+                       uint64_t span = 500'000) {
+        Bytes timing;
+        encode_string_field(1, boot_id, timing);
+        encode_varint_field(2, domain, timing);
+        encode_varint_field(3, sample_origin, timing);
+        encode_varint_field(4, sample_utc, timing);
+        encode_varint_field(5, uncertainty, timing);
+        encode_varint_field(6, span, timing);
+        encode_varint_field(7, valid_until, timing);
+        encode_varint_field(8, 1, timing);
+        Bytes out;
+        encode_varint_field(1, 2, out);
+        encode_varint_field(2, encoding, out);
+        field(3, inner, out);
+        field(4, timing, out);
+        return out;
+    };
+    auto decode = [&](const Bytes& wrapped, const std::string& type = "application/vnd.kargus.observation.v2+proto",
+                      kargus::assess::EvidenceVerificationFailure* failure = nullptr) {
+        kargus::assess::ProtoDecoder::TrustedEvidenceKeys keys;
+        const auto frame = sign_observation_envelope(wrapped, keys, type);
+        kargus::assess::EvidenceVerificationFailure local_failure;
+        auto result = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+            frame.data(), frame.size(), keys, local_failure);
+        if (failure) *failure = local_failure;
+        return result;
+    };
+
+    const Bytes inner = observation();
+    const Bytes valid = wrapper(inner);
+    const auto parsed = decode(valid);
+    assert(parsed);
+    assert(parsed->get().raw_payload == valid);
+    assert(parsed->get().payload_type == mime);
+    assert(!parsed->get().is_local_v2());
+    assert(parsed->get().has_local_boottime_binding());
+    const auto inner_view = parsed->get().original_observation_bytes();
+    assert(inner_view.size() == inner.size());
+    assert(std::equal(inner_view.begin(), inner_view.end(), inner.begin(), inner.end()));
+    assert(parsed->get().exec_payload && parsed->get().exec_payload->host_boot_uuid == boot);
+
+    Bytes local_v2;
+    field(1, inner, local_v2);
+    encode_varint_field(2, 7, local_v2);
+    encode_varint_field(3, 1, local_v2);
+    encode_varint_field(4, 1, local_v2);
+    encode_varint_field(5, 1, local_v2);
+    const auto local_wrapped = wrapper(local_v2, 3);
+    const auto local_parsed = decode(local_wrapped);
+    assert(local_parsed && local_parsed->get().is_local_v2() &&
+           local_parsed->get().has_local_boottime_binding());
+    assert(local_parsed->get().producer_epoch == 7 && local_parsed->get().producer_sequence == 1);
+    assert(local_parsed->get().clock_domain == 1 && local_parsed->get().entry_kind == 1);
+    assert(local_parsed->get().original_observation_bytes().size() == local_v2.size());
+
+    // Wrapper timing is signed metadata, not authority: reject mismatched
+    // process identity, unsupported local domain, and inconsistent expiry.
+    assert(!decode(wrapper(inner, 1, 2, "123e4567-e89b-12d3-a456-426614174001")));
+    const auto monotonic_v1 = decode(wrapper(inner, 1, 1));
+    assert(monotonic_v1 && monotonic_v1->get().observation_envelope_v2->timing.origin_clock_domain == 1);
+    assert(!monotonic_v1->get().has_local_boottime_binding());
+    assert(!decode(wrapper(inner, 1, 2, boot, 2'000'000, 100'000'000, 110'000'000, 50'000'001)));
+    assert(!decode(wrapper(inner, 1, 2, boot, 1'000'000, 100'000'000, 110'000'000)));
+    assert(!decode(wrapper(inner, 1, 2, boot, 2'000'000, 100'000'000, 109'900'000)));
+    assert(!decode(wrapper(inner, 1, 2, boot, 10'000'000'000'000'000'000ULL)));
+    assert(!decode(wrapper(inner, 1, 2, boot, 2'000'000, 100'000'000, 110'000'000,
+                           1'000'000, 2'000'001)));
+    assert(!decode(wrapper(inner, 3, 1)));
+    assert(!decode(wrapper(inner, 2)));
+    assert(!decode(wrapper(inner, 4)));
+
+    // Invalid signed wrapper data is rejected; an unsigned/tampered wrapper
+    // fails DSSE authentication before its wrapper semantics are observable.
+    Bytes duplicate = valid;
+    encode_varint_field(1, 2, duplicate);
+    assert(!decode(duplicate));
+    Bytes reordered;
+    field(3, inner, reordered);
+    encode_varint_field(1, 2, reordered);
+    encode_varint_field(2, 1, reordered);
+    Bytes reordered_timing;
+    encode_string_field(1, boot, reordered_timing);
+    encode_varint_field(2, 2, reordered_timing);
+    encode_varint_field(3, 2'000'000, reordered_timing);
+    encode_varint_field(4, 100'000'000, reordered_timing);
+    encode_varint_field(5, 1'000'000, reordered_timing);
+    encode_varint_field(6, 500'000, reordered_timing);
+    encode_varint_field(7, 110'000'000, reordered_timing);
+    encode_varint_field(8, 1, reordered_timing);
+    field(4, reordered_timing, reordered);
+    assert(!decode(reordered));
+    kargus::assess::ProtoDecoder::TrustedEvidenceKeys keys;
+    const auto signed_valid = sign_observation_envelope(valid, keys, mime);
+    Bytes tampered_frame = signed_valid;
+    const auto payload_at = std::search(tampered_frame.begin(), tampered_frame.end(),
+        valid.begin(), valid.end());
+    assert(payload_at != tampered_frame.end());
+    *(payload_at + 2) ^= 1;
+    kargus::assess::EvidenceVerificationFailure failure;
+    auto tampered = kargus::assess::ProtoDecoder::parse_and_verify_evidence_object(
+        tampered_frame.data(), tampered_frame.size(), keys, failure);
+    assert(!tampered && failure == kargus::assess::EvidenceVerificationFailure::Unauthenticated);
+
+    const Bytes remote_monotonic_wrapper = wrapper(inner, 1, 1);
+    const auto signed_outer = sign_observation_envelope(remote_monotonic_wrapper, keys, mime);
+    kargus::assess::RemoteEvidenceEnrollment enrollment;
+    enrollment.keys = keys;
+    const std::string peer = "spiffe://mesh/node/a";
+    const std::string observer = "spiffe://mesh/node/b";
+    for (const auto& [id, key] : keys) {
+        (void)key;
+        enrollment.sources.emplace(id, observer);
+    }
+    Bytes mesh_header;
+    encode_string_field(1, "00000000-0000-4000-8000-000000000001", mesh_header);
+    encode_string_field(2, peer, mesh_header);
+    encode_string_field(3, "spiffe://mesh/node/c", mesh_header);
+    encode_varint_field(4, 1, mesh_header);
+    encode_varint_field(5, 7, mesh_header);
+    encode_varint_field(6, 12'345'678, mesh_header);
+    Bytes digest(32);
+    blake3_hasher payload_hasher;
+    blake3_hasher_init(&payload_hasher);
+    blake3_hasher_update(&payload_hasher, remote_monotonic_wrapper.data(), remote_monotonic_wrapper.size());
+    blake3_hasher_finalize(&payload_hasher, digest.data(), digest.size());
+    Bytes mesh_frame;
+    field(1, mesh_header, mesh_frame);
+    field(2, signed_outer, mesh_frame);
+    field(3, digest, mesh_frame);
+    kargus::assess::MeshIngressView request;
+    request.receiver_boot_id.fill(0x22);
+    request.receiver_arrival_monotonic_ns = 300;
+    request.transport_sender_spiffe_id = peer;
+    request.original_observer_id = observer;
+    request.original_mesh_frame = mesh_frame;
+    constexpr char work_domain[] = "mesh inbound work exact frame v1\0";
+    blake3_hasher work_hasher;
+    blake3_hasher_init(&work_hasher);
+    blake3_hasher_update(&work_hasher, work_domain, sizeof(work_domain) - 1);
+    std::array<uint8_t, 8> peer_size{};
+    for (size_t i = 0; i < peer_size.size(); ++i)
+        peer_size[i] = static_cast<uint8_t>(peer.size() >> (8 * i));
+    blake3_hasher_update(&work_hasher, peer_size.data(), peer_size.size());
+    blake3_hasher_update(&work_hasher, peer.data(), peer.size());
+    blake3_hasher_update(&work_hasher, mesh_frame.data(), mesh_frame.size());
+    blake3_hasher_finalize(&work_hasher, request.work_identity.data(), request.work_identity.size());
+    Bytes remote_body(*request.encoded_size());
+    size_t remote_body_written = 0;
+    assert(request.encode(remote_body, remote_body_written));
+    auto remote = kargus::assess::ProtoDecoder::parse_and_verify_mesh_ingress(
+        remote_body, enrollment, failure);
+    assert(remote && !remote->grants_local_action_authority());
+    assert(remote->evidence().get().raw_payload == remote_monotonic_wrapper);
+    assert(remote->evidence().get().observation_envelope_v2->timing.origin_clock_domain == 1);
+
+    // The graph gets original signed origin coordinates even when receiver boot time
+    // is entirely different; custody duplicates must revalidate current enrollment.
+    char projection_dir[]="/tmp/kargus-remote-projection-XXXXXX";
+    assert(::mkdtemp(projection_dir));
+    kargus::assess::MeshReceipt receipt;
+    receipt.outcome=kargus::assess::MeshReceiptOutcome::Retained;
+    receipt.reason=kargus::assess::MeshReceiptReason::None;
+    receipt.receiver_boot_id=request.receiver_boot_id;
+    receipt.work_identity=request.work_identity;
+    blake3_hasher request_hash;blake3_hasher_init(&request_hash);
+    blake3_hasher_update(&request_hash,remote_body.data(),remote_body.size());
+    blake3_hasher_finalize(&request_hash,receipt.request_digest.data(),receipt.request_digest.size());
+    {
+        kargus::assess::RemoteProjectionOwner owner(std::filesystem::canonical(projection_dir).string(),request.receiver_boot_id);
+        kargus::assess::RemoteClockSample clock{1'000'000'000,900'000'000,101'000'000,10,10,true};
+        assert(owner.project(remote_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Projected);
+        assert(owner.graph(boot) && owner.graph(boot)->node_count() > 0);
+        assert(owner.references().size()==1 && owner.references()[0].work==request.work_identity);
+        assert(owner.references()[0].event_id=="origin-v2-fixture");
+        assert(owner.project(remote_body,{},receipt,clock)==kargus::assess::RemoteProjectionStatus::Invalid);
+        assert(owner.project(remote_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Duplicate);
+        assert(owner.write_checkpoints(std::filesystem::canonical(projection_dir).string()));
+        clock.boottime_ns++;clock.monotonic_ns++;clock.utc_ns--;
+        assert(owner.project(remote_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Ineligible);
+    }
+    {
+        const auto directory=std::filesystem::canonical(projection_dir).string();
+        kargus::assess::RemoteProjectionOwner restarted(directory,request.receiver_boot_id);
+        kargus::assess::RemoteClockSample clock{1'000'000'002,900'000'002,101'000'002,10,10,true};
+        assert(restarted.project(remote_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Ineligible);
+        const auto old_path=directory+"/remote-leases-"+std::string(32,'2')+".archive";
+        auto read_archive=[&] { std::ifstream input(old_path,std::ios::binary);
+            assert(input); return std::vector<char>(std::istreambuf_iterator<char>(input),{}); };
+        const auto old_archive=read_archive();
+        auto new_boot=request.receiver_boot_id;new_boot[0]++;
+        kargus::assess::RemoteProjectionOwner rebooted(directory,new_boot);
+        assert(rebooted.project(remote_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Invalid);
+        request.receiver_boot_id=new_boot;
+        Bytes new_body(*request.encoded_size());size_t new_size=0;
+        assert(request.encode(new_body,new_size));
+        auto new_receipt=receipt;new_receipt.receiver_boot_id=new_boot;
+        blake3_hasher new_hash;blake3_hasher_init(&new_hash);
+        blake3_hasher_update(&new_hash,new_body.data(),new_body.size());
+        blake3_hasher_finalize(&new_hash,new_receipt.request_digest.data(),new_receipt.request_digest.size());
+        assert(rebooted.project(new_body,enrollment,receipt,clock)==kargus::assess::RemoteProjectionStatus::Invalid);
+        assert(rebooted.project(new_body,enrollment,new_receipt,clock)==kargus::assess::RemoteProjectionStatus::Projected);
+        assert(rebooted.graph(boot) && rebooted.graph(boot)->node_count()>0);
+        assert(read_archive()==old_archive);
+    }
+    std::filesystem::remove_all(projection_dir);
+
+    std::cout << "[TEST] PASS origin-signed ObservationEnvelopeV2 parsing and custody\n";
 }
 
 void test_parse_observation_event_payload() {
@@ -1664,6 +1914,7 @@ void test_parse_mmap_payload() {
 int main() {
     std::cout << "=== K-ARGUS ProtoDecoder Unit Test Suite ===\n";
     test_reject_legacy_process_exec_payload();
+    test_origin_observation_envelope_v2();
     test_parse_observation_event_payload();
     test_reject_corrupted_and_oversized();
     test_parse_observation_event_traversal_uncertainty();

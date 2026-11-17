@@ -22,7 +22,10 @@ int main(){
  {
   UdsStreamListener listener(path);listener.set_allowed_peer_uid(getuid());CHECK(listener.set_local_protocol_version(2));CHECK(listener.start());
   std::atomic<size_t> calls{0};Running run;
-  run.thread=std::thread([&]{while(!run.stop){listener.poll_and_dispatch_receipts(5,[&](IngressChannel c,const uint8_t*p,size_t n){if(c!=IngressChannel::LOCAL_OBSERVATION||n!=1||p[0]!=0xaa)std::abort();calls++;LocalReceipt receipt;receipt.outcome=LocalOutcome::Rejected;receipt.reason=LocalReason::Expired;receipt.epoch=7;receipt.sequence=9;receipt.signer.fill(0x11);receipt.payload.fill(0x22);return receipt;});}});
+  run.thread=std::thread([&]{while(!run.stop){listener.poll_and_dispatch_receipts(5,[&](IngressChannel c,const uint8_t*p,size_t n){
+   if(c!=IngressChannel::LOCAL_OBSERVATION||n!=1||p[0]!=0xaa){std::abort();}
+   calls++;LocalReceipt receipt;receipt.outcome=LocalOutcome::Rejected;receipt.reason=LocalReason::Expired;receipt.epoch=7;receipt.sequence=9;receipt.signer.fill(0x11);receipt.payload.fill(0x22);return receipt;
+  });}});
   int fd=client(path);CHECK(fd>=0);const std::array<uint8_t,8> hello{'K','A','R','G',0,2,0,2};
   for(uint8_t byte:hello)CHECK(::send(fd,&byte,1,MSG_NOSIGNAL)==1);
   std::array<uint8_t,8> response{};CHECK(receive(fd,response.data(),response.size()));CHECK(response==hello);
@@ -41,7 +44,8 @@ int main(){
   listener.set_allowed_peer_mesh_uid(getuid());CHECK(listener.start());
   Running run;
   run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch_receipts(5,[&](IngressChannel channel,const uint8_t*,size_t){
-   if(channel!=IngressChannel::PEER_MESH)std::abort();MeshReceipt receipt;receipt.outcome=MeshReceiptOutcome::Retained;
+   if(channel!=IngressChannel::PEER_MESH){std::abort();}
+   MeshReceipt receipt;receipt.outcome=MeshReceiptOutcome::Retained;
    receipt.reason=MeshReceiptReason::None;receipt.receiver_boot_id.fill(0x22);receipt.work_identity.fill(0x11);receipt.request_digest.fill(0x33);return receipt;
   });});
   int fd=client(peer_path);CHECK(fd>=0);const uint8_t frame[]{0,0,0,1,0xaa};CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));
@@ -50,23 +54,64 @@ int main(){
  }
  {
   UdsStreamListener listener(path);listener.set_allowed_peer_uid(getuid());CHECK(listener.start());Running run;
+  std::atomic<size_t> calls{0};
   run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch_receipts(5,[&](IngressChannel,const uint8_t*p,size_t n){
-   if(n!=1)std::abort();LocalReceipt receipt;receipt.outcome=static_cast<LocalOutcome>(p[0]);return receipt;
+   if(n!=1){std::abort();}
+   calls++;LocalReceipt receipt;receipt.outcome=static_cast<LocalOutcome>(p[0]);return receipt;
   });});
-  int fd=client(path);CHECK(fd>=0);
   for(const auto outcome:{LocalOutcome::Rejected,LocalOutcome::Unknown,static_cast<LocalOutcome>(0),static_cast<LocalOutcome>(255),LocalOutcome::Admitted,LocalOutcome::AlreadyCommitted}) {
+   int fd=client(path);CHECK(fd>=0);
    const uint8_t frame[]{0,0,0,1,static_cast<uint8_t>(outcome)};
    CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));
-   uint8_t ack[4];CHECK(receive(fd,ack,4));
-   const bool accepted=outcome==LocalOutcome::Admitted||outcome==LocalOutcome::AlreadyCommitted;
-   CHECK(ack[0]==0&&ack[1]==0&&ack[2]==0&&ack[3]==(accepted?0:1));
+   uint8_t ack[4];
+   if(outcome==LocalOutcome::Rejected||outcome==LocalOutcome::Admitted||outcome==LocalOutcome::AlreadyCommitted) {
+    CHECK(receive(fd,ack,4));
+    const bool accepted=outcome==LocalOutcome::Admitted||outcome==LocalOutcome::AlreadyCommitted;
+    CHECK(ack[0]==0&&ack[1]==0&&ack[2]==0&&ack[3]==(accepted?0:1));
+   } else {
+    char byte;CHECK(::read(fd,&byte,1)==0);
+   }
+   ::close(fd);
   }
-  ::close(fd);
+  CHECK(calls==6);
  }
  {
   UdsStreamListener listener(path);listener.set_allowed_peer_uid(getuid());CHECK(listener.start());Running run;std::atomic<size_t>calls{0};
   run.thread=std::thread([&]{while(!run.stop)listener.poll_and_dispatch(5,[&](IngressChannel,const uint8_t*,size_t){calls++;});});
   int fd=client(path);CHECK(fd>=0);const uint8_t frame[]{0,0,0,1,0xaa};CHECK(::send(fd,frame,sizeof(frame),MSG_NOSIGNAL)==sizeof(frame));CHECK(::shutdown(fd,SHUT_WR)==0);uint8_t ack[4];CHECK(receive(fd,ack,4));CHECK(ack[0]==0&&ack[1]==0&&ack[2]==0&&ack[3]==0);::close(fd);CHECK(calls==1);
+ }
+ {
+  // Make the prior client's EOF and a new connection ready in the same poll.
+  UdsStreamListener listener(path);
+  listener.set_allowed_peer_uid(getuid());
+  CHECK(listener.start());
+  size_t calls = 0;
+  const auto callback = [&](IngressChannel, const uint8_t*, size_t) { ++calls; };
+  int prior = client(path);
+  CHECK(prior >= 0);
+  CHECK(listener.poll_and_dispatch(100, callback) == 0);
+  CHECK(listener.has_client());
+
+  int contender = client(path);
+  CHECK(contender >= 0);
+  CHECK(listener.poll_and_dispatch(100, callback) == 0);
+  char byte;
+  CHECK(::read(contender, &byte, 1) == 0);
+  CHECK(listener.has_client());
+  ::close(contender);
+  ::close(prior);
+
+  int next = client(path);
+  CHECK(next >= 0);
+  const uint8_t frame[]{0, 0, 0, 1, 0xaa};
+  CHECK(::send(next, frame, sizeof(frame), MSG_NOSIGNAL) == sizeof(frame));
+  CHECK(listener.poll_and_dispatch(100, callback) == 0);
+  CHECK(listener.has_client());
+  CHECK(listener.poll_and_dispatch(100, callback) == 1);
+  uint8_t ack[4];
+  CHECK(receive(next, ack, sizeof(ack)));
+  CHECK(calls == 1);
+  ::close(next);
  }
  std::filesystem::remove_all(directory);std::cout<<"PASS local-v2 negotiation, typed rejection, pipelining, fragmentation, half-close and v1 compatibility\n";return 0;
 }

@@ -38,6 +38,7 @@ struct VerifiedStub {
     std::vector<uint8_t> raw_payload;
     uint64_t producer_epoch{7}, producer_sequence{};
     const VerifiedStub& get() const { return *this; }
+    bool is_local_v2() const { return payload_type == "application/vnd.kargus.local-observation.v2+proto"; }
 };
 struct ProtoDecoder {
     static std::optional<VerifiedStub> parse_and_verify_evidence_object(const uint8_t* p, size_t n, int) {

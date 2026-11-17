@@ -1039,9 +1039,10 @@ void unfinished_input_excludes_later_completed_results(){
         const auto read_bytes=[](const std::string& path){std::ifstream stream(path,std::ios::binary);assert(stream);
             return std::vector<uint8_t>(std::istreambuf_iterator<char>(stream),std::istreambuf_iterator<char>());
         };
-        auto damaged=read_bytes(f.dir.file("journal"));assert(!damaged.empty());damaged.back()^=1;
+        auto damaged=read_bytes(f.dir.file("journal"));assert(!damaged.empty());damaged[0]^=1;
         const auto damaged_path=f.dir.file("damaged-original-journal");
         {std::ofstream stream(damaged_path,std::ios::binary);assert(stream);stream.write(reinterpret_cast<const char*>(damaged.data()),static_cast<std::streamsize>(damaged.size()));assert(stream);}
+        std::filesystem::permissions(damaged_path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
         ReceivingJournal damaged_journal({damaged_path,boot_bytes(),256,ReceivingJournal::Format::kRecovery});
         assert(coordinator.restore_assessment_input(f.checkpoint,damaged_journal,*pending,scratch,completion_limits(),result_scratch,view,rotated?&prefix:nullptr)!=Coordinator::Status::Ok&&view.get()==saved);
         assert(read_bytes(damaged_path)==damaged); // A query never repairs/resets damaged evidence.
@@ -1730,7 +1731,7 @@ void historical_graph_view_never_substitutes_future_exec_or_modality(){
     CausalDagEngine socket_context;assert(coordinator.restore_graph_at_admission(checkpoint,journal,cuts[1],*connect,scratch,socket_context)==Coordinator::Status::Ok);
     assert(socket_context.has_node("endpoint:net:192.0.2.1:443")&&!socket_context.has_node("file:v1:7:1234"));
     assert(std::any_of(socket_context.get_edges().begin(),socket_context.get_edges().end(),[&](const auto& edge){
-        return edge.source==process&&edge.target=="endpoint:net:192.0.2.1:443"&&edge.edge_type==EdgeType::ServiceDependence;
+        return edge.source==process&&edge.target=="endpoint:net:192.0.2.1:443"&&edge.edge_type==EdgeType::SocketObservation;
     }));
     assert(socket_context.get_current_exec(first->identity)->immutable_revision_id=="exec-revision:v2:event-1");
     const auto preserved=source_bytes(historical);const auto copied=*first;

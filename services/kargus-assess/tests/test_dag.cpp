@@ -4,7 +4,9 @@
 #include <atomic>
 #include <cstdlib>
 #include <new>
+#include <limits>
 #include "kargus/assess/dag_engine.hpp"
+#include "kargus/assess/mmap.hpp"
 
 // Global allocation tracking for zero-heap regression verification
 static std::atomic<size_t> g_alloc_count{0};
@@ -82,6 +84,139 @@ bool test_empty_dag() {
     TEST_ASSERT(!dag.has_cycle(), "Empty DAG has no cycle");
     auto sorted = dag.topological_sort();
     TEST_ASSERT(sorted.empty(), "Empty DAG sort is empty");
+    return true;
+}
+
+bool test_mmap_range_unavailable_is_explicit() {
+    using namespace kargus::assess;
+    auto make_observation = [] {
+        ParsedMmap mmap;
+        mmap.event_id = "mmap-range-unavailable";
+        mmap.kernel_sequence = 1;
+        mmap.syscall_type = 5;
+        mmap.host_boot_uuid = "9b08f4c2-9e81-42e1-a08b-6c46a6f6f95d";
+        mmap.cgroup_uuid = "100";
+        mmap.birth_time_ns = 100;
+        mmap.host_pid = 1234;
+        mmap.mnt_ns_id = 4026531836;
+        mmap.event_time_ns = 200;
+        mmap.observed_time_ns = 210;
+        mmap.receive_time_ns = 220;
+        mmap.process_time_ns = 230;
+        mmap.validity_time_ns = 240;
+        mmap.backing_path = "/usr/bin/example";
+        mmap.prot = 5;
+        return mmap;
+    };
+
+    CausalDagEngine unavailable_range;
+    auto unavailable = make_observation();
+    unavailable.mmap_flags = ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+    TEST_ASSERT(unavailable_range.record_mmap(unavailable),
+                "explicit unavailable mmap range is admitted without inventing bounds");
+    const auto stored = unavailable_range.get_mmaps(
+        "proc:v1:" + unavailable.host_boot_uuid + ":" + unavailable.cgroup_uuid + ":" +
+        std::to_string(unavailable.birth_time_ns) + ":" + std::to_string(unavailable.host_pid) + ":" +
+        std::to_string(unavailable.mnt_ns_id));
+    TEST_ASSERT(stored.size() == 1 && stored.front().addr == 0 && stored.front().len == 0,
+                "unavailable mmap range remains zero and explicit in stored observation");
+
+    CausalDagEngine unmarked_zero;
+    TEST_ASSERT(!unmarked_zero.record_mmap(make_observation()),
+                "zero mmap range without unavailable flag remains invalid");
+
+    CausalDagEngine inconsistent;
+    auto flagged_nonzero = make_observation();
+    flagged_nonzero.mmap_flags = ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+    flagged_nonzero.addr = 4096;
+    TEST_ASSERT(!inconsistent.record_mmap(flagged_nonzero),
+                "unavailable mmap range cannot carry a fabricated address");
+
+    CausalDagEngine inconsistent_length;
+    flagged_nonzero = make_observation();
+    flagged_nonzero.mmap_flags = ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+    flagged_nonzero.len = 4096;
+    TEST_ASSERT(!inconsistent_length.record_mmap(flagged_nonzero),
+                "unavailable mmap range cannot carry a fabricated length");
+
+    CausalDagEngine known_range;
+    auto known = make_observation();
+    known.addr = 4096;
+    known.len = 4096;
+    TEST_ASSERT(known_range.record_mmap(known), "ordinary known mmap range remains admissible");
+
+    CausalDagEngine overflow;
+    auto overflowing = make_observation();
+    overflowing.addr = std::numeric_limits<uint64_t>::max() - 3;
+    overflowing.len = 8;
+    TEST_ASSERT(!overflow.record_mmap(overflowing),
+                "known mmap ranges retain overflow rejection");
+    return true;
+}
+
+bool test_mmap_observation_capacity_is_bounded_without_partial_admission() {
+    using namespace kargus::assess;
+    CausalDagEngine dag;
+    const std::string boot_uuid = "9b08f4c2-9e81-42e1-a08b-6c46a6f6f95d";
+    const std::string cgroup_uuid = "100";
+    const auto process_key = "proc:v1:" + boot_uuid + ":" + cgroup_uuid + ":100:1234:4026531836";
+
+    for (size_t index = 0; index < CausalDagEngine::MAX_MMAP_OBSERVATIONS; ++index) {
+        ParsedMmap mmap;
+        mmap.event_id = "mmap-cap-" + std::to_string(index);
+        mmap.kernel_sequence = index + 1;
+        mmap.syscall_type = 5;
+        mmap.host_boot_uuid = boot_uuid;
+        mmap.cgroup_uuid = cgroup_uuid;
+        mmap.birth_time_ns = 100;
+        mmap.host_pid = 1234;
+        mmap.mnt_ns_id = 4026531836;
+        mmap.event_time_ns = 200;
+        mmap.observed_time_ns = 210;
+        mmap.receive_time_ns = 220;
+        mmap.process_time_ns = 230;
+        mmap.validity_time_ns = 240;
+        mmap.backing_path = "/usr/bin/example";
+        mmap.prot = 5;
+        mmap.mmap_flags = ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+        if (!dag.record_mmap(mmap)) {
+            std::cerr << "  [\033[31mFAIL\033[0m] mmap admission failed before the declared observation cap\n";
+            return false;
+        }
+    }
+
+    TEST_ASSERT(dag.mmap_observation_count() == CausalDagEngine::MAX_MMAP_OBSERVATIONS,
+                "mmap history admits exactly the declared finite observation cap");
+    const auto before_overflow = dag.get_mmaps(process_key);
+    TEST_ASSERT(before_overflow.size() == CausalDagEngine::MAX_MMAP_OBSERVATIONS,
+                "all observations up to the mmap cap remain available");
+    TEST_ASSERT(dag.node_count() == 1, "same-process mmap history consumes only its one expected node");
+
+    ParsedMmap overflow;
+    overflow.event_id = "mmap-cap-overflow";
+    overflow.kernel_sequence = CausalDagEngine::MAX_MMAP_OBSERVATIONS + 1;
+    overflow.syscall_type = 5;
+    overflow.host_boot_uuid = boot_uuid;
+    overflow.cgroup_uuid = cgroup_uuid;
+    overflow.birth_time_ns = 100;
+    overflow.host_pid = 1234;
+    overflow.mnt_ns_id = 4026531836;
+    overflow.event_time_ns = 200;
+    overflow.observed_time_ns = 210;
+    overflow.receive_time_ns = 220;
+    overflow.process_time_ns = 230;
+    overflow.validity_time_ns = 240;
+    overflow.backing_path = "/usr/bin/example";
+    overflow.prot = 5;
+    overflow.mmap_flags = ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE;
+    TEST_ASSERT(!dag.record_mmap(overflow), "the first observation beyond the mmap cap is refused");
+    TEST_ASSERT(dag.last_observation_failure() == ObservationAdmissionFailure::ResourceLimit,
+                "mmap cap refusal reports the resource limit reason");
+    TEST_ASSERT(dag.mmap_observation_count() == CausalDagEngine::MAX_MMAP_OBSERVATIONS,
+                "cap refusal does not increment the admitted mmap count");
+    TEST_ASSERT(dag.get_mmaps(process_key).size() == CausalDagEngine::MAX_MMAP_OBSERVATIONS,
+                "cap refusal leaves retained mmap history unchanged");
+    TEST_ASSERT(dag.node_count() == 1, "cap refusal does not create an extra DAG node");
     return true;
 }
 
@@ -333,6 +468,8 @@ int main() {
 
     bool ok = true;
     ok &= test_empty_dag();
+    ok &= test_mmap_range_unavailable_is_explicit();
+    ok &= test_mmap_observation_capacity_is_bounded_without_partial_admission();
     ok &= test_linear_chain();
     ok &= test_diamond_dag();
     ok &= test_fast_path_cycle_prevention();
