@@ -41,6 +41,11 @@ public:
     LocalReplayGuard& operator=(const LocalReplayGuard&) = delete;
 
     bool open(const std::string& path, const std::string& boot_id, uint64_t now_ns, std::string& error);
+    // Single-writer preflight only: no clock, mapping, index or file mutation.
+    LocalReplayResult inspect(const LocalReplayIdentity& identity, uint64_t expiry_ns, uint64_t now_ns) const;
+    // Includes retained expired rows; used only to bind permanent custody
+    // indexes to their archive at startup, never as a freshness decision.
+    size_t stored_records() const;
     LocalReplayResult admit(const LocalReplayIdentity& identity, uint64_t expiry_ns, uint64_t now_ns);
     static bool host_boot_id(std::string& result);
 

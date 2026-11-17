@@ -11,31 +11,53 @@ AssessmentCompleteness DagViewAdapter::extract_service_edges(
 ) {
     out_edges.clear();
 
-    const auto& edges = dag.get_edges();
-    for (const auto& edge : edges) {
-        // Enforce strict separation: OS lineage edges MUST NOT be used as service causation
-        if (edge.edge_type == EdgeType::Lineage) {
+    // The old adapter has no provenance-bearing model input. Never manufacture
+    // CONFIGURED provenance, serial semantics or a new freshness timestamp.
+    for (const auto& edge : dag.get_edges()) {
+        if (edge.edge_type == EdgeType::Lineage)
             return AssessmentCompleteness::OS_LINEAGE_REJECTED;
-        }
-
-        if (edge.edge_type == EdgeType::ServiceDependence) {
-            TypedServiceEdge typed_edge;
-            typed_edge.source_id = edge.source;
-            typed_edge.target_id = edge.target;
-            typed_edge.dependency_type = ServiceDependencyType::SERIAL_CHAIN;
-            typed_edge.provenance = ProvenanceSource::CONFIGURED;
-            typed_edge.acquired_timestamp_ns = now;
-            typed_edge.freshness_window_ns = 300000000000ULL; // 300s
-            typed_edge.is_os_lineage = false;
-            typed_edge.traffic_weight = edge.weight;
-
-            if (!typed_edge.is_valid_service_causation(now)) {
-                return AssessmentCompleteness::STALE_INPUTS;
-            }
-            out_edges.push_back(typed_edge);
-        }
     }
+    (void)now;
+    return AssessmentCompleteness::INSUFFICIENT_PROVENANCE;
+}
 
+AssessmentCompleteness DagViewAdapter::extract_service_edges(
+    const CausalDagEngine& dag, uint64_t now,
+    std::span<const TypedServiceEdge> declarations,
+    std::vector<TypedServiceEdge>& out_edges) {
+    const auto fail = [&](AssessmentCompleteness status) { out_edges.clear(); return status; };
+    if (declarations.empty() || declarations.size() > CausalDagEngine::MAX_EDGE_CAPACITY)
+        return fail(AssessmentCompleteness::INSUFFICIENT_PROVENANCE);
+    const auto identity = [](const std::string& source, const std::string& target) {
+        return std::to_string(source.size()) + ":" + source + target;
+    };
+    std::unordered_set<std::string> declared_edges;
+    for (const auto& edge : dag.get_edges())
+        if (edge.edge_type == EdgeType::ServiceDependence && !edge.source.starts_with("file:") &&
+            !edge.source.starts_with("endpoint:") && !edge.target.starts_with("file:") &&
+            !edge.target.starts_with("endpoint:"))
+            declared_edges.emplace(identity(edge.source, edge.target));
+    std::vector<TypedServiceEdge> staged;
+    std::unordered_set<std::string> identities;
+    staged.reserve(declarations.size());identities.reserve(declarations.size());
+    for (const auto& declaration : declarations) {
+        if (declaration.is_os_lineage) return fail(AssessmentCompleteness::OS_LINEAGE_REJECTED);
+        const auto id = identity(declaration.source_id, declaration.target_id);
+        if (declaration.provenance != ProvenanceSource::CONFIGURED ||
+            declaration.source_id.empty() || declaration.target_id.empty() ||
+            declaration.source_id == declaration.target_id ||
+            !std::isfinite(declaration.traffic_weight) || declaration.traffic_weight <= 0 ||
+            !identities.emplace(id).second)
+            return fail(AssessmentCompleteness::INSUFFICIENT_PROVENANCE);
+        if (static_cast<uint8_t>(declaration.dependency_type) >= static_cast<uint8_t>(ServiceDependencyType::UNSUPPORTED))
+            return fail(AssessmentCompleteness::UNSUPPORTED_TOPOLOGY);
+        if (!declaration.is_valid_service_causation(now))
+            return fail(AssessmentCompleteness::STALE_INPUTS);
+        if (!declared_edges.contains(id)) return fail(AssessmentCompleteness::UNSUPPORTED_TOPOLOGY);
+        staged.push_back(declaration);
+    }
+    // Publication follows validation; input may safely alias the previous output.
+    out_edges.swap(staged);
     return AssessmentCompleteness::COMPLETE;
 }
 

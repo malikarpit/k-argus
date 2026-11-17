@@ -5,6 +5,26 @@
 
 namespace kargus::assess {
 
+namespace {
+void preserve_unknown_consequences(ActionProposalObject& proposal,
+                                   const CounterfactualEvaluationResult& result) {
+    if (result.model_completeness == AssessmentCompleteness::COMPLETE) return;
+    // Support and observation heuristics cannot fill an absent consequence
+    // model, including through the historical file/socket action fallback.
+    proposal.action_type = kWireSafeHold.wire_value;
+    proposal.consequence_complete = false;
+    proposal.certificate.proposed_action = "SAFE_HOLD";
+    proposal.require_human_override = true;
+    proposal.estimated_security_benefit = 0.0;
+    proposal.estimated_availability_impact = 0.0;
+    proposal.certificate.predicted_security_gain = 0.0;
+    proposal.certificate.predicted_sla_impact = 0.0;
+    proposal.certificate.downstream_affected_count = 0;
+    proposal.consequence_certificate_hash.clear();
+    proposal.analytical_model_version += ";consequence=UNKNOWN";
+}
+} // namespace
+
 bool BaselineB0Evaluator::is_interactive_shell(const std::string& binary_path) {
     if (binary_path.empty()) return false;
     static const std::vector<std::string> shells = {
@@ -138,12 +158,14 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
     auto construct_proposal = [&](const std::string& rule_id, double threat_conf) {
         auto cf_result = cf_eval->evaluate_candidate_actions(dag, exec_node.id, threat_conf, now_ns);
 
-        auto blast_radius = dag.simulate_consequence_containment(exec_node.id);
+        auto blast_radius = cf_result.model_completeness == AssessmentCompleteness::COMPLETE
+            ? dag.simulate_consequence_containment(exec_node.id) : std::vector<NodeId>{};
         bool hits_critical = dag.contains_critical_service(blast_radius);
 
         ActionProposalObject p;
         p.proposal_id = "prop-" + exec_node.id + "-" + rule_id;
         p.rule_id = rule_id;
+        p.observation_rule_confidence = threat_conf;
         p.target_entity_id = exec_node.id;
 
         const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
@@ -230,6 +252,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_exec(
             }
         }
 
+        preserve_unknown_consequences(p, cf_result);
         return p;
     };
 
@@ -299,12 +322,14 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_socket_connect(
     const double threat_conf = 0.95;
 
     auto cf_result = cf_eval->evaluate_candidate_actions(dag, proc_id, threat_conf, now_ns);
-    auto blast_radius = dag.simulate_consequence_containment(proc_id);
+    auto blast_radius = cf_result.model_completeness == AssessmentCompleteness::COMPLETE
+        ? dag.simulate_consequence_containment(proc_id) : std::vector<NodeId>{};
     bool hits_critical = dag.contains_critical_service(blast_radius);
 
     ActionProposalObject p;
     p.proposal_id = "prop-" + proc_id + "-" + rule_id;
     p.rule_id = rule_id;
+    p.observation_rule_confidence = threat_conf;
     p.target_entity_id = proc_id;
 
     const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
@@ -368,6 +393,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_socket_connect(
         }
     }
 
+    preserve_unknown_consequences(p, cf_result);
     proposals.push_back(std::move(p));
     return proposals;
 }
@@ -408,12 +434,14 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_file_open(
     const double threat_conf = 0.92;
 
     auto cf_result = cf_eval->evaluate_candidate_actions(dag, proc_id, threat_conf, now_ns);
-    auto blast_radius = dag.simulate_consequence_containment(proc_id);
+    auto blast_radius = cf_result.model_completeness == AssessmentCompleteness::COMPLETE
+        ? dag.simulate_consequence_containment(proc_id) : std::vector<NodeId>{};
     bool hits_critical = dag.contains_critical_service(blast_radius);
 
     ActionProposalObject p;
     p.proposal_id = "prop-" + proc_id + "-" + rule_id;
     p.rule_id = rule_id;
+    p.observation_rule_confidence = threat_conf;
     p.target_entity_id = proc_id;
 
     const auto resolved = resolve_proposal_action(cf_result.selected_action.has_value()
@@ -477,6 +505,7 @@ std::vector<ActionProposalObject> BaselineB0Evaluator::evaluate_file_open(
         }
     }
 
+    preserve_unknown_consequences(p, cf_result);
     proposals.push_back(std::move(p));
     return proposals;
 }

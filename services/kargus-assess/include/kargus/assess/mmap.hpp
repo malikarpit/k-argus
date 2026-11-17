@@ -10,6 +10,8 @@ namespace kargus::assess {
  * ObservationEvent (MmapMemoryEvent) wire contract (C05-B04, REQ-OBS-001).
  */
 struct ParsedMmap {
+    static constexpr uint32_t KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE = 1U << 3;
+
     std::string event_id;
     uint64_t kernel_sequence{0};
     uint32_t syscall_type{0};

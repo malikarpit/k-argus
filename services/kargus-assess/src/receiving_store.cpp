@@ -12,8 +12,6 @@
 namespace kargus::assess {
 namespace {
 
-constexpr std::string_view kLocalV2Type =
-    "application/vnd.kargus.local-observation.v2+proto";
 
 std::array<std::uint8_t, 32> digest(std::span<const std::uint8_t> bytes) {
   std::array<std::uint8_t, 32> value{};
@@ -376,8 +374,10 @@ ReceivingStore::Outcome ReceivingStore::prepare_admission(
     return receipt.outcome;
   }
   const auto& evidence = verified->get();
-  if (evidence.payload_type != kLocalV2Type)
+  if (!evidence.is_local_v2())
     return receipt.outcome = Outcome::kInvalid;
+  if (!evidence.has_local_boottime_binding())
+    return receipt.outcome = Outcome::kInvalidCausality;
 
   ObservationContext context{};
   bool is_exec = false;

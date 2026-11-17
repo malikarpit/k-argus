@@ -154,10 +154,11 @@ NodeId observation_process_key(const Observation& observation) {
 }
 
 NodeId socket_endpoint_key(const ParsedSocketConnect& conn) {
-    if (conn.is_zero_endpoint) return {};
+    if (conn.is_zero_endpoint || conn.is_truncated) return {};
     if (!conn.unix_path.empty()) return "endpoint:unix:" + conn.unix_path;
-    if (!conn.remote_ip.empty()) return "endpoint:net:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
-    return "endpoint:family:" + std::to_string(conn.family);
+    if (conn.remote_ip.empty() || conn.remote_ip == "0.0.0.0" || conn.remote_ip == "::" ||
+        conn.remote_port == 0 || conn.remote_port > 65535) return {};
+    return "endpoint:net:" + conn.remote_ip + ":" + std::to_string(conn.remote_port);
 }
 
 NodeId file_resource_key(const ParsedFileOpen& file) {
@@ -289,6 +290,35 @@ bool CausalDagEngine::has_node_capacity_for(const ParsedMmap& mmap) const {
 
 bool CausalDagEngine::has_node_capacity_for(const ParsedLifecycle& lifecycle) const {
     return has_capacity_for_entities(observation_process_key(lifecycle), lifecycle_child_key(lifecycle));
+}
+
+bool CausalDagEngine::has_observation_projection(const ParsedSocketConnect& connect) const {
+    return socket_endpoint_key(connect).empty() ? has_node(observation_process_key(connect))
+                                                : !socket_observation_target(connect).empty();
+}
+
+bool CausalDagEngine::has_observation_projection(const ParsedFileOpen& file) const {
+    return !file_observation_target(file).empty();
+}
+
+NodeId CausalDagEngine::socket_observation_target(const ParsedSocketConnect& connect) const {
+    const auto process = observation_process_key(connect);
+    auto resource = socket_endpoint_key(connect);
+    if (resource.empty() || !has_node(process) || !has_node(resource)) return {};
+    for (const auto& edge : edges_)
+        if (edge.source == process && edge.target == resource && edge.edge_type == EdgeType::SocketObservation)
+            return resource;
+    return {};
+}
+
+NodeId CausalDagEngine::file_observation_target(const ParsedFileOpen& file) const {
+    const auto process = observation_process_key(file);
+    auto resource = file_resource_key(file);
+    if (!has_node(process) || !has_node(resource)) return {};
+    for (const auto& edge : edges_)
+        if (edge.source == process && edge.target == resource && edge.edge_type == EdgeType::FileObservation)
+            return resource;
+    return {};
 }
 
 bool CausalDagEngine::add_node(const DagNode& node) {
@@ -546,6 +576,8 @@ ExecProjectionStatus CausalDagEngine::prepare_projection_impl(
         }
     }
 
+    if (add_parent_edge && edges_.size() >= MAX_EDGE_CAPACITY)
+        return ExecProjectionStatus::kResourceLimit;
     pending_projection_.emplace();
     auto& pending = *pending_projection_;
     pending.mark_projected_history_incomplete = true;
@@ -853,7 +885,7 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
                 return ProjectionRetirementStatus::kPinnedOrDependent;
         }
         if (edge.source != entity_id) continue;
-        if (edge.edge_type != EdgeType::ServiceDependence)
+        if (!is_dependency_edge(edge.edge_type))
             return ProjectionRetirementStatus::kPinnedOrDependent;
         const auto resource = nodes_.find(edge.target);
         if (resource == nodes_.end() || resource->second.is_critical_service ||
@@ -899,7 +931,7 @@ ProjectionRetirementStatus CausalDagEngine::retire_archived_exit(
             continue;
         }
         const bool reclaim_resource = edge.source == entity_id &&
-            edge.edge_type == EdgeType::ServiceDependence &&
+            is_dependency_edge(edge.edge_type) &&
             reclaimable_resource(edge.target);
         auto resource = reclaim_resource ? nodes_.find(edge.target) : nodes_.end();
         if (edge.source != entity_id) {
@@ -1022,6 +1054,8 @@ ExecProjectionStatus CausalDagEngine::prepare_observation_plan(
             return ExecProjectionStatus::kInvalidCausality;
     }
 
+    if (add_edge && edges_.size() >= MAX_EDGE_CAPACITY)
+        return ExecProjectionStatus::kResourceLimit;
     pending_projection_.emplace();
     auto& pending = *pending_projection_;
     pending.mark_projected_history_incomplete = true;
@@ -1134,7 +1168,7 @@ ExecProjectionStatus CausalDagEngine::prepare_observation(
             plan.process_nodes[1] = false;
             plan.node_count = 2;
             plan.has_edge = true;
-            plan.edge = DagEdge{process.id, endpoint, 1.0, EdgeType::ServiceDependence};
+            plan.edge = DagEdge{process.id, endpoint, 1.0, EdgeType::SocketObservation};
         }
         return prepare_observation_plan(std::move(plan), reservation);
     } catch (const std::bad_alloc&) {
@@ -1182,7 +1216,7 @@ ExecProjectionStatus CausalDagEngine::prepare_observation(
                                              : "dev_" + std::to_string(observation.device_id);
         plan.node_count = 2;
         plan.has_edge = true;
-        plan.edge = DagEdge{process.id, resource.id, 1.0, EdgeType::ServiceDependence};
+        plan.edge = DagEdge{process.id, resource.id, 1.0, EdgeType::FileObservation};
         return prepare_observation_plan(std::move(plan), reservation);
     } catch (const std::bad_alloc&) {
         pending_projection_.reset();
@@ -1312,7 +1346,12 @@ bool CausalDagEngine::is_ancestor(const NodeId& ancestor, const NodeId& descenda
 
 bool CausalDagEngine::add_edge(const NodeId& from, const NodeId& to, double weight, EdgeType edge_type) {
     if (pending_projection_) return false;
-    if (from == to) return false; // Self-cycles rejected (P4.2)
+    if (from == to || edges_.size() >= MAX_EDGE_CAPACITY) return false; // Self-cycles rejected (P4.2)
+    // Observed resource identities cannot be relabeled as declared application
+    // services, including through callers bypassing add_service_dependency().
+    if (edge_type == EdgeType::ServiceDependence &&
+        (from.starts_with("file:") || from.starts_with("endpoint:") ||
+         to.starts_with("file:") || to.starts_with("endpoint:"))) return false;
     if (nodes_.find(from) == nodes_.end() || nodes_.find(to) == nodes_.end()) return false;
 
     const auto& outgoing = adj_[from];
@@ -1802,6 +1841,78 @@ std::optional<NodeId> CausalDagEngine::get_lineage_parent(const NodeId& id) cons
     return std::nullopt;
 }
 
+ExecProjectionStatus CausalDagEngine::resolve_pending_lineage(const NodeId& parent_id) {
+    if (pending_projection_) return ExecProjectionStatus::kResourceLimit;
+    const auto parent = nodes_.find(parent_id);
+    if (parent == nodes_.end()) return ExecProjectionStatus::kInvalidCausality;
+    try {
+        struct Staged { DagEdge edge; NodeId outgoing; NodeId incoming; bool exists{}; };
+        std::vector<Staged> staged;
+        std::unordered_map<std::string_view, size_t> candidates;
+        for (const auto& [id, child] : nodes_) {
+            if (child.parent_node_id != parent_id) continue;
+            if (id == parent_id || child.host_boot_uuid != parent->second.host_boot_uuid ||
+                child.parent_pid != parent->second.host_pid ||
+                parent->second.birth_boottime_ns > child.birth_boottime_ns ||
+                (parent->second.exit_time_ns != 0 && parent->second.exit_time_ns < child.birth_boottime_ns))
+                return ExecProjectionStatus::kInvalidCausality;
+            candidates.emplace(id, staged.size());
+            staged.push_back({DagEdge{parent_id,id,1.0,EdgeType::Lineage},id,parent_id,false});
+        }
+        if (staged.empty()) return ExecProjectionStatus::kDuplicate;
+        for (const auto& edge : edges_) {
+            const auto candidate = candidates.find(edge.target);
+            if (candidate == candidates.end()) continue;
+            if (edge.edge_type == EdgeType::Lineage && edge.source != parent_id)
+                return ExecProjectionStatus::kConflict;
+            if (edge.source == parent_id) {
+                if (edge.edge_type != EdgeType::Lineage) return ExecProjectionStatus::kConflict;
+                staged[candidate->second].exists = true;
+            }
+        }
+        // One bounded reverse traversal detects every proposed cycle, avoiding
+        // a separate graph search per pending child.
+        std::unordered_set<std::string_view> ancestors;
+        std::vector<std::string_view> queue;
+        ancestors.reserve(nodes_.size());queue.reserve(nodes_.size());
+        ancestors.emplace(parent_id);queue.push_back(parent_id);
+        for (size_t at=0;at<queue.size();++at) {
+            const auto incoming=rev_adj_.find(queue[at]);
+            if(incoming==rev_adj_.end()) return ExecProjectionStatus::kInvalidCausality;
+            for(const auto& source:incoming->second)
+                if(ancestors.emplace(source).second) queue.push_back(source);
+            if(queue.size()>MAX_NODE_CAPACITY) return ExecProjectionStatus::kResourceLimit;
+        }
+        size_t added=0;
+        for(const auto& item:staged) {
+            if(item.exists) continue;
+            if(ancestors.contains(item.outgoing)) return ExecProjectionStatus::kInvalidCausality;
+            ++added;
+        }
+        if(added>MAX_EDGE_CAPACITY || edges_.size()>MAX_EDGE_CAPACITY-added)
+            return ExecProjectionStatus::kResourceLimit;
+        auto outgoing=adj_.find(parent_id);
+        if(outgoing==adj_.end()) return ExecProjectionStatus::kInvalidCausality;
+        edges_.reserve(edges_.size()+added);outgoing->second.reserve(outgoing->second.size()+added);
+        for(const auto& item:staged) if(!item.exists) {
+            auto incoming=rev_adj_.find(item.outgoing);
+            if(incoming==rev_adj_.end() || !in_degree_.contains(item.outgoing))
+                return ExecProjectionStatus::kInvalidCausality;
+            incoming->second.reserve(incoming->second.size()+1);
+        }
+        // All strings and vector slots are owned before publication. Preserve
+        // conservative uncertainty: resolving lineage alone is not risk proof.
+        for(auto& item:staged) if(!item.exists) {
+            auto incoming=rev_adj_.find(item.outgoing);
+            ++in_degree_.find(item.outgoing)->second;
+            outgoing->second.push_back(std::move(item.outgoing));
+            incoming->second.push_back(std::move(item.incoming));
+            edges_.push_back(std::move(item.edge));
+        }
+        return added ? ExecProjectionStatus::kUpdated : ExecProjectionStatus::kDuplicate;
+    } catch(const std::bad_alloc&) { return ExecProjectionStatus::kResourceLimit; }
+}
+
 std::vector<NodeId> CausalDagEngine::get_lineage_children(const NodeId& id) const {
     std::vector<NodeId> children;
     for (const auto& edge : edges_) {
@@ -1821,7 +1932,7 @@ bool CausalDagEngine::add_service_dependency(const NodeId& client, const NodeId&
 
 bool CausalDagEngine::has_service_dependency(const NodeId& client, const NodeId& service) const {
     for (const auto& edge : edges_) {
-        if (edge.source == client && edge.target == service && edge.edge_type == EdgeType::ServiceDependence) {
+        if (edge.source == client && edge.target == service && is_dependency_edge(edge.edge_type)) {
             return true;
         }
     }
@@ -1831,7 +1942,7 @@ bool CausalDagEngine::has_service_dependency(const NodeId& client, const NodeId&
 std::vector<NodeId> CausalDagEngine::get_service_dependencies(const NodeId& id) const {
     std::vector<NodeId> services;
     for (const auto& edge : edges_) {
-        if (edge.source == id && edge.edge_type == EdgeType::ServiceDependence) {
+        if (edge.source == id && is_dependency_edge(edge.edge_type)) {
             services.push_back(edge.target);
         }
     }
@@ -1882,8 +1993,8 @@ bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
         }
     }
 
-    // Do NOT invent zero endpoints as actual destinations (C05-B02 requirement)
-    if (!conn.is_zero_endpoint) {
+    // Do NOT invent zero or incomplete endpoints as actual destinations.
+    if (!required_endpoint.empty()) {
         const NodeId endpoint_id = required_endpoint;
         std::string endpoint_label;
         if (!conn.unix_path.empty()) {
@@ -1905,9 +2016,9 @@ bool CausalDagEngine::record_socket_connect(const ParsedSocketConnect& conn) {
         }
         }
 
-        // Add explicit ServiceDependence edge (G_svc view, client -> endpoint)
-        if (!has_service_dependency(proc_id, endpoint_id) &&
-            !add_edge(proc_id, endpoint_id, 1.0, EdgeType::ServiceDependence)) {
+        // Preserve observed endpoint attribution separately from declared service causation.
+        if (!has_observation_projection(conn) &&
+            !add_edge(proc_id, endpoint_id, 1.0, EdgeType::SocketObservation)) {
             last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
             return false;
         }
@@ -1953,10 +2064,14 @@ bool CausalDagEngine::record_mmap(const ParsedMmap& mmap) {
     last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
     const ProcessIdentity identity{mmap.host_boot_uuid, mmap.cgroup_uuid,
         mmap.birth_time_ns, mmap.host_pid, mmap.mnt_ns_id};
+    const bool range_unavailable =
+        (mmap.mmap_flags & ParsedMmap::KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE) != 0;
     if (!valid_process_identity(identity) || mmap.syscall_type != 5 ||
         mmap.event_id.empty() || mmap.event_id.size() > MAX_EXEC_EVENT_ID_BYTES ||
         mmap.backing_path.size() > MAX_EXEC_BINARY_PATH_BYTES || mmap.comm.size() > 16 ||
-        !mmap.kernel_sequence || !mmap.len || mmap.len > UINT64_MAX - mmap.addr ||
+        !mmap.kernel_sequence ||
+        (range_unavailable ? (mmap.addr != 0 || mmap.len != 0)
+                           : (!mmap.len || mmap.len > UINT64_MAX - mmap.addr)) ||
         mmap.birth_time_ns > mmap.event_time_ns || mmap.event_time_ns > mmap.observed_time_ns ||
         mmap.observed_time_ns > mmap.receive_time_ns || mmap.receive_time_ns > mmap.process_time_ns ||
         mmap.process_time_ns > mmap.validity_time_ns) return false;
@@ -2048,9 +2163,9 @@ bool CausalDagEngine::record_file_open(const ParsedFileOpen& file) {
         }
     }
 
-    // Add ServiceDependence / Resource edge from process to file resource (G_svc view)
-    if (!has_service_dependency(proc_id, file_id) &&
-        !add_edge(proc_id, file_id, 1.0, EdgeType::ServiceDependence)) {
+    // Preserve observed file attribution separately from declared service causation.
+    if (!has_observation_projection(file) &&
+        !add_edge(proc_id, file_id, 1.0, EdgeType::FileObservation)) {
             last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
             return false;
         }
@@ -2097,7 +2212,20 @@ bool CausalDagEngine::record_lifecycle(const ParsedLifecycle& lifecycle) {
     }
     const NodeId required_child = lifecycle_child_key(lifecycle);
     if (!required_child.empty()) {
-        if (required_child == proc_id || is_ancestor(required_child, proc_id)) {
+        const auto existing_parent = get_lineage_parent(required_child);
+        const auto child = nodes_.find(required_child);
+        const auto parent = nodes_.find(proc_id);
+        // A full-anchor child has one observed birth parent. Contradictory
+        // signed forks must refuse before adding nodes, edges or history.
+        if ((existing_parent && *existing_parent != proc_id) ||
+            (child != nodes_.end() && !child->second.parent_node_id.empty() &&
+             child->second.parent_node_id != proc_id) ||
+            lifecycle.child_host_boot_uuid != lifecycle.host_boot_uuid ||
+            lifecycle.child_birth_time_ns < lifecycle.birth_time_ns ||
+            lifecycle.child_birth_time_ns > lifecycle.event_time_ns ||
+            (parent != nodes_.end() && parent->second.exit_time_ns != 0 &&
+             parent->second.exit_time_ns < lifecycle.event_time_ns) ||
+            required_child == proc_id || is_ancestor(required_child, proc_id)) {
             last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
             return false;
         }
@@ -2146,12 +2274,16 @@ bool CausalDagEngine::record_lifecycle(const ParsedLifecycle& lifecycle) {
         }
 
         // Add explicit Lineage edge (G_lin view, parent -> child)
+        auto& child = nodes_.at(child_id);
+        auto parent_reference = proc_id;
         const auto children = get_lineage_children(proc_id);
         if (std::find(children.begin(), children.end(), child_id) == children.end() &&
             !add_edge(proc_id, child_id, 1.0, EdgeType::Lineage)) {
             last_observation_failure_ = ObservationAdmissionFailure::InvalidCausality;
             return false;
         }
+        child.parent_node_id.swap(parent_reference);
+        child.parent_pid = lifecycle.host_pid;
     } else if (lifecycle.is_exit()) {
         // An execution revision and its process entity share the exact lifetime
         // anchor. Retire every revision of that lifetime, never a reused PID.
@@ -2242,7 +2374,7 @@ CausalDagEngine::CheckpointStatus CausalDagEngine::checkpoint_bytes(uint64_t lim
     bytes=0;
     if(pending_projection_)return CheckpointStatus::kBusy;
     if(!socket_connects_.empty()||!file_opens_.empty()||!lifecycles_.empty()||!mmaps_.empty()||mmap_count_!=0)return CheckpointStatus::kUnsupportedHistory;
-    if(nodes_.size()>MAX_NODE_CAPACITY || current_exec_by_process_.size()>nodes_.size() || process_revision_ids_.size()>nodes_.size() || !next_projection_token_)
+    if(nodes_.size()>MAX_NODE_CAPACITY || edges_.size()>MAX_EDGE_CAPACITY || current_exec_by_process_.size()>nodes_.size() || process_revision_ids_.size()>nodes_.size() || !next_projection_token_)
         return CheckpointStatus::kInvalid;
     uint64_t total=kGraphCheckpointBase;
     if(total>limit)return CheckpointStatus::kResourceLimit;
@@ -2274,7 +2406,7 @@ CausalDagEngine::CheckpointStatus CausalDagEngine::write_checkpoint(CheckpointWr
         const auto current=graph_checkpoint_ordered(current_exec_by_process_);
         const auto revisions=graph_checkpoint_ordered(process_revision_ids_);
         GraphCheckpointWriter writer(callback,context);
-        if(!writer.raw(kGraphCheckpointMagic)||!writer.u64(1)||!writer.u64(bytes)||!writer.u64(nodes.size())||!writer.u64(edges_.size())||!writer.u64(current.size())||!writer.u64(revisions.size())||!writer.u64(next_projection_token_)||!writer.u8(projected_history_incomplete_)||!writer.u8(static_cast<uint8_t>(last_observation_failure_)))return CheckpointStatus::kCorrupt;
+        if(!writer.raw(kGraphCheckpointMagic)||!writer.u64(2)||!writer.u64(bytes)||!writer.u64(nodes.size())||!writer.u64(edges_.size())||!writer.u64(current.size())||!writer.u64(revisions.size())||!writer.u64(next_projection_token_)||!writer.u8(projected_history_incomplete_)||!writer.u8(static_cast<uint8_t>(last_observation_failure_)))return CheckpointStatus::kCorrupt;
         for(const auto* row:nodes){const auto& node=row->second;
             if(!writer.string(node.id)||!writer.string(node.label)||!writer.string(node.binary_path)||!writer.string(node.parent_node_id)||!writer.string(node.host_boot_uuid)||!writer.string(node.cgroup_uuid)||!writer.u64(node.birth_boottime_ns)||!writer.u64(node.exit_time_ns)||!writer.u64(node.host_pid)||!writer.u64(node.uid)||!writer.u64(node.parent_pid)||!writer.u64(node.mnt_ns_id)||!writer.u8(static_cast<uint8_t>(node.risk_state))||!writer.u8(node.is_critical_service)||!writer.u8(node.traversal_uncertainty))return CheckpointStatus::kCorrupt;
         }
@@ -2298,7 +2430,7 @@ CausalDagEngine::CheckpointStatus CausalDagEngine::restore_checkpoint(Checkpoint
         GraphCheckpointReader reader(callback,context,bytes);
         std::array<uint8_t,8> magic{};uint64_t version{},declared{},node_count{},edge_count{},current_count{},revision_count{},token{};uint8_t failure{};
         if(!reader.raw(magic)||!reader.u64(version)||!reader.u64(declared)||!reader.u64(node_count)||!reader.u64(edge_count)||!reader.u64(current_count)||!reader.u64(revision_count)||!reader.u64(token)||!reader.flag(projected_history_incomplete_)||!reader.u8(failure))return fail(CheckpointStatus::kCorrupt);
-        if(magic!=kGraphCheckpointMagic||version!=1||declared!=bytes||node_count>MAX_NODE_CAPACITY||current_count>node_count||revision_count>node_count||edge_count>(bytes-kGraphCheckpointBase)/25||node_count>(bytes-kGraphCheckpointBase)/99||!token||failure>static_cast<uint8_t>(ObservationAdmissionFailure::InvalidCausality))return fail(CheckpointStatus::kCorrupt);
+        if(magic!=kGraphCheckpointMagic||(version!=1&&version!=2)||declared!=bytes||node_count>MAX_NODE_CAPACITY||current_count>node_count||revision_count>node_count||(version==2&&edge_count>MAX_EDGE_CAPACITY)||edge_count>(bytes-kGraphCheckpointBase)/25||node_count>(bytes-kGraphCheckpointBase)/99||!token||failure>static_cast<uint8_t>(ObservationAdmissionFailure::InvalidCausality))return fail(CheckpointStatus::kCorrupt);
         // These are encoded bounds, not an allocator/RSS ceiling. Destination
         // state remains unpublished, and allocation failure discards the import.
         nodes_.reserve(static_cast<size_t>(node_count));current_exec_by_process_.reserve(static_cast<size_t>(current_count));process_revision_ids_.reserve(static_cast<size_t>(revision_count));edges_.reserve(static_cast<size_t>(edge_count));
@@ -2317,9 +2449,26 @@ CausalDagEngine::CheckpointStatus CausalDagEngine::restore_checkpoint(Checkpoint
         }
         for(uint64_t i=0;i<edge_count;++i){
             DagEdge edge;uint64_t weight{};uint8_t type{};
-            if(!reader.string(edge.source)||!reader.string(edge.target)||!reader.u64(weight)||!reader.u8(type)||type>static_cast<uint8_t>(EdgeType::Assurance))return fail(CheckpointStatus::kCorrupt);
+            if(!reader.string(edge.source)||!reader.string(edge.target)||!reader.u64(weight)||!reader.u8(type)||type>static_cast<uint8_t>(version==1?EdgeType::Assurance:EdgeType::FileObservation))return fail(CheckpointStatus::kCorrupt);
             edge.weight=std::bit_cast<double>(weight);edge.edge_type=static_cast<EdgeType>(type);
             if(!std::isfinite(edge.weight)||edge.source==edge.target||!nodes_.contains(edge.source)||!nodes_.contains(edge.target))return fail(CheckpointStatus::kCorrupt);
+            // Old checkpoints used ServiceDependence for observed resources.
+            // Migrate only the reserved observation IDs, never attest a model.
+            if(version==1 && edge.edge_type==EdgeType::ServiceDependence){
+                if(edge.target.starts_with("file:")||edge.target.starts_with("endpoint:")) {
+                    // Only an actual anchored process could have produced the
+                    // old observation form. Resources never observe resources.
+                    const auto& source=nodes_.at(edge.source);
+                    if(!source.host_pid||source.host_boot_uuid.empty()||source.cgroup_uuid.empty()||
+                       !source.birth_boottime_ns||!source.mnt_ns_id)return fail(CheckpointStatus::kCorrupt);
+                }
+                if(edge.target.starts_with("file:"))edge.edge_type=EdgeType::FileObservation;
+                else if(edge.target.starts_with("endpoint:"))edge.edge_type=EdgeType::SocketObservation;
+            }
+            if(edge.edge_type==EdgeType::ServiceDependence &&
+               (edge.source.starts_with("file:")||edge.source.starts_with("endpoint:")||
+                edge.target.starts_with("file:")||edge.target.starts_with("endpoint:")))
+                return fail(CheckpointStatus::kCorrupt);
             if(edge.edge_type==EdgeType::Lineage){
                 const auto& parent=nodes_.at(edge.source);const auto& child=nodes_.at(edge.target);
                 if(child.parent_node_id!=edge.source||!parent.host_pid||!child.host_pid||parent.host_boot_uuid!=child.host_boot_uuid||parent.birth_boottime_ns>child.birth_boottime_ns||(child.parent_pid&&child.parent_pid!=parent.host_pid))return fail(CheckpointStatus::kCorrupt);

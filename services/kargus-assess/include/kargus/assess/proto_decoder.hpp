@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 #include <optional>
+#include <span>
 #include <utility>
 #include "kargus/assess/dag_engine.hpp"
 #include "kargus/assess/mesh_ingress.hpp"
@@ -68,6 +69,26 @@ struct ParsedSignature {
     std::vector<uint8_t> sig;
 };
 
+struct ParsedOriginTimingV2 {
+    std::string origin_boot_uuid;
+    uint32_t origin_clock_domain{0};
+    uint64_t sample_origin_ns{0};
+    uint64_t sample_utc_ns{0};
+    uint64_t clock_uncertainty_ns{0};
+    uint64_t sample_span_ns{0};
+    uint64_t valid_until_utc_ns{0};
+    uint32_t clock_quality{0};
+};
+
+/** Signed clock metadata parsed from ObservationEnvelopeV2; not a freshness or authority decision. */
+struct ParsedObservationEnvelopeV2 {
+    uint32_t schema_version{0};
+    uint32_t observation_encoding{0};
+    size_t observation_offset{0};
+    size_t observation_length{0};
+    ParsedOriginTimingV2 timing;
+};
+
 /**
  * Fully parsed EvidenceObject (O2).
  * Holds exactly one typed payload (exec_payload, connect_payload, file_payload, lifecycle_payload, or mmap_payload).
@@ -82,11 +103,16 @@ struct ParsedEvidence {
     std::string payload_type;
     std::vector<uint8_t> raw_payload;
     std::vector<ParsedSignature> signatures;
+    std::optional<ParsedObservationEnvelopeV2> observation_envelope_v2;
     std::optional<ParsedProcessExec> exec_payload;
     std::optional<ParsedSocketConnect> connect_payload;
     std::optional<ParsedFileOpen> file_payload;
     std::optional<ParsedLifecycle> lifecycle_payload;
     std::optional<ParsedMmap> mmap_payload;
+
+    [[nodiscard]] bool is_local_v2() const noexcept;
+    [[nodiscard]] bool has_local_boottime_binding() const noexcept;
+    [[nodiscard]] std::span<const uint8_t> original_observation_bytes() const noexcept;
 };
 
 /** A parsed evidence object that passed enrolled-key DSSE verification. */
@@ -182,10 +208,14 @@ public:
      */
     static DagNode to_dag_node(const ParsedMmap& mmap);
 
-private:
-    static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len,bool remote_ids=false);
+    /**
+     * Verifies DSSE signature over parsed evidence envelope.
+     */
     static bool verify_dsse(ParsedEvidence& evidence, const TrustedEvidenceKeys& trusted_keys,
         const RemoteEvidenceEnrollment* remote=nullptr,std::string_view observer={});
+
+private:
+    static std::optional<ParsedEvidence> parse_envelope(const uint8_t* data, size_t len,bool remote_ids=false);
     static std::optional<VerifiedEvidence> parse_and_verify_evidence_impl(
         const uint8_t* data,size_t len,const TrustedEvidenceKeys& keys,EvidenceVerificationFailure& failure,
         const RemoteEvidenceEnrollment* remote=nullptr,std::string_view observer={});

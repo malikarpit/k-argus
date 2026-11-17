@@ -2,6 +2,7 @@
 #include <cstring>
 #include <cstdio>
 #include <algorithm>
+#include <cmath>
 
 extern "C" {
 #include "blake3.h"
@@ -224,12 +225,16 @@ CertificateVerificationResult ConsequenceCertificateValidator::verify(
     }
 
     // 5. Scope matching
-    if (presented_scope_count > cert.max_allowed_blast_radius ||
+    auto& scope_ids = cert_copy.affected_node_ids;
+    std::sort(scope_ids.begin(), scope_ids.end());
+    if (presented_scope_count != cert.affected_subgraph_size ||
+        scope_ids.size() != cert.affected_subgraph_size ||
+        (!scope_ids.empty() && scope_ids.front().empty()) ||
+        std::adjacent_find(scope_ids.begin(), scope_ids.end()) != scope_ids.end() ||
         cert.affected_subgraph_size > cert.max_allowed_blast_radius ||
         cert.target_resource != presented_resource) {
         res.status = CertificateVerificationStatus::REJECT_FIELD_MISMATCH_SCOPE;
-        res.reason = "Scope breach: presented scope count " + std::to_string(presented_scope_count) +
-            " or resource mismatch with certificate";
+        res.reason = "Scope breach: invalid affected nodes, count, blast radius or resource mismatch";
         res.can_mint_autonomous_authority = false;
         res.require_human_override = true;
         return res;
@@ -275,10 +280,15 @@ CertificateVerificationResult ConsequenceCertificateValidator::verify(
     }
 
     // 10. Robust Chance Constraint (SLO) Check
-    if (cert.robust_worst_case_outage_prob > max_allowed_outage_prob) {
+    const auto probability = [](double value) {
+        return std::isfinite(value) && value >= 0.0 && value <= 1.0;
+    };
+    if (!probability(cert.robust_worst_case_outage_prob) || !probability(max_allowed_outage_prob) ||
+        cert.robust_worst_case_outage_prob > max_allowed_outage_prob) {
         res.status = CertificateVerificationStatus::REJECT_SLO_BREACH;
-        res.reason = "Robust outage probability " + std::to_string(cert.robust_worst_case_outage_prob) +
-            " exceeds policy limit " + std::to_string(max_allowed_outage_prob);
+        res.reason = "Invalid robust outage probability or policy limit: " +
+            std::to_string(cert.robust_worst_case_outage_prob) + " vs " +
+            std::to_string(max_allowed_outage_prob);
         res.can_mint_autonomous_authority = false;
         res.require_human_override = true;
         return res;

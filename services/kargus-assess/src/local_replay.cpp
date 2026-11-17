@@ -194,15 +194,39 @@ bool LocalReplayGuard::open(const std::string& path, const std::string& boot_id,
     return true;
 }
 
-LocalReplayResult LocalReplayGuard::admit(const LocalReplayIdentity& identity, uint64_t expiry_ns, uint64_t now_ns) {
-    if (!ready_ || now_ns == 0 || now_ns < last_now_) { ready_ = false; return LocalReplayResult::UNAVAILABLE; }
-    last_now_ = now_ns;
+size_t LocalReplayGuard::stored_records() const {
+    if (!ready_) return 0;
+    size_t count = 0;
+    for (size_t slot = 0; slot < capacity; ++slot)
+        if (read64(record(slot) + 32) != 0) ++count;
+    return count;
+}
+
+LocalReplayResult LocalReplayGuard::inspect(const LocalReplayIdentity& identity, uint64_t expiry_ns, uint64_t now_ns) const {
+    if (!ready_ || now_ns == 0 || now_ns < last_now_) return LocalReplayResult::UNAVAILABLE;
     if (identity.boot_id != boot_id_) return LocalReplayResult::WRONG_BOOT;
     if (identity.event_id.empty() || identity.cgroup_id.empty() || identity.birth_ns == 0 || identity.pid == 0 || identity.mount_namespace == 0) return LocalReplayResult::UNAVAILABLE;
     if (expiry_ns <= now_ns) return LocalReplayResult::EXPIRED;
     const auto digest = identity_hash(identity);
     const size_t existing = find(digest);
     if (existing != index_capacity && read64(record(index_[existing] - 1) + 32) > now_ns) return LocalReplayResult::REPLAYED;
+    bool room = false;
+    for (size_t n = 0; n < capacity; ++n)
+        if (read64(record((cursor_ + n) % capacity) + 32) <= now_ns) { room = true; break; }
+    if (!room) return LocalReplayResult::RESOURCE_LIMIT;
+    // An expired row can be removed on commit to free its own probe slot.
+    if (insertion(digest) == index_capacity && existing == index_capacity)
+        return LocalReplayResult::RESOURCE_LIMIT;
+    return LocalReplayResult::ADMITTED;
+}
+
+LocalReplayResult LocalReplayGuard::admit(const LocalReplayIdentity& identity, uint64_t expiry_ns, uint64_t now_ns) {
+    if (!ready_ || now_ns == 0 || now_ns < last_now_) { ready_ = false; return LocalReplayResult::UNAVAILABLE; }
+    last_now_ = now_ns;
+    const auto preflight = inspect(identity, expiry_ns, now_ns);
+    if (preflight != LocalReplayResult::ADMITTED) return preflight;
+    const auto digest = identity_hash(identity);
+    const size_t existing = find(digest);
     size_t victim = capacity;
     for (size_t n = 0; n < capacity; ++n) {
         const size_t candidate = (cursor_ + n) % capacity;

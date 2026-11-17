@@ -91,13 +91,16 @@ add_library(kargus_assess_core STATIC
     src/baselines.cpp
     src/dag_engine.cpp
     src/independence.cpp
+    src/local_support.cpp
     src/ipc_server.cpp
     src/local_replay.cpp
+    src/local_v1_custody.cpp
     src/baseline_b0.cpp
     src/scm_engine.cpp
     src/fluid_queue.cpp
     src/counterfactual_evaluator.cpp
     src/consequence_certificate.cpp
+    src/controlled_live_model.cpp
     src/reconciler.cpp
     src/proto_decoder.cpp
     src/crdt.cpp
@@ -127,6 +130,11 @@ enable_testing()
 add_executable(kargus_local_replay_tests tests/test_local_replay.cpp)
 target_link_libraries(kargus_local_replay_tests PRIVATE kargus_assess_core)
 add_test(NAME kargus_local_replay_tests COMMAND kargus_local_replay_tests)
+
+add_executable(kargus_local_v1_custody_tests tests/test_local_v1_custody.cpp)
+target_link_libraries(kargus_local_v1_custody_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_local_v1_custody_tests PRIVATE -UNDEBUG)
+add_test(NAME kargus_local_v1_custody_tests COMMAND kargus_local_v1_custody_tests)
 add_executable(kargus_assess_tests
     tests/test_dag.cpp
 )
@@ -252,6 +260,10 @@ add_executable(kargus_counterfactual_tests
 target_link_libraries(kargus_counterfactual_tests PRIVATE
     kargus_assess_core
 )
+
+# Explicit local demonstration adapter; excluded from production/default builds.
+add_executable(kargus_demo_explain EXCLUDE_FROM_ALL ../../demo/native/explain.cpp)
+target_link_libraries(kargus_demo_explain PRIVATE kargus_assess_core)
 
 # Batch C04-B03: Graph View Separation & Bounded State Tests
 add_executable(kargus_graph_separation_tests
@@ -404,6 +416,12 @@ endforeach()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME kargus_observation_clock_tests COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_observation_clock.py)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME kargus_local_v1_daemon_tests COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_local_v1_daemon.py $<TARGET_FILE:kargus-assess>)
+    add_test(NAME kargus_d12_observed_daemon_tests COMMAND ${Python3_EXECUTABLE} -B
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_d12_observed_daemon.py $<TARGET_FILE:kargus-assess>)
+endif()
 
 # Ordered local v2 transaction state is separate from the retained legacy guard.
 target_sources(kargus_assess_core PRIVATE src/local_v2_replay.cpp)
@@ -591,3 +609,73 @@ target_compile_options(kargus_mesh_ingress_tests PRIVATE
     -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
 add_test(NAME kargus_mesh_ingress_tests COMMAND kargus_mesh_ingress_tests)
 
+
+# D12/M1: same canonical projection used by the local-v1 receiver and signed replay.
+add_executable(kargus_incident_projection_tests tests/test_incident_projection.cpp)
+target_link_libraries(kargus_incident_projection_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_incident_projection_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_incident_projection_tests COMMAND kargus_incident_projection_tests)
+
+# D12: observed process/resource relationships never imply a declared SCM model.
+add_executable(kargus_dependency_views_tests tests/test_dependency_views.cpp)
+target_link_libraries(kargus_dependency_views_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_dependency_views_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_dependency_views_tests COMMAND kargus_dependency_views_tests)
+
+# Content-only inspection of an independently captured structural graph cut.
+add_executable(d12_graph_snapshot_probe tools/d12_graph_snapshot_probe.cpp)
+target_link_libraries(d12_graph_snapshot_probe PRIVATE kargus_assess_core)
+add_executable(kargus_d12_graph_snapshot_probe_tests tests/test_d12_graph_snapshot_probe.cpp)
+target_link_libraries(kargus_d12_graph_snapshot_probe_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_d12_graph_snapshot_probe_tests COMMAND kargus_d12_graph_snapshot_probe_tests)
+
+add_executable(d12_declared_topology_probe tools/d12_declared_topology_probe.cpp)
+target_link_libraries(d12_declared_topology_probe PRIVATE kargus_assess_core)
+add_executable(kargus_d12_declared_topology_probe_tests tests/test_d12_declared_topology_probe.cpp)
+target_link_libraries(kargus_d12_declared_topology_probe_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_d12_declared_topology_probe_tests COMMAND kargus_d12_declared_topology_probe_tests)
+
+# D13/M1 support for original admitted evidence and an independently checked graph cut.
+add_executable(d13_local_support tools/d13_local_support.cpp)
+target_link_libraries(d13_local_support PRIVATE kargus_assess_core)
+add_executable(kargus_d13_local_support_tests tests/test_d13_local_support.cpp)
+target_link_libraries(kargus_d13_local_support_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_d13_local_support_tests COMMAND kargus_d13_local_support_tests)
+add_executable(d13_reference_probe tests/test_d13_reference_probe.cpp)
+target_link_libraries(d13_reference_probe PRIVATE kargus_assess_core)
+add_test(NAME kargus_d13_support_reference_tests COMMAND ${Python3_EXECUTABLE} -B
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../testbed/scripts/test_d13_support_reference.py
+    --probe $<TARGET_FILE:d13_reference_probe>)
+
+# D15/M1 uses a bounded declared model on the retained incident, without live authority.
+add_executable(d15_local_consequence tools/d15_local_consequence.cpp)
+target_link_libraries(d15_local_consequence PRIVATE kargus_assess_core)
+add_executable(kargus_d15_local_consequence_tests tests/test_d15_local_consequence.cpp)
+target_link_libraries(kargus_d15_local_consequence_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_d15_local_consequence_tests COMMAND kargus_d15_local_consequence_tests)
+
+# D16/M1: one bounded framed authority exchange, shared with the daemon sender.
+target_sources(kargus_assess_core PRIVATE src/framed_exchange.cpp)
+add_executable(kargus_framed_exchange_tests tests/test_framed_exchange.cpp)
+target_link_libraries(kargus_framed_exchange_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_framed_exchange_tests COMMAND kargus_framed_exchange_tests)
+add_executable(kargus_authority_exchange_tests tests/test_authority_exchange.cpp)
+target_link_libraries(kargus_authority_exchange_tests PRIVATE kargus_assess_core)
+add_test(NAME kargus_authority_exchange_tests COMMAND kargus_authority_exchange_tests)
+add_executable(d16_retained_proposal tools/d16_retained_proposal.cpp)
+target_link_libraries(d16_retained_proposal PRIVATE kargus_assess_core)
+
+add_executable(kargus_controlled_live_model_tests tests/test_controlled_live_model.cpp)
+target_link_libraries(kargus_controlled_live_model_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_controlled_live_model_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_controlled_live_model_tests COMMAND kargus_controlled_live_model_tests)
+
+target_sources(kargus_assess_core PRIVATE src/remote_projection.cpp)
+add_executable(kargus_remote_projection_tests tests/test_remote_projection.cpp)
+target_link_libraries(kargus_remote_projection_tests PRIVATE kargus_assess_core)
+target_compile_options(kargus_remote_projection_tests PRIVATE
+    -UNDEBUG -include "${CMAKE_CURRENT_SOURCE_DIR}/tests/assertions_enabled.hpp")
+add_test(NAME kargus_remote_projection_tests COMMAND kargus_remote_projection_tests)

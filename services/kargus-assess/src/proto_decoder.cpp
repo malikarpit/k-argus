@@ -18,9 +18,11 @@ namespace {
 
 constexpr std::string_view v1_payload_type="application/vnd.kargus.observation.v1+proto";
 constexpr std::string_view v2_payload_type="application/vnd.kargus.local-observation.v2+proto";
-bool supported_payload_type(std::string_view type) { return type==v1_payload_type||type==v2_payload_type; }
+constexpr std::string_view origin_v2_payload_type="application/vnd.kargus.observation.v2+proto";
+bool supported_payload_type(std::string_view type) { return type==v1_payload_type||type==v2_payload_type||type==origin_v2_payload_type; }
 
 constexpr uint64_t kMaxSaneMonotonicTimestampNs = 10'000'000'000'000'000'000ULL; // ~317 years ceiling (SEC-FLOW-DATA-01)
+constexpr uint64_t kMaxSynchronizedClockUncertaintyNs = 50'000'000;
 
 bool read_varint(const uint8_t*& ptr, const uint8_t* end, uint64_t& val) {
     val = 0;
@@ -157,6 +159,103 @@ bool is_canonical_nonzero_uuid(const std::string& value) {
     return nonzero;
 }
 
+bool read_utf8_string(const uint8_t*& ptr, const uint8_t* end, std::string& out, size_t max_len);
+
+bool parse_origin_timing_v2(const uint8_t* data,size_t len,ParsedOriginTimingV2& out) {
+    if(data==nullptr||len==0||len>ProtoDecoder::MAX_FRAME_SIZE)return false;
+    const uint8_t* ptr=data;const uint8_t* end=data+len;uint32_t last=0,seen=0;
+    while(ptr<end) {
+        uint32_t tag=0,wire=0;
+        if(!read_tag(ptr,end,tag,wire)||tag<=last||tag>8)return false;
+        last=tag;seen|=1u<<(tag-1);
+        if(tag==1) {
+            if(wire!=2||!read_utf8_string(ptr,end,out.origin_boot_uuid,36))return false;
+        } else {
+            uint64_t value=0;
+            if(wire!=0||!read_varint(ptr,end,value))return false;
+            if(tag==2) {
+                if(value>std::numeric_limits<uint32_t>::max())return false;
+                out.origin_clock_domain=static_cast<uint32_t>(value);
+            } else if(tag==3) out.sample_origin_ns=value;
+            else if(tag==4) out.sample_utc_ns=value;
+            else if(tag==5) out.clock_uncertainty_ns=value;
+            else if(tag==6) out.sample_span_ns=value;
+            else if(tag==7) out.valid_until_utc_ns=value;
+            else {
+                if(value>std::numeric_limits<uint32_t>::max())return false;
+                out.clock_quality=static_cast<uint32_t>(value);
+            }
+        }
+    }
+    if(seen!=0xff||!is_canonical_nonzero_uuid(out.origin_boot_uuid))return false;
+    if((out.origin_clock_domain!=1&&out.origin_clock_domain!=2)||out.clock_quality!=1||
+       (out.origin_clock_domain==0)||out.sample_origin_ns==0||out.sample_origin_ns>=kMaxSaneMonotonicTimestampNs||
+       out.sample_utc_ns==0||out.sample_utc_ns>=kMaxSaneMonotonicTimestampNs||
+       out.valid_until_utc_ns==0||out.valid_until_utc_ns>=kMaxSaneMonotonicTimestampNs||
+       out.clock_uncertainty_ns>kMaxSynchronizedClockUncertaintyNs||out.sample_span_ns>out.sample_origin_ns||
+       out.clock_uncertainty_ns>std::numeric_limits<uint64_t>::max()-out.sample_span_ns)return false;
+    const uint64_t remaining=out.valid_until_utc_ns>out.sample_utc_ns
+        ?out.valid_until_utc_ns-out.sample_utc_ns:0;
+    if(remaining==0||remaining>std::numeric_limits<uint64_t>::max()-out.sample_origin_ns)return false;
+    const uint64_t validity=out.sample_origin_ns+remaining;
+    return validity>0&&validity<kMaxSaneMonotonicTimestampNs;
+}
+
+bool parse_observation_envelope_v2(const uint8_t* data,size_t len,ParsedObservationEnvelopeV2& out) {
+    if(data==nullptr||len==0||len>ProtoDecoder::MAX_FRAME_SIZE)return false;
+    const uint8_t* ptr=data;const uint8_t* end=data+len;uint32_t last=0,seen=0;
+    while(ptr<end) {
+        uint32_t tag=0,wire=0;
+        if(!read_tag(ptr,end,tag,wire)||tag<=last||tag>4)return false;
+        last=tag;seen|=1u<<(tag-1);
+        if(tag==3||tag==4) {
+            const uint8_t* value=nullptr;size_t value_len=0;
+            if(wire!=2||!read_length_delimited(ptr,end,value,value_len)||value_len==0||
+               value_len>ProtoDecoder::MAX_FRAME_SIZE)return false;
+            if(tag==3) {
+                out.observation_offset=static_cast<size_t>(value-data);
+                out.observation_length=value_len;
+            } else if(!parse_origin_timing_v2(value,value_len,out.timing))return false;
+        } else {
+            uint64_t value=0;
+            if(wire!=0||!read_varint(ptr,end,value)||value>std::numeric_limits<uint32_t>::max())return false;
+            if(tag==1)out.schema_version=static_cast<uint32_t>(value);
+            else out.observation_encoding=static_cast<uint32_t>(value);
+        }
+    }
+    if(seen!=0x0f||out.schema_version!=2||out.observation_length==0||
+       (out.observation_encoding!=1&&out.observation_encoding!=3))return false;
+    if(out.observation_encoding==3&&out.timing.origin_clock_domain!=2)return false;
+    return true;
+}
+
+bool observation_matches_signed_timing(const ParsedEvidence& evidence) {
+    if(!evidence.observation_envelope_v2)return true;
+    const auto& binding=evidence.observation_envelope_v2->timing;
+    std::string_view boot;uint64_t process_time=0,validity=0;
+    if(evidence.exec_payload) {
+        boot=evidence.exec_payload->host_boot_uuid;process_time=evidence.exec_payload->process_time_ns;
+        validity=evidence.exec_payload->validity_time_ns;
+    } else if(evidence.connect_payload) {
+        boot=evidence.connect_payload->host_boot_uuid;process_time=evidence.connect_payload->process_time_ns;
+        validity=evidence.connect_payload->validity_time_ns;
+    } else if(evidence.file_payload) {
+        boot=evidence.file_payload->host_boot_uuid;process_time=evidence.file_payload->process_time_ns;
+        validity=evidence.file_payload->validity_time_ns;
+    } else if(evidence.lifecycle_payload) {
+        boot=evidence.lifecycle_payload->host_boot_uuid;process_time=evidence.lifecycle_payload->process_time_ns;
+        validity=evidence.lifecycle_payload->validity_time_ns;
+    } else if(evidence.mmap_payload) {
+        boot=evidence.mmap_payload->host_boot_uuid;process_time=evidence.mmap_payload->process_time_ns;
+        validity=evidence.mmap_payload->validity_time_ns;
+    } else return false;
+    if(boot!=binding.origin_boot_uuid||process_time==0||binding.sample_origin_ns<process_time||
+       validity==0||binding.valid_until_utc_ns<=binding.sample_utc_ns)return false;
+    const uint64_t remaining=binding.valid_until_utc_ns-binding.sample_utc_ns;
+    if(remaining>std::numeric_limits<uint64_t>::max()-binding.sample_origin_ns)return false;
+    return binding.sample_origin_ns+remaining==validity;
+}
+
 bool read_utf8_string(const uint8_t*& ptr, const uint8_t* end, std::string& out, size_t max_len) {
     return read_bounded_string(ptr, end, out, max_len) && is_utf8(out);
 }
@@ -186,6 +285,23 @@ std::string extract_comm_from_path(const std::string& path) {
 }
 
 } // namespace
+
+bool ParsedEvidence::is_local_v2() const noexcept {
+    return payload_type=="application/vnd.kargus.local-observation.v2+proto"||
+        (observation_envelope_v2&&observation_envelope_v2->observation_encoding==3);
+}
+
+bool ParsedEvidence::has_local_boottime_binding() const noexcept {
+    return !observation_envelope_v2||observation_envelope_v2->timing.origin_clock_domain==2;
+}
+
+std::span<const uint8_t> ParsedEvidence::original_observation_bytes() const noexcept {
+    if(!observation_envelope_v2)return {};
+    const auto& view=*observation_envelope_v2;
+    if(view.observation_offset>raw_payload.size()||
+       view.observation_length>raw_payload.size()-view.observation_offset)return {};
+    return std::span<const uint8_t>(raw_payload).subspan(view.observation_offset,view.observation_length);
+}
 
 template <typename T>
 bool ProtoDecoder::parse_temporal(const uint8_t* data, size_t len, T& out) {
@@ -984,7 +1100,18 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_impl(
     auto& verified_envelope = envelope.value();
     const uint8_t* observation=verified_envelope.raw_payload.data();
     size_t observation_len=verified_envelope.raw_payload.size();
-    if(verified_envelope.payload_type==v2_payload_type) {
+    const bool direct_local_v2=verified_envelope.payload_type==v2_payload_type;
+    const bool origin_wrapper=verified_envelope.payload_type==origin_v2_payload_type;
+    if(origin_wrapper) {
+        ParsedObservationEnvelopeV2 parsed_wrapper;
+        if(!parse_observation_envelope_v2(observation,observation_len,parsed_wrapper))return std::nullopt;
+        verified_envelope.observation_envelope_v2=parsed_wrapper;
+        observation=verified_envelope.raw_payload.data()+parsed_wrapper.observation_offset;
+        observation_len=parsed_wrapper.observation_length;
+    }
+    const bool local_v2_context=direct_local_v2||
+        (origin_wrapper&&verified_envelope.observation_envelope_v2->observation_encoding==3);
+    if(local_v2_context) {
         const uint8_t* ptr=observation;
         const uint8_t* end=ptr+observation_len;
         uint8_t seen=0;
@@ -1017,7 +1144,7 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_impl(
         if(seen!=31||!verified_envelope.producer_epoch||!verified_envelope.producer_sequence) return std::nullopt;
     }
     if(!parse_observation_event(observation,observation_len,verified_envelope)) return std::nullopt;
-    if(verified_envelope.payload_type==v2_payload_type) {
+    if(local_v2_context) {
         const uint64_t sequence=verified_envelope.exec_payload ? verified_envelope.exec_payload->kernel_sequence :
             verified_envelope.file_payload ? verified_envelope.file_payload->kernel_sequence :
             verified_envelope.connect_payload ? verified_envelope.connect_payload->kernel_sequence :
@@ -1053,6 +1180,7 @@ std::optional<VerifiedEvidence> ProtoDecoder::parse_and_verify_evidence_impl(
             return std::nullopt;
         }
     }
+    if(origin_wrapper&&!observation_matches_signed_timing(verified_envelope))return std::nullopt;
     if (verified_envelope.exec_payload) {
         auto& event = *verified_envelope.exec_payload;
         if (event.has_parent_anchor) {

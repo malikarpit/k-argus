@@ -305,16 +305,25 @@ int UdsStreamListener::poll_channel_client(Channel& ch, short revents, IngressCh
                     if(mesh!=std::holds_alternative<MeshReceipt>(receipt)) {close_after_dispatch=true;break;}
                     // Legacy ACK_OK remains a transport receipt, not admission.
                     // V2 encodes the application's actual typed admission result.
-                    // A known typed rejection/unknown must never become ACK_OK.
+                    // A known rejection maps to v1 NACK; v1 Unknown closes without a receipt.
                     // Only the older void callback lacks an application outcome.
                     const auto encoded=std::visit([](const auto& value){return value.encode();},receipt);
                     const size_t count=mesh||ch.protocol_version==2?encoded.size():4;
                     if(ch.tx_size+count>ch.tx_buffer.size()) {close_after_dispatch=true;break;}
                     if(mesh||ch.protocol_version==2) std::copy(encoded.begin(),encoded.end(),ch.tx_buffer.begin()+ch.tx_size);
                     else {
-                        std::fill_n(ch.tx_buffer.begin()+ch.tx_size,4,0);
                         const auto outcome=std::get<LocalReceipt>(receipt).outcome;
-                        if(!transport_only&&outcome!=LocalOutcome::Admitted&&outcome!=LocalOutcome::AlreadyCommitted)
+                        if(!transport_only&&outcome!=LocalOutcome::Admitted&&
+                           outcome!=LocalOutcome::AlreadyCommitted&&outcome!=LocalOutcome::Rejected) {
+                            // V1 has no wire value for Unknown. Closing without a receipt
+                            // preserves sender uncertainty; a NACK would falsely claim rejection.
+                            ch.rx_buffer.clear();
+                            close_after_dispatch=true;
+                            frames_dispatched++;
+                            break;
+                        }
+                        std::fill_n(ch.tx_buffer.begin()+ch.tx_size,4,0);
+                        if(!transport_only&&outcome==LocalOutcome::Rejected)
                             ch.tx_buffer[ch.tx_size+3]=1;
                     }
                     ch.tx_size+=count;
@@ -480,9 +489,7 @@ int UdsStreamListener::poll_and_dispatch_impl(int timeout_ms, const ReceiptFrame
         }
     };
 
-    accept_connection(local_channel_, local_srv_idx);
-    accept_connection(peer_channel_, peer_srv_idx);
-
+    // Dispatch existing descriptors first so an EOF frees the slot before a same-poll reconnect.
     int total_frames = 0;
     if (local_cli_idx >= 0 && local_channel_.client_fd >= 0) {
         total_frames += poll_channel_client(local_channel_, pfds[local_cli_idx].revents, IngressChannel::LOCAL_OBSERVATION, callback, transport_only);
@@ -490,6 +497,8 @@ int UdsStreamListener::poll_and_dispatch_impl(int timeout_ms, const ReceiptFrame
     if (peer_cli_idx >= 0 && peer_channel_.client_fd >= 0) {
         total_frames += poll_channel_client(peer_channel_, pfds[peer_cli_idx].revents, IngressChannel::PEER_MESH, callback, transport_only);
     }
+    accept_connection(local_channel_, local_srv_idx);
+    accept_connection(peer_channel_, peer_srv_idx);
     return total_frames;
 }
 

@@ -278,6 +278,54 @@ CounterfactualEvaluationResult CounterfactualEvaluator::evaluate_candidate_actio
     CounterfactualEvaluationResult result;
     result.target_node_id = target_node_id;
 
+    if (observation_only_) {
+        // Observed lineage and resource use provide attribution, not declared
+        // application equations or capacity. No graph surgery, probabilistic
+        // estimate or authority-bearing consequence can be justified here.
+        result.model_completeness = AssessmentCompleteness::INSUFFICIENT_PROVENANCE;
+        result.overall_assurance = AssuranceClass::COMPUTE_UNKNOWN;
+        result.safe_set_empty = true;
+        result.require_human_override = true;
+        result.decision_rationale = "UNKNOWN: explicit declared consequence model unavailable; non-executable SAFE_HOLD";
+        result.inaction_trajectory.uncontained_threat_severity = std::clamp(threat_confidence, 0.0, 1.0);
+        result.inaction_trajectory.threat_remains_active = true;
+        result.inaction_trajectory.trajectory_summary = "UNKNOWN: inaction consequences have no declared model; threat remains active";
+        EvaluatedAction hold;
+        hold.is_executable = false;
+        hold.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+        hold.guarantee_type = GuaranteeType::NONE;
+        hold.bounds = {0.0, 1.0};
+        hold.gate1_rejection_reason = result.decision_rationale;
+        result.selected_action = hold;
+        result.all_evaluated_actions.push_back(hold);
+        auto& certificate = result.certificate;
+        certificate.certificate_id = "unknown-" + target_node_id + "-" + std::to_string(now_ns);
+        certificate.target_node_id = target_node_id;
+        certificate.target_process = process_anchor;
+        certificate.internal_action = ContainmentActionType::SAFE_HOLD;
+        certificate.wire_action_type = kWireSafeHold.wire_value;
+        certificate.supporting_evidence_ids = evidence_ids;
+        certificate.evaluation_timestamp_ns = now_ns;
+        certificate.valid_from_ns = now_ns;
+        certificate.valid_until_ns = now_ns; // No executable validity interval.
+        certificate.lease_duration_ms = 0;
+        certificate.analytical_model_version = "observed-projection-v1;consequence=UNKNOWN";
+        certificate.parameter_uncertainty_bounds = {0.0, 1.0};
+        certificate.guarantee_type = GuaranteeType::NONE;
+        certificate.assurance_class = AssuranceClass::COMPUTE_UNKNOWN;
+        certificate.is_proved = false;
+        certificate.is_executable = false;
+        certificate.safe_set_empty = true;
+        certificate.require_human_override = true;
+        certificate.inaction_trajectory = result.inaction_trajectory;
+        certificate.compute_canonical_digest();
+        result.cert_blake3_hash = certificate.cert_blake3_digest;
+        result.proposal_certificate_hash = certificate.proposal_compatible_hash;
+        result.evaluation_duration_us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start_time).count());
+        return result;
+    }
+
     double conf = std::clamp(threat_confidence, 0.0, 1.0);
 
     // Compute Inaction Trajectory do(∅) (C08-B04)

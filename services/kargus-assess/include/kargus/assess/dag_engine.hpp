@@ -177,8 +177,17 @@ enum class EdgeType : uint8_t {
     EvidenceDerivation = 2, // Evidence derived from upstream observation or transform (G_evid)
     ServiceDependence = 3,  // Logical microservice / IPC dependence (G_svc, NEVER inferred from PPID)
     Influence = 4,          // Corroboration, contradiction, or fault propagation (G_inf)
-    Assurance = 5           // Cryptographic signing, DSSE verification, and trust binding (G_ass)
+    Assurance = 5,          // Cryptographic signing, DSSE verification, and trust binding (G_ass)
+    SocketObservation = 6, // Observed connect attempt; not declared service causation.
+    FileObservation = 7    // Observed file access; not declared service causation.
 };
+
+// Legacy aggregate dependency queries include attribution edges for compatibility.
+// Service models must select ServiceDependence explicitly and supply provenance.
+inline bool is_dependency_edge(EdgeType type) noexcept {
+    return type == EdgeType::ServiceDependence || type == EdgeType::SocketObservation ||
+           type == EdgeType::FileObservation;
+}
 
 /**
  * Directed edge representing causal or data dependency from source to target.
@@ -244,7 +253,10 @@ public:
     static constexpr size_t MAX_EXEC_LABEL_BYTES = 4096;
     static constexpr size_t MAX_EXEC_BINARY_PATH_BYTES = 4096;
     static constexpr size_t MAX_EXEC_PARENT_ID_BYTES = 512;
-    static constexpr size_t MAX_MMAP_OBSERVATIONS = 1024;
+    // Finite local demo profile: a genuine three-recipe capture produced 1,357
+    // mmap records. Retain a bounded 4,096-record allowance; saturation still
+    // refuses admission and never fabricates a complete observation chain.
+    static constexpr size_t MAX_MMAP_OBSERVATIONS = 4096;
     static constexpr std::string_view EXEC_REVISION_ID_PREFIX = "exec-revision:v2:";
 
     // Read-only node preflight shared with recording. The receiver is serial:
@@ -254,6 +266,11 @@ public:
     [[nodiscard]] bool has_node_capacity_for(const ParsedFileOpen& file) const;
     [[nodiscard]] bool has_node_capacity_for(const ParsedLifecycle& lifecycle) const;
     [[nodiscard]] bool has_node_capacity_for(const ParsedMmap& mmap) const;
+    [[nodiscard]] bool has_observation_projection(const ParsedSocketConnect& connect) const;
+    [[nodiscard]] bool has_observation_projection(const ParsedFileOpen& file) const;
+    [[nodiscard]] NodeId socket_observation_target(const ParsedSocketConnect& connect) const;
+    [[nodiscard]] NodeId file_observation_target(const ParsedFileOpen& file) const;
+
 
     CausalDagEngine() = default;
     ~CausalDagEngine() = default;
@@ -447,6 +464,11 @@ public:
      */
     [[nodiscard]] std::optional<NodeId> get_lineage_parent(const NodeId& id) const;
 
+    // Resolve only previously retained complete parent IDs. PPID hints are not
+    // candidates; validation/reservation precedes all edge publication.
+    [[nodiscard]] ExecProjectionStatus resolve_pending_lineage(const NodeId& parent);
+
+
     /**
      * Returns list of child process node IDs via Lineage edges (G_lin view).
      */
@@ -459,12 +481,14 @@ public:
     bool add_service_dependency(const NodeId& client, const NodeId& service, double weight = 1.0);
 
     /**
-     * Returns true if client has a logical service dependency on service.
+     * Legacy aggregate: returns true for declared, file or endpoint relationships.
+     * Use get_edges_by_type(ServiceDependence) for the declared graph view.
      */
     [[nodiscard]] bool has_service_dependency(const NodeId& client, const NodeId& service) const;
 
     /**
-     * Returns list of logical service dependencies for the given client node (G_svc view).
+     * Legacy aggregate of declared, file and endpoint relationships.
+     * Service causation requires the separate declared view and provenance.
      */
     [[nodiscard]] std::vector<NodeId> get_service_dependencies(const NodeId& id) const;
 
@@ -475,7 +499,7 @@ public:
 
     /**
      * Records a verified socket connect observation for a process node (C05-B02).
-     * Inserts a service dependency / network edge (G_svc / ServiceDependence) and stores the connect event.
+     * Inserts an observed endpoint edge (SocketObservation) and stores the connect event.
      * If conn.is_zero_endpoint is true, stores the observation without inventing a fake external destination node.
      */
     bool record_socket_connect(const ParsedSocketConnect& conn);
@@ -495,7 +519,7 @@ public:
 
     /**
      * Records a verified file open observation for a process node (C05-B03).
-     * Inserts a service dependency / resource access edge (G_svc / ServiceDependence) and stores the file event.
+     * Inserts an observed file resource edge (FileObservation) and stores the file event.
      */
     bool record_file_open(const ParsedFileOpen& file);
 
@@ -590,12 +614,13 @@ private:
         bool updated_is_critical_service{};
         bool updated_traversal_uncertainty{};
         CurrentExecState current_state;
-        std::unordered_map<NodeId, DagNode> nodes;
+        // Node merges require the same cached-hash node representation on libstdc++.
+        std::unordered_map<NodeId, DagNode, TransparentStringHash, std::equal_to<>> nodes;
         std::unordered_map<NodeId, CurrentExecState> current;
         std::unordered_map<NodeId, std::vector<NodeId>> revisions;
-        std::unordered_map<NodeId, std::vector<NodeId>> adj;
-        std::unordered_map<NodeId, std::vector<NodeId>> rev_adj;
-        std::unordered_map<NodeId, size_t> in_degree;
+        std::unordered_map<NodeId, std::vector<NodeId>, TransparentStringHash, std::equal_to<>> adj;
+        std::unordered_map<NodeId, std::vector<NodeId>, TransparentStringHash, std::equal_to<>> rev_adj;
+        std::unordered_map<NodeId, size_t, TransparentStringHash, std::equal_to<>> in_degree;
         std::array<NodeId, 2> revision_append_keys;
         std::array<NodeId, 2> revision_append_ids;
         std::size_t revision_append_count{};

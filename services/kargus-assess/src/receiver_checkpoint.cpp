@@ -1075,20 +1075,7 @@ ReceiverCheckpoint::Status ReceiverCheckpoint::restore_graph_at_admission(
                 const auto projected=candidate->get_node(entity(child));
                 return event.is_fork()&&projected&&projected->parent_node_id==process;
             }else{
-                std::string resource;
-                if constexpr(std::is_same_v<Event,ParsedSocketConnect>){
-                    if(event.is_zero_endpoint)return true;
-                    resource=!event.unix_path.empty()?"endpoint:unix:"+event.unix_path:
-                        !event.remote_ip.empty()?"endpoint:net:"+event.remote_ip+":"+std::to_string(event.remote_port):
-                        "endpoint:family:"+std::to_string(event.family);
-                }else{
-                    resource=event.inode?"file:v1:"+std::to_string(event.device_id)+":"+std::to_string(event.inode):
-                        !event.file_path.empty()?"file:path:"+event.file_path:"file:dev:"+std::to_string(event.device_id);
-                }
-                const auto& edges=candidate->get_edges();
-                return candidate->has_node(resource)&&std::any_of(edges.begin(),edges.end(),[&](const auto& edge){
-                    return edge.source==process&&edge.target==resource&&edge.edge_type==EdgeType::ServiceDependence;
-                });
+                return candidate->has_observation_projection(event);
             }
         }
     },owned.observation);

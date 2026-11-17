@@ -278,6 +278,12 @@ public:
         uint64_t now,
         std::vector<TypedServiceEdge>& out_edges
     );
+    // Declarations carry their own type, provenance and acquisition/validity.
+    // Observed lineage, files and endpoints never populate these inputs.
+    static AssessmentCompleteness extract_service_edges(
+        const CausalDagEngine& dag, uint64_t now,
+        std::span<const TypedServiceEdge> declarations,
+        std::vector<TypedServiceEdge>& out_edges);
 };
 
 /**

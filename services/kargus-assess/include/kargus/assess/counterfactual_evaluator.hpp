@@ -60,6 +60,7 @@ struct EvaluatedAction {
  * Enforces hard safety gates before Pareto preference and binds typed certificate (C08-B04).
  */
 struct CounterfactualEvaluationResult {
+    AssessmentCompleteness model_completeness{AssessmentCompleteness::COMPLETE};
     std::string target_node_id;
     std::vector<EvaluatedAction> all_evaluated_actions;
     std::optional<EvaluatedAction> selected_action;
@@ -73,7 +74,12 @@ struct CounterfactualEvaluationResult {
     bool budget_exceeded{false};
 
     // Inaction trajectory & Safe set feasibility (C08-B04)
+    // Quantitative trajectory fields are defined only when the model is
+    // complete. Incomplete live consumers must use inaction_if_known().
     InactionTrajectory inaction_trajectory;
+    [[nodiscard]] const InactionTrajectory* inaction_if_known() const noexcept {
+        return model_completeness == AssessmentCompleteness::COMPLETE ? &inaction_trajectory : nullptr;
+    }
     bool safe_set_empty{false};
     bool is_executable{false};
 
@@ -100,6 +106,15 @@ public:
     explicit CounterfactualEvaluator(PolicyThresholds policy = {})
         : policy_(policy), scm_(), queue_sim_() {}
     ~CounterfactualEvaluator() = default;
+
+    // An observed process/resource graph is not an explicit consequence model.
+    // This live-service entry refuses quantitative consequences until a
+    // separately validated declared model is integrated (D12/M1 -> D15/M1).
+    [[nodiscard]] static CounterfactualEvaluator observed_projection() {
+        CounterfactualEvaluator evaluator;
+        evaluator.observation_only_ = true;
+        return evaluator;
+    }
 
     /// Executes the full Three-Tier Multi-Gate Action Evaluation Pipeline with sound computation budget.
     [[nodiscard]] CounterfactualEvaluationResult evaluate_candidate_actions(
@@ -137,6 +152,7 @@ public:
     void set_policy(const PolicyThresholds& policy) noexcept { policy_ = policy; }
 
 private:
+    bool observation_only_{false};
     PolicyThresholds policy_;
     SCMEngine scm_;
     FluidQueueSimulator queue_sim_;
