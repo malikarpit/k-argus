@@ -48,6 +48,7 @@ message CapabilityToken {
   ContainmentActionType authorized_undo_action = 21; // Exact paired symmetric undo action (ADR-0024)
   ContainmentActionType fallback_action = 22;        // Authorized fallback action under execution failure (default SAFE_HOLD)
   uint32 token_schema_version = 23;                  // Capability token schema version (must equal 1; unsupported versions rejected)
+  uint64 conflict_domain_fence = 24;                 // Durable order within the signed target conflict domain; zero denotes a legacy token
 }
 
 

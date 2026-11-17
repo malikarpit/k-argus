@@ -41,6 +41,7 @@ fn print_help() {
     );
     println!("  --pep-socket <PATH>       Target PEP Unix domain socket for autonomous presentation (e.g. /run/kargus/kargus-pep.sock)");
     println!("  --presenter-key-file <PATH> Path to 32-byte Ed25519 presenter private key for autonomous DPoP presentation");
+    println!("  --basis-file <PATH>      Independently provisioned live evidence/target/consequence enrollment");
     println!(
         "  --daemon                 Run continuous IPC server listening on Unix Domain Socket"
     );
@@ -273,6 +274,18 @@ struct PresenterBinding<'a> {
     presenter_signing_key: Option<&'a SigningKey>,
 }
 
+fn consume_live_approval(state_dir: &Path, proposal: &ActionProposalObject) -> io::Result<()> {
+    let id = blake3::hash(proposal.proposal_id.as_bytes());
+    let path = state_dir.join(format!("live-approval-{}.spent", id.to_hex()));
+    let marker = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    marker.sync_all()?;
+    File::open(state_dir)?.sync_all()
+}
+
 fn handle_client(
     mut stream: UnixStream,
     minter: &CapabilityMinter,
@@ -280,6 +293,7 @@ fn handle_client(
     allowed_uid: u32,
     presenter: PresenterBinding<'_>,
     pep_socket: Option<&Path>,
+    live_basis: Option<(&kargus_auth::live_basis::LiveBasis, &Path)>,
 ) -> io::Result<()> {
     let PresenterBinding {
         presenter_id,
@@ -314,11 +328,42 @@ fn handle_client(
         )
     })?;
 
+    // Refuse explicit UNKNOWN consequences before contacting the PEP for a
+    // challenge or constructing a digest from proto3 default score values.
+    if kargus_auth::has_unknown_consequence_marker(&proposal) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "proposal consequence model is explicitly UNKNOWN",
+        ));
+    }
+
     let now_unix_ns = try_wall_clock_now_ns()?;
 
-    let nonce = generate_nonce()?;
+    if let Some((basis, _)) = live_basis {
+        basis.verify_proposal(&proposal)?;
+        if pep_socket.is_none() || presenter_signing_key.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "live approval requires a target challenge socket and DPoP signing key",
+            ));
+        }
+    }
+    // A fresh target nonce may bind a verified consequence record; it cannot
+    // repair an invalid or unenrolled original proposal.
+    minter
+        .validate_proposal(&proposal, now_unix_ns)
+        .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error.to_string()))?;
 
+    let nonce = generate_nonce()?;
+    if let Some((_, state_dir)) = live_basis {
+        // An ambiguous challenge or response must not make this one-shot approval
+        // reusable, including after daemon restart.
+        consume_live_approval(state_dir, &proposal)?;
+    }
+
+    let original_proposal = proposal.clone();
     let mut proposal = proposal;
+    let mut challenge_minter = None;
     if proposal.target_challenge_nonce.is_empty() {
         if let Some(pep_path) = pep_socket {
             match presenter::request_target_challenge(pep_path) {
@@ -327,9 +372,13 @@ fn handle_client(
                         "[AUTH] Acquired fresh 16-byte target challenge nonce from PEP for proposal {}",
                         proposal.proposal_id
                     );
-                    proposal.target_challenge_nonce = nonce.to_vec();
-                    proposal.consequence_certificate_hash =
-                        kargus_auth::compute_consequence_certificate_hash(&proposal);
+                    let (bound_minter, bound_proposal) = minter
+                        .bind_target_challenge(&proposal, &nonce, try_wall_clock_now_ns()?)
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::PermissionDenied, error.to_string())
+                        })?;
+                    proposal = bound_proposal;
+                    challenge_minter = Some(bound_minter);
                 }
                 Err(e) => {
                     eprintln!("[AUTH] Failed to acquire target challenge from PEP: {}", e);
@@ -342,15 +391,25 @@ fn handle_client(
         }
     }
 
-    match minter.mint_capability_with_persistent_sequence(
-        &proposal,
-        presenter_id,
-        presenter_pubkey,
-        sequence_store,
-        &nonce,
-        now_unix_ns,
-        5000,
-    ) {
+    // The target challenge can take time. Recheck the original signed validity
+    // and refresh the wall clock immediately before allocating a sequence or signing.
+    if let Some((basis, _)) = live_basis {
+        basis.verify_proposal(&original_proposal)?;
+    }
+    let mint_now_unix_ns = try_wall_clock_now_ns()?;
+    let lease_duration_ms = live_basis.map_or(5000, |(basis, _)| basis.lease_duration_ms);
+    match challenge_minter
+        .as_ref()
+        .unwrap_or(minter)
+        .mint_capability_with_persistent_sequence(
+            &proposal,
+            presenter_id,
+            presenter_pubkey,
+            sequence_store,
+            &nonce,
+            mint_now_unix_ns,
+            lease_duration_ms,
+        ) {
         Ok((_token, envelope)) => {
             if let (Some(pep_path), Some(pres_sk)) = (pep_socket, presenter_signing_key) {
                 let now_mono_ns = kargus_common::try_monotonic_now_ns().unwrap_or(0);
@@ -384,7 +443,10 @@ fn handle_client(
             Ok(())
         }
         Err(e) => {
-            eprintln!("[AUTH] Policy rejection during minting: {}", e);
+            eprintln!(
+                "[AUTH] proposal_id={:?} outcome=REJECTED Policy rejection during minting: {}",
+                proposal.proposal_id, e
+            );
             Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 e.to_string(),
@@ -409,10 +471,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut presenter_key_file: Option<PathBuf> = None;
     let mut enforce_strict_certificate_binding: Option<bool> = None;
     let mut enforce_independent_basis_validation: Option<bool> = None;
+    let mut basis_file: Option<PathBuf> = None;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--basis-file" => {
+                let value = args.get(i + 1).ok_or("--basis-file requires a path")?;
+                basis_file = Some(PathBuf::from(value));
+                i += 1;
+            }
             "-h" | "--help" => {
                 print_help();
                 return Ok(());
@@ -590,12 +658,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if should_enforce_basis {
         policy_rules.enforce_independent_basis_validation = true;
     }
+    let live_basis = basis_file
+        .as_deref()
+        .map(kargus_auth::live_basis::load)
+        .transpose()?;
     let mut policy_engine = PolicyEngine::new(policy_rules);
     if should_enforce_basis {
-        let mut evidence_store = InMemoryEvidenceTrustStore::new();
-        evidence_store.enroll_signer("key-zone1-broker-01");
-        let target_registry = InMemoryTargetRegistry::new();
-        let cert_store = InMemoryCertificateStore::new();
+        let (evidence_store, target_registry, cert_store) = if let Some(basis) = &live_basis {
+            (
+                basis.evidence_store.clone(),
+                basis.target_registry.clone(),
+                basis.certificate_store.clone(),
+            )
+        } else {
+            (
+                InMemoryEvidenceTrustStore::new(),
+                InMemoryTargetRegistry::new(),
+                InMemoryCertificateStore::new(),
+            )
+        };
 
         policy_engine = policy_engine
             .with_evidence_store(Arc::new(evidence_store))
@@ -700,6 +781,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         presenter_signing_key: presenter_signing_key.as_ref(),
                     },
                     pep_socket.as_deref(),
+                    live_basis
+                        .as_ref()
+                        .map(|basis| (basis, state_dir.as_path())),
                 ) {
                     eprintln!("[AUTH] rejected local authority request: {}", error);
                 }
@@ -737,6 +821,43 @@ fn install_signal_handlers() {
 #[cfg(test)]
 mod peer_credential_tests {
     use super::*;
+    use kargus_common::{ContainmentActionType, ProcessAnchor};
+    use std::fs;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+
+    #[test]
+    fn live_approval_reservation_survives_reopening_state() {
+        let state = unique_private_test_dir();
+        let proposal = ActionProposalObject {
+            proposal_id: "controlled-live-approval".into(),
+            ..Default::default()
+        };
+        consume_live_approval(&state, &proposal).unwrap();
+        assert_eq!(
+            consume_live_approval(&state, &proposal).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    fn unique_private_test_dir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "kga-unknown-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system time")
+                .as_nanos()
+        ));
+        fs::create_dir(&path).expect("create isolated sequence-state directory");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+            .expect("secure isolated test directory");
+        path
+    }
 
     #[test]
     fn kernel_peer_uid_accepts_only_the_allowed_identity() {
@@ -746,5 +867,133 @@ mod peer_credential_tests {
         let error = verify_peer_uid(&server, actual_uid ^ 1)
             .expect_err("different allowed UID must fail closed");
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn unknown_consequence_is_rejected_before_reachable_pep_challenge() {
+        let directory = unique_private_test_dir();
+        let pep_path = PathBuf::from(format!(
+            "kga-pep-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system time")
+                .as_nanos()
+        ));
+        let listener = UnixListener::bind(&pep_path).expect("bind reachable challenge mock");
+        listener
+            .set_nonblocking(true)
+            .expect("allow challenge-mock observation");
+        let challenge_served = Arc::new(AtomicBool::new(false));
+        let served = Arc::clone(&challenge_served);
+        let challenge_thread = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_millis(300);
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        served.store(true, Ordering::SeqCst);
+                        let mut request = [0u8; 5];
+                        stream.read_exact(&mut request)?;
+                        if request != [0, 0, 0, 1, 1] {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                "unexpected PEP challenge request",
+                            ));
+                        }
+                        stream.write_all(&16u32.to_be_bytes())?;
+                        stream.write_all(&[0xA5; 16])?;
+                        stream.flush()?;
+                        return Ok(());
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        });
+
+        let rules = PolicyRuleSet {
+            allow_management_plane_override: true,
+            min_security_benefit: 0.0,
+            ..Default::default()
+        };
+        let minter = CapabilityMinter::new(
+            "spiffe://kargus.mesh/authority/test".to_string(),
+            &[0x42; 32],
+            "test-key".to_string(),
+            PolicyEngine::new(rules),
+        );
+        let mut sequence_store = PersistentTargetSequenceStore::open(&directory)
+            .expect("open isolated durable sequence store");
+        let mut proposal = ActionProposalObject {
+            proposal_id: "d12-unknown-consequence".to_string(),
+            target_process: Some(ProcessAnchor {
+                host_boot_uuid: "11111111-2222-3333-4444-555555555555".to_string(),
+                cgroup_uuid: "24576".to_string(),
+                pidfd_birth_nsec: 1000,
+                host_pid: 1234,
+                mnt_ns_id: 4026531840,
+            }),
+            action_type: ContainmentActionType::ActionTypeSafeHold as i32,
+            estimated_availability_impact: 0.0,
+            estimated_security_benefit: 0.0,
+            supporting_evidence_ids: vec!["signed-observation".to_string()],
+            consequence_certificate_hash: String::new(),
+            proposal_time_ns: 1_700_000_000_000,
+            analytical_model_version: "observed-projection-v1;consequence=UNKNOWN".to_string(),
+            target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 1,
+            require_human_override: true,
+        };
+        // Model a sender that supplies a valid digest over the default-valued
+        // fields, attempting to make the UNKNOWN proposal look certified.
+        proposal.consequence_certificate_hash =
+            kargus_auth::compute_consequence_certificate_hash(&proposal);
+        let mut payload = Vec::new();
+        proposal
+            .encode(&mut payload)
+            .expect("encode complete test proposal");
+        let (server, mut client) = UnixStream::pair().expect("authority IPC pair");
+        client
+            .write_all(&(payload.len() as u32).to_be_bytes())
+            .and_then(|_| client.write_all(&payload))
+            .expect("send UNKNOWN proposal");
+
+        let error = handle_client(
+            server,
+            &minter,
+            &mut sequence_store,
+            unsafe { libc::geteuid() },
+            PresenterBinding {
+                presenter_id: "spiffe://kargus.mesh/assessor/test",
+                presenter_pubkey: &[0x77; 32],
+                presenter_signing_key: None,
+            },
+            Some(&pep_path),
+            None,
+        )
+        .expect_err("UNKNOWN model must be refused before mint");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("UNKNOWN"));
+        challenge_thread
+            .join()
+            .expect("challenge mock thread")
+            .expect("challenge mock listener");
+        assert!(!challenge_served.load(Ordering::SeqCst));
+        assert_eq!(sequence_store.active_target_count(), 0);
+        let mut response = Vec::new();
+        client
+            .read_to_end(&mut response)
+            .expect("read authority closure");
+        assert!(
+            response.is_empty(),
+            "rejected proposal published a capability"
+        );
+        drop(sequence_store);
+        fs::remove_file(&pep_path).expect("remove challenge mock socket");
+        fs::remove_dir_all(&directory).expect("remove isolated test state");
     }
 }

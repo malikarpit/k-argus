@@ -457,6 +457,7 @@ fn measure_empirical_event_latency(
                                                     ContainmentActionType::ActionTypeSafeHold as i32,
                                                 token_schema_version:
                                                     kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION,
+                                                conflict_domain_fence: 0,
                                             };
                                             let envelope = CapabilityEnvelope {
                                                 payload_type:

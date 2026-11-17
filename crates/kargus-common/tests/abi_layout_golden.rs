@@ -577,4 +577,3 @@ fn test_mmap_payload_parsing() {
     assert_eq!(parsed.prot, 7);
     assert_eq!(parsed.mmap_flags, KARGUS_MMAP_FLAG_WX_VIOLATION);
 }
-

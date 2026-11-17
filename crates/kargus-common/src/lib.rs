@@ -41,6 +41,7 @@ pub const KARGUS_LIFECYCLE_CRED: u32 = 3;
 pub const KARGUS_MMAP_FLAG_WX_VIOLATION: u32 = 1 << 0;
 pub const KARGUS_MMAP_FLAG_FILELESS: u32 = 1 << 1;
 pub const KARGUS_MMAP_FLAG_PATH_TRUNCATED: u32 = 1 << 2;
+pub const KARGUS_MMAP_FLAG_RANGE_UNAVAILABLE: u32 = 1 << 3;
 
 pub const KARGUS_MAX_PATH_LEN: usize = 512;
 pub const KARGUS_EVENT_RECORD_SIZE: usize = 640;
@@ -759,6 +760,21 @@ pub fn process_anchor_replay_key(
     hasher.update(&pidfd_birth_nsec.to_be_bytes());
     hasher.update(&host_pid.to_be_bytes());
     hasher.update(&mnt_ns_id.to_be_bytes());
+    *hasher.finalize().as_bytes()
+}
+
+/// Orders conflicting mutations to one kernel resource across process
+/// incarnations. The process-anchor replay key remains specific to each PID.
+pub fn conflict_domain_key(boot_uuid: &[u8; 16], cgroup_id: CgroupId, resource: &str) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key("K-ARGUS P5.6-11 conflict domain v1");
+    hasher.update(boot_uuid);
+    if resource.is_empty() {
+        hasher.update(b"cgroup");
+        hasher.update(&cgroup_id.to_be_bytes());
+    } else {
+        hasher.update(b"xdp");
+        hasher.update(resource.as_bytes());
+    }
     *hasher.finalize().as_bytes()
 }
 

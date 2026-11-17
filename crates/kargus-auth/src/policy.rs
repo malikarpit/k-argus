@@ -12,6 +12,10 @@ use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum PolicyEvaluationError {
+    #[error(
+        "proposal consequence model is explicitly UNKNOWN; authority cannot certify or mint it"
+    )]
+    IncompleteConsequenceModel,
     #[error("proposal missing required consequence certificate hash (INV-AUTH-09)")]
     MissingConsequenceCertificate,
     #[error("consequence certificate hash is malformed, synthetic, or invalid format (R-02)")]
@@ -86,6 +90,16 @@ pub enum PolicyEvaluationError {
     EmptyEvidenceBasis,
     #[error("independent proposal basis validation requires trust store '{0}' to be populated (INV-AUTH-22)")]
     MissingTrustStore(String),
+}
+
+/// Returns whether the proposal explicitly declares that its consequence
+/// model is unavailable. This marker is part of the versioned proposal model
+/// string so older valid model versions remain compatible.
+pub fn has_unknown_consequence_marker(proposal: &ActionProposalObject) -> bool {
+    proposal
+        .analytical_model_version
+        .split(';')
+        .any(|marker| marker == "consequence=UNKNOWN")
 }
 
 /// Epistemic assurance class of consequence evaluation (C08-B03, C08-B04, C09-B01).
@@ -294,6 +308,26 @@ impl CertificateStore for InMemoryCertificateStore {
     }
 }
 
+/// A request-local view of an independently enrolled certificate after the
+/// authority has validated its original proposal and obtained a fresh target nonce.
+#[derive(Debug)]
+struct ChallengeBoundCertificateStore {
+    original: Arc<dyn CertificateStore>,
+    original_hash: String,
+    challenged_hash: String,
+}
+
+impl CertificateStore for ChallengeBoundCertificateStore {
+    fn lookup_certificate(&self, hash: &str) -> Option<ConsequenceCertificateRecord> {
+        if hash != self.challenged_hash {
+            return self.original.lookup_certificate(hash);
+        }
+        let mut record = self.original.lookup_certificate(&self.original_hash)?;
+        record.certificate_hash = self.challenged_hash.clone();
+        Some(record)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PolicyRuleSet {
     pub max_availability_impact: f64,
@@ -350,6 +384,36 @@ pub struct PolicyEngine {
 }
 
 impl PolicyEngine {
+    /// Validate the complete pre-challenge basis before binding one fresh target
+    /// nonce. The derived certificate view is local to this exact challenged hash.
+    pub fn bind_target_challenge(
+        &self,
+        proposal: &ActionProposalObject,
+        nonce: &[u8],
+        current_wall_time_unix_ns: u64,
+    ) -> Result<(Self, ActionProposalObject), PolicyEvaluationError> {
+        if !proposal.target_challenge_nonce.is_empty()
+            || nonce.len() != 16
+            || nonce.iter().all(|v| *v == 0)
+        {
+            return Err(PolicyEvaluationError::ConsequenceCertificateMismatch);
+        }
+        self.evaluate_at(proposal, current_wall_time_unix_ns)?;
+        let mut challenged = proposal.clone();
+        challenged.target_challenge_nonce = nonce.to_vec();
+        challenged.consequence_certificate_hash = compute_consequence_certificate_hash(&challenged);
+        let mut derived = self.clone();
+        if let Some(store) = &self.certificate_store {
+            derived.certificate_store = Some(Arc::new(ChallengeBoundCertificateStore {
+                original: Arc::clone(store),
+                original_hash: proposal.consequence_certificate_hash.clone(),
+                challenged_hash: challenged.consequence_certificate_hash.clone(),
+            }));
+        }
+        derived.evaluate_at(&challenged, current_wall_time_unix_ns)?;
+        Ok((derived, challenged))
+    }
+
     pub fn new(rules: PolicyRuleSet) -> Self {
         Self {
             rules,
@@ -410,6 +474,12 @@ impl PolicyEngine {
         proposal: &ActionProposalObject,
         current_wall_time_unix_ns: u64,
     ) -> Result<(), PolicyEvaluationError> {
+        // This is an authority boundary, not an operator-overridable policy
+        // preference. A digest over default-valued fields cannot supply a
+        // consequence model that the assessor explicitly says is UNKNOWN.
+        if has_unknown_consequence_marker(proposal) {
+            return Err(PolicyEvaluationError::IncompleteConsequenceModel);
+        }
         if proposal.proposal_time_ns == 0 {
             return Err(PolicyEvaluationError::InvalidTimestamp);
         }
@@ -748,6 +818,23 @@ impl PolicyEngine {
 
             if cert.safe_set_empty || !cert.is_executable {
                 return Err(PolicyEvaluationError::InfeasibleSafeSet);
+            }
+
+            if !cert.nominal_availability_loss.is_finite()
+                || !cert.worst_case_outage_prob.is_finite()
+                || !(0.0..=1.0).contains(&cert.nominal_availability_loss)
+                || !(0.0..=1.0).contains(&cert.worst_case_outage_prob)
+            {
+                return Err(PolicyEvaluationError::InvalidScoreBounds);
+            }
+            if cert.nominal_availability_loss != proposal.estimated_availability_impact {
+                return Err(PolicyEvaluationError::ConsequenceCertificateMismatch);
+            }
+            if cert.worst_case_outage_prob > self.rules.max_availability_impact {
+                return Err(PolicyEvaluationError::ExcessiveAvailabilityImpact(
+                    cert.worst_case_outage_prob.to_string(),
+                    self.rules.max_availability_impact.to_string(),
+                ));
             }
 
             let is_autonomous_containment = matches!(
@@ -1262,6 +1349,32 @@ mod tests {
     }
 
     #[test]
+    fn test_unknown_consequence_model_rejected_even_with_matching_hash_and_override() {
+        let rules = PolicyRuleSet {
+            allow_management_plane_override: true,
+            min_security_benefit: 0.0,
+            ..Default::default()
+        };
+        let engine = PolicyEngine::new(rules);
+        let mut proposal = sample_proposal(
+            ContainmentActionType::ActionTypeSafeHold,
+            "placeholder",
+            0.0,
+            0.0,
+        );
+        proposal.analytical_model_version =
+            "observed-projection-v1;consequence=UNKNOWN".to_string();
+        proposal.require_human_override = true;
+        // Even a self-consistent, attacker-supplied digest over proto3 default
+        // scores cannot manufacture the missing consequence model.
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
+        assert_eq!(
+            engine.evaluate(&proposal),
+            Err(PolicyEvaluationError::IncompleteConsequenceModel)
+        );
+    }
+
+    #[test]
     fn test_consequence_cert_binding_verified() {
         let engine = PolicyEngine::new(PolicyRuleSet::default());
         let p = sample_proposal(
@@ -1381,6 +1494,93 @@ mod tests {
 
         let res = engine.evaluate_at(&proposal, 1_700_000_000_050);
         assert!(res.is_ok(), "Expected valid admission, got {:?}", res);
+    }
+
+    #[test]
+    fn fresh_challenge_retains_the_independently_enrolled_certificate() {
+        let (evidence, targets, certificates, proposal) = setup_test_basis_fixtures();
+        let original_hash = proposal.consequence_certificate_hash.clone();
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(evidence)),
+            Some(Arc::new(targets)),
+            Some(Arc::new(certificates)),
+        );
+        let now = 1_700_000_000_150;
+        let (derived, challenged) = engine
+            .bind_target_challenge(&proposal, &[7; 16], now)
+            .unwrap();
+        assert_ne!(challenged.consequence_certificate_hash, original_hash);
+        assert_eq!(challenged.target_challenge_nonce, vec![7; 16]);
+        assert!(derived.evaluate_at(&challenged, now).is_ok());
+        // The original authority store does not gain a mutable certificate enrollment.
+        assert!(matches!(
+            engine.evaluate_at(&challenged, now),
+            Err(PolicyEvaluationError::UnenrolledCertificate(_))
+        ));
+        let mut altered = challenged.clone();
+        altered.estimated_availability_impact = 0.10;
+        altered.consequence_certificate_hash = compute_consequence_certificate_hash(&altered);
+        assert!(matches!(
+            derived.evaluate_at(&altered, now),
+            Err(PolicyEvaluationError::UnenrolledCertificate(_))
+        ));
+        assert!(engine
+            .bind_target_challenge(&proposal, &[0; 16], now)
+            .is_err());
+        assert!(derived
+            .bind_target_challenge(&challenged, &[8; 16], now)
+            .is_err());
+    }
+
+    #[test]
+    fn fresh_challenge_cannot_repair_an_invalid_original_basis() {
+        let (evidence, targets, certificates, mut proposal) = setup_test_basis_fixtures();
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(evidence)),
+            Some(Arc::new(targets)),
+            Some(Arc::new(certificates)),
+        );
+        proposal
+            .analytical_model_version
+            .push_str(";consequence=UNKNOWN");
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
+        assert!(matches!(
+            engine.bind_target_challenge(&proposal, &[7; 16], 1_700_000_000_150),
+            Err(PolicyEvaluationError::IncompleteConsequenceModel)
+        ));
+    }
+
+    #[test]
+    fn independent_certificate_numeric_bounds_cannot_be_replaced_by_proposal_scores() {
+        for bound in [f64::NAN, f64::INFINITY, -0.1, 1.1, 0.21] {
+            let (evidence, targets, mut certificates, proposal) = setup_test_basis_fixtures();
+            let mut record = certificates
+                .lookup_certificate(&proposal.consequence_certificate_hash)
+                .unwrap();
+            record.worst_case_outage_prob = bound;
+            certificates.insert_certificate(record);
+            let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+                Some(Arc::new(evidence)),
+                Some(Arc::new(targets)),
+                Some(Arc::new(certificates)),
+            );
+            assert!(engine.evaluate_at(&proposal, 1_700_000_000_150).is_err());
+        }
+        let (evidence, targets, mut certificates, proposal) = setup_test_basis_fixtures();
+        let mut record = certificates
+            .lookup_certificate(&proposal.consequence_certificate_hash)
+            .unwrap();
+        record.nominal_availability_loss = 0.01;
+        certificates.insert_certificate(record);
+        let engine = PolicyEngine::new(PolicyRuleSet::default()).with_stores(
+            Some(Arc::new(evidence)),
+            Some(Arc::new(targets)),
+            Some(Arc::new(certificates)),
+        );
+        assert_eq!(
+            engine.evaluate_at(&proposal, 1_700_000_000_150),
+            Err(PolicyEvaluationError::ConsequenceCertificateMismatch)
+        );
     }
 
     #[test]
@@ -1789,7 +1989,9 @@ mod tests {
             .with_certificate_store(Arc::new(cert_store.clone()));
         assert_eq!(
             engine_no_ev.evaluate_at(&proposal, 1_700_000_000_050),
-            Err(PolicyEvaluationError::MissingTrustStore("evidence_store".to_string()))
+            Err(PolicyEvaluationError::MissingTrustStore(
+                "evidence_store".to_string()
+            ))
         );
 
         // Missing target registry
@@ -1798,7 +2000,9 @@ mod tests {
             .with_certificate_store(Arc::new(cert_store));
         assert_eq!(
             engine_no_target.evaluate_at(&proposal, 1_700_000_000_050),
-            Err(PolicyEvaluationError::MissingTrustStore("target_registry".to_string()))
+            Err(PolicyEvaluationError::MissingTrustStore(
+                "target_registry".to_string()
+            ))
         );
 
         // Missing certificate store
@@ -1807,7 +2011,9 @@ mod tests {
             .with_target_registry(Arc::new(target_reg));
         assert_eq!(
             engine_no_cert.evaluate_at(&proposal, 1_700_000_000_050),
-            Err(PolicyEvaluationError::MissingTrustStore("certificate_store".to_string()))
+            Err(PolicyEvaluationError::MissingTrustStore(
+                "certificate_store".to_string()
+            ))
         );
     }
 }

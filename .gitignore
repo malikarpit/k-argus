@@ -118,3 +118,32 @@ specs/Core_Problems/13_Problem_13_Empirical_Research_Evaluation/
 !/.agents/plans/phase-2-demo.md
 !/.agents/plans/phase-2-demo-guide.md
 !/.agents/plans/phase-2-demo-state.json
+
+# 10. Phase II Execution Streams, Ephemeral Fixtures & Local Binary Media (X01/X02)
+# Raw stdout/stderr/exit captures, expanded preimages, duplicated fixture trees,
+# and opaque VM boot/disk/archive payloads remain local per pending-commits rules.
+docs/project-state/**/*.stdout
+docs/project-state/**/*.stderr
+docs/project-state/**/*.stdin
+docs/project-state/**/*.exit
+docs/project-state/**/*.before
+docs/project-state/**/preimages/
+docs/project-state/**/negative-tests/
+docs/project-state/demo-phase-2-2026-11-02/execution/*/recheck-1/fixtures/
+docs/project-state/demo-phase-2-2026-11-02/execution/D00-M1-verification/fixtures/
+docs/project-state/**/*.tar
+docs/project-state/**/*.tar.gz
+docs/project-state/**/*.lock
+docs/project-state/**/bin/
+docs/project-state/**/kargus-obs
+*.iso
+*.initrd
+*.vz-efi
+*.vz-identifier
+*.guest
+vm-vz-*
+
+# 11. Demonstration Suites Ephemeral Runtime State
+demo/.state/
+lab/.state/
+showtime/.state/

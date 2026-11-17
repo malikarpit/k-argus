@@ -3,6 +3,7 @@
 //! Conforms to ADR-0004, ADR-0005, ADR-0007, and Problem 5.
 
 pub mod canonical;
+pub mod live_basis;
 pub mod liveness;
 pub mod minter;
 pub mod partition_policy;
@@ -26,10 +27,11 @@ pub use partition_policy::{
     DEFAULT_MAX_STALE_LEASE_NS, DEFAULT_RECOVERY_DWELL_NS,
 };
 pub use policy::{
-    compute_consequence_certificate_hash, CertificateStore, ConsequenceCertificateRecord,
-    EnrolledEvidenceRecord, EnrolledTargetRecord, EpistemicAssuranceClass, EvidenceTrustStore,
-    InMemoryCertificateStore, InMemoryEvidenceTrustStore, InMemoryTargetRegistry, PolicyEngine,
-    PolicyEvaluationError, PolicyRuleSet, TargetEnrollmentRegistry,
+    compute_consequence_certificate_hash, has_unknown_consequence_marker, CertificateStore,
+    ConsequenceCertificateRecord, EnrolledEvidenceRecord, EnrolledTargetRecord,
+    EpistemicAssuranceClass, EvidenceTrustStore, InMemoryCertificateStore,
+    InMemoryEvidenceTrustStore, InMemoryTargetRegistry, PolicyEngine, PolicyEvaluationError,
+    PolicyRuleSet, TargetEnrollmentRegistry,
 };
 pub use presenter::{build_execution_request, present_capability_to_pep, sign_dpop};
 pub use rotation::{

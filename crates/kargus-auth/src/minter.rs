@@ -10,9 +10,9 @@ use crate::policy::{PolicyEngine, PolicyEvaluationError};
 use crate::sequences::PersistentTargetSequenceStore;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use kargus_common::{
-    parse_cgroup_id, parse_uuid_to_bytes, process_anchor_replay_key, ActionProposalObject,
-    CapabilityEnvelope, CapabilityToken, ContainmentActionType, FreshnessEpochs, ParameterBounds,
-    SignatureEntry, ValidityWindow,
+    conflict_domain_key, parse_cgroup_id, parse_uuid_to_bytes, process_anchor_replay_key,
+    ActionProposalObject, CapabilityEnvelope, CapabilityToken, ContainmentActionType,
+    FreshnessEpochs, ParameterBounds, SignatureEntry, ValidityWindow,
 };
 use prost::Message;
 use thiserror::Error;
@@ -50,6 +50,36 @@ pub struct CapabilityMinter {
 // (enabled via the "zeroize" feature in ed25519-dalek) to sanitize private key material in RAM upon drop (ADR-0016).
 
 impl CapabilityMinter {
+    pub fn validate_proposal(
+        &self,
+        proposal: &ActionProposalObject,
+        now_unix_ns: u64,
+    ) -> Result<(), PolicyEvaluationError> {
+        self.policy_engine.evaluate_at(proposal, now_unix_ns)
+    }
+
+    /// Derive a one-request minter only after the original independent basis
+    /// has passed policy. Durable sequence reservation remains in the mint API.
+    pub fn bind_target_challenge(
+        &self,
+        proposal: &ActionProposalObject,
+        nonce: &[u8],
+        now_unix_ns: u64,
+    ) -> Result<(Self, ActionProposalObject), PolicyEvaluationError> {
+        let (policy_engine, challenged) =
+            self.policy_engine
+                .bind_target_challenge(proposal, nonce, now_unix_ns)?;
+        Ok((
+            Self {
+                authority_id: self.authority_id.clone(),
+                signing_key: self.signing_key.clone(),
+                key_id: self.key_id.clone(),
+                policy_engine,
+            },
+            challenged,
+        ))
+    }
+
     pub fn new(
         authority_id: String,
         signing_key_bytes: &[u8; 32],
@@ -131,15 +161,17 @@ impl CapabilityMinter {
         let target_sequence = sequence_store
             .allocate(&target_key)
             .map_err(|error| MintingError::SequenceStoreUnavailable(error.to_string()))?;
+        let fence_key = conflict_domain_key(&boot_uuid, cgroup_id, &proposal.target_resource);
+        let fence = sequence_store
+            .allocate(&fence_key)
+            .map_err(|error| MintingError::SequenceStoreUnavailable(error.to_string()))?;
 
-        // The policy engine is deterministic and immutable after construction;
-        // reusing the canonical mint path keeps serialization and signature
-        // semantics identical to the non-daemon API.
-        self.mint_capability(
+        self.mint(
             proposal,
             presenter_spiffe_id,
             presenter_public_key,
             target_sequence,
+            fence,
             nonce_uuid,
             current_wall_time_unix_ns,
             lease_duration_ms,
@@ -157,6 +189,30 @@ impl CapabilityMinter {
         presenter_spiffe_id: &str,
         presenter_public_key: &[u8; 32],
         target_seq: u64,
+        nonce_uuid: &str,
+        current_wall_time_unix_ns: u64,
+        lease_duration_ms: u64,
+    ) -> Result<(CapabilityToken, CapabilityEnvelope), MintingError> {
+        self.mint(
+            proposal,
+            presenter_spiffe_id,
+            presenter_public_key,
+            target_seq,
+            0,
+            nonce_uuid,
+            current_wall_time_unix_ns,
+            lease_duration_ms,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "Capability signing binds explicit sequence, fence, presenter, and lease inputs")]
+    fn mint(
+        &self,
+        proposal: &ActionProposalObject,
+        presenter_spiffe_id: &str,
+        presenter_public_key: &[u8; 32],
+        target_seq: u64,
+        conflict_domain_fence: u64,
         nonce_uuid: &str,
         current_wall_time_unix_ns: u64,
         lease_duration_ms: u64,
@@ -244,6 +300,7 @@ impl CapabilityMinter {
             authorized_undo_action: authorized_undo as i32,
             fallback_action: fallback_action as i32,
             token_schema_version: kargus_common::CAPABILITY_TOKEN_SCHEMA_VERSION,
+            conflict_domain_fence,
         };
 
         // 5. Deterministically serialize token
