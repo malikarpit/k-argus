@@ -6,9 +6,9 @@
 
 use kargus_common::{ActionAuditRecord, ConfirmationLevel, ExecutionOutcome};
 use kargus_pep::audit::{
-    compute_audit_record_hash, compute_audit_record_hash_v2, verify_audit_log_file,
-    AuditError, AuditLogger, AUDIT_HEADER_LEN, AUDIT_HEAD_LEN, AUDIT_HEAD_MAGIC,
-    AUDIT_WAL_MAGIC, MAX_AUDIT_STRING_LEN,
+    compute_audit_record_hash, compute_audit_record_hash_v2, verify_audit_log_file, AuditError,
+    AuditLogger, AUDIT_HEADER_LEN, AUDIT_HEAD_LEN, AUDIT_HEAD_MAGIC, AUDIT_WAL_MAGIC,
+    MAX_AUDIT_STRING_LEN,
 };
 use prost::Message;
 use std::collections::HashSet;
@@ -57,13 +57,31 @@ fn test_adversarial_boundary_shift_3way_partitions_zero_collisions() {
 
             // Legacy V1 computation
             let h_v1 = compute_audit_record_hash(
-                part1, part2, part3, 1, 100, 20, "pep-adversary", &default_prev, 2, 999,
+                part1,
+                part2,
+                part3,
+                1,
+                100,
+                20,
+                "pep-adversary",
+                &default_prev,
+                2,
+                999,
             );
             v1_hashes.insert(h_v1);
 
             // Canonical V2 computation
             let h_v2 = compute_audit_record_hash_v2(
-                part1, part2, part3, 1, 100, 20, "pep-adversary", &default_prev, 2, 999,
+                part1,
+                part2,
+                part3,
+                1,
+                100,
+                20,
+                "pep-adversary",
+                &default_prev,
+                2,
+                999,
             )
             .expect("v2 hash must succeed for valid partitions");
             v2_hashes.insert(h_v2);
@@ -132,8 +150,8 @@ fn test_adversarial_exhaustive_empty_string_combinations() {
         let p = if (mask & 4) != 0 { sample } else { "" };
         let e = if (mask & 8) != 0 { sample } else { "" };
 
-        let h = compute_audit_record_hash_v2(a, c, p, 1, 10, 5, e, &prev, 1, 100)
-            .expect("valid hash");
+        let h =
+            compute_audit_record_hash_v2(a, c, p, 1, 10, 5, e, &prev, 1, 100).expect("valid hash");
         assert!(
             hashes.insert(h),
             "Collision detected for empty string mask: 0b{:04b}",
@@ -233,7 +251,9 @@ fn test_adversarial_utf8_multibyte_and_null_bytes() {
     assert_eq!(crab.len(), 4);
     let crabs_4096 = crab.repeat(1024);
     assert_eq!(crabs_4096.len(), 4096);
-    assert!(compute_audit_record_hash_v2(&crabs_4096, "c", "p", 1, 10, 5, "e", &prev, 1, 1).is_ok());
+    assert!(
+        compute_audit_record_hash_v2(&crabs_4096, "c", "p", 1, 10, 5, "e", &prev, 1, 1).is_ok()
+    );
 
     // 1024 crabs + 1 ASCII byte = 4097 bytes -> must be rejected
     let crabs_4097 = format!("{}!", crabs_4096);
@@ -260,12 +280,10 @@ fn test_adversarial_length_prefix_mimicry_injection() {
     let mimic_domain = "KARGUS-AUDIT-V2\0";
     let mimic_len = "\x00\x00\x00\x04test";
 
-    let h1 = compute_audit_record_hash_v2(mimic_domain, "c", "p", 1, 10, 5, "e", &prev, 1, 1)
-        .unwrap();
-    let h2 =
-        compute_audit_record_hash_v2(mimic_len, "c", "p", 1, 10, 5, "e", &prev, 1, 1).unwrap();
-    let h3 = compute_audit_record_hash_v2("natural", "c", "p", 1, 10, 5, "e", &prev, 1, 1)
-        .unwrap();
+    let h1 =
+        compute_audit_record_hash_v2(mimic_domain, "c", "p", 1, 10, 5, "e", &prev, 1, 1).unwrap();
+    let h2 = compute_audit_record_hash_v2(mimic_len, "c", "p", 1, 10, 5, "e", &prev, 1, 1).unwrap();
+    let h3 = compute_audit_record_hash_v2("natural", "c", "p", 1, 10, 5, "e", &prev, 1, 1).unwrap();
 
     assert_ne!(h1, h2);
     assert_ne!(h1, h3);
@@ -333,7 +351,16 @@ fn test_adversarial_scalar_bit_flips_produce_unique_hashes() {
             let mut flipped_prev = base_prev;
             flipped_prev[byte_idx] ^= 1 << bit;
             let h = compute_audit_record_hash_v2(
-                "audit", "cap", "prop", 1, 1_000_000, 50, "pep", &flipped_prev, 2, 100,
+                "audit",
+                "cap",
+                "prop",
+                1,
+                1_000_000,
+                50,
+                "pep",
+                &flipped_prev,
+                2,
+                100,
             )
             .unwrap();
             assert_ne!(base, h);
@@ -431,7 +458,6 @@ fn test_adversarial_wal_count_deficit_preserves_disk_bytes_and_length() {
     let _ = fs::remove_dir_all(wal_path.parent().unwrap());
 }
 
-
 #[test]
 fn test_adversarial_wal_zero_byte_file_with_head_preserves_disk() {
     let wal_path = temp_wal_path("zero_byte_deficit");
@@ -477,7 +503,6 @@ fn test_adversarial_wal_zero_byte_file_with_head_preserves_disk() {
 
     let _ = fs::remove_dir_all(wal_path.parent().unwrap());
 }
-
 
 #[test]
 fn test_adversarial_wal_torn_write_fuzzing_matrix() {
@@ -615,7 +640,10 @@ fn test_adversarial_wal_middle_corruption_preserves_disk_bytes() {
     // scan_wal_in_memory will stop at record 2 (count=2 < head expected 5).
     // It MUST return deficit error and MUST NOT truncate disk to record 2!
     let res = AuditLogger::open("pep-adv-mid".to_string(), &wal_path);
-    assert!(res.is_err(), "Must fail due to deficit from corrupted record");
+    assert!(
+        res.is_err(),
+        "Must fail due to deficit from corrupted record"
+    );
     let err = res.err().unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
 
@@ -633,7 +661,6 @@ fn test_adversarial_wal_middle_corruption_preserves_disk_bytes() {
 
     let _ = fs::remove_dir_all(wal_path.parent().unwrap());
 }
-
 
 #[test]
 fn test_adversarial_wal_corrupted_header_hash_preserves_disk() {
@@ -700,7 +727,6 @@ fn test_adversarial_wal_corrupted_header_hash_preserves_disk() {
     let _ = fs::remove_dir_all(wal_path.parent().unwrap());
 }
 
-
 #[test]
 fn test_adversarial_wal_tampered_anchor_head_preserves_disk() {
     let wal_path = temp_wal_path("tampered_head");
@@ -759,7 +785,6 @@ fn test_adversarial_wal_tampered_anchor_head_preserves_disk() {
 
     let _ = fs::remove_dir_all(wal_path.parent().unwrap());
 }
-
 
 #[test]
 fn test_adversarial_wal_v1_count_deficit_preserves_v1_disk_and_does_not_rotate() {
@@ -884,7 +909,10 @@ fn test_adversarial_wal_truncated_anchor_head_fails_closed() {
     // 4. Corrupt magic of head file to invalid bytes
     fs::write(&head_path, vec![0xFF; 48]).unwrap();
     let res2 = AuditLogger::open("pep-trunc-head".to_string(), &wal_path);
-    assert!(res2.is_err(), "Must fail closed when head file magic is corrupted");
+    assert!(
+        res2.is_err(),
+        "Must fail closed when head file magic is corrupted"
+    );
     let err2 = res2.err().unwrap();
     assert_eq!(err2.kind(), std::io::ErrorKind::InvalidData);
 

@@ -20,29 +20,35 @@ use kargus_pep::actuator::recovery::{
     CgroupFreezeWatchdog, ContainmentLeaseRecord, DurableContainmentJournal, LeaseState,
     ThawOutcome,
 };
-use kargus_pep::actuator::xdp::{
-    IpPrefix, XdpActuator, XdpAttachmentMode, XdpError,
-};
-use kargus_pep::audit::{
-    verify_audit_log_file, AuditLogger,
-};
+use kargus_pep::actuator::xdp::{IpPrefix, XdpActuator, XdpAttachmentMode, XdpError};
+use kargus_pep::audit::{verify_audit_log_file, AuditLogger};
 use kargus_pep::pipeline::AdmittedXdpMutation;
 
 fn setup_mock_cgroup(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("kargus_test_cg_wd_{}_{}", name, std::process::id()));
+    let dir = std::path::PathBuf::from("/tmp").join(format!(
+        "kargus_test_cg_wd_{}_{}",
+        name,
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
 
     fs::write(dir.join(".cgroup2_magic"), "0x63677270\n").unwrap();
     fs::write(dir.join("cgroup.freeze"), "1\n").unwrap();
     fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 0\n").unwrap();
-    fs::write(dir.join("cgroup.procs"), format!("{}\n", std::process::id())).unwrap();
+    fs::write(
+        dir.join("cgroup.procs"),
+        format!("{}\n", std::process::id()),
+    )
+    .unwrap();
     dir
 }
 
 #[test]
 fn test_watchdog_synchronous_expired_lease_recovery() {
+    use std::os::unix::fs::MetadataExt;
     let cg_dir = setup_mock_cgroup("sync_recovery");
+    let cg_ino = cg_dir.metadata().expect("stat cg_dir").ino();
     let journal_path = cg_dir.join("containment.journal");
 
     let now_ns = kargus_common::try_boottime_now_ns().unwrap_or(1_000_000_000);
@@ -53,10 +59,10 @@ fn test_watchdog_synchronous_expired_lease_recovery() {
         let mut journal = DurableContainmentJournal::open(&journal_path).expect("open journal");
         let lease = ContainmentLeaseRecord {
             lease_id: "lease-expired-01".to_string(),
-            cgroup_id: 12345,
+            cgroup_id: cg_ino,
             cgroup_path: cg_dir.to_str().unwrap().to_string(),
             target_pid: std::process::id(),
-            admitted_action: 1, // Freeze
+            admitted_action: 1,        // Freeze
             authorized_undo_action: 2, // Thaw
             created_at_unix_ns: expired_ns.saturating_sub(100_000_000),
             lease_valid_until_unix_ns: expired_ns,
@@ -84,7 +90,10 @@ fn test_watchdog_synchronous_expired_lease_recovery() {
             #[cfg(not(unix))]
             {
                 let _ = (file, cid);
-                Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "unix only"))
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "unix only",
+                ))
             }
         },
         Duration::from_millis(50),
@@ -122,7 +131,9 @@ fn test_watchdog_synchronous_expired_lease_recovery() {
 
 #[test]
 fn test_watchdog_asynchronous_background_worker() {
+    use std::os::unix::fs::MetadataExt;
     let cg_dir = setup_mock_cgroup("async_worker");
+    let cg_ino = cg_dir.metadata().expect("stat cg_dir").ino();
     let journal_path = cg_dir.join("containment.journal");
 
     let now_ns = kargus_common::try_boottime_now_ns().unwrap_or(1_000_000_000);
@@ -133,7 +144,7 @@ fn test_watchdog_asynchronous_background_worker() {
         let mut journal = DurableContainmentJournal::open(&journal_path).expect("open journal");
         let lease = ContainmentLeaseRecord {
             lease_id: "lease-async-01".to_string(),
-            cgroup_id: 54321,
+            cgroup_id: cg_ino,
             cgroup_path: cg_dir.to_str().unwrap().to_string(),
             target_pid: std::process::id(),
             admitted_action: 1,
@@ -161,7 +172,10 @@ fn test_watchdog_asynchronous_background_worker() {
             #[cfg(not(unix))]
             {
                 let _ = (file, cid);
-                Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "unix only"))
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "unix only",
+                ))
             }
         })
         .expect("start watchdog");
@@ -185,16 +199,23 @@ fn test_watchdog_asynchronous_background_worker() {
 
 #[test]
 fn test_xdp_transactional_rollback_on_management_subnet_veto() {
-    let actuator = XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 100).expect("init xdp");
+    let actuator =
+        XdpActuator::with_options("lo", XdpAttachmentMode::GenericSkb, 100).expect("init xdp");
 
     let valid_prefix1 = IpPrefix::new(Ipv4Addr::new(198, 51, 100, 1), 32).unwrap();
     let valid_prefix2 = IpPrefix::new(Ipv4Addr::new(198, 51, 100, 2), 32).unwrap();
     // 127.0.0.1/32 is in protected management loopback subnet -> triggers veto
     let protected_prefix = IpPrefix::new(Ipv4Addr::new(127, 0, 0, 1), 32).unwrap();
 
-    let adm1 = AdmittedXdpMutation::new_test_receipt(valid_prefix1.clone(), true, Duration::from_secs(10));
-    let adm2 = AdmittedXdpMutation::new_test_receipt(valid_prefix2.clone(), true, Duration::from_secs(10));
-    let adm3 = AdmittedXdpMutation::new_test_receipt(protected_prefix.clone(), true, Duration::from_secs(10));
+    let adm1 =
+        AdmittedXdpMutation::new_test_receipt(valid_prefix1.clone(), true, Duration::from_secs(10));
+    let adm2 =
+        AdmittedXdpMutation::new_test_receipt(valid_prefix2.clone(), true, Duration::from_secs(10));
+    let adm3 = AdmittedXdpMutation::new_test_receipt(
+        protected_prefix.clone(),
+        true,
+        Duration::from_secs(10),
+    );
 
     let batch = [
         (&adm1, &valid_prefix1),
@@ -205,7 +226,11 @@ fn test_xdp_transactional_rollback_on_management_subnet_veto() {
     let res = actuator.apply_transactional_batch(&batch);
     assert!(res.is_err());
     match res.unwrap_err() {
-        XdpError::TransactionRolledBack { succeeded, failed_index, reason } => {
+        XdpError::TransactionRolledBack {
+            succeeded,
+            failed_index,
+            reason,
+        } => {
             assert!(failed_index <= 2);
             assert!(succeeded <= 2);
             assert!(!reason.is_empty());
@@ -216,14 +241,16 @@ fn test_xdp_transactional_rollback_on_management_subnet_veto() {
 
 #[test]
 fn test_audit_chain_verification_and_tamper_detection() {
-    let temp_dir = std::env::temp_dir().join(format!("kargus_test_audit_chain_{}", std::process::id()));
+    let temp_dir =
+        std::env::temp_dir().join(format!("kargus_test_audit_chain_{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp_dir);
     fs::create_dir_all(&temp_dir).unwrap();
     let wal_path = temp_dir.join("audit.wal");
 
     // 1. Create durable audit logger and emit 5 records
     {
-        let mut logger = AuditLogger::open("pep-audit-node-01".to_string(), &wal_path).expect("open logger");
+        let mut logger =
+            AuditLogger::open("pep-audit-node-01".to_string(), &wal_path).expect("open logger");
         for i in 1..=5 {
             logger
                 .emit_audit_record(

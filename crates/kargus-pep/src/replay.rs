@@ -74,6 +74,21 @@ pub trait PepReplayTracker {
     fn target_capacity_available(&self, _target_key: &[u8; 32]) -> bool {
         true
     }
+
+    /// Latest signed mutation order for a domain key distinct from process replay.
+    fn conflict_domain_watermark(&self, _domain_key: &[u8; 32]) -> Option<u64> {
+        None
+    }
+
+    /// Persist the reservation before an admitted action may reach the actuator.
+    fn persist_conflict_domain_fence(
+        &mut self,
+        _domain_key: &[u8; 32],
+        _fence: u64,
+        _nonce: &[u8; 16],
+    ) -> bool {
+        false
+    }
 }
 
 /// Fixed-size, in-memory sliding-window replay tracker for a single target.
@@ -630,6 +645,28 @@ impl PepReplayTracker for DurablePepReplayStore {
     fn target_capacity_available(&self, target_key: &[u8; 32]) -> bool {
         self.manager.trackers.contains_key(target_key)
             || self.manager.trackers.len() < MAX_TARGET_REPLAY_TRACKERS
+    }
+
+    fn conflict_domain_watermark(&self, domain_key: &[u8; 32]) -> Option<u64> {
+        let tracker = self.manager.trackers.get(domain_key)?;
+        let index = tracker.bitmask.iter().rposition(|word| *word != 0)?;
+        let highest_bit = u64::BITS - 1 - tracker.bitmask[index].leading_zeros();
+        tracker
+            .base_sequence
+            .checked_add(index as u64 * 64 + u64::from(highest_bit))
+    }
+
+    fn persist_conflict_domain_fence(
+        &mut self,
+        domain_key: &[u8; 32],
+        fence: u64,
+        nonce: &[u8; 16],
+    ) -> bool {
+        fence != 0
+            && self
+                .conflict_domain_watermark(domain_key)
+                .is_none_or(|previous| fence > previous)
+            && self.commit_replay_for_target(domain_key, fence, nonce)
     }
 }
 

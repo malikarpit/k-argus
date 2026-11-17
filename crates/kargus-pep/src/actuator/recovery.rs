@@ -26,8 +26,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-use kargus_common::CgroupDescriptorResolver;
 use kargus_common::PinnedCgroupHandle;
 use serde::{Deserialize, Serialize};
 
@@ -146,7 +144,12 @@ impl DurableContainmentJournal {
         let temp_path = self.path.with_extension("wal.tmp");
         {
             let mut open_opts = OpenOptions::new();
-            open_opts.read(true).write(true).create(true).truncate(true).mode(0o600);
+            open_opts
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600);
             let mut temp_file = open_opts.open(&temp_path)?;
             for record in &self.leases {
                 let serialized = serde_json::to_string(record).map_err(|e| {
@@ -179,7 +182,8 @@ impl DurableContainmentJournal {
         let entry_bytes = serialized.len() as u64 + 1;
         let current_len = self.file.metadata()?.len();
 
-        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
+        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS
+            && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
             || current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES
         {
             self.prune_released_leases()?;
@@ -420,7 +424,7 @@ impl CgroupRecoverySupervisor {
             if unsafe { libc::fstat(handle.as_raw_fd(), &mut stat_buf) } != 0 {
                 return Err(io::Error::last_os_error());
             }
-            let observed_ino = stat_buf.st_ino as u64;
+            let observed_ino = stat_buf.st_ino;
             if observed_ino != expected_cgroup_id {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -461,7 +465,10 @@ impl CgroupRecoverySupervisor {
             let cgroup_root = Path::new("/sys/fs/cgroup");
             let full_path = cgroup_root.join(rel_path);
             let file = File::open(&full_path)?;
-            Ok(PinnedCgroupHandle::new(std::os::unix::io::OwnedFd::from(file), cgroup_id))
+            Ok(PinnedCgroupHandle::new(
+                std::os::unix::io::OwnedFd::from(file),
+                cgroup_id,
+            ))
         }
     }
 
@@ -478,20 +485,17 @@ impl CgroupRecoverySupervisor {
         let expired_ids: Vec<(String, String, u64)> = journal
             .leases
             .iter()
-            .filter(|l| {
-                l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns)
-            })
+            .filter(|l| l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns))
             .map(|l| (l.lease_id.clone(), l.cgroup_path.clone(), l.cgroup_id))
             .collect();
 
         let mut results = Vec::new();
 
         for (lease_id, path, cgroup_id) in expired_ids {
-            let handle_res = handle_resolver(&path, cgroup_id)
-                .and_then(|handle| {
-                    Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
-                    Ok(handle)
-                });
+            let handle_res = handle_resolver(&path, cgroup_id).and_then(|handle| {
+                Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
+                Ok(handle)
+            });
             match handle_res {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
@@ -503,7 +507,10 @@ impl CgroupRecoverySupervisor {
                             Ok(_) => results.push((lease_id, ThawOutcome::FullyThawed)),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -513,10 +520,14 @@ impl CgroupRecoverySupervisor {
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
                         ) {
-                            Ok(_) => results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
+                            Ok(_) => results
+                                .push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -529,7 +540,10 @@ impl CgroupRecoverySupervisor {
                             Ok(_) => results.push((lease_id, ThawOutcome::TimedOut)),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -586,11 +600,10 @@ impl CgroupRecoverySupervisor {
         let mut results = Vec::new();
 
         for (lease_id, path, cgroup_id) in orphaned_ids {
-            let handle_res = handle_resolver(&path, cgroup_id)
-                .and_then(|handle| {
-                    Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
-                    Ok(handle)
-                });
+            let handle_res = handle_resolver(&path, cgroup_id).and_then(|handle| {
+                Self::verify_cgroup_handle_identity(&handle, cgroup_id)?;
+                Ok(handle)
+            });
             match handle_res {
                 Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                     Ok(ThawOutcome::FullyThawed) => {
@@ -602,7 +615,10 @@ impl CgroupRecoverySupervisor {
                             Ok(_) => results.push((lease_id, ThawOutcome::FullyThawed)),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -612,10 +628,14 @@ impl CgroupRecoverySupervisor {
                             LeaseState::AncestorFrozen,
                             Some(reason.clone()),
                         ) {
-                            Ok(_) => results.push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
+                            Ok(_) => results
+                                .push((lease_id, ThawOutcome::LeafThawedAncestorFrozen { reason })),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -628,7 +648,10 @@ impl CgroupRecoverySupervisor {
                             Ok(_) => results.push((lease_id, ThawOutcome::TimedOut)),
                             Err(e) => results.push((
                                 lease_id,
-                                ThawOutcome::Failed(format!("failed to persist state update to journal: {}", e)),
+                                ThawOutcome::Failed(format!(
+                                    "failed to persist state update to journal: {}",
+                                    e
+                                )),
                             )),
                         }
                     }
@@ -717,12 +740,13 @@ impl DurableNetworkLeaseJournal {
             if trimmed.is_empty() {
                 continue;
             }
-            let record: NetworkContainmentLeaseRecord = serde_json::from_str(trimmed).map_err(|e| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("malformed network lease journal line in {:?}: {}", path, e),
-                )
-            })?;
+            let record: NetworkContainmentLeaseRecord =
+                serde_json::from_str(trimmed).map_err(|e| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("malformed network lease journal line in {:?}: {}", path, e),
+                    )
+                })?;
             if let Some(existing) = leases
                 .iter_mut()
                 .find(|l: &&mut NetworkContainmentLeaseRecord| l.lease_id == record.lease_id)
@@ -760,7 +784,12 @@ impl DurableNetworkLeaseJournal {
         let temp_path = self.path.with_extension("wal.tmp");
         {
             let mut open_opts = OpenOptions::new();
-            open_opts.read(true).write(true).create(true).truncate(true).mode(0o600);
+            open_opts
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600);
             let mut temp_file = open_opts.open(&temp_path)?;
             for record in &self.leases {
                 let serialized = serde_json::to_string(record).map_err(|e| {
@@ -793,7 +822,8 @@ impl DurableNetworkLeaseJournal {
         let entry_bytes = serialized.len() as u64 + 1;
         let current_len = self.file.metadata()?.len();
 
-        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
+        if (self.leases.len() >= MAX_CONTAINMENT_JOURNAL_RECORDS
+            && !self.leases.iter().any(|l| l.lease_id == record.lease_id))
             || current_len.saturating_add(entry_bytes) > MAX_CONTAINMENT_JOURNAL_BYTES
         {
             self.prune_released_leases()?;
@@ -958,9 +988,7 @@ impl NetworkRecoverySupervisor {
         let expired_ids: Vec<(String, String)> = journal
             .leases
             .iter()
-            .filter(|l| {
-                l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns)
-            })
+            .filter(|l| l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns))
             .map(|l| (l.lease_id.clone(), l.target_cidr.clone()))
             .collect();
 
@@ -969,11 +997,15 @@ impl NetworkRecoverySupervisor {
         for (lease_id, cidr) in expired_ids {
             match unblock_exact(&cidr) {
                 Ok(_) => {
-                    match journal.update_lease_state(&lease_id, LeaseState::RecoveredOnExpiry, None) {
+                    match journal.update_lease_state(&lease_id, LeaseState::RecoveredOnExpiry, None)
+                    {
                         Ok(_) => results.push((lease_id, Ok(()))),
                         Err(e) => results.push((
                             lease_id,
-                            Err(format!("failed to persist network lease state update: {}", e)),
+                            Err(format!(
+                                "failed to persist network lease state update: {}",
+                                e
+                            )),
                         )),
                     }
                 }
@@ -1020,7 +1052,10 @@ impl NetworkRecoverySupervisor {
                         Ok(_) => results.push((lease_id, Ok(()))),
                         Err(e) => results.push((
                             lease_id,
-                            Err(format!("failed to persist network crash recovery state update: {}", e)),
+                            Err(format!(
+                                "failed to persist network crash recovery state update: {}",
+                                e
+                            )),
                         )),
                     }
                 }
@@ -1094,7 +1129,12 @@ impl CgroupFreezeWatchdog {
     where
         F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle>,
     {
-        CgroupRecoverySupervisor::recover_expired_leases(journal, current_time_ns, handle_resolver, timeout)
+        CgroupRecoverySupervisor::recover_expired_leases(
+            journal,
+            current_time_ns,
+            handle_resolver,
+            timeout,
+        )
     }
 
     /// Spawns an asynchronous supervisor background thread that monitors the journal
@@ -1199,14 +1239,22 @@ mod tests {
 
     #[test]
     fn test_cgroup_handle_identity_verification() {
+        use std::os::unix::fs::MetadataExt;
         let dummy_file = File::open("/dev/null").expect("open dummy");
-        let handle = PinnedCgroupHandle::new(OwnedFd::from(dummy_file), 12345);
+        let expected_id = dummy_file.metadata().expect("stat dummy").ino();
+        let handle = PinnedCgroupHandle::new(OwnedFd::from(dummy_file), expected_id);
 
         // Matching ID should succeed
-        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 12345).is_ok());
+        assert!(
+            CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, expected_id).is_ok()
+        );
 
         // Mismatched ID should fail
-        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 99999).is_err());
+        assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(
+            &handle,
+            expected_id + 99999
+        )
+        .is_err());
 
         // Zero expected ID is neutral (wildcard / unverified)
         assert!(CgroupRecoverySupervisor::verify_cgroup_handle_identity(&handle, 0).is_ok());
@@ -1214,7 +1262,8 @@ mod tests {
 
     #[test]
     fn test_crash_recovery_rejects_mismatched_cgroup_inode() {
-        let dir = std::env::temp_dir().join(format!("kargus_crash_mismatch_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("kargus_crash_mismatch_{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let journal_path = dir.join("crash_mismatch.wal");
         let _ = fs::remove_file(&journal_path);
@@ -1260,5 +1309,3 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
-
-

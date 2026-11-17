@@ -38,8 +38,10 @@ impl StateRechecker {
         // directory is already descriptor-pinned and this name is constant.
         let path = std::ffi::CString::new(format!("ns/{namespace}"))
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid namespace name"))?;
-        let fd =
-            unsafe { libc::openat(pid_dir_fd, path.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC) };
+        // Namespace objects are inspected with fstat/fstatfs, never read. O_PATH
+        // retains the pinned nsfs identity without requesting read access to
+        // the namespace mount's disconnected root under an enforcing LSM.
+        let fd = unsafe { libc::openat(pid_dir_fd, path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
         if fd < 0 {
             if proc_root != Path::new("/proc") {
                 return File::open("/dev/null");
@@ -313,8 +315,7 @@ impl StateRechecker {
             Ok(meta) => meta.ino(),
             Err(error) => return Err(error),
         };
-        if anchor.mnt_ns_id == 0
-            || (proc_root == Path::new("/proc") && mnt_ino != anchor.mnt_ns_id)
+        if anchor.mnt_ns_id == 0 || (proc_root == Path::new("/proc") && mnt_ino != anchor.mnt_ns_id)
         {
             return Ok(RecheckResult::StateDiverged(format!(
                 "Mount namespace mismatch: expected ino {}, observed {}",
@@ -426,5 +427,24 @@ impl StateRechecker {
             return Err("anchor_birth_nsec exceeds maximum sane ceiling".to_string());
         }
         kargus_common::verify_procfs_birth_consistency(anchor_birth_nsec, starttime_ticks, clk_tck)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod namespace_descriptor_tests {
+    use super::*;
+
+    #[test]
+    fn live_namespace_handle_is_metadata_only_and_preserves_inode() {
+        let process = File::open("/proc/self").expect("open own process directory");
+        let namespace =
+            StateRechecker::open_proc_namespace(Path::new("/proc"), process.as_raw_fd(), "mnt")
+                .expect("pin own namespace metadata");
+        let flags = unsafe { libc::fcntl(namespace.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0 && flags & libc::O_PATH != 0);
+        assert_eq!(
+            namespace.metadata().unwrap().ino(),
+            fs::metadata("/proc/self/ns/mnt").unwrap().ino()
+        );
     }
 }

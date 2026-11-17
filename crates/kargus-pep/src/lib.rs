@@ -47,15 +47,14 @@ pub use actuator::{
     CgroupFreezePoller, CgroupFreezeWatchdog, CgroupFreezerActuator, CgroupRecoverySupervisor,
     CgroupWatchdogHandle, ContainmentLeaseRecord, ControllerOwnership, CorrectiveDriftProposal,
     DeclaredSecurityPosture, DenialMechanismScope, DurableContainmentJournal,
-    DurableNetworkLeaseJournal, IpNetworkScope, IpPrefix, IpPrefixV6, KargusLpmKey,
-    KargusLpmKeyV6, KargusXdpActionVal, LeaseState, NetworkContainmentLeaseRecord,
-    NetworkRecoverySupervisor, ObservedSecurityState, PepReconciliationActuator, PidfdActuator,
-    PrivilegedObservationBoundary, ReconciliationAction, ReconciliationAuthContext,
-    ReconciliationControllerRegistry, ReconciliationHysteresisTracker, ReconciliationStatus,
-    ThawOutcome, ThreatReason, XdpAction, XdpActuator, XdpAttachmentMode, XdpError,
-    XdpTransactionReceipt, DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
-    DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH, DEFAULT_XDP_LPM_MAP_PIN_PATH,
-    KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
+    DurableNetworkLeaseJournal, IpNetworkScope, IpPrefix, IpPrefixV6, KargusLpmKey, KargusLpmKeyV6,
+    KargusXdpActionVal, LeaseState, NetworkContainmentLeaseRecord, NetworkRecoverySupervisor,
+    ObservedSecurityState, PepReconciliationActuator, PidfdActuator, PrivilegedObservationBoundary,
+    ReconciliationAction, ReconciliationAuthContext, ReconciliationControllerRegistry,
+    ReconciliationHysteresisTracker, ReconciliationStatus, ThawOutcome, ThreatReason, XdpAction,
+    XdpActuator, XdpAttachmentMode, XdpError, XdpTransactionReceipt, DEFAULT_BPF_LSM_LINK_PIN_PATH,
+    DEFAULT_BPF_LSM_MAP_PIN_PATH, DEFAULT_MAX_XDP_RULES, DEFAULT_XDP_LINK_PIN_PATH,
+    DEFAULT_XDP_LPM_MAP_PIN_PATH, KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
 };
 
 pub use conflict::{ConflictDomainLockTable, ERR_CONFLICT_CONCURRENT, ERR_FENCE_SUPERSEDED};

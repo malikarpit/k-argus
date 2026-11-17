@@ -138,6 +138,7 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         || signed_token.validity != token.validity
         || signed_token.epochs != token.epochs
         || signed_token.target_sequence_number != token.target_sequence_number
+        || signed_token.conflict_domain_fence != token.conflict_domain_fence
         || signed_token.nonce_uuid != token.nonce_uuid
         || signed_token.blast_radius_max_nodes != token.blast_radius_max_nodes
         || signed_token.consequence_cert_hash != token.consequence_cert_hash
@@ -278,8 +279,10 @@ pub fn evaluate_admission<R: PepReplayTracker>(
         return ExecutionOutcome::RejectedLocalInvariantVeto;
     }
     if action == ContainmentActionType::ActionTypeCgroupThaw {
-        let attempts_bpf_release = token.fallback_action == ContainmentActionType::ActionTypeNetworkIsolate as i32
-            || token.authorized_undo_action == ContainmentActionType::ActionTypeNetworkRelease as i32
+        let attempts_bpf_release = token.fallback_action
+            == ContainmentActionType::ActionTypeNetworkIsolate as i32
+            || token.authorized_undo_action
+                == ContainmentActionType::ActionTypeNetworkRelease as i32
             || token.target_resource == "network_release"
             || token.target_resource == "bpf_socket";
         if attempts_bpf_release && !ctx.allow_bpf_release {

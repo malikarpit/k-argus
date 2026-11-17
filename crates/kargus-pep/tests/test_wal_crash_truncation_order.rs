@@ -18,7 +18,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 
 fn temp_wal_path(test_name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("kargus_wal_test_{}_{}", test_name, std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "kargus_wal_test_{}_{}",
+        test_name,
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create test dir");
     dir.join("audit.wal")
@@ -30,8 +34,8 @@ fn test_readers_before_writers_count_deficit_preserves_disk_without_truncation()
 
     // Step 1: Create WAL with 5 valid records
     {
-        let mut logger = AuditLogger::open("pep-node-01".to_string(), &wal_path)
-            .expect("initial open failed");
+        let mut logger =
+            AuditLogger::open("pep-node-01".to_string(), &wal_path).expect("initial open failed");
         for i in 1..=5 {
             logger
                 .emit_audit_record(
@@ -70,7 +74,10 @@ fn test_readers_before_writers_count_deficit_preserves_disk_without_truncation()
 
     // Truncate to 2 records on disk
     {
-        let f = OpenOptions::new().write(true).open(&wal_path).expect("open to truncate");
+        let f = OpenOptions::new()
+            .write(true)
+            .open(&wal_path)
+            .expect("open to truncate");
         f.set_len(two_records_len).expect("set_len");
         f.sync_all().expect("sync");
     }
@@ -109,8 +116,8 @@ fn test_torn_tail_truncated_only_after_head_validation_passes() {
 
     // Step 1: Create WAL with 3 valid records
     let valid_len = {
-        let mut logger = AuditLogger::open("pep-node-02".to_string(), &wal_path)
-            .expect("initial open failed");
+        let mut logger =
+            AuditLogger::open("pep-node-02".to_string(), &wal_path).expect("initial open failed");
         for i in 1..=3 {
             logger
                 .emit_audit_record(
@@ -131,7 +138,10 @@ fn test_torn_tail_truncated_only_after_head_validation_passes() {
 
     // Step 2: Append 47 bytes of torn garbage simulating a crash mid-write
     {
-        let mut f = OpenOptions::new().append(true).open(&wal_path).expect("open append");
+        let mut f = OpenOptions::new()
+            .append(true)
+            .open(&wal_path)
+            .expect("open append");
         let garbage = [0xde, 0xad, 0xbe, 0xef, 0xaa, 0xbb, 0xcc, 0xdd];
         for _ in 0..6 {
             f.write_all(&garbage).expect("write garbage");
@@ -277,14 +287,15 @@ fn test_v1_to_v2_atomic_rotation_and_genesis_chain_continuity() {
     let mut logger = AuditLogger::open("pep-rotate-node".to_string(), &wal_path)
         .expect("open should rotate V1 to V2");
 
-    assert!(sealed_path.exists(), "audit.wal.v1.sealed must exist after rotation");
+    assert!(
+        sealed_path.exists(),
+        "audit.wal.v1.sealed must exist after rotation"
+    );
     assert!(v2_path.exists(), "audit.wal.v2 must exist after rotation");
 
     // Verify V2 genesis hash is BLAKE3("KARGUS-AUDIT-V2-GENESIS\0" || H_V1_terminal)
-    let expected_v2_genesis = *blake3::hash(
-        &[b"KARGUS-AUDIT-V2-GENESIS\0", &terminal_v1_hash[..]].concat(),
-    )
-    .as_bytes();
+    let expected_v2_genesis =
+        *blake3::hash(&[b"KARGUS-AUDIT-V2-GENESIS\0", &terminal_v1_hash[..]].concat()).as_bytes();
     assert_eq!(
         logger.last_hash(),
         expected_v2_genesis,
@@ -320,11 +331,14 @@ fn test_v1_to_v2_atomic_rotation_and_genesis_chain_continuity() {
     let v2_report = verify_audit_log_file(&v2_path).expect("verify active v2");
     assert_eq!(v2_report.record_count, 1);
     assert!(v2_report.valid);
-    assert_eq!(v2_report.head_hash, r_v2.current_audit_record_hash.as_slice());
+    assert_eq!(
+        v2_report.head_hash,
+        r_v2.current_audit_record_hash.as_slice()
+    );
 
     // Step 5: Reopening on the base path should now transparently open .wal.v2
-    let reopened = AuditLogger::open("pep-rotate-node".to_string(), &wal_path)
-        .expect("reopen after rotation");
+    let reopened =
+        AuditLogger::open("pep-rotate-node".to_string(), &wal_path).expect("reopen after rotation");
     assert_eq!(reopened.record_count(), 1);
     assert_eq!(reopened.last_hash(), v2_report.head_hash);
 

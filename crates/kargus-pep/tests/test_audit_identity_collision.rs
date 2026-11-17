@@ -134,9 +134,18 @@ fn sec_audit_001_canonical_v2_framing_closes_preimage_ambiguity() {
     let h1 = actual_hash_v2(&tuples[1]);
     let h2 = actual_hash_v2(&tuples[2]);
 
-    assert_ne!(h0, h1, "Tuple A and Tuple B must produce distinct V2 digests");
-    assert_ne!(h0, h2, "Tuple A and Tuple C must produce distinct V2 digests");
-    assert_ne!(h1, h2, "Tuple B and Tuple C must produce distinct V2 digests");
+    assert_ne!(
+        h0, h1,
+        "Tuple A and Tuple B must produce distinct V2 digests"
+    );
+    assert_ne!(
+        h0, h2,
+        "Tuple A and Tuple C must produce distinct V2 digests"
+    );
+    assert_ne!(
+        h1, h2,
+        "Tuple B and Tuple C must produce distinct V2 digests"
+    );
 
     // All V2 digests are also distinct from the legacy collision digest
     let legacy_digest = *blake3::hash(&hex(LEGACY_LITERAL_HEX)).as_bytes();
@@ -154,19 +163,34 @@ fn sec_audit_001_v2_bounds_and_overflow_defense() {
     let max_str = "x".repeat(MAX_AUDIT_STRING_LEN);
     normal.audit = &max_str;
     assert!(compute_audit_record_hash_v2(
-        normal.audit, normal.capability, normal.proposal, normal.outcome,
-        normal.admission, normal.latency, normal.pep, &normal.previous,
-        normal.confirmation, normal.fence
-    ).is_ok());
+        normal.audit,
+        normal.capability,
+        normal.proposal,
+        normal.outcome,
+        normal.admission,
+        normal.latency,
+        normal.pep,
+        &normal.previous,
+        normal.confirmation,
+        normal.fence
+    )
+    .is_ok());
 
     // Test exceeding MAX_AUDIT_STRING_LEN (4097 bytes) is rejected with FieldTooLarge
     let too_large = "x".repeat(MAX_AUDIT_STRING_LEN + 1);
     normal.audit = &too_large;
     assert_eq!(
         compute_audit_record_hash_v2(
-            normal.audit, normal.capability, normal.proposal, normal.outcome,
-            normal.admission, normal.latency, normal.pep, &normal.previous,
-            normal.confirmation, normal.fence
+            normal.audit,
+            normal.capability,
+            normal.proposal,
+            normal.outcome,
+            normal.admission,
+            normal.latency,
+            normal.pep,
+            &normal.previous,
+            normal.confirmation,
+            normal.fence
         ),
         Err(AuditError::FieldTooLarge)
     );
@@ -176,9 +200,16 @@ fn sec_audit_001_v2_bounds_and_overflow_defense() {
     normal.capability = &too_large;
     assert_eq!(
         compute_audit_record_hash_v2(
-            normal.audit, normal.capability, normal.proposal, normal.outcome,
-            normal.admission, normal.latency, normal.pep, &normal.previous,
-            normal.confirmation, normal.fence
+            normal.audit,
+            normal.capability,
+            normal.proposal,
+            normal.outcome,
+            normal.admission,
+            normal.latency,
+            normal.pep,
+            &normal.previous,
+            normal.confirmation,
+            normal.fence
         ),
         Err(AuditError::FieldTooLarge)
     );
@@ -187,9 +218,16 @@ fn sec_audit_001_v2_bounds_and_overflow_defense() {
     normal.proposal = &too_large;
     assert_eq!(
         compute_audit_record_hash_v2(
-            normal.audit, normal.capability, normal.proposal, normal.outcome,
-            normal.admission, normal.latency, normal.pep, &normal.previous,
-            normal.confirmation, normal.fence
+            normal.audit,
+            normal.capability,
+            normal.proposal,
+            normal.outcome,
+            normal.admission,
+            normal.latency,
+            normal.pep,
+            &normal.previous,
+            normal.confirmation,
+            normal.fence
         ),
         Err(AuditError::FieldTooLarge)
     );
@@ -198,9 +236,16 @@ fn sec_audit_001_v2_bounds_and_overflow_defense() {
     normal.pep = &too_large;
     assert_eq!(
         compute_audit_record_hash_v2(
-            normal.audit, normal.capability, normal.proposal, normal.outcome,
-            normal.admission, normal.latency, normal.pep, &normal.previous,
-            normal.confirmation, normal.fence
+            normal.audit,
+            normal.capability,
+            normal.proposal,
+            normal.outcome,
+            normal.admission,
+            normal.latency,
+            normal.pep,
+            &normal.previous,
+            normal.confirmation,
+            normal.fence
         ),
         Err(AuditError::FieldTooLarge)
     );

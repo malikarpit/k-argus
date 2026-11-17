@@ -65,7 +65,7 @@ impl MockCgroupGuard {
                 .unwrap()
                 .as_nanos()
         );
-        let path = std::env::temp_dir().join(unique);
+        let path = std::path::PathBuf::from("/tmp").join(unique);
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("create mock cgroup directory");
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
@@ -97,6 +97,14 @@ impl MockCgroupGuard {
 
     fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn inode(&self) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        self.path
+            .metadata()
+            .expect("stat mock cgroup directory")
+            .ino()
     }
 
     fn open_pinned_handle(&self, cgroup_id: u64) -> PinnedCgroupHandle {
@@ -258,7 +266,8 @@ fn test_scoped_thaw_valid_admitted_write_and_observation() {
 // =============================================================================
 #[test]
 fn test_recovery_lease_expired_auto_release() {
-    let journal_dir = std::env::temp_dir().join(format!("kargus_jnl_test_{}", std::process::id()));
+    let journal_dir =
+        std::path::PathBuf::from("/tmp").join(format!("kargus_jnl_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);
@@ -270,7 +279,7 @@ fn test_recovery_lease_expired_auto_release() {
 
     let lease = ContainmentLeaseRecord {
         lease_id: "lease-c10-b02-001".to_string(),
-        cgroup_id: 12345,
+        cgroup_id: mock.inode(),
         cgroup_path: "kargus_test/leaf_42".to_string(),
         target_pid: TEST_PID,
         admitted_action: ContainmentActionType::ActionTypeCgroupFreeze as i32,
@@ -327,7 +336,7 @@ fn test_recovery_lease_expired_auto_release() {
 #[test]
 fn test_recovery_pep_death_supervised_restoration() {
     let journal_dir =
-        std::env::temp_dir().join(format!("kargus_crash_test_{}", std::process::id()));
+        std::path::PathBuf::from("/tmp").join(format!("kargus_crash_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);
@@ -341,7 +350,7 @@ fn test_recovery_pep_death_supervised_restoration() {
     let dead_pep_pid = 9999;
     let lease = ContainmentLeaseRecord {
         lease_id: "lease-dead-pep-002".to_string(),
-        cgroup_id: 12345,
+        cgroup_id: mock.inode(),
         cgroup_path: "kargus_test/orphaned_42".to_string(),
         target_pid: TEST_PID,
         admitted_action: ContainmentActionType::ActionTypeCgroupFreeze as i32,
@@ -392,8 +401,8 @@ fn test_recovery_pep_death_supervised_restoration() {
 // =============================================================================
 #[test]
 fn test_recovery_ancestor_freeze_leaf_restored_refuses_unowned_thaw() {
-    let journal_dir =
-        std::env::temp_dir().join(format!("kargus_ancestor_test_{}", std::process::id()));
+    let journal_dir = std::path::PathBuf::from("/tmp")
+        .join(format!("kargus_ancestor_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);
@@ -408,7 +417,7 @@ fn test_recovery_ancestor_freeze_leaf_restored_refuses_unowned_thaw() {
 
     let lease = ContainmentLeaseRecord {
         lease_id: "lease-ancestor-003".to_string(),
-        cgroup_id: 12345,
+        cgroup_id: mock.inode(),
         cgroup_path: "kargus_test/leaf_ancestor".to_string(),
         target_pid: TEST_PID,
         admitted_action: ContainmentActionType::ActionTypeCgroupFreeze as i32,
@@ -549,7 +558,8 @@ fn test_recovery_veto_expired_authority_resurrection() {
 // =============================================================================
 #[test]
 fn test_recovery_failed_visibility_and_escalation() {
-    let journal_dir = std::env::temp_dir().join(format!("kargus_fail_test_{}", std::process::id()));
+    let journal_dir =
+        std::path::PathBuf::from("/tmp").join(format!("kargus_fail_test_{}", std::process::id()));
     let _ = fs::create_dir_all(&journal_dir);
     let journal_path = journal_dir.join("containment_leases.wal");
     let _ = fs::remove_file(&journal_path);

@@ -1282,14 +1282,21 @@ impl XdpActuator {
                     let mut rollback_errors = Vec::new();
                     for rollback_prefix in successfully_applied.iter().rev() {
                         if let Err(rb_err) = self.rollback_single_prefix(rollback_prefix) {
-                            rollback_errors.push(format!("{}/{}: {}", rollback_prefix.addr, rollback_prefix.prefixlen, rb_err));
+                            rollback_errors.push(format!(
+                                "{}/{}: {}",
+                                rollback_prefix.addr, rollback_prefix.prefixlen, rb_err
+                            ));
                         }
                     }
 
                     let reason = if rollback_errors.is_empty() {
                         e.to_string()
                     } else {
-                        format!("{}; secondary rollback errors: [{}]", e, rollback_errors.join(", "))
+                        format!(
+                            "{}; secondary rollback errors: [{}]",
+                            e,
+                            rollback_errors.join(", ")
+                        )
                     };
 
                     return Err(XdpError::TransactionRolledBack {

@@ -165,7 +165,12 @@ impl AuditLogger {
         self.version
     }
 
-    fn sync_anchor_head(path: &Path, count: usize, hash: &[u8; 32], version: u32) -> io::Result<()> {
+    fn sync_anchor_head(
+        path: &Path,
+        count: usize,
+        hash: &[u8; 32],
+        version: u32,
+    ) -> io::Result<()> {
         let tmp_path = path.with_extension("head.tmp");
         let mut buf = [0u8; AUDIT_HEAD_LEN];
         let magic = if version == 1 {
@@ -194,10 +199,7 @@ impl AuditLogger {
     /// Pure in-memory recovery scan that decodes records sequentially up to EOF.
     /// Strictly computes `count`, `prev_hash`, and `valid_offset` completely in memory
     /// without modifying the file length on disk.
-    fn scan_wal_in_memory(
-        path: &Path,
-        pep_id: &str,
-    ) -> io::Result<(usize, [u8; 32], u64)> {
+    fn scan_wal_in_memory(path: &Path, pep_id: &str) -> io::Result<(usize, [u8; 32], u64)> {
         let mut file = File::open(path)?;
         let file_len = file.metadata()?.len();
         if file_len == 0 {
@@ -349,10 +351,8 @@ impl AuditLogger {
                         None
                     };
 
-                    let (v1_count, v1_last_hash, valid_offset) = Self::scan_wal_in_memory(
-                        &active_path,
-                        &pep_id,
-                    )?;
+                    let (v1_count, v1_last_hash, valid_offset) =
+                        Self::scan_wal_in_memory(&active_path, &pep_id)?;
 
                     // Check expected_head BEFORE touching file length!
                     if let Some((expected_count, expected_hash)) = expected_head {
@@ -381,16 +381,16 @@ impl AuditLogger {
 
                     // 2. Atomically seal V1: mv audit.wal audit.wal.v1.sealed
                     std::fs::rename(&active_path, &v1_sealed_path)?;
-                    let sealed_head_path = PathBuf::from(format!("{}.head", v1_sealed_path.display()));
+                    let sealed_head_path =
+                        PathBuf::from(format!("{}.head", v1_sealed_path.display()));
                     if head_path.exists() {
                         let _ = std::fs::rename(&head_path, &sealed_head_path);
                     }
 
                     // 3. Chain V2 genesis from sealed V1 terminal hash
-                    let v2_genesis = *blake3::hash(
-                        &[b"KARGUS-AUDIT-V2-GENESIS\0", &v1_last_hash[..]].concat(),
-                    )
-                    .as_bytes();
+                    let v2_genesis =
+                        *blake3::hash(&[b"KARGUS-AUDIT-V2-GENESIS\0", &v1_last_hash[..]].concat())
+                            .as_bytes();
 
                     let v2_file = OpenOptions::new()
                         .read(true)
@@ -425,7 +425,10 @@ impl AuditLogger {
             head_file.read_exact(&mut buf).map_err(|e| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Audit anchor head file is unreadable or truncated (< {} bytes): {}", AUDIT_HEAD_LEN, e),
+                    format!(
+                        "Audit anchor head file is unreadable or truncated (< {} bytes): {}",
+                        AUDIT_HEAD_LEN, e
+                    ),
                 )
             })?;
             if &buf[0..8] != AUDIT_HEAD_V2_MAGIC && &buf[0..8] != AUDIT_HEAD_MAGIC {
@@ -469,7 +472,8 @@ impl AuditLogger {
             // Check if there is a sealed V1 file from which this V2 file was chained
             let genesis = if v1_sealed_path.exists() {
                 let (_, v1_last_hash, _) = Self::scan_wal_in_memory(&v1_sealed_path, &pep_id)?;
-                *blake3::hash(&[b"KARGUS-AUDIT-V2-GENESIS\0", &v1_last_hash[..]].concat()).as_bytes()
+                *blake3::hash(&[b"KARGUS-AUDIT-V2-GENESIS\0", &v1_last_hash[..]].concat())
+                    .as_bytes()
             } else {
                 [0u8; 32]
             };
@@ -613,7 +617,12 @@ impl AuditLogger {
                 file.write_all(&payload)?;
                 file.sync_data()?;
                 if let Some(ref head_path) = self.head_path {
-                    Self::sync_anchor_head(head_path, self.record_count + 1, &current_hash, self.version)?;
+                    Self::sync_anchor_head(
+                        head_path,
+                        self.record_count + 1,
+                        &current_hash,
+                        self.version,
+                    )?;
                 }
                 Ok(())
             })() {
@@ -715,7 +724,11 @@ pub enum AuditVerificationError {
     #[error("Corrupt header magic at offset {offset}")]
     InvalidHeaderMagic { offset: u64 },
     #[error("Chain hash mismatch at record {index}: expected {expected:?}, got {actual:?}")]
-    ChainBroken { index: usize, expected: [u8; 32], actual: [u8; 32] },
+    ChainBroken {
+        index: usize,
+        expected: [u8; 32],
+        actual: [u8; 32],
+    },
     #[error("Record hash mismatch at record {index}")]
     RecordHashMismatch { index: usize },
     #[error("Audit head anchor mismatch: head file has count {head_count}, WAL has {wal_count}")]
@@ -729,7 +742,9 @@ pub enum AuditVerificationError {
 }
 
 /// Standalone verifier that validates the complete cryptographic chain of an audit WAL file from genesis (Batch 5.3).
-pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationReport, AuditVerificationError> {
+pub fn verify_audit_log_file(
+    wal_path: &Path,
+) -> Result<AuditLogVerificationReport, AuditVerificationError> {
     let mut file = File::open(wal_path)?;
     let head_path = wal_path.with_extension("head");
     let expected_head = if head_path.exists() {
@@ -762,7 +777,9 @@ pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationRepo
         let is_v2 = &header_buf[0..8] == AUDIT_WAL_V2_MAGIC;
         let is_v1 = &header_buf[0..8] == AUDIT_WAL_MAGIC;
         if !is_v2 && !is_v1 {
-            return Err(AuditVerificationError::InvalidHeaderMagic { offset: valid_offset });
+            return Err(AuditVerificationError::InvalidHeaderMagic {
+                offset: valid_offset,
+            });
         }
         let record_prev_hash: [u8; 32] = header_buf[8..40].try_into().unwrap();
         let record_curr_hash: [u8; 32] = header_buf[40..72].try_into().unwrap();
@@ -780,9 +797,8 @@ pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationRepo
 
         let mut payload = vec![0u8; payload_len];
         file.read_exact(&mut payload)?;
-        let record = ActionAuditRecord::decode(&payload[..]).map_err(|_| {
-            AuditVerificationError::RecordHashMismatch { index: count }
-        })?;
+        let record = ActionAuditRecord::decode(&payload[..])
+            .map_err(|_| AuditVerificationError::RecordHashMismatch { index: count })?;
 
         let recomputed_hash = if is_v2 {
             compute_audit_record_hash_v2(
@@ -845,7 +861,9 @@ pub fn verify_audit_log_file(wal_path: &Path) -> Result<AuditLogVerificationRepo
 }
 
 /// Standalone verifier that strictly requires and verifies a valid cryptographic head anchor.
-pub fn verify_audit_log_file_strict(wal_path: &Path) -> Result<AuditLogVerificationReport, AuditVerificationError> {
+pub fn verify_audit_log_file_strict(
+    wal_path: &Path,
+) -> Result<AuditLogVerificationReport, AuditVerificationError> {
     let report = verify_audit_log_file(wal_path)?;
     if !report.head_anchor_verified {
         return Err(AuditVerificationError::MissingHeadAnchor(

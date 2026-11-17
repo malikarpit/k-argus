@@ -57,7 +57,7 @@ struct TestDirGuard {
 
 impl TestDirGuard {
     fn new(prefix: &str) -> Self {
-        Self::new_in(prefix, &std::env::temp_dir())
+        Self::new_in(prefix, Path::new("/tmp"))
     }
 
     fn new_in(prefix: &str, parent: &Path) -> Self {

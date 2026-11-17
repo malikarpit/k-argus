@@ -12,7 +12,7 @@ mod support;
 
 #[tokio::test]
 async fn test_gateway_injector_full_catalog() {
-    let dir = tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let socket_path = dir.path().join("broker.sock");
     let pep_socket_path = dir.path().join("pep.sock");
 
@@ -105,7 +105,7 @@ async fn test_evidence_injector_full_catalog() {
 
 #[tokio::test]
 async fn test_assessment_injector_full_catalog() {
-    let dir = tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let auth_socket = dir.path().join("auth.sock");
     let pep_socket = dir.path().join("pep.sock");
 
@@ -182,7 +182,7 @@ async fn test_key_injector_full_catalog() {
 
 #[tokio::test]
 async fn test_authorization_injector_full_catalog() {
-    let dir = tempdir().unwrap();
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
     let pep_socket = dir.path().join("pep.sock");
 
     let listener = UnixListener::bind(&pep_socket).unwrap();

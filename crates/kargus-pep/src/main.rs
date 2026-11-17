@@ -21,12 +21,14 @@ use kargus_common::{
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, CgroupRecoverySupervisor,
-    ConflictDomainLockTable, ContainmentLeaseRecord, DeduplicationStore,
-    DurableContainmentJournal, DurablePepReplayStore, LeaseState,
-    PendingChallenges, TargetPepPipeline, XdpActuator,
+    ConflictDomainLockTable, ContainmentLeaseRecord, DeduplicationStore, DurableContainmentJournal,
+    DurablePepReplayStore, LeaseState, PendingChallenges, TargetPepPipeline, XdpActuator,
     DEFAULT_BPF_LSM_LINK_PIN_PATH, DEFAULT_BPF_LSM_MAP_PIN_PATH,
 };
 use prost::Message;
+use serde::Deserialize;
+
+const MAX_IPC_FRAME_BYTES: usize = 1_048_576;
 
 fn print_help() {
     println!("K-ARGUS Zone 3E Target Policy Enforcement Point (PEP) Daemon (UID 10003)");
@@ -45,6 +47,14 @@ fn print_help() {
     println!("  --xdp-interface <IFACE>  Use a verified, pre-attached XDP datapath for signed CIDR scopes");
     println!("  --bpf-map <PATH>         Pinned BPF LSM denial map (pair with --bpf-link)");
     println!("  --bpf-link <PATH>        Pinned BPF LSM link using the selected denial map");
+    println!(
+        "  --node-mode              Refuse BPF LSM pins and never open the shared map descriptor"
+    );
+    println!("  --owner-manifest <PATH>  Run one shared-map owner with per-node signed PEP workers (Linux only)");
+    println!("                           schema v1: host_boot_uuid plus unique nodes with peer_uid, relative_cgroup_path, cgroup_id, state_dir, authority_public_key");
+    println!(
+        "  --owner-socket <PATH>    In --node-mode, proxy bounded requests to the shared owner UDS"
+    );
     println!("  --deny-network-release   Locally veto signed exact-prefix NETWORK_RELEASE actions (default: allowed)");
     println!(
         "  --deny-bpf-release       Locally veto signed BPF_LSM_RELEASE actions (default: allowed)"
@@ -160,29 +170,697 @@ fn resolve_verified_cgroup_handle(
     ))
 }
 
+/// Per-node mutable pipeline state. A future same-kernel map owner can create
+/// one worker per registered node and pass the same cloned actuator to each;
+/// each worker retains distinct conflict, deduplication, and audit state.
+struct PepPipelineWorker {
+    node_id: String,
+    state_dir: PathBuf,
+    profile: PepAdmissionProfile,
+    conflict_table: ConflictDomainLockTable,
+    dedup_store: DeduplicationStore,
+    audit_logger: AuditLogger,
+    bpf_actuator: BpfLsmActuator,
+    xdp_actuator: Option<XdpActuator>,
+    replay_tracker: DurablePepReplayStore,
+    containment_journal: DurableContainmentJournal,
+    pending_challenges: PendingChallenges,
+}
+
+#[derive(Clone)]
+struct PepAdmissionProfile {
+    boot_uuid: [u8; 16],
+    authority_public_key: [u8; 32],
+    dry_run_mode: bool,
+    is_essential_service: bool,
+    allow_network_release: bool,
+    allow_bpf_release: bool,
+    allow_management_plane_override: bool,
+    target_incarnation_epoch: u64,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerManifest {
+    schema_version: u8,
+    host_boot_uuid: String,
+    nodes: Vec<OwnerManifestNode>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerManifestNode {
+    node_id: String,
+    peer_uid: u32,
+    relative_cgroup_path: String,
+    cgroup_id: u64,
+    state_dir: PathBuf,
+    authority_public_key: String,
+}
+
+struct OwnerNode {
+    worker: PepPipelineWorker,
+    peer_uid: u32,
+    binding: Option<OwnerBinding>,
+    _pinned_leaf: Option<PinnedCgroupHandle>,
+}
+
+#[derive(Clone)]
+struct OwnerBinding {
+    peer_uid: u32,
+    relative_cgroup_path: String,
+    cgroup_id: u64,
+    boot_uuid: [u8; 16],
+}
+
+#[derive(Clone, Copy)]
+struct PeerCredentials {
+    pid: Option<u32>,
+    uid: u32,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_canonical_boot_uuid(value: &str) -> io::Result<[u8; 16]> {
+    if value.len() != 36
+        || value.bytes().enumerate().any(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte != b'-'
+            } else {
+                !byte.is_ascii_hexdigit() || byte.is_ascii_uppercase()
+            }
+        })
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "owner manifest boot UUID must be canonical lowercase UUID",
+        ));
+    }
+    let compact: String = value.chars().filter(|c| *c != '-').collect();
+    let mut result = [0; 16];
+    for (index, pair) in compact.as_bytes().chunks_exact(2).enumerate() {
+        result[index] = (hex_byte(pair[0])? << 4) | hex_byte(pair[1])?;
+    }
+    if result == [0; 16] {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "zero boot UUID"));
+    }
+    Ok(result)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hex_byte(value: u8) -> io::Result<u8> {
+    match value {
+        b'0'..=b'9' => Ok(value - b'0'),
+        b'a'..=b'f' => Ok(value - b'a' + 10),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid hex byte",
+        )),
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn owner_node_id_valid(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && value != "."
+        && value != ".."
+}
+
+fn load_owner_nodes(
+    manifest_path: &Path,
+    cgroup_root: &Path,
+    shared_bpf_actuator: &BpfLsmActuator,
+    allow_in_memory_audit: bool,
+    profile_options: &PepAdmissionProfile,
+) -> io::Result<Vec<OwnerNode>> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            manifest_path,
+            cgroup_root,
+            shared_bpf_actuator,
+            allow_in_memory_audit,
+            profile_options,
+        );
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "shared map owner mode requires Linux",
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Read;
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        const MAX_OWNER_MANIFEST_BYTES: u64 = 64 * 1024;
+        if allow_in_memory_audit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "shared owner mode requires durable per-node audit state",
+            ));
+        }
+        validate_root_owned_path_parents(manifest_path)?;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+            .open(manifest_path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+            || metadata.len() == 0
+            || metadata.len() > MAX_OWNER_MANIFEST_BYTES
+        {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "owner manifest must be a bounded root-owned regular file not writable by group or others"));
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(MAX_OWNER_MANIFEST_BYTES + 1)
+            .read_to_end(&mut bytes)?;
+        validate_root_owned_path_parents(manifest_path)?;
+        let manifest: OwnerManifest = serde_json::from_slice(&bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        if manifest.schema_version != 1 || manifest.nodes.is_empty() || manifest.nodes.len() > 10 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid owner manifest schema or node count",
+            ));
+        }
+        let boot = parse_canonical_boot_uuid(&manifest.host_boot_uuid)?;
+        if read_local_boot_uuid()? != boot {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "owner manifest boot UUID differs from running kernel",
+            ));
+        }
+        let mut prepared = Vec::with_capacity(manifest.nodes.len());
+        for entry in manifest.nodes {
+            validate_relative_cgroup_path(&entry.relative_cgroup_path)?;
+            let authority_public_key =
+                decode_hex_32(&entry.authority_public_key).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "owner authority key must be 32-byte hex",
+                    )
+                })?;
+            let state_dir_metadata = fs::symlink_metadata(&entry.state_dir)?;
+            let canonical_state_dir = fs::canonicalize(&entry.state_dir)?;
+            if !owner_node_id_valid(&entry.node_id)
+                || entry.peer_uid == 0
+                || entry.cgroup_id == 0
+                || !entry.state_dir.is_absolute()
+                || entry
+                    .state_dir
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir))
+                || !state_dir_metadata.is_dir()
+                || state_dir_metadata.file_type().is_symlink()
+                || state_dir_metadata.uid() != unsafe { libc::geteuid() }
+                || state_dir_metadata.mode() & 0o077 != 0
+                || canonical_state_dir != entry.state_dir
+                || prepared.iter().any(
+                    |(prior, _, prior_dev, prior_ino, prior_key): &(
+                        OwnerManifestNode,
+                        PinnedCgroupHandle,
+                        u64,
+                        u64,
+                        [u8; 32],
+                    )| {
+                        prior.peer_uid == entry.peer_uid
+                            || prior.cgroup_id == entry.cgroup_id
+                            || prior.node_id == entry.node_id
+                            || *prior_key == authority_public_key
+                            || prior.state_dir == entry.state_dir
+                            || (*prior_dev == state_dir_metadata.dev()
+                                && *prior_ino == state_dir_metadata.ino())
+                            || path_is_within_leaf(
+                                &prior.relative_cgroup_path,
+                                &entry.relative_cgroup_path,
+                            )
+                            || path_is_within_leaf(
+                                &entry.relative_cgroup_path,
+                                &prior.relative_cgroup_path,
+                            )
+                    },
+                )
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "owner nodes require canonical service-private state directories and disjoint unique IDs, UIDs, and cgroup subtrees"));
+            }
+            let pinned_leaf = resolve_verified_cgroup_handle(
+                cgroup_root,
+                &entry.relative_cgroup_path,
+                entry.cgroup_id,
+            )?;
+            prepared.push((
+                entry,
+                pinned_leaf,
+                state_dir_metadata.dev(),
+                state_dir_metadata.ino(),
+                authority_public_key,
+            ));
+        }
+        let mut nodes = Vec::with_capacity(prepared.len());
+        for (entry, pinned_leaf, _, _, authority_public_key) in prepared {
+            let mut profile = profile_options.clone();
+            profile.boot_uuid = boot;
+            profile.authority_public_key = authority_public_key;
+            let worker = PepPipelineWorker::new(
+                entry.node_id,
+                &entry.state_dir.join("audit.wal"),
+                allow_in_memory_audit,
+                shared_bpf_actuator.clone(),
+                None,
+                profile,
+            )?;
+            nodes.push(OwnerNode {
+                worker,
+                peer_uid: entry.peer_uid,
+                binding: Some(OwnerBinding {
+                    peer_uid: entry.peer_uid,
+                    relative_cgroup_path: entry.relative_cgroup_path,
+                    cgroup_id: entry.cgroup_id,
+                    boot_uuid: boot,
+                }),
+                _pinned_leaf: Some(pinned_leaf),
+            });
+        }
+        Ok(nodes)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn validate_root_owned_path_parents(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "owner manifest path must be absolute without parent traversal",
+        ));
+    }
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "owner manifest has no parent")
+    })?;
+    let mut current = PathBuf::from("/");
+    for component in parent.components().skip(1) {
+        current.push(component);
+        let metadata = fs::symlink_metadata(&current)?;
+        if !metadata.is_dir()
+            || metadata.file_type().is_symlink()
+            || metadata.uid() != 0
+            || metadata.mode() & 0o022 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "owner manifest parent directories must be root-owned and not group/world writable",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn validate_relative_cgroup_path(value: &str) -> io::Result<()> {
+    let path = Path::new(value);
+    if value.is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "cgroup path must be relative and contain only normal components",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod owner_binding_tests {
+    use super::{
+        map_owner_action_allowed, owner_node_id_valid, parse_canonical_boot_uuid,
+        path_is_within_leaf, validate_relative_cgroup_path,
+    };
+
+    #[test]
+    fn owner_manifest_identity_and_paths_are_unambiguous() {
+        assert!(owner_node_id_valid("node-10"));
+        assert!(!owner_node_id_valid("../node-1"));
+        assert!(parse_canonical_boot_uuid("00112233-4455-6677-8899-aabbccddeeff").is_ok());
+        assert!(parse_canonical_boot_uuid("00112233445566778899aabbccddeeff").is_err());
+        assert!(validate_relative_cgroup_path("kargus-d2/run/node-1").is_ok());
+        assert!(validate_relative_cgroup_path("kargus-d2/../node-1").is_err());
+    }
+
+    #[test]
+    fn owner_leaf_matches_itself_and_descendants_only() {
+        assert!(path_is_within_leaf(
+            "kargus-d2/run/node-1",
+            "kargus-d2/run/node-1"
+        ));
+        assert!(path_is_within_leaf(
+            "kargus-d2/run/node-1/workload-a",
+            "kargus-d2/run/node-1"
+        ));
+        assert!(!path_is_within_leaf(
+            "kargus-d2/run/node-10",
+            "kargus-d2/run/node-1"
+        ));
+        assert!(!path_is_within_leaf(
+            "kargus-d2/run/node-2",
+            "kargus-d2/run/node-1"
+        ));
+    }
+
+    #[test]
+    fn shared_map_owner_rejects_non_map_actions() {
+        use kargus_common::ContainmentActionType as Action;
+        assert!(map_owner_action_allowed(Action::ActionTypeBpfLsmBlock));
+        assert!(map_owner_action_allowed(Action::ActionTypeBpfLsmRelease));
+        assert!(!map_owner_action_allowed(Action::ActionTypeCgroupFreeze));
+        assert!(!map_owner_action_allowed(Action::ActionTypeNetworkIsolate));
+        assert!(!map_owner_action_allowed(Action::ActionTypeNetworkRelease));
+    }
+}
+
+#[cfg(test)]
+mod owner_proxy_tests {
+    use super::{
+        peer_credentials, read_bounded_frame, relay_framed_message, verify_owner_server_uid,
+        verify_peer_credentials, PeerCredentials, MAX_IPC_FRAME_BYTES,
+    };
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::thread;
+
+    #[test]
+    fn proxy_relays_single_request_and_owner_response_bytes_unchanged() {
+        let (mut proxy_client, mut caller) = UnixStream::pair().unwrap();
+        let (mut proxy_owner, mut owner) = UnixStream::pair().unwrap();
+        let request = b"signed-envelope-and-pop".to_vec();
+        let response = b"owner-outcome-confirmation-latency-audit".to_vec();
+        let request_for_owner = request.clone();
+        let response_for_owner = response.clone();
+        let owner_thread = thread::spawn(move || {
+            let (request_len, observed_request) = read_bounded_frame(&mut owner).unwrap();
+            assert_eq!(
+                u32::from_be_bytes(request_len) as usize,
+                request_for_owner.len()
+            );
+            assert_eq!(observed_request, request_for_owner);
+            let response_len = (response_for_owner.len() as u32).to_be_bytes();
+            owner.write_all(&response_len).unwrap();
+            owner.write_all(&response_for_owner).unwrap();
+            owner.flush().unwrap();
+        });
+
+        let request_len = (request.len() as u32).to_be_bytes();
+        caller.write_all(&request_len).unwrap();
+        caller.write_all(&request).unwrap();
+        relay_framed_message(&mut proxy_client, &mut proxy_owner).unwrap();
+        let (response_len, observed_response) = read_bounded_frame(&mut caller).unwrap();
+        assert_eq!(u32::from_be_bytes(response_len) as usize, response.len());
+        assert_eq!(observed_response, response);
+        owner_thread.join().unwrap();
+    }
+
+    #[test]
+    fn proxy_forwards_challenge_to_owner_and_returns_owner_nonce() {
+        let (mut proxy_client, mut caller) = UnixStream::pair().unwrap();
+        let (mut proxy_owner, mut owner) = UnixStream::pair().unwrap();
+        let nonce = [0x5au8; 16];
+        let owner_thread = thread::spawn(move || {
+            let (request_len, request) = read_bounded_frame(&mut owner).unwrap();
+            assert_eq!(u32::from_be_bytes(request_len), 1);
+            assert_eq!(request, [0x01]);
+            owner
+                .write_all(&(nonce.len() as u32).to_be_bytes())
+                .unwrap();
+            owner.write_all(&nonce).unwrap();
+            owner.flush().unwrap();
+        });
+        caller.write_all(&1u32.to_be_bytes()).unwrap();
+        caller.write_all(&[0x01]).unwrap();
+        relay_framed_message(&mut proxy_client, &mut proxy_owner).unwrap();
+        let (response_len, response) = read_bounded_frame(&mut caller).unwrap();
+        assert_eq!(u32::from_be_bytes(response_len), 16);
+        assert_eq!(response, nonce);
+        owner_thread.join().unwrap();
+    }
+
+    #[test]
+    fn proxy_rejects_partial_and_oversized_frames() {
+        let (mut proxy, mut caller) = UnixStream::pair().unwrap();
+        let (_owner_proxy, mut owner) = UnixStream::pair().unwrap();
+        caller.write_all(&[0, 0]).unwrap();
+        caller.shutdown(std::net::Shutdown::Write).unwrap();
+        assert!(relay_framed_message(&mut proxy, &mut owner).is_err());
+
+        let (mut proxy, mut caller) = UnixStream::pair().unwrap();
+        let (_owner_proxy, mut owner) = UnixStream::pair().unwrap();
+        caller
+            .write_all(&((MAX_IPC_FRAME_BYTES as u32) + 1).to_be_bytes())
+            .unwrap();
+        assert_eq!(
+            relay_framed_message(&mut proxy, &mut owner)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn proxy_checks_both_local_client_and_owner_server_uids() {
+        let (client, _peer) = UnixStream::pair().unwrap();
+        let peer = peer_credentials(&client).unwrap();
+        let current_uid = unsafe { libc::geteuid() };
+        verify_peer_credentials(&client, current_uid).unwrap();
+        assert!(verify_peer_credentials(&client, current_uid.wrapping_add(1)).is_err());
+        verify_owner_server_uid(
+            PeerCredentials {
+                pid: Some(1234),
+                uid: 0,
+            },
+            0,
+        )
+        .unwrap();
+        let unexpected_owner_uid = if peer.uid == 0 { 1 } else { 0 };
+        assert!(verify_owner_server_uid(peer, unexpected_owner_uid).is_err());
+    }
+}
+
+impl PepPipelineWorker {
+    fn new(
+        node_id: String,
+        audit_path: &Path,
+        allow_in_memory_audit: bool,
+        bpf_actuator: BpfLsmActuator,
+        xdp_actuator: Option<XdpActuator>,
+        profile: PepAdmissionProfile,
+    ) -> io::Result<Self> {
+        let state_dir = audit_path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "audit path has no parent")
+        })?;
+        let replay_tracker = DurablePepReplayStore::open(state_dir)?;
+        let audit_logger = match AuditLogger::open(node_id.clone(), audit_path) {
+            Ok(logger) => logger,
+            Err(error) if allow_in_memory_audit => {
+                eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger (--allow-in-memory-audit enabled).", audit_path.display(), error);
+                AuditLogger::new(node_id.clone())
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!(
+                        "FATAL: Failed to initialize durable audit ledger at {}: {}",
+                        audit_path.display(),
+                        error
+                    ),
+                ));
+            }
+        };
+        let journal_path = audit_path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "audit path has no parent"))?
+            .join("containment_journal.wal");
+        let containment_journal = DurableContainmentJournal::open(journal_path)?;
+        Ok(Self::with_components(
+            node_id,
+            state_dir.to_path_buf(),
+            profile,
+            audit_logger,
+            bpf_actuator,
+            xdp_actuator,
+            replay_tracker,
+            containment_journal,
+        ))
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "Each worker owns its explicit isolated admission and persistence dependencies")]
+    fn with_components(
+        node_id: String,
+        state_dir: PathBuf,
+        profile: PepAdmissionProfile,
+        audit_logger: AuditLogger,
+        bpf_actuator: BpfLsmActuator,
+        xdp_actuator: Option<XdpActuator>,
+        replay_tracker: DurablePepReplayStore,
+        containment_journal: DurableContainmentJournal,
+    ) -> Self {
+        Self {
+            node_id,
+            state_dir,
+            profile,
+            conflict_table: ConflictDomainLockTable::new(),
+            dedup_store: DeduplicationStore::new(4096),
+            audit_logger,
+            bpf_actuator,
+            xdp_actuator,
+            replay_tracker,
+            containment_journal,
+            pending_challenges: PendingChallenges::new(1024),
+        }
+    }
+}
+
+fn admission_context<'a>(
+    profile: &'a PepAdmissionProfile,
+    bpf_actuator: &BpfLsmActuator,
+) -> io::Result<AdmissionContext<'a>> {
+    let now_ns = try_monotonic_now_ns()?;
+    let now_wall_unix_ns = try_wall_clock_now_ns()?;
+    let clock_assessment = Some(
+        kargus_common::clock::ClockQualityAssessor::assess_clock(
+            &kargus_common::clock::SystemClockQualityAssessor,
+        )
+        .unwrap_or(kargus_common::clock::ClockAssessment {
+            wall_unix_ns: now_wall_unix_ns,
+            monotonic_ns: now_ns,
+            boottime_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
+            uncertainty_ns: u64::MAX,
+            sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
+        }),
+    );
+    Ok(AdmissionContext {
+        local_boot_uuid: profile.boot_uuid,
+        local_cgroup_uuid: [0u8; 16],
+        local_pidfd_birth_nsec: 0,
+        local_host_pid: 0,
+        local_mnt_ns_id: 0,
+        min_policy_epoch: 1,
+        current_topology_epoch: 1,
+        current_time_ns: now_ns,
+        presenter_execution_time_ns: None,
+        current_wall_time_unix_ns: now_wall_unix_ns,
+        key_lifecycle_time_unix_sec: now_wall_unix_ns / 1_000_000_000,
+        authority_public_key: &profile.authority_public_key,
+        key_ring: None,
+        dry_run_mode: profile.dry_run_mode,
+        actuator_ready: bpf_actuator.verify_attachment()
+            || (profile.dry_run_mode
+                && std::env::var("KARGUS_ACTUATOR_READY")
+                    .map(|value| value == "1")
+                    .unwrap_or(false)),
+        active_affected_nodes: 0,
+        is_essential_service: profile.is_essential_service,
+        allow_network_release: profile.allow_network_release,
+        allow_bpf_release: profile.allow_bpf_release,
+        allow_management_plane_override: profile.allow_management_plane_override,
+        clock_assessment,
+        pending_challenge_nonce: None,
+        challenge_issued_boottime_ns: None,
+        challenge_ttl_ms: None,
+        local_target_incarnation_epoch: profile.target_incarnation_epoch,
+        expected_consequence_cert_hash: None,
+        require_consequence_certificate: false,
+    })
+}
+
+#[cfg(test)]
+mod pep_pipeline_worker_tests {
+    use super::{PepAdmissionProfile, PepPipelineWorker};
+    use kargus_pep::BpfLsmActuator;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn worker(node: &str) -> (PepPipelineWorker, std::path::PathBuf) {
+        let path =
+            std::env::temp_dir().join(format!("kargus-pep-worker-{}-{node}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let profile = PepAdmissionProfile {
+            boot_uuid: [1; 16],
+            authority_public_key: [2; 32],
+            dry_run_mode: true,
+            is_essential_service: false,
+            allow_network_release: false,
+            allow_bpf_release: false,
+            allow_management_plane_override: false,
+            target_incarnation_epoch: 1,
+        };
+        let worker = PepPipelineWorker::new(
+            node.into(),
+            &path.join("audit.wal"),
+            false,
+            BpfLsmActuator::new(),
+            None,
+            profile,
+        )
+        .unwrap();
+        (worker, path)
+    }
+
+    #[test]
+    fn prepared_workers_isolate_runtime_state_and_open_durable_replay() {
+        let (node_a, path_a) = worker("node-a");
+        let (node_b, path_b) = worker("node-b");
+
+        assert!(node_a.conflict_table.try_acquire("target", 1).is_ok());
+        assert!(node_b.conflict_table.try_acquire("target", 1).is_ok());
+        assert!(node_a.conflict_table.try_acquire("target", 2).is_err());
+        assert_eq!(node_a.profile.authority_public_key, [2; 32]);
+        assert_eq!(node_b.profile.authority_public_key, [2; 32]);
+        assert_ne!(node_a.state_dir, node_b.state_dir);
+        assert!(node_a.replay_tracker.tracked_targets() == 0);
+        assert!(node_b.replay_tracker.tracked_targets() == 0);
+        drop((node_a, node_b));
+        std::fs::remove_dir_all(path_a).unwrap();
+        std::fs::remove_dir_all(path_b).unwrap();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_client(
     mut stream: UnixStream,
-    pipeline: &mut TargetPepPipeline,
-    replay_tracker: &mut DurablePepReplayStore,
-    containment_journal: &mut DurableContainmentJournal,
-    admission_ctx: &AdmissionContext,
+    worker: &mut PepPipelineWorker,
     cgroup_root: &Path,
     allowed_uid: u32,
-    pending_challenges: &mut PendingChallenges,
+    owner_binding: Option<&OwnerBinding>,
 ) -> io::Result<()> {
     // A connected local peer must not hold the single-threaded reference
     // monitor indefinitely by sending a partial frame or refusing to read.
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let peer_uid = verify_peer_uid(&stream, allowed_uid)?;
+    let peer = verify_peer_credentials(&stream, allowed_uid)?;
+    let peer_uid = peer.uid;
+    if let Some(binding) = owner_binding {
+        verify_owner_peer(peer, binding, cgroup_root)?;
+    }
     // Read 4-byte length prefix
     let mut len_buf = [0u8; 4];
     if stream.read_exact(&mut len_buf).is_err() {
         return Ok(());
     }
     let msg_len = u32::from_be_bytes(len_buf) as usize;
-    if msg_len == 0 || msg_len > 1_048_576 {
+    if msg_len == 0 || msg_len > MAX_IPC_FRAME_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "Capability envelope exceeds maximum allowed size (1 MB)",
@@ -195,7 +873,10 @@ fn handle_client(
     // Handle CHALLENGE_REQUEST opcode (0x01) (VULN-19, INV-AUTH-11)
     if msg_len == 1 && payload[0] == 0x01 {
         let challenge = TargetPepPipeline::issue_challenge(2000)?;
-        match pending_challenges.insert_with_client(challenge.nonce, challenge, peer_uid) {
+        match worker
+            .pending_challenges
+            .insert_with_client(challenge.nonce, challenge, peer_uid)
+        {
             Ok(()) => {
                 let resp_len = (16u32).to_be_bytes();
                 stream.write_all(&resp_len)?;
@@ -255,6 +936,16 @@ fn handle_client(
         )
     })?;
 
+    if let Some(binding) = owner_binding {
+        verify_owner_target(binding, &token, cgroup_root)?;
+        if !map_owner_action_allowed(token.action_type()) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "shared map owner only accepts BPF LSM block/release capabilities",
+            ));
+        }
+    }
+
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
     let key_lifecycle_time_unix_sec = now_wall_unix_ns / 1_000_000_000;
@@ -263,38 +954,40 @@ fn handle_client(
     let proposal_id = format!("prop-{}", &token.capability_id);
 
     // Refresh admission context with exact current timestamp per request (Fixes Frozen Timestamp DoS / Replay)
-    let mut request_admission_ctx = admission_ctx.clone();
-    request_admission_ctx.current_time_ns = now_ns;
-    request_admission_ctx.presenter_execution_time_ns = presenter_execution_time_ns;
-    request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
-    request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
-    if let Ok(fresh_clock) = kargus_common::clock::ClockQualityAssessor::assess_clock(
-        &kargus_common::clock::SystemClockQualityAssessor,
-    ) {
-        request_admission_ctx.clock_assessment = Some(fresh_clock);
-    } else {
-        request_admission_ctx.clock_assessment = Some(kargus_common::clock::ClockAssessment {
-            wall_unix_ns: now_wall_unix_ns,
-            monotonic_ns: now_ns,
-            boottime_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
-            uncertainty_ns: u64::MAX,
-            sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
-        });
-    }
-
     // Zero-Clock Target Challenge verification binding (VULN-19, INV-AUTH-11)
+    let mut pending_challenge = None;
     if !token.target_challenge_nonce.is_empty() && token.target_challenge_nonce.len() == 16 {
         let mut nonce_arr = [0u8; 16];
         nonce_arr.copy_from_slice(&token.target_challenge_nonce);
         let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_ns);
-        pending_challenges.retain(|_, c| c.is_fresh(now_boot));
-        if let Some(challenge) = pending_challenges.remove(&nonce_arr) {
-            request_admission_ctx.pending_challenge_nonce = Some(challenge.nonce);
-            request_admission_ctx.challenge_issued_boottime_ns = Some(challenge.issued_boottime_ns);
-            request_admission_ctx.challenge_ttl_ms = Some(challenge.ttl_ms);
-        }
+        worker
+            .pending_challenges
+            .retain(|_, c| c.is_fresh(now_boot));
+        pending_challenge = worker.pending_challenges.remove(&nonce_arr);
     }
 
+    let mut request_admission_ctx = admission_context(&worker.profile, &worker.bpf_actuator)?;
+    request_admission_ctx.presenter_execution_time_ns = presenter_execution_time_ns;
+    request_admission_ctx.pending_challenge_nonce = pending_challenge.as_ref().map(|c| c.nonce);
+    request_admission_ctx.challenge_issued_boottime_ns =
+        pending_challenge.as_ref().map(|c| c.issued_boottime_ns);
+    request_admission_ctx.challenge_ttl_ms = pending_challenge.as_ref().map(|c| c.ttl_ms);
+    request_admission_ctx.current_time_ns = now_ns;
+    request_admission_ctx.current_wall_time_unix_ns = now_wall_unix_ns;
+    request_admission_ctx.key_lifecycle_time_unix_sec = key_lifecycle_time_unix_sec;
+    let mut pipeline = TargetPepPipeline::new(
+        &worker.conflict_table,
+        &worker.dedup_store,
+        &mut worker.audit_logger,
+        &worker.bpf_actuator,
+    );
+    if let Some(ref actuator) = worker.xdp_actuator {
+        pipeline = pipeline.with_xdp_actuator(actuator);
+    }
+    if let Some(binding) = owner_binding {
+        verify_owner_peer(peer_credentials(&stream)?, binding, cgroup_root)?;
+        verify_owner_target(binding, &token, cgroup_root)?;
+    }
     let mut result = pipeline.execute_containment(
         audit_id,
         proposal_id,
@@ -302,7 +995,7 @@ fn handle_client(
         &token,
         proof_of_possession_sig.as_deref(),
         presenter_pubkey.as_ref(),
-        replay_tracker,
+        &mut worker.replay_tracker,
         &request_admission_ctx,
         cgroup_root,
     );
@@ -311,28 +1004,33 @@ fn handle_client(
     // Finding 4 & Finding 5: Durably commit freeze lease to disk BEFORE transmitting success response over UDS.
     // If commit fails, fail closed (do NOT return success).
     if result.outcome == ExecutionOutcome::AdmittedAndEnforced {
-        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32 {
+        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32
+        {
             if let Some(target) = token.target_process.as_ref() {
                 if let Some(validity) = token.validity.as_ref() {
                     let cgroup_id = parse_cgroup_id(&target.cgroup_uuid).unwrap_or(0);
                     let canonical_path =
                         resolve_canonical_cgroup_path(target.host_pid, &target.cgroup_uuid);
-                    let commit_res = containment_journal.commit_lease(ContainmentLeaseRecord {
-                        lease_id: token.capability_id.clone(),
-                        cgroup_id,
-                        cgroup_path: canonical_path,
-                        target_pid: target.host_pid,
-                        admitted_action: token.action_type,
-                        authorized_undo_action:
-                            kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32,
-                        created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
-                        lease_valid_until_unix_ns: validity.not_after_ns,
-                        pep_pid: std::process::id(),
-                        pep_incarnation_epoch:
-                            request_admission_ctx.local_target_incarnation_epoch,
-                        state: LeaseState::Active,
-                        failure_reason: None,
-                    });
+                    let commit_res =
+                        worker
+                            .containment_journal
+                            .commit_lease(ContainmentLeaseRecord {
+                                lease_id: token.capability_id.clone(),
+                                cgroup_id,
+                                cgroup_path: canonical_path,
+                                target_pid: target.host_pid,
+                                admitted_action: token.action_type,
+                                authorized_undo_action:
+                                    kargus_common::ContainmentActionType::ActionTypeCgroupThaw
+                                        as i32,
+                                created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
+                                lease_valid_until_unix_ns: validity.not_after_ns,
+                                pep_pid: std::process::id(),
+                                pep_incarnation_epoch: request_admission_ctx
+                                    .local_target_incarnation_epoch,
+                                state: LeaseState::Active,
+                                failure_reason: None,
+                            });
                     if let Err(e) = commit_res {
                         eprintln!(
                             "[PEP] Durable lease commit failed for capability {}: {}. Failing closed.",
@@ -343,8 +1041,10 @@ fn handle_client(
                     }
                 }
             }
-        } else if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32 {
-            if let Err(e) = containment_journal.update_lease_state(
+        } else if token.action_type
+            == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32
+        {
+            if let Err(e) = worker.containment_journal.update_lease_state(
                 &token.capability_id,
                 LeaseState::ReleasedNormally,
                 None,
@@ -385,7 +1085,7 @@ fn handle_client(
     Ok(())
 }
 
-fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
+fn peer_credentials(stream: &UnixStream) -> io::Result<PeerCredentials> {
     #[cfg(target_os = "linux")]
     {
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -402,13 +1102,10 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
         if result != 0 || len as usize != std::mem::size_of::<libc::ucred>() {
             return Err(io::Error::last_os_error());
         }
-        if cred.uid != allowed_uid {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "UDS peer UID is not authorized",
-            ));
-        }
-        Ok(cred.uid)
+        Ok(PeerCredentials {
+            pid: (cred.pid > 1).then_some(cred.pid as u32),
+            uid: cred.uid,
+        })
     }
     #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd"))]
     {
@@ -418,13 +1115,10 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
         if result != 0 {
             return Err(io::Error::last_os_error());
         }
-        if euid != allowed_uid {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "UDS peer UID is not authorized",
-            ));
-        }
-        Ok(euid)
+        Ok(PeerCredentials {
+            pid: None,
+            uid: euid,
+        })
     }
     #[cfg(not(any(
         target_os = "linux",
@@ -433,12 +1127,337 @@ fn verify_peer_uid(stream: &UnixStream, allowed_uid: u32) -> io::Result<u32> {
         target_os = "openbsd"
     )))]
     {
-        let _ = (stream, allowed_uid);
+        let _ = stream;
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "secure peer credential validation is required",
         ))
     }
+}
+
+fn verify_peer_credentials(stream: &UnixStream, allowed_uid: u32) -> io::Result<PeerCredentials> {
+    let peer = peer_credentials(stream)?;
+    if peer.uid != allowed_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "UDS peer UID is not authorized",
+        ));
+    }
+    Ok(peer)
+}
+
+fn verify_owner_server_uid(peer: PeerCredentials, expected_uid: u32) -> io::Result<()> {
+    if peer.uid != expected_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "owner UDS server UID is not authorized",
+        ));
+    }
+    Ok(())
+}
+
+fn read_bounded_frame(stream: &mut UnixStream) -> io::Result<([u8; 4], Vec<u8>)> {
+    let mut len_bytes = [0u8; 4];
+    stream.read_exact(&mut len_bytes)?;
+    let len = u32::from_be_bytes(len_bytes) as usize;
+    if len == 0 || len > MAX_IPC_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "IPC frame length is outside the allowed bound",
+        ));
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload)?;
+    Ok((len_bytes, payload))
+}
+
+fn relay_framed_message(client: &mut UnixStream, owner: &mut UnixStream) -> io::Result<()> {
+    let (request_len, request_payload) = read_bounded_frame(client)?;
+    owner.write_all(&request_len)?;
+    owner.write_all(&request_payload)?;
+    owner.flush()?;
+
+    let (response_len, response_payload) = read_bounded_frame(owner)?;
+    client.write_all(&response_len)?;
+    client.write_all(&response_payload)?;
+    client.flush()
+}
+
+fn validate_owner_socket_endpoint(path: &Path) -> io::Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "owner socket proxy mode requires Linux",
+        ))
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        validate_root_owned_path_parents(path)?;
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.file_type().is_symlink()
+            || !metadata.file_type().is_socket()
+            || metadata.uid() != 0
+            || metadata.mode() & 0o002 != 0
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "owner socket must be a root-owned Unix socket in a protected directory",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn relay_to_owner(
+    client: &mut UnixStream,
+    owner_path: &Path,
+    expected_owner_uid: u32,
+) -> io::Result<()> {
+    validate_owner_socket_endpoint(owner_path)?;
+    let mut owner = UnixStream::connect(owner_path)?;
+    owner.set_read_timeout(Some(Duration::from_secs(2)))?;
+    owner.set_write_timeout(Some(Duration::from_secs(2)))?;
+    verify_owner_server_uid(peer_credentials(&owner)?, expected_owner_uid)?;
+    relay_framed_message(client, &mut owner)
+}
+
+fn handle_node_proxy_client(
+    mut stream: UnixStream,
+    allowed_client_uid: u32,
+    owner_socket: &Path,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    verify_peer_credentials(&stream, allowed_client_uid)?;
+    relay_to_owner(&mut stream, owner_socket, 0)
+}
+
+fn run_node_proxy_daemon(
+    socket_path: &Path,
+    owner_socket: &Path,
+    allowed_client_uid: u32,
+) -> io::Result<()> {
+    validate_owner_socket_endpoint(owner_socket)?;
+    let parent = socket_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let parent_meta = fs::symlink_metadata(parent)?;
+    if parent_meta.file_type().is_symlink()
+        || parent_meta.uid() != unsafe { libc::geteuid() }
+        || parent_meta.permissions().mode() & 0o022 != 0
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing unsafe node PEP proxy socket directory",
+        ));
+    }
+    if socket_path.exists() {
+        let metadata = fs::symlink_metadata(socket_path)?;
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_socket() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to unlink non-socket node PEP path",
+            ));
+        }
+        fs::remove_file(socket_path)?;
+    }
+
+    let listener = UnixListener::bind(socket_path)?;
+    fs::set_permissions(socket_path, fs::Permissions::from_mode(0o660))?;
+    println!(
+        "[IPC] Node PEP proxy listening at {}",
+        socket_path.display()
+    );
+    PEP_RUNNING.store(true, Ordering::SeqCst);
+    install_signal_handlers();
+    listener.set_nonblocking(true)?;
+    while PEP_RUNNING.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _addr)) => {
+                let _ = stream.set_nonblocking(false);
+                if let Err(error) =
+                    handle_node_proxy_client(stream, allowed_client_uid, owner_socket)
+                {
+                    let code = if error.kind() == io::ErrorKind::PermissionDenied {
+                        "PERMISSION_DENIED"
+                    } else {
+                        "OWNER_UNAVAILABLE_OR_INVALID_FRAME"
+                    };
+                    eprintln!("[IPC] Node PEP proxy request refused: {code}");
+                }
+            }
+            Err(ref error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => eprintln!("[IPC] Node PEP proxy accept error: {}", error.kind()),
+        }
+    }
+    if socket_path.exists() {
+        let _ = fs::remove_file(socket_path);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn live_process_identity(pid: u32) -> io::Result<(String, u32)> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let pidfd_raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    if pidfd_raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd_raw as i32) };
+    let mut pollfd = libc::pollfd {
+        fd: pidfd.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    if unsafe { libc::poll(&mut pollfd, 1, 0) } != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERCRED process exited during owner validation",
+        ));
+    }
+    let contents = fs::read_to_string(format!("/proc/{pid}/cgroup"))?;
+    let observed = contents
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "peer has no unified cgroup entry",
+            )
+        })?;
+    let normalized = observed.trim().trim_start_matches('/');
+    validate_relative_cgroup_path(normalized)?;
+    let status = fs::read_to_string(format!("/proc/{pid}/status"))?;
+    let effective_uid = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .and_then(|uids| uids.split_whitespace().nth(1))
+        .and_then(|uid| uid.parse::<u32>().ok())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cannot read process effective UID",
+            )
+        })?;
+    if unsafe { libc::poll(&mut pollfd, 1, 0) } != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERCRED process exited during owner validation",
+        ));
+    }
+    Ok((normalized.to_owned(), effective_uid))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn live_process_identity(_pid: u32) -> io::Result<(String, u32)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "owner peer binding requires Linux",
+    ))
+}
+
+fn path_is_within_leaf(relative_path: &str, leaf_path: &str) -> bool {
+    relative_path == leaf_path
+        || relative_path
+            .strip_prefix(leaf_path)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+fn map_owner_action_allowed(action: kargus_common::ContainmentActionType) -> bool {
+    matches!(
+        action,
+        kargus_common::ContainmentActionType::ActionTypeBpfLsmBlock
+            | kargus_common::ContainmentActionType::ActionTypeBpfLsmRelease
+    )
+}
+
+fn verify_owner_peer(
+    peer: PeerCredentials,
+    owner: &OwnerBinding,
+    cgroup_root: &Path,
+) -> io::Result<()> {
+    if peer.uid != owner.peer_uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "peer UID does not match selected owner node",
+        ));
+    }
+    let pid = peer.pid.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            "owner mode requires SO_PEERCRED PID",
+        )
+    })?;
+    let _registered_leaf =
+        resolve_verified_cgroup_handle(cgroup_root, &owner.relative_cgroup_path, owner.cgroup_id)?;
+    let (peer_cgroup, process_uid) = live_process_identity(pid)?;
+    if process_uid != peer.uid {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERCRED UID differs from live process UID",
+        ));
+    }
+    if !path_is_within_leaf(&peer_cgroup, &owner.relative_cgroup_path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SO_PEERCRED caller is outside its registered node leaf",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_owner_target(
+    owner: &OwnerBinding,
+    token: &CapabilityToken,
+    cgroup_root: &Path,
+) -> io::Result<()> {
+    let target = token.target_process.as_ref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "owner request has no target process",
+        )
+    })?;
+    let boot = parse_uuid_to_bytes(&target.host_boot_uuid).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "owner request target boot is invalid")
+    })?;
+    if boot != owner.boot_uuid {
+        eprintln!("[IPC] Shared owner target refused: FOREIGN_BOOT_SCOPE");
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "target boot identity differs from registered owner kernel",
+        ));
+    }
+    if target.host_pid <= 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "owner request target PID is invalid",
+        ));
+    }
+    let (target_path, _) = live_process_identity(target.host_pid)?;
+    if !path_is_within_leaf(&target_path, &owner.relative_cgroup_path) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "target cgroup is outside the caller's registered node leaf",
+        ));
+    }
+    let target_cgroup_id = parse_cgroup_id(&target.cgroup_uuid)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "target cgroup ID is invalid"))?;
+    let _target_handle =
+        resolve_verified_cgroup_handle(cgroup_root, &target_path, target_cgroup_id)?;
+    if owner.cgroup_id == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "registered owner leaf has no cgroup identity",
+        ));
+    }
+    Ok(())
 }
 
 fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
@@ -457,6 +1476,126 @@ fn resolve_user_uid(user_name: &str) -> io::Result<u32> {
     }
 }
 
+fn select_bpf_lsm_pins(
+    node_mode: bool,
+    cli_map: Option<PathBuf>,
+    cli_link: Option<PathBuf>,
+    env_map: Option<String>,
+    env_link: Option<String>,
+    default_map_exists: bool,
+    default_link_exists: bool,
+) -> Result<Option<(PathBuf, PathBuf)>, &'static str> {
+    let env_is_configured = |value: &String| !value.trim().is_empty();
+    let env_map_configured = env_map.as_ref().is_some_and(env_is_configured);
+    let env_link_configured = env_link.as_ref().is_some_and(env_is_configured);
+    if node_mode
+        && (cli_map.is_some() || cli_link.is_some() || env_map_configured || env_link_configured)
+    {
+        return Err("--node-mode cannot be combined with configured BPF LSM pins");
+    }
+    if node_mode {
+        return Ok(None);
+    }
+
+    let selected_map = cli_map.or_else(|| env_map.filter(env_is_configured).map(PathBuf::from));
+    let selected_link = cli_link.or_else(|| env_link.filter(env_is_configured).map(PathBuf::from));
+    match (selected_map, selected_link) {
+        (Some(map), Some(link)) => Ok(Some((map, link))),
+        (Some(_), None) | (None, Some(_)) => {
+            Err("--bpf-map and --bpf-link must be supplied together")
+        }
+        (None, None) if default_map_exists && default_link_exists => Ok(Some((
+            PathBuf::from(DEFAULT_BPF_LSM_MAP_PIN_PATH),
+            PathBuf::from(DEFAULT_BPF_LSM_LINK_PIN_PATH),
+        ))),
+        (None, None) => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod startup_selection_tests {
+    use super::select_bpf_lsm_pins;
+    use std::path::PathBuf;
+
+    #[test]
+    fn node_mode_uses_no_map_even_when_defaults_exist() {
+        let selected = select_bpf_lsm_pins(true, None, None, None, None, true, true);
+        assert_eq!(selected, Ok(None));
+    }
+
+    #[test]
+    fn node_mode_refuses_cli_or_environment_pins() {
+        assert!(select_bpf_lsm_pins(
+            true,
+            Some(PathBuf::from("/configured/map")),
+            None,
+            None,
+            None,
+            true,
+            true,
+        )
+        .is_err());
+        assert!(select_bpf_lsm_pins(
+            true,
+            None,
+            None,
+            Some("/configured/map".to_string()),
+            None,
+            false,
+            false,
+        )
+        .is_err());
+        assert!(select_bpf_lsm_pins(
+            true,
+            None,
+            None,
+            None,
+            Some("/configured/link".to_string()),
+            false,
+            false,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn default_mode_retains_explicit_and_default_pin_selection() {
+        assert_eq!(
+            select_bpf_lsm_pins(
+                false,
+                Some(PathBuf::from("/cli/map")),
+                Some(PathBuf::from("/cli/link")),
+                Some("/env/map".to_string()),
+                Some("/env/link".to_string()),
+                true,
+                true,
+            ),
+            Ok(Some((
+                PathBuf::from("/cli/map"),
+                PathBuf::from("/cli/link")
+            )))
+        );
+        assert_eq!(
+            select_bpf_lsm_pins(false, None, None, None, None, true, true),
+            Ok(Some((
+                PathBuf::from(super::DEFAULT_BPF_LSM_MAP_PIN_PATH),
+                PathBuf::from(super::DEFAULT_BPF_LSM_LINK_PIN_PATH),
+            )))
+        );
+        assert_eq!(
+            select_bpf_lsm_pins(
+                false,
+                None,
+                None,
+                Some("  \t".to_string()),
+                None,
+                false,
+                false,
+            ),
+            Ok(None)
+        );
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
 
@@ -469,6 +1608,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut auth_pubkey_bytes: Option<[u8; 32]> = None;
     let mut node_id = "kargus-node-local".to_string();
     let mut daemon_mode = false;
+    let mut node_mode = false;
+    let mut owner_manifest_path: Option<PathBuf> = None;
+    let mut owner_proxy_socket: Option<PathBuf> = None;
     let mut allowed_client_uid: Option<u32> = None;
     let mut allowed_client_user: Option<String> = None;
     let mut allow_network_release = false;
@@ -539,6 +1681,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--daemon" => {
                 daemon_mode = true;
+            }
+            "--node-mode" => {
+                node_mode = true;
+            }
+            "--owner-manifest" if i + 1 < args.len() => {
+                owner_manifest_path = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
+            }
+            "--owner-socket" if i + 1 < args.len() => {
+                owner_proxy_socket = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
             }
             "--allow-in-memory-audit" => {
                 allow_in_memory_audit = true;
@@ -627,20 +1780,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
-    if bpf_map_pin.is_none() {
-        if let Ok(v) = std::env::var("KARGUS_BPF_MAP_PIN") {
-            if !v.trim().is_empty() {
-                bpf_map_pin = Some(PathBuf::from(v));
-            }
-        }
+    if node_mode && owner_manifest_path.is_some() {
+        return Err("--node-mode cannot be combined with --owner-manifest".into());
     }
-    if bpf_link_pin.is_none() {
-        if let Ok(v) = std::env::var("KARGUS_BPF_LINK_PIN") {
-            if !v.trim().is_empty() {
-                bpf_link_pin = Some(PathBuf::from(v));
-            }
-        }
+    if owner_proxy_socket.is_some() && !node_mode {
+        return Err("--owner-socket requires --node-mode".into());
     }
+    if owner_proxy_socket.is_some() && owner_manifest_path.is_some() {
+        return Err("--owner-socket cannot be combined with --owner-manifest".into());
+    }
+    if owner_proxy_socket.is_some() && xdp_interface.is_some() {
+        return Err("node PEP proxy mode does not attach or expose local XDP effects".into());
+    }
+    if owner_proxy_socket.is_some() && !daemon_mode {
+        return Err("--owner-socket requires --daemon".into());
+    }
+    if let Some(path) = owner_proxy_socket.as_deref() {
+        validate_owner_socket_endpoint(path)?;
+    }
+    if owner_manifest_path.is_some() && xdp_interface.is_some() {
+        return Err("shared map owner mode does not support a process-wide XDP interface".into());
+    }
+    let bpf_pin_selection = select_bpf_lsm_pins(
+        node_mode,
+        bpf_map_pin,
+        bpf_link_pin,
+        std::env::var("KARGUS_BPF_MAP_PIN").ok(),
+        std::env::var("KARGUS_BPF_LINK_PIN").ok(),
+        !node_mode && Path::new(DEFAULT_BPF_LSM_MAP_PIN_PATH).exists(),
+        !node_mode && Path::new(DEFAULT_BPF_LSM_LINK_PIN_PATH).exists(),
+    )?;
 
     println!("======================================================================");
     println!("  K-ARGUS Zone 3E Target Policy Enforcement Point Daemon (v1.0.0)");
@@ -687,66 +1856,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let trusted_auth_pubkey = auth_pubkey_bytes
-        .ok_or("--auth-pubkey is required; built-in authority keys are forbidden")?;
-    let hex_pubkey: String = trusted_auth_pubkey
-        .iter()
-        .map(|b| format!("{:02x}", b))
-        .collect();
-    println!("[PEP] Configured Trusted Authority Pubkey: {}", hex_pubkey);
-
-    let conflict_table = ConflictDomainLockTable::new();
-    let dedup_store = DeduplicationStore::new(4096);
-    let mut audit_logger = match AuditLogger::open(node_id.clone(), state_dir.join("audit.wal")) {
-        Ok(logger) => {
-            println!(
-                "[PEP] Durable audit ledger initialized at {}",
-                state_dir.join("audit.wal").display()
-            );
-            logger
-        }
-        Err(e) => {
-            if allow_in_memory_audit {
-                eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger (--allow-in-memory-audit enabled).", state_dir.join("audit.wal").display(), e);
-                AuditLogger::new(node_id)
-            } else {
-                return Err(format!(
-                    "FATAL: Failed to open durable audit ledger at {}: {}. Refusing to start in fail-open audit state. (Specify --allow-in-memory-audit only in synthetic testing environments)",
-                    state_dir.join("audit.wal").display(),
-                    e
-                ).into());
-            }
+    let trusted_auth_pubkey = match auth_pubkey_bytes {
+        Some(key) => key,
+        None if owner_manifest_path.is_some() || owner_proxy_socket.is_some() => [0; 32],
+        None => {
+            return Err("--auth-pubkey is required; built-in authority keys are forbidden".into())
         }
     };
-    let bpf_map_pin = bpf_map_pin.or_else(|| {
-        std::env::var("KARGUS_BPF_MAP_PIN")
-            .ok()
-            .map(std::path::PathBuf::from)
-    });
-    let bpf_link_pin = bpf_link_pin.or_else(|| {
-        std::env::var("KARGUS_BPF_LINK_PIN")
-            .ok()
-            .map(std::path::PathBuf::from)
-    });
+    if owner_manifest_path.is_none() && owner_proxy_socket.is_none() {
+        let hex_pubkey: String = trusted_auth_pubkey
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        println!("[PEP] Configured Trusted Authority Pubkey: {}", hex_pubkey);
+    }
 
-    let bpf_actuator = match (bpf_map_pin, bpf_link_pin) {
-        (Some(map), Some(link)) => BpfLsmActuator::open_pinned(map, link)?,
-        (Some(_), None) | (None, Some(_)) => {
-            return Err("--bpf-map and --bpf-link must be supplied together".into());
-        }
-        (None, None) => {
-            let map = Path::new(DEFAULT_BPF_LSM_MAP_PIN_PATH);
-            let link = Path::new(DEFAULT_BPF_LSM_LINK_PIN_PATH);
-            if map.exists() && link.exists() {
-                BpfLsmActuator::open_pinned(map, link)?
-            } else {
+    let bpf_actuator = match bpf_pin_selection {
+        Some((map, link)) => BpfLsmActuator::open_pinned(map, link)?,
+        None => {
+            if !node_mode {
+                let map = Path::new(DEFAULT_BPF_LSM_MAP_PIN_PATH);
+                let link = Path::new(DEFAULT_BPF_LSM_LINK_PIN_PATH);
                 if map.exists() != link.exists() {
                     eprintln!("[PEP] Incomplete default BPF LSM pin pair; BPF actions will report actuator unavailable");
                 }
-                BpfLsmActuator::new()
             }
+            BpfLsmActuator::new()
         }
     };
+    if let Some(owner_socket) = owner_proxy_socket.as_deref() {
+        let allowed_client_uid =
+            allowed_client_uid.ok_or("--allowed-client-uid is required in node proxy mode")?;
+        run_node_proxy_daemon(&socket_path, owner_socket, allowed_client_uid)?;
+        return Ok(());
+    }
     let local_boot_uuid = read_local_boot_uuid()?;
 
     let xdp_actuator = if let Some(interface) = xdp_interface {
@@ -758,129 +1901,133 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
 
-    let mut pipeline = TargetPepPipeline::new(
-        &conflict_table,
-        &dedup_store,
-        &mut audit_logger,
-        &bpf_actuator,
-    );
-    if let Some(ref actuator) = xdp_actuator {
-        pipeline = pipeline.with_xdp_actuator(actuator);
-    }
-
-    let now_ns = try_monotonic_now_ns()?;
-    let now_wall_unix_ns = try_wall_clock_now_ns()?;
-
-    let clock_assessment = match kargus_common::clock::ClockQualityAssessor::assess_clock(
-        &kargus_common::clock::SystemClockQualityAssessor,
-    ) {
-        Ok(assessment) => Some(assessment),
-        Err(e) => {
-            eprintln!("[PEP] Warning: System clock quality assessment failed: {}. Defaulting to unsynchronized state (fail-closed under uncertainty).", e);
-            Some(kargus_common::clock::ClockAssessment {
-                wall_unix_ns: now_wall_unix_ns,
-                monotonic_ns: now_ns,
-                boottime_ns: kargus_common::try_boottime_now_ns().unwrap_or(now_ns),
-                uncertainty_ns: u64::MAX,
-                sync_state: kargus_common::clock::ClockSyncState::Unsynchronized,
-            })
-        }
-    };
-
-    let admission_ctx = AdmissionContext {
-        local_boot_uuid,
-        local_cgroup_uuid: [0u8; 16],
-        local_pidfd_birth_nsec: 0,
-        // The node PEP is not the workload process. Stage 3 validates each
-        // signed process anchor through pidfd/procfs and a pinned cgroup handle.
-        local_host_pid: 0,
-        local_mnt_ns_id: 0,
-        min_policy_epoch: 1,
-        current_topology_epoch: 1,
-        current_time_ns: now_ns,
-        presenter_execution_time_ns: None,
-        current_wall_time_unix_ns: now_wall_unix_ns,
-        key_lifecycle_time_unix_sec: now_wall_unix_ns / 1_000_000_000,
-        authority_public_key: &trusted_auth_pubkey,
-        key_ring: None,
-        dry_run_mode,
-        // Durable replay alone does not prove an actuator is active and
-        // authorized; readiness is independently established by its backend.
-        // In production (dry_run_mode == false), KARGUS_ACTUATOR_READY is strictly
-        // ignored; readiness requires verified kernel attachment (R-11, R-16).
-        actuator_ready: bpf_actuator.verify_attachment()
-            || (dry_run_mode
-                && std::env::var("KARGUS_ACTUATOR_READY")
-                    .map(|v| v == "1")
-                    .unwrap_or(false)),
-        active_affected_nodes: 0,
-        is_essential_service,
-        allow_network_release,
-        allow_bpf_release,
-        allow_management_plane_override,
-        clock_assessment,
-        pending_challenge_nonce: None,
-        challenge_issued_boottime_ns: None,
-        challenge_ttl_ms: None,
-        local_target_incarnation_epoch: target_incarnation_epoch,
-        expected_consequence_cert_hash: None,
-        require_consequence_certificate: false,
-    };
-
-    println!("[PEP] Initialized local admission and audit state.");
-    println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain gated on a verified runtime actuator.");
-
     if !daemon_mode {
+        if owner_manifest_path.is_some() {
+            return Err("--owner-manifest requires --daemon".into());
+        }
+        let audit_path = state_dir.join("audit.wal");
+        let _audit_logger = match AuditLogger::open(node_id.clone(), &audit_path) {
+            Ok(logger) => logger,
+            Err(error) if allow_in_memory_audit => {
+                eprintln!("[PEP] Warning: could not initialize durable audit ledger at {}: {}. Falling back to in-memory logger (--allow-in-memory-audit enabled).", audit_path.display(), error);
+                AuditLogger::new(node_id.clone())
+            }
+            Err(error) => {
+                return Err(format!(
+                    "FATAL: Failed to open durable audit ledger at {}: {}",
+                    audit_path.display(),
+                    error
+                )
+                .into());
+            }
+        };
         println!("[PEP] Initialization sanity check passed. To start server, use --daemon");
         return Ok(());
     }
 
-    let mut replay_tracker = DurablePepReplayStore::open(&state_dir)?;
+    let base_profile = PepAdmissionProfile {
+        boot_uuid: local_boot_uuid,
+        authority_public_key: trusted_auth_pubkey,
+        dry_run_mode,
+        is_essential_service,
+        allow_network_release,
+        allow_bpf_release,
+        allow_management_plane_override,
+        target_incarnation_epoch,
+    };
+    let owner_mode = owner_manifest_path.is_some();
+    let mut serving_nodes = if let Some(manifest_path) = owner_manifest_path.as_deref() {
+        if !bpf_actuator.verify_attachment() {
+            return Err(
+                "owner mode requires one verified writable BPF LSM map/link actuator".into(),
+            );
+        }
+        load_owner_nodes(
+            manifest_path,
+            &cgroup_root,
+            &bpf_actuator,
+            allow_in_memory_audit,
+            &base_profile,
+        )?
+    } else {
+        let client_uid = allowed_client_uid.unwrap_or(0);
+        let worker = PepPipelineWorker::new(
+            node_id.clone(),
+            &state_dir.join("audit.wal"),
+            allow_in_memory_audit,
+            bpf_actuator.clone(),
+            xdp_actuator,
+            base_profile,
+        )?;
+        vec![OwnerNode {
+            worker,
+            peer_uid: client_uid,
+            binding: None,
+            _pinned_leaf: None,
+        }]
+    };
+    if serving_nodes.is_empty() {
+        return Err("owner manifest has no prepared workers".into());
+    }
+
+    println!("[PEP] Initialized local admission and audit state.");
+    println!("[PEP] PEP IPC requires presenter proof-of-possession. Kernel mutations remain gated on a verified runtime actuator.");
+
     println!(
         "[PEP] Durable replay opened at {} with {} target records",
         state_dir.display(),
-        replay_tracker.tracked_targets()
+        serving_nodes[0].worker.replay_tracker.tracked_targets()
     );
 
-    let journal_path = state_dir.join("containment_journal.wal");
-    let mut containment_journal = DurableContainmentJournal::open(&journal_path)?;
     println!(
         "[PEP] Durable containment journal opened at {} with {} active leases",
-        journal_path.display(),
-        containment_journal.active_leases().len()
+        serving_nodes[0]
+            .worker
+            .state_dir
+            .join("containment_journal.wal")
+            .display(),
+        serving_nodes[0]
+            .worker
+            .containment_journal
+            .active_leases()
+            .len()
     );
 
-    // Initial crash-recovery sweep for expired leases and crashed PEP instances on daemon startup
-    if let Ok(now_wall) = try_wall_clock_now_ns() {
-        let results = CgroupRecoverySupervisor::recover_expired_leases(
-            &mut containment_journal,
-            now_wall,
-            |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
-            Duration::from_millis(50),
-        );
-        for (lease_id, outcome) in results {
-            println!(
-                "[PEP-RECOVERY] Recovered lease {} on startup: {:?}",
-                lease_id, outcome
-            );
-        }
-
-        let crash_results = CgroupRecoverySupervisor::recover_pep_crash(
-            &mut containment_journal,
-            std::process::id(),
-            |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
-            Duration::from_millis(50),
-        );
-        for (lease_id, outcome) in crash_results {
-            println!(
-                "[PEP-RECOVERY] Recovered crashed lease {} on startup: {:?}",
-                lease_id, outcome
-            );
+    // Initial crash-recovery sweep for each independently persisted node worker.
+    if !owner_mode {
+        for node in &mut serving_nodes {
+            if let Ok(now_wall) = try_wall_clock_now_ns() {
+                let results = CgroupRecoverySupervisor::recover_expired_leases(
+                    &mut node.worker.containment_journal,
+                    now_wall,
+                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
+                    Duration::from_millis(50),
+                );
+                for (lease_id, outcome) in results {
+                    println!(
+                        "[PEP-RECOVERY] Node {} recovered lease {} on startup: {:?}",
+                        node.worker.node_id, lease_id, outcome
+                    );
+                }
+                let crash_results = CgroupRecoverySupervisor::recover_pep_crash(
+                    &mut node.worker.containment_journal,
+                    std::process::id(),
+                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
+                    Duration::from_millis(50),
+                );
+                for (lease_id, outcome) in crash_results {
+                    println!(
+                        "[PEP-RECOVERY] Node {} recovered crashed lease {} on startup: {:?}",
+                        node.worker.node_id, lease_id, outcome
+                    );
+                }
+            }
         }
     }
 
-    let allowed_client_uid =
-        allowed_client_uid.ok_or("--allowed-client-uid is required in daemon mode")?;
+    if !owner_mode && allowed_client_uid.is_none() {
+        return Err("--allowed-client-uid is required in daemon mode".into());
+    }
 
     // Prepare Unix Domain Socket
     let parent = socket_path.parent().ok_or("socket path has no parent")?;
@@ -902,7 +2049,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = UnixListener::bind(&socket_path)?;
     fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o660))?;
     println!(
-        "[IPC] Zone 3E UDS listener bound on: {}",
+        "[IPC] Zone 3E {} UDS listener bound on: {}",
+        if owner_mode {
+            "shared map owner"
+        } else {
+            "target PEP"
+        },
         socket_path.display()
     );
 
@@ -910,29 +2062,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_signal_handlers();
 
     listener.set_nonblocking(true)?;
-    let mut pending_challenges = PendingChallenges::new(1024);
     let mut last_recovery_check = std::time::Instant::now();
 
     while PEP_RUNNING.load(Ordering::SeqCst) {
         if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
-            pending_challenges.prune_stale(now_boot);
+            for node in &mut serving_nodes {
+                node.worker.pending_challenges.prune_stale(now_boot);
+            }
         }
 
         // Periodic recovery sweep for expired containment leases
-        if last_recovery_check.elapsed() >= Duration::from_millis(100) {
+        if !owner_mode && last_recovery_check.elapsed() >= Duration::from_millis(100) {
             last_recovery_check = std::time::Instant::now();
             if let Ok(now_wall) = try_wall_clock_now_ns() {
-                let results = CgroupRecoverySupervisor::recover_expired_leases(
-                    &mut containment_journal,
-                    now_wall,
-                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
-                    Duration::from_millis(50),
-                );
-                for (lease_id, outcome) in results {
-                    println!(
-                        "[PEP-RECOVERY] Supervised restoration for expired lease {}: {:?}",
-                        lease_id, outcome
+                for node in &mut serving_nodes {
+                    let results = CgroupRecoverySupervisor::recover_expired_leases(
+                        &mut node.worker.containment_journal,
+                        now_wall,
+                        |path, cgroup_id| {
+                            resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id)
+                        },
+                        Duration::from_millis(50),
                     );
+                    for (lease_id, outcome) in results {
+                        println!("[PEP-RECOVERY] Node {} supervised restoration for expired lease {}: {:?}", node.worker.node_id, lease_id, outcome);
+                    }
                 }
             }
         }
@@ -940,16 +2094,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);
-                let _ = handle_client(
+                let uid = match peer_credentials(&stream) {
+                    Ok(peer) => peer.uid,
+                    Err(error) => {
+                        eprintln!("[IPC] Refusing peer without credentials: {error}");
+                        continue;
+                    }
+                };
+                let Some(index) = serving_nodes.iter().position(|node| node.peer_uid == uid) else {
+                    eprintln!("[IPC] Refusing unregistered peer UID {uid}");
+                    continue;
+                };
+                let allowed_uid = serving_nodes[index].peer_uid;
+                let owner_binding = serving_nodes[index].binding.clone();
+                if let Err(error) = handle_client(
                     stream,
-                    &mut pipeline,
-                    &mut replay_tracker,
-                    &mut containment_journal,
-                    &admission_ctx,
+                    &mut serving_nodes[index].worker,
                     &cgroup_root,
-                    allowed_client_uid,
-                    &mut pending_challenges,
-                );
+                    allowed_uid,
+                    owner_binding.as_ref(),
+                ) {
+                    if owner_binding.is_some() {
+                        eprintln!("[IPC] Shared owner request refused: PERMISSION_DENIED_OR_INVALID_REQUEST");
+                    } else {
+                        eprintln!("[IPC] Target PEP request failed: {}", error.kind());
+                    }
+                }
             }
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(10));

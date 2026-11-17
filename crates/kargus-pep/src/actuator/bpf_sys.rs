@@ -32,7 +32,7 @@ pub const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
 pub const BPF_F_NO_PREALLOC: u32 = 1;
 pub const BPF_PROG_TYPE_XDP: u32 = 6;
 pub const BPF_PROG_TYPE_LSM: u32 = 29;
-pub const BPF_ATTACH_TYPE_LSM_MAC: u32 = 28;
+pub const BPF_ATTACH_TYPE_LSM_MAC: u32 = 27;
 pub const BPF_LINK_TYPE_XDP: u32 = 6;
 pub const BPF_LINK_TYPE_TRACING: u32 = 2;
 pub const BPF_XDP: u32 = 37;
@@ -137,15 +137,17 @@ pub struct BpfMapInfo {
     pub map_extra: u64,
 }
 
-#[repr(C)]
+#[repr(C, align(8))]
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct BpfLinkInfo {
     pub link_type: u32,
     pub id: u32,
     pub prog_id: u32,
+    /// Explicitly align the UAPI union to 8 bytes after its three-u32 prefix.
+    pub union_alignment: u32,
     /// First `u32` in the link-type-specific union: tracing attach_type or XDP ifindex.
     pub attach_type_or_ifindex: u32,
-    pub padding: [u8; 56],
+    pub padding: [u8; 44],
 }
 
 impl Default for BpfLinkInfo {
@@ -154,8 +156,9 @@ impl Default for BpfLinkInfo {
             link_type: 0,
             id: 0,
             prog_id: 0,
+            union_alignment: 0,
             attach_type_or_ifindex: 0,
-            padding: [0u8; 56],
+            padding: [0u8; 44],
         }
     }
 }
@@ -583,5 +586,20 @@ pub fn bpf_link_create_xdp(prog_fd: RawFd, ifindex: u32) -> io::Result<OwnedFd> 
             io::ErrorKind::Unsupported,
             "bpf(BPF_LINK_CREATE) is only supported on Linux",
         ))
+    }
+}
+
+#[cfg(test)]
+mod bpf_link_info_layout_tests {
+    use super::{BPF_ATTACH_TYPE_LSM_MAC, BpfLinkInfo};
+    use std::mem::{align_of, offset_of, size_of};
+
+    #[test]
+    fn bpf_link_info_matches_linux_uapi_union_alignment() {
+        assert_eq!(BPF_ATTACH_TYPE_LSM_MAC, 27);
+        assert_eq!(align_of::<BpfLinkInfo>(), 8);
+        assert_eq!(offset_of!(BpfLinkInfo, union_alignment), 12);
+        assert_eq!(offset_of!(BpfLinkInfo, attach_type_or_ifindex), 16);
+        assert_eq!(size_of::<BpfLinkInfo>(), 64);
     }
 }

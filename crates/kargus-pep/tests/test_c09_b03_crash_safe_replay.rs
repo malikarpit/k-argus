@@ -27,10 +27,10 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signer, SigningKey};
 use kargus_auth::dsse_pre_authentication_encoding;
 use kargus_auth::rotation::{KeyState, PublicKeyEntry, RotatablePublicKeyRing};
-use kargus_auth::{CapabilityMinter, PolicyEngine, PolicyRuleSet};
+use kargus_auth::{CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet};
 use kargus_common::{
-    ActionProposalObject, CapabilityEnvelope, CapabilityToken, ContainmentActionType,
-    ExecutionOutcome, ProcessAnchor,
+    conflict_domain_key, ActionProposalObject, CapabilityEnvelope, CapabilityToken,
+    ContainmentActionType, ExecutionOutcome, ProcessAnchor,
 };
 use kargus_pep::{evaluate_admission, AdmissionContext, DurablePepReplayStore, PepReplayTracker};
 use prost::Message;
@@ -141,6 +141,62 @@ fn create_valid_proposal(action: ContainmentActionType, resource: &str) -> Actio
         required_target_incarnation: 0,
         require_human_override: false,
     }
+}
+
+#[test]
+fn test_signed_conflict_order_survives_reopen_and_process_replacement() {
+    let authority_dir = TestDirGuard::new("domain-authority");
+    let target_dir = TestDirGuard::new("domain-target");
+    let authority = SigningKey::from_bytes(&[0x48; 32]);
+    let presenter = SigningKey::from_bytes(&[0x56; 32]);
+    let authority_public = authority.verifying_key().to_bytes();
+    let minter = CapabilityMinter::new(
+        "authority".into(),
+        &authority.to_bytes(),
+        "key".into(),
+        PolicyEngine::new(PolicyRuleSet::default()),
+    );
+    let mint = |proposal: &ActionProposalObject, nonce: &str| {
+        let mut sequences = PersistentTargetSequenceStore::open(authority_dir.path()).unwrap();
+        minter.mint_capability_with_persistent_sequence(
+            proposal,
+            "spiffe://kargus/enforcer/node-1",
+            &presenter.verifying_key().to_bytes(),
+            &mut sequences,
+            nonce,
+            1_000_000_500,
+            1500,
+        ).unwrap()
+    };
+    let block = create_valid_proposal(ContainmentActionType::ActionTypeBpfLsmBlock, "");
+    let mut release = create_valid_proposal(ContainmentActionType::ActionTypeBpfLsmRelease, "");
+    release.target_process.as_mut().unwrap().host_pid += 1;
+    let (first, first_envelope) = mint(&block, "00000000-0000-4000-8000-000000000001");
+    let (second, _) = mint(&release, "00000000-0000-4000-8000-000000000002");
+    assert_eq!(first.epochs, second.epochs);
+    assert_eq!((first.target_sequence_number, second.target_sequence_number), (1, 1));
+    assert_eq!((first.conflict_domain_fence, second.conflict_domain_fence), (1, 2));
+
+    let key = conflict_domain_key(&TEST_BOOT_BYTES_A, 24576, "");
+    let sibling = conflict_domain_key(&TEST_BOOT_BYTES_A, 24577, "");
+    {
+        let mut target = DurablePepReplayStore::open(target_dir.path()).unwrap();
+        let mut tampered = first.clone();
+        tampered.conflict_domain_fence += 1;
+        let context = create_test_context(&authority_public, 1_000_000_500);
+        assert_eq!(
+            evaluate_admission(&first_envelope, &tampered, None, None, &mut target, &context),
+            ExecutionOutcome::RejectedSignatureInvalid,
+        );
+        assert_eq!(target.conflict_domain_watermark(&key), None);
+        assert!(target.persist_conflict_domain_fence(&key, second.conflict_domain_fence, &[2; 16]));
+    }
+    let mut target = DurablePepReplayStore::open(target_dir.path()).unwrap();
+    assert_eq!(target.conflict_domain_watermark(&key), Some(2));
+    assert!(!target.persist_conflict_domain_fence(&key, first.conflict_domain_fence, &[1; 16]));
+    assert!(!target.persist_conflict_domain_fence(&key, second.conflict_domain_fence, &[3; 16]));
+    assert!(target.persist_conflict_domain_fence(&sibling, first.conflict_domain_fence, &[1; 16]));
+    assert_eq!(target.conflict_domain_watermark(&sibling), Some(1));
 }
 
 // -----------------------------------------------------------------------------

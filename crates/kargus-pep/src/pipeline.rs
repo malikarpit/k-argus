@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use kargus_common::enforcement::{ActionContract, ContainmentInstruction};
 use kargus_common::{
-    ActionAuditRecord, CapabilityEnvelope, CapabilityToken, ConfirmationLevel,
-    ContainmentActionType, ExecutionOutcome,
+    conflict_domain_key, parse_cgroup_id, parse_uuid_to_bytes, ActionAuditRecord, CapabilityEnvelope,
+    CapabilityToken, ConfirmationLevel, ContainmentActionType, ExecutionOutcome,
 };
 
 use crate::actuator::bpf::{KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET};
@@ -64,6 +64,63 @@ struct AuditIdentity {
     audit_id: String,
     capability_id: String,
     proposal_id: String,
+}
+
+struct ConflictDomain {
+    label: String,
+    key: [u8; 32],
+}
+
+impl ConflictDomain {
+    fn from_token(token: &CapabilityToken) -> Result<Self, ExecutionOutcome> {
+        let target = token
+            .target_process
+            .as_ref()
+            .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
+        let boot = parse_uuid_to_bytes(&target.host_boot_uuid)
+            .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
+        let cgroup = parse_cgroup_id(&target.cgroup_uuid)
+            .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
+        let resource = &token.target_resource;
+        let label = if resource.is_empty() {
+            format!("domain:{cgroup}")
+        } else {
+            format!("domain:xdp:{resource}")
+        };
+        Ok(Self {
+            label,
+            key: conflict_domain_key(&boot, cgroup, resource),
+        })
+    }
+
+    fn reserve(
+        &self,
+        token: &CapabilityToken,
+        audit_fence: u64,
+        locks: &ConflictDomainLockTable,
+        replay: &impl PepReplayTracker,
+    ) -> Result<(), ExecutionOutcome> {
+        let fence = token.conflict_domain_fence;
+        if replay
+            .conflict_domain_watermark(&self.key)
+            .is_some_and(|previous| fence <= previous)
+        {
+            return Err(ExecutionOutcome::RejectedFenceSuperseded);
+        }
+        if fence == 0 {
+            // Previously issued tokens retain their original checks until this
+            // domain has accepted a durable fence. They cannot cross it.
+            return locks
+                .try_acquire(&self.label, audit_fence)
+                .map_err(|_| ExecutionOutcome::RejectedStalePolicyEpoch);
+        }
+        if !replay.durable_backend_ready() || !replay.target_capacity_available(&self.key) {
+            return Err(ExecutionOutcome::RejectedActuatorUnavailable);
+        }
+        locks
+            .reserve_durable_domain(&self.label)
+            .map_err(|_| ExecutionOutcome::RejectedFenceSuperseded)
+    }
 }
 
 /// Opaque, action-scoped authorization for one pinned cgroup freezer write.
@@ -192,8 +249,10 @@ impl AdmittedBpfMutation {
             ContainmentActionType::ActionTypeCgroupThaw => {
                 // Finding 6 (P1): Only authorize BPF socket denial clearance if
                 // socket restriction was part of the specific lease/fallback or an authorized release
-                let socket_restriction_authorized = token.fallback_action == ContainmentActionType::ActionTypeNetworkIsolate as i32
-                    || token.authorized_undo_action == ContainmentActionType::ActionTypeNetworkRelease as i32
+                let socket_restriction_authorized = token.fallback_action
+                    == ContainmentActionType::ActionTypeNetworkIsolate as i32
+                    || token.authorized_undo_action
+                        == ContainmentActionType::ActionTypeNetworkRelease as i32
                     || token.target_resource == "network_release"
                     || token.target_resource == "bpf_socket";
                 if socket_restriction_authorized {
@@ -294,7 +353,10 @@ impl AdmittedXdpMutation {
         }
     }
 
-    pub(crate) fn from_admitted_token(token: &CapabilityToken, ctx: &AdmissionContext) -> Option<Self> {
+    pub(crate) fn from_admitted_token(
+        token: &CapabilityToken,
+        ctx: &AdmissionContext,
+    ) -> Option<Self> {
         match token.action_type() {
             ContainmentActionType::ActionTypeNetworkIsolate
             | ContainmentActionType::ActionTypeNetworkRelease
@@ -509,7 +571,11 @@ impl<'a> TargetPepPipeline<'a> {
     ) -> PipelineExecutionResult {
         let t_start = Instant::now();
         let admission_time_ns = admission_ctx.current_time_ns;
-        let fencing_token = token.epochs.as_ref().map_or(1, |e| e.policy_epoch);
+        let fencing_token = if token.conflict_domain_fence == 0 {
+            token.epochs.as_ref().map_or(1, |e| e.policy_epoch)
+        } else {
+            token.conflict_domain_fence
+        };
 
         // Prepare the idempotency key, but do not consult it until after current
         // target-side admission. A historical receipt cannot override revocation,
@@ -586,33 +652,35 @@ impl<'a> TargetPepPipeline<'a> {
         }
 
         // Stage 2: Conflict Domain Mutual Exclusion & Monotonic Fencing (P5.7-09, P5.6-11)
-        let domain_id = if token.target_resource.is_empty() {
-            format!(
-                "domain:{}",
-                token
-                    .target_process
-                    .as_ref()
-                    .map_or("none", |t| &t.cgroup_uuid)
-            )
-        } else {
-            format!("domain:xdp:{}", token.target_resource)
+        let reservation = ConflictDomain::from_token(token).and_then(|domain| {
+            domain.reserve(token, fencing_token, self.conflict_table, replay_tracker)?;
+            Ok(domain)
+        });
+        let domain = match reservation {
+            Ok(domain) => domain,
+            Err(rejection) => {
+                let latency_ns = t_start.elapsed().as_nanos() as u64;
+                let (outcome, confirmation_level, audit) = self.record_audit(
+                    AuditIdentity {
+                        audit_id,
+                        capability_id: token.capability_id.clone(),
+                        proposal_id,
+                    },
+                    rejection,
+                    admission_time_ns,
+                    latency_ns,
+                    ConfirmationLevel::Accepted,
+                    fencing_token,
+                );
+                return PipelineExecutionResult::failed(
+                    outcome,
+                    confirmation_level,
+                    audit,
+                    latency_ns,
+                );
+            }
         };
-        if let Err(_fence_err) = self.conflict_table.try_acquire(&domain_id, fencing_token) {
-            let latency_ns = t_start.elapsed().as_nanos() as u64;
-            let (outcome, confirmation_level, audit) = self.record_audit(
-                AuditIdentity {
-                    audit_id,
-                    capability_id: token.capability_id.clone(),
-                    proposal_id,
-                },
-                ExecutionOutcome::RejectedStalePolicyEpoch,
-                admission_time_ns,
-                latency_ns,
-                ConfirmationLevel::Accepted,
-                fencing_token,
-            );
-            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
-        }
+        let domain_id = domain.label;
 
         // Stage 3: TOCTOU State Recheck & Atomic Handle Pinning (P5.6-01, P5.6-02, P5.6-13)
         // Network-scoped containment actions (XDP CIDR drops/releases per ADR-0020) target
@@ -646,10 +714,16 @@ impl<'a> TargetPepPipeline<'a> {
                     ConfirmationLevel::Accepted,
                     fencing_token,
                 );
-                return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
+                return PipelineExecutionResult::failed(
+                    outcome,
+                    confirmation_level,
+                    audit,
+                    latency_ns,
+                );
             };
 
-            let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target) {
+            let (pinned_pidfd, pinned_cgroup) = match StateRechecker::verify_and_pin_target(target)
+            {
                 Ok(RecheckResult::Verified {
                     pinned_pidfd,
                     pinned_cgroup,
@@ -676,7 +750,10 @@ impl<'a> TargetPepPipeline<'a> {
                         latency_ns,
                     );
                 }
-                Ok(RecheckResult::StateDiverged(_)) | Err(_) => {
+                failure @ (Ok(RecheckResult::StateDiverged(_)) | Err(_)) => {
+                    eprintln!(
+                        "[PEP-RECHECK] component=target_pep outcome=rejected error_code=INVALID_INPUT reason={failure:?}"
+                    );
                     self.conflict_table.release(&domain_id);
                     let latency_ns = t_start.elapsed().as_nanos() as u64;
                     let (outcome, confirmation_level, audit) = self.record_audit(
@@ -701,29 +778,33 @@ impl<'a> TargetPepPipeline<'a> {
             };
 
             // Extract canonical 64-bit cgroup ID for in-kernel BPF maps (ADR-0017, FIX-005)
-            let target_cgroup_id = if let Some(numeric_id) =
-                kargus_common::parse_cgroup_id(&target.cgroup_uuid)
-            {
-                numeric_id
-            } else {
-                // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
-                // Never substitute host_pid, preventing BPF map key corruption.
-                self.conflict_table.release(&domain_id);
-                let latency_ns = t_start.elapsed().as_nanos() as u64;
-                let (outcome, confirmation_level, audit) = self.record_audit(
-                    AuditIdentity {
-                        audit_id,
-                        capability_id: token.capability_id.clone(),
-                        proposal_id,
-                    },
-                    ExecutionOutcome::RejectedParameterOutOfBounds,
-                    admission_time_ns,
-                    latency_ns,
-                    ConfirmationLevel::Accepted,
-                    fencing_token,
-                );
-                return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
-            };
+            let target_cgroup_id =
+                if let Some(numeric_id) = kargus_common::parse_cgroup_id(&target.cgroup_uuid) {
+                    numeric_id
+                } else {
+                    // SECURITY INVARIANT (FIX-005): Fail closed on malformed cgroup identifiers.
+                    // Never substitute host_pid, preventing BPF map key corruption.
+                    self.conflict_table.release(&domain_id);
+                    let latency_ns = t_start.elapsed().as_nanos() as u64;
+                    let (outcome, confirmation_level, audit) = self.record_audit(
+                        AuditIdentity {
+                            audit_id,
+                            capability_id: token.capability_id.clone(),
+                            proposal_id,
+                        },
+                        ExecutionOutcome::RejectedParameterOutOfBounds,
+                        admission_time_ns,
+                        latency_ns,
+                        ConfirmationLevel::Accepted,
+                        fencing_token,
+                    );
+                    return PipelineExecutionResult::failed(
+                        outcome,
+                        confirmation_level,
+                        audit,
+                        latency_ns,
+                    );
+                };
 
             (Some(pinned_pidfd), pinned_cgroup, target_cgroup_id)
         };
@@ -882,6 +963,28 @@ impl<'a> TargetPepPipeline<'a> {
             DedupCheckResult::NewExecution => {}
         }
 
+        if token.conflict_domain_fence != 0
+            && !parse_uuid_to_bytes(&token.nonce_uuid).is_some_and(|nonce| {
+                replay_tracker.persist_conflict_domain_fence(&domain.key, fencing_token, &nonce)
+            })
+        {
+            self.conflict_table.release(&domain_id);
+            let latency_ns = t_start.elapsed().as_nanos() as u64;
+            let (outcome, confirmation_level, audit) = self.record_audit(
+                AuditIdentity {
+                    audit_id,
+                    capability_id: token.capability_id.clone(),
+                    proposal_id,
+                },
+                ExecutionOutcome::RejectedActuatorUnavailable,
+                admission_time_ns,
+                latency_ns,
+                ConfirmationLevel::Accepted,
+                fencing_token,
+            );
+            return PipelineExecutionResult::failed(outcome, confirmation_level, audit, latency_ns);
+        }
+
         // The crate-private receipts above were prepared after target recheck
         // and are used only if final admission succeeds. They turn the UTC
         // validity window into local monotonic/boottime deadlines so no backend
@@ -996,12 +1099,11 @@ impl<'a> TargetPepPipeline<'a> {
                                 "in-kernel BPF actuator attachment unverified; cannot clean up socket restriction during thaw",
                             ))
                         } else {
-                            match self.bpf_actuator
-                                .remove_containment_after_admission(
-                                    bpf_receipt,
-                                    target_cgroup_id,
-                                    KARGUS_DENY_SOCKET,
-                                ) {
+                            match self.bpf_actuator.remove_containment_after_admission(
+                                bpf_receipt,
+                                target_cgroup_id,
+                                KARGUS_DENY_SOCKET,
+                            ) {
                                 Ok(_) => CgroupFreezerActuator::thaw_pinned(handle, receipt),
                                 Err(e) => Err(std::io::Error::other(format!(
                                     "failed to remove in-kernel BPF socket denial during thaw: {}",
@@ -1192,10 +1294,7 @@ impl<'a> TargetPepPipeline<'a> {
             }
             ContainmentActionType::ActionTypeProcessTerminate => {
                 if let Some(ref pidfd) = pinned_pidfd {
-                    ObservationOracle::verify_process_terminated(
-                        pidfd.as_raw_fd(),
-                        oracle_timeout,
-                    )
+                    ObservationOracle::verify_process_terminated(pidfd.as_raw_fd(), oracle_timeout)
                 } else {
                     Ok(OracleObservation::TimeoutOrUnknown)
                 }
@@ -1423,5 +1522,50 @@ impl<'a> TargetPepPipeline<'a> {
             transactional_state: tx_state,
             feedback_receipt,
         }
+    }
+}
+
+#[cfg(test)]
+mod d03_conflict_domain_tests {
+    use super::*;
+    use crate::replay::DurablePepReplayStore;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn signed_fence_blocks_legacy_and_old_orders_after_reopen_and_window_shift() {
+        let directory = std::env::temp_dir().join(format!(
+            "kargus-d03-domain-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let domain = ConflictDomain { label: "domain:42".into(), key: [42; 32] };
+        {
+            let mut replay = DurablePepReplayStore::open(&directory).unwrap();
+            assert!(DurablePepReplayStore::open(&directory).is_err());
+            for fence in 1..=1100 {
+                let mut nonce = [0; 16];
+                nonce[..8].copy_from_slice(&u64::to_be_bytes(fence));
+                assert!(replay.persist_conflict_domain_fence(&domain.key, fence, &nonce));
+                assert_eq!(replay.conflict_domain_watermark(&domain.key), Some(fence));
+            }
+        }
+        let replay = DurablePepReplayStore::open(&directory).unwrap();
+        assert_eq!(replay.conflict_domain_watermark(&domain.key), Some(1100));
+        let locks = ConflictDomainLockTable::new();
+        for fence in [0, 1, 1099, 1100] {
+            let token = CapabilityToken { conflict_domain_fence: fence, ..Default::default() };
+            assert_eq!(domain.reserve(&token, 1, &locks, &replay),
+                       Err(ExecutionOutcome::RejectedFenceSuperseded));
+        }
+        let token = CapabilityToken { conflict_domain_fence: 1101, ..Default::default() };
+        assert!(domain.reserve(&token, 1101, &locks, &replay).is_ok());
+        assert_eq!(domain.reserve(&token, 1101, &locks, &replay),
+                   Err(ExecutionOutcome::RejectedFenceSuperseded));
+        locks.release(&domain.label);
+        assert!(domain.reserve(&token, 1101, &locks, &replay).is_ok());
+        drop(replay);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
