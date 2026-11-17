@@ -139,6 +139,7 @@ pub fn connect_authenticated(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyDelivery {
     TransportAcknowledged,
+    Rejected,
     Abandoned,
     Unknown,
 }
@@ -166,6 +167,7 @@ pub fn send_legacy(
             *current = connect_authenticated(path, uid, end, stop).ok();
         }
         if let Some(stream) = current.as_mut() {
+            let wrote_before_attempt = wrote;
             let mut offset = 0;
             while offset < frame.len() && !stop.expired() && Instant::now() < end {
                 match stream.write(&frame[offset..]) {
@@ -201,6 +203,13 @@ pub fn send_legacy(
                 }
                 if received == 4 && ack == [0; 4] {
                     return LegacyDelivery::TransportAcknowledged;
+                }
+                if received == 4 && ack == [0, 0, 0, 1] {
+                    return if wrote_before_attempt {
+                        LegacyDelivery::Unknown
+                    } else {
+                        LegacyDelivery::Rejected
+                    };
                 }
             }
         }
@@ -372,8 +381,7 @@ fn send_local_v2_window(
             let attempt_count = pending_count;
             let send_order = pending;
             if !*negotiated {
-                let hello = preface(window)
-                    .expect("fixed supported v2 batch window");
+                let hello = preface(window).expect("fixed supported v2 batch window");
                 let mut hello_written = false;
                 write_until(stream, &hello, end, stop, &mut hello_written)?;
                 let mut response = [0; 8];
@@ -453,10 +461,10 @@ fn send_local_v2_window(
                                     })?;
                                 let index = pending[position];
                                 outcomes[index] = match decoded.outcome {
-                    Outcome::Admitted => V2Delivery::Admitted,
-                    Outcome::AlreadyCommitted => V2Delivery::AlreadyCommitted,
-                    Outcome::Rejected => V2Delivery::Rejected(decoded.reason),
-                    Outcome::Unknown => V2Delivery::Unknown,
+                                    Outcome::Admitted => V2Delivery::Admitted,
+                                    Outcome::AlreadyCommitted => V2Delivery::AlreadyCommitted,
+                                    Outcome::Rejected => V2Delivery::Rejected(decoded.reason),
+                                    Outcome::Unknown => V2Delivery::Unknown,
                                 };
                                 pending.copy_within(position + 1..pending_count, position);
                                 pending_count -= 1;

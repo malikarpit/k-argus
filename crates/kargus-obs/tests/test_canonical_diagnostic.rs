@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 #[test]
 fn canonical_diagnostic_mirrors_the_actual_transmitted_envelope() {
-    let root = std::env::temp_dir().join(format!("kargus-mirror-{}", std::process::id()));
+    let root = std::path::PathBuf::from("/tmp").join(format!("k-mir-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let socket = root.join("ingress");
     let listener = UnixListener::bind(&socket).unwrap();

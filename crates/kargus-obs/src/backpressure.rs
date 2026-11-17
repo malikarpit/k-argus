@@ -187,14 +187,24 @@ pub struct KernelDropCursor {
 
 impl KernelDropCursor {
     pub fn new(baseline: u64) -> Self {
-        Self { baseline, last_count: baseline }
+        Self {
+            baseline,
+            last_count: baseline,
+        }
     }
 
     /// Reconcile one successful map query; returns drops since this run's
     /// baseline. Repeated samples, including shutdown, add no duplicate loss.
-    pub fn record_sample(&mut self, count: u64, ledger: &LossAccountingLedger) -> std::io::Result<u64> {
+    pub fn record_sample(
+        &mut self,
+        count: u64,
+        ledger: &LossAccountingLedger,
+    ) -> std::io::Result<u64> {
         let delta = count.checked_sub(self.last_count).ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "kernel drop counter regressed")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "kernel drop counter regressed",
+            )
         })?;
         ledger.record_kernel_batch(0, delta);
         self.last_count = count;
@@ -226,6 +236,8 @@ pub struct LossAccountingLedger {
     pub kernel_drop_snapshot_records: AtomicU64,
     pub broker_validated: AtomicU64,
     pub broker_rejected: AtomicU64,
+    /// Kernel records outside an explicitly configured observation scope.
+    pub observation_scope_excluded: AtomicU64,
     pub broker_queue_drops: AtomicU64,
     pub dedup_duplicates: AtomicU64,
     pub egress_rejected: AtomicU64,
@@ -304,7 +316,10 @@ impl LossAccountingLedger {
     /// frame dropped by egress must not be counted as a second kernel input.
     pub fn is_broker_stage_accounting_closed(&self) -> bool {
         let n = |v: &AtomicU64| v.load(Ordering::Relaxed);
-        n(&self.kernel_received) == n(&self.broker_validated) + n(&self.broker_rejected)
+        n(&self.kernel_received)
+            == n(&self.broker_validated)
+                + n(&self.broker_rejected)
+                + n(&self.observation_scope_excluded)
             && n(&self.broker_validated)
                 == n(&self.payload_encoding_rejected)
                     + n(&self.dedup_duplicates)
@@ -354,13 +369,14 @@ impl LossAccountingLedger {
     }
 
     /// Checks if broker internal accounting closes:
-    /// kernel_received == broker_validated + broker_rejected + broker_queue_drops
+    /// Received records balance validation, queue drops and explicit scope exclusions.
     pub fn is_broker_accounting_closed(&self) -> bool {
         let received = self.kernel_received.load(Ordering::Relaxed);
         let validated = self.broker_validated.load(Ordering::Relaxed);
         let rejected = self.broker_rejected.load(Ordering::Relaxed);
         let q_drops = self.broker_queue_drops.load(Ordering::Relaxed);
-        received == validated + rejected + q_drops
+        let excluded = self.observation_scope_excluded.load(Ordering::Relaxed);
+        received == validated + rejected + q_drops + excluded
     }
 }
 

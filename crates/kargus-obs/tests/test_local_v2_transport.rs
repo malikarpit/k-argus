@@ -78,7 +78,10 @@ fn batch_pipelines_multiple_frames_before_receipts_and_matches_out_of_order_bind
     ];
     let frame = [0, 0, 0, 1, 0xaa];
     let deadline = Instant::now() + Duration::from_secs(2);
-    let frames = [(&frame[..], bindings[0], deadline), (&frame[..], bindings[1], deadline)];
+    let frames = [
+        (&frame[..], bindings[0], deadline),
+        (&frame[..], bindings[1], deadline),
+    ];
     let (stream, mut peer) = UnixStream::pair().unwrap();
     stream.set_nonblocking(true).unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
@@ -121,7 +124,10 @@ fn batch_pipelines_multiple_frames_before_receipts_and_matches_out_of_order_bind
     );
     server.join().unwrap();
     assert_eq!(count, 2);
-    assert_eq!(&outcomes[..2], &[V2Delivery::Admitted, V2Delivery::Admitted]);
+    assert_eq!(
+        &outcomes[..2],
+        &[V2Delivery::Admitted, V2Delivery::Admitted]
+    );
 }
 
 #[test]
@@ -134,9 +140,15 @@ fn local_pool_caps_immutable_batch_leases_at_thirty_two() {
         leases.push(builder.freeze(5).ok().unwrap());
     }
     assert_eq!(LOCAL_FRAME_SLOTS, LOCAL_V2_BATCH_SIZE);
-    assert!(pool.try_acquire().is_none(), "the 33rd lease exceeds capacity");
+    assert!(
+        pool.try_acquire().is_none(),
+        "the 33rd lease exceeds capacity"
+    );
     drop(leases);
-    assert!(pool.try_acquire().is_some(), "released lease returns its slot");
+    assert!(
+        pool.try_acquire().is_some(),
+        "released lease returns its slot"
+    );
 }
 
 #[test]
@@ -161,7 +173,9 @@ fn reconnect_retries_only_unresolved_frames_in_order_with_identical_bytes() {
             match listener.accept() {
                 Ok((stream, _)) => {
                     stream.set_nonblocking(false).unwrap();
-                    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(2)))
+                        .unwrap();
                     return stream;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -183,21 +197,32 @@ fn reconnect_retries_only_unresolved_frames_in_order_with_identical_bytes() {
         frames
     }
 
-    let work = std::env::temp_dir().join(format!("kargus-v2-retry-{}", std::process::id()));
+    let work = std::path::PathBuf::from("/tmp").join(format!("k-v2-{}", std::process::id()));
     std::fs::create_dir(&work).unwrap();
     let socket_path = work.join("receiver.sock");
     let listener = UnixListener::bind(&socket_path).unwrap();
     listener.set_nonblocking(true).unwrap();
     let bindings = [
-        Binding { epoch: 31, sequence: 201, signer: [7; 32], payload: [1; 32] },
-        Binding { epoch: 31, sequence: 202, signer: [7; 32], payload: [2; 32] },
-        Binding { epoch: 31, sequence: 203, signer: [7; 32], payload: [3; 32] },
+        Binding {
+            epoch: 31,
+            sequence: 201,
+            signer: [7; 32],
+            payload: [1; 32],
+        },
+        Binding {
+            epoch: 31,
+            sequence: 202,
+            signer: [7; 32],
+            payload: [2; 32],
+        },
+        Binding {
+            epoch: 31,
+            sequence: 203,
+            signer: [7; 32],
+            payload: [3; 32],
+        },
     ];
-    let frames = [
-        [0, 0, 0, 1, 0xa1],
-        [0, 0, 0, 1, 0xb2],
-        [0, 0, 0, 1, 0xc3],
-    ];
+    let frames = [[0, 0, 0, 1, 0xa1], [0, 0, 0, 1, 0xb2], [0, 0, 0, 1, 0xc3]];
     let deadline = Instant::now() + Duration::from_secs(2);
     let inputs = [
         (&frames[0][..], bindings[0], deadline),
@@ -206,7 +231,9 @@ fn reconnect_retries_only_unresolved_frames_in_order_with_identical_bytes() {
     ];
     let server = thread::spawn(move || {
         let mut first = accept_until(&listener);
-        first.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        first
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
         let mut hello = [0; 8];
         first.read_exact(&mut hello).unwrap();
         assert_eq!(&hello, b"KARG\0\x02\0\x20");
@@ -218,7 +245,9 @@ fn reconnect_retries_only_unresolved_frames_in_order_with_identical_bytes() {
         drop(first);
 
         let mut retry = accept_until(&listener);
-        retry.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        retry
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
         retry.read_exact(&mut hello).unwrap();
         assert_eq!(&hello, b"KARG\0\x02\0\x20");
         retry.write_all(&hello).unwrap();

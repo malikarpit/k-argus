@@ -10,15 +10,17 @@
 //! 6. Peer-zero wire framing rejection in FrameBuilder and UDS egress
 //! 7. 10^19 ns monotonic timestamp sanity enforcement
 
-use std::sync::Arc;
-use std::time::Instant;
 use kargus_common::{KargusEventRecord, KARGUS_EVENT_EXEC};
 use kargus_obs::backpressure::{KernelDropCursor, LossAccountingLedger};
-use kargus_obs::egress::{send_legacy, send_local_v2_batch, DrainDeadline, LegacyDelivery, V2Delivery};
+use kargus_obs::egress::{
+    send_legacy, send_local_v2_batch, DrainDeadline, LegacyDelivery, V2Delivery,
+};
 use kargus_obs::frame_pool::FramePool;
 use kargus_obs::local_v2::Binding;
 use kargus_obs::normalizer::{HashStore, ObservationEvent, ReusableNormalizer, TemporalCoordinate};
 use kargus_obs::validator::{ObservationValidator, ValidationError};
+use std::sync::Arc;
+use std::time::Instant;
 
 #[test]
 fn test_hash_store_isolation_no_global_overwrite() {
@@ -31,8 +33,14 @@ fn test_hash_store_isolation_no_global_overwrite() {
     store.insert_scoped(4026532002, "/bin/sh", container_b_hash.clone());
 
     // Both containers must see their own distinct digests
-    assert_eq!(store.get_scoped(4026532001, "/bin/sh"), Some(container_a_hash));
-    assert_eq!(store.get_scoped(4026532002, "/bin/sh"), Some(container_b_hash));
+    assert_eq!(
+        store.get_scoped(4026532001, "/bin/sh"),
+        Some(container_a_hash)
+    );
+    assert_eq!(
+        store.get_scoped(4026532002, "/bin/sh"),
+        Some(container_b_hash)
+    );
 
     // CRITICAL: Global unscoped cache (host / mnt_ns 0) must NOT be poisoned
     assert_eq!(store.get_scoped(0, "/bin/sh"), None);
@@ -44,7 +52,10 @@ fn test_hash_store_isolation_no_global_overwrite() {
     assert_eq!(store.get("/bin/sh"), Some(host_hash.clone()));
     assert_eq!(store.get_scoped(0, "/bin/sh"), Some(host_hash));
     // Container queries still yield their isolated digests
-    assert_eq!(store.get_scoped(4026532001, "/bin/sh"), Some(vec![0x11u8; 32]));
+    assert_eq!(
+        store.get_scoped(4026532001, "/bin/sh"),
+        Some(vec![0x11u8; 32])
+    );
 }
 
 #[test]
@@ -74,7 +85,12 @@ fn test_drop_counter_telemetry_accounting_and_signaling() {
     let mut drop_cursor = KernelDropCursor::new(0);
 
     assert!(!normalizer.has_drop_state());
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
 
     // Create a record with 0 dropped counter
     let mut record = KargusEventRecord {
@@ -91,7 +107,12 @@ fn test_drop_counter_telemetry_accounting_and_signaling() {
     let obs = normalizer.normalize(&record, 1_500_000).unwrap();
     assert_eq!(obs.kernel_sequence, 1);
     assert!(!normalizer.has_drop_state());
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
 
     // Event 2 arrives with dropped_counter = 5 (indicating 5 ringbuffer drops before this event)
     record.timestamp_ns = 2_000_000;
@@ -99,19 +120,39 @@ fn test_drop_counter_telemetry_accounting_and_signaling() {
 
     let _obs2 = normalizer.normalize(&record, 2_500_000).unwrap();
     assert!(normalizer.has_drop_state());
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        0
+    );
     // The authoritative map sample, not the event snapshot, accounts for loss.
     assert_eq!(drop_cursor.record_sample(5, &ledger).unwrap(), 5);
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 5);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        5
+    );
 
     // Event 3 arrives with dropped_counter = 8 (delta of 3 new drops)
     record.timestamp_ns = 3_000_000;
     record.dropped_counter = 8;
 
     let _obs3 = normalizer.normalize(&record, 3_500_000).unwrap();
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 5);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        5
+    );
     assert_eq!(drop_cursor.record_sample(8, &ledger).unwrap(), 8);
-    assert_eq!(ledger.kernel_drops.load(std::sync::atomic::Ordering::Relaxed), 8);
+    assert_eq!(
+        ledger
+            .kernel_drops
+            .load(std::sync::atomic::Ordering::Relaxed),
+        8
+    );
 
     normalizer.clear_drop_state();
     assert!(!normalizer.has_drop_state());
@@ -149,10 +190,7 @@ fn test_peer_zero_framing_rejection_in_egress() {
     };
     let now = Instant::now();
 
-    let frames = [
-        (empty_slice, binding, now),
-        (four_byte_slice, binding, now),
-    ];
+    let frames = [(empty_slice, binding, now), (four_byte_slice, binding, now)];
     let mut outcomes = [V2Delivery::Unknown; 32];
     let mut stream_v2 = None;
     let mut negotiated = false;
@@ -222,7 +260,9 @@ fn test_timestamp_sanity_bounds_enforcement() {
         payload: None,
     };
     let err_exact = ObservationValidator::validate(&event_exact, 1000).unwrap_err();
-    assert!(matches!(err_exact, ValidationError::TimestampSanityExceeded(t) if t == SANITY_CEILING));
+    assert!(
+        matches!(err_exact, ValidationError::TimestampSanityExceeded(t) if t == SANITY_CEILING)
+    );
 
     // 2. In normalizer:
     let normalizer = ReusableNormalizer::new();

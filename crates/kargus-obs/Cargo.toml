@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 kargus-common = { path = "../kargus-common" }
+kargus-protocol = { path = "../kargus-protocol" }
 kargus-ebpf = { path = "../kargus-ebpf" }
 kargus-loader = { path = "../kargus-loader" }
 ed25519-dalek = { workspace = true }

@@ -9,10 +9,10 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 fn stalled_receipt_stop(partial_receipt: bool, version: u8, stall_negotiation: bool) {
-    let work = std::env::temp_dir().join(format!(
-        "kargus-stop-{}-{}-{}-{}",
+    let work = std::path::PathBuf::from("/tmp").join(format!(
+        "k-stop-{}-{}-{}-{}",
         std::process::id(),
-        if partial_receipt { "partial" } else { "absent" },
+        if partial_receipt { "p" } else { "a" },
         version,
         stall_negotiation
     ));

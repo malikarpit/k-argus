@@ -656,120 +656,116 @@ impl AsyncHashEnricher {
             let worker_stopping = Arc::clone(&stopping);
             if let Ok(handle) = thread::Builder::new()
                 .name(format!("kargus-hash-{}", i))
-                .spawn(move || {
-                    loop {
-                        if worker_stopping.load(Ordering::Acquire) {
-                            break;
-                        }
-                        let received = {
-                            let lock = rx_worker.lock().unwrap();
-                            lock.recv_timeout(std::time::Duration::from_millis(20))
-                        };
-                        let job = match received {
-                            Ok(job) => job,
-                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                        };
+                .spawn(move || loop {
+                    if worker_stopping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let received = {
+                        let lock = rx_worker.lock().unwrap();
+                        lock.recv_timeout(std::time::Duration::from_millis(20))
+                    };
+                    let job = match received {
+                        Ok(job) => job,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
 
-                        let identity = job.identity;
-                        let queued_at = job.queued_at.unwrap_or_else(std::time::Instant::now);
-                        let (hash, inode) = if std::time::Instant::now()
-                            >= queued_at + HASH_JOB_TTL
-                        {
-                            (Vec::new(), job.inode)
-                        } else if identity.is_some() {
-                            match job.pinned_file.as_ref() {
-                                Some(pinned) => {
-                                    let before = file_identity(pinned, job.mnt_ns_id);
-                                    if before != identity {
-                                        (Vec::new(), job.inode)
-                                    } else if let Ok(copy) = pinned.try_clone() {
-                                        let (hash, inode) = hash_executable_from_pinned_handle(
-                                            copy,
-                                            job.expected_size,
-                                            job.expected_mtime,
-                                            job.inode,
-                                        );
-                                        if before == file_identity(pinned, job.mnt_ns_id) {
-                                            (hash, inode)
-                                        } else {
-                                            (Vec::new(), inode)
-                                        }
+                    let identity = job.identity;
+                    let queued_at = job.queued_at.unwrap_or_else(std::time::Instant::now);
+                    let (hash, inode) = if std::time::Instant::now() >= queued_at + HASH_JOB_TTL {
+                        (Vec::new(), job.inode)
+                    } else if identity.is_some() {
+                        match job.pinned_file.as_ref() {
+                            Some(pinned) => {
+                                let before = file_identity(pinned, job.mnt_ns_id);
+                                if before != identity {
+                                    (Vec::new(), job.inode)
+                                } else if let Ok(copy) = pinned.try_clone() {
+                                    let (hash, inode) = hash_executable_from_pinned_handle(
+                                        copy,
+                                        job.expected_size,
+                                        job.expected_mtime,
+                                        job.inode,
+                                    );
+                                    if before == file_identity(pinned, job.mnt_ns_id) {
+                                        (hash, inode)
                                     } else {
-                                        (Vec::new(), job.inode)
+                                        (Vec::new(), inode)
                                     }
+                                } else {
+                                    (Vec::new(), job.inode)
                                 }
-                                None => (Vec::new(), job.inode),
                             }
-                        } else if job.pinned_file.is_some() {
-                            (Vec::new(), job.inode)
-                        } else {
-                            hash_executable_file_with_inode(
-                                &job.binary_path,
-                                job.host_pid,
-                                job.mnt_ns_id,
-                            )
-                        };
+                            None => (Vec::new(), job.inode),
+                        }
+                    } else if job.pinned_file.is_some() {
+                        (Vec::new(), job.inode)
+                    } else {
+                        hash_executable_file_with_inode(
+                            &job.binary_path,
+                            job.host_pid,
+                            job.mnt_ns_id,
+                        )
+                    };
 
-                        if worker_stopping.load(Ordering::Acquire)
-                            || hash.is_empty()
-                            || std::time::Instant::now() >= queued_at + HASH_JOB_TTL
-                        {
-                            if let Some(identity) = identity {
-                                let mut table = worker_flights.lock().unwrap();
-                                if let Some(waiters) = table.entries.remove(&identity) {
-                                    table.bytes = table.bytes.saturating_sub(
-                                        job.event_id.len() + job.binary_path.len(),
-                                    );
-                                    table.waiters = table.waiters.saturating_sub(waiters.len());
-                                    table.bytes = table.bytes.saturating_sub(
-                                        waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
-                                    );
-                                }
-                            }
-                            continue;
-                        }
-                        let effective_dev = identity.map(|id| id.device).unwrap_or(0);
-                        let effective_inode = if job.inode > 0 { job.inode } else { inode };
-                        if effective_inode > 0 {
-                            store.insert_by_inode(effective_dev, effective_inode, hash.clone());
-                        }
-                        store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
-                        if job.mnt_ns_id == 0 {
-                            store.insert(&job.binary_path, hash.clone());
-                        }
+                    if worker_stopping.load(Ordering::Acquire)
+                        || hash.is_empty()
+                        || std::time::Instant::now() >= queued_at + HASH_JOB_TTL
+                    {
                         if let Some(identity) = identity {
-                            store.insert_by_identity(identity, hash.clone());
-                        }
-
-                        let waiters = if let Some(identity) = identity {
                             let mut table = worker_flights.lock().unwrap();
-                            let waiters = table.entries.remove(&identity).unwrap_or_default();
-                            table.bytes = table
-                                .bytes
-                                .saturating_sub(job.event_id.len() + job.binary_path.len());
-                            table.waiters = table.waiters.saturating_sub(waiters.len());
-                            table.bytes = table.bytes.saturating_sub(
-                                waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
-                            );
-                            waiters
-                        } else {
-                            Vec::new()
-                        };
-
-                        if !job.event_id.is_empty() {
-                            if let Some(ref cb) = cb_worker {
-                                cb(&job.event_id, &job.binary_path, &hash);
+                            if let Some(waiters) = table.entries.remove(&identity) {
+                                table.bytes = table
+                                    .bytes
+                                    .saturating_sub(job.event_id.len() + job.binary_path.len());
+                                table.waiters = table.waiters.saturating_sub(waiters.len());
+                                table.bytes = table.bytes.saturating_sub(
+                                    waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
+                                );
                             }
                         }
-                        for waiter in waiters {
-                            if !worker_stopping.load(Ordering::Acquire)
-                                && std::time::Instant::now() < waiter.queued_at + HASH_JOB_TTL
-                                && !waiter.event_id.is_empty()
-                            {
-                                if let Some(ref cb) = cb_worker {
-                                    cb(&waiter.event_id, &waiter.binary_path, &hash);
-                                }
+                        continue;
+                    }
+                    let effective_dev = identity.map(|id| id.device).unwrap_or(0);
+                    let effective_inode = if job.inode > 0 { job.inode } else { inode };
+                    if effective_inode > 0 {
+                        store.insert_by_inode(effective_dev, effective_inode, hash.clone());
+                    }
+                    store.insert_scoped(job.mnt_ns_id, &job.binary_path, hash.clone());
+                    if job.mnt_ns_id == 0 {
+                        store.insert(&job.binary_path, hash.clone());
+                    }
+                    if let Some(identity) = identity {
+                        store.insert_by_identity(identity, hash.clone());
+                    }
+
+                    let waiters = if let Some(identity) = identity {
+                        let mut table = worker_flights.lock().unwrap();
+                        let waiters = table.entries.remove(&identity).unwrap_or_default();
+                        table.bytes = table
+                            .bytes
+                            .saturating_sub(job.event_id.len() + job.binary_path.len());
+                        table.waiters = table.waiters.saturating_sub(waiters.len());
+                        table.bytes = table.bytes.saturating_sub(
+                            waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
+                        );
+                        waiters
+                    } else {
+                        Vec::new()
+                    };
+
+                    if !job.event_id.is_empty() {
+                        if let Some(ref cb) = cb_worker {
+                            cb(&job.event_id, &job.binary_path, &hash);
+                        }
+                    }
+                    for waiter in waiters {
+                        if !worker_stopping.load(Ordering::Acquire)
+                            && std::time::Instant::now() < waiter.queued_at + HASH_JOB_TTL
+                            && !waiter.event_id.is_empty()
+                        {
+                            if let Some(ref cb) = cb_worker {
+                                cb(&waiter.event_id, &waiter.binary_path, &hash);
                             }
                         }
                     }
@@ -860,9 +856,9 @@ impl AsyncHashEnricher {
                 if let Some(waiters) = table.entries.remove(&identity) {
                     table.bytes = table.bytes.saturating_sub(cost);
                     table.waiters = table.waiters.saturating_sub(waiters.len());
-                    table.bytes = table.bytes.saturating_sub(
-                        waiters.iter().map(|waiter| waiter.bytes).sum::<usize>(),
-                    );
+                    table.bytes = table
+                        .bytes
+                        .saturating_sub(waiters.iter().map(|waiter| waiter.bytes).sum::<usize>());
                 }
                 Err(if self.stopping.load(Ordering::Acquire) {
                     TrySendError::Disconnected(job)
@@ -1002,7 +998,10 @@ impl ReusableNormalizer {
         }
     }
 
-    pub fn with_loss_ledger(mut self, ledger: Arc<crate::backpressure::LossAccountingLedger>) -> Self {
+    pub fn with_loss_ledger(
+        mut self,
+        ledger: Arc<crate::backpressure::LossAccountingLedger>,
+    ) -> Self {
         self.loss_ledger = Some(ledger);
         self
     }
@@ -1014,16 +1013,20 @@ impl ReusableNormalizer {
     /// A normalized record advertised nonzero cumulative loss since the last
     /// clear. This diagnostic can include pre-run loss; it is not a run delta.
     pub fn has_drop_state(&self) -> bool {
-        self.drop_signaled.load(std::sync::atomic::Ordering::Relaxed)
+        self.drop_signaled
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn clear_drop_state(&self) {
-        self.drop_signaled.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.drop_signaled
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn get_clock_dispersion(&self, now_ns: u64) -> u32 {
         const CLOCK_ASSESSMENT_INTERVAL_NS: u64 = 100_000_000; // 100 ms throttle
-        let last_sample = self.last_clock_sample_ns.load(std::sync::atomic::Ordering::Relaxed);
+        let last_sample = self
+            .last_clock_sample_ns
+            .load(std::sync::atomic::Ordering::Relaxed);
         if last_sample == 0 || now_ns.saturating_sub(last_sample) >= CLOCK_ASSESSMENT_INTERVAL_NS {
             if self
                 .last_clock_sample_ns
@@ -1044,10 +1047,12 @@ impl ReusableNormalizer {
                     .store(dispersion, std::sync::atomic::Ordering::Relaxed);
                 dispersion
             } else {
-                self.cached_clock_dispersion.load(std::sync::atomic::Ordering::Relaxed)
+                self.cached_clock_dispersion
+                    .load(std::sync::atomic::Ordering::Relaxed)
             }
         } else {
-            self.cached_clock_dispersion.load(std::sync::atomic::Ordering::Relaxed)
+            self.cached_clock_dispersion
+                .load(std::sync::atomic::Ordering::Relaxed)
         }
     }
 
@@ -1087,9 +1092,12 @@ impl ReusableNormalizer {
             // Per-record snapshots may come from different CPUs, truncate at
             // 32 bits, or precede this broker's baseline. They signal observed
             // loss history but cannot supply a run's aggregate loss delta.
-            self.drop_signaled.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.drop_signaled
+                .store(true, std::sync::atomic::Ordering::Relaxed);
             if let Some(ref ledger) = self.loss_ledger {
-                ledger.kernel_drop_snapshot_records.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                ledger
+                    .kernel_drop_snapshot_records
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             }
         }
 
@@ -1192,21 +1200,24 @@ impl ReusableNormalizer {
                                     |_| Vec::new(),
                                     |hash_file| {
                                         hash_executable_from_pinned_handle(
-                                            hash_file,
-                                            file_size,
-                                            file_mtime,
-                                            inode,
+                                            hash_file, file_size, file_mtime, inode,
                                         )
                                         .0
                                     },
                                 );
-                                if !fast_hash.is_empty() && before == file_identity(&file, record.anchor.mnt_ns_id) {
+                                if !fast_hash.is_empty()
+                                    && before == file_identity(&file, record.anchor.mnt_ns_id)
+                                {
                                     if let Some(identity) = before {
                                         self.hash_store
                                             .insert_by_identity(identity, fast_hash.clone());
                                     }
                                     if inode > 0 {
-                                        self.hash_store.insert_by_inode(dev, inode, fast_hash.clone());
+                                        self.hash_store.insert_by_inode(
+                                            dev,
+                                            inode,
+                                            fast_hash.clone(),
+                                        );
                                     }
                                     self.hash_store.insert_scoped(
                                         record.anchor.mnt_ns_id,
@@ -1829,4 +1840,3 @@ mod tests {
         );
     }
 }
-

@@ -193,6 +193,35 @@ pub fn enqueue_bound(
     })
 }
 
+/// Bounded local backpressure keeps the existing fixed pool through finite bursts.
+/// The single producer waits only when capacity is exhausted; idle ring polling
+/// and independent mesh delivery retain their existing behavior.
+pub fn enqueue_bound_until(
+    evidence: &crate::evidence::EvidenceObject,
+    pool: &Arc<FramePool>,
+    sender: &SyncSender<FrameLease>,
+    binding: Option<crate::local_v2::Binding>,
+    deadline: Instant,
+    stop: &crate::egress::DrainDeadline,
+) -> Result<(), EnqueueError> {
+    loop {
+        if stop.expired() || Instant::now() >= deadline {
+            return Err(EnqueueError::Capacity);
+        }
+        if pool.available_slots() != 0 {
+            match enqueue_bound(evidence, pool, sender, binding) {
+                Err(EnqueueError::Capacity) => {}
+                outcome => return outcome,
+            }
+        }
+        // No wait on the available-slot path. A full pool retains ownership in
+        // the existing buffers and leaves new kernel records in the bounded ring.
+        std::thread::sleep(
+            Duration::from_millis(1).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,7 +253,8 @@ mod tests {
             slot.storage()[..8].copy_from_slice(&((index as u64).to_be_bytes()));
             let lease = slot.freeze(8).ok().unwrap();
             let copy = lease.clone();
-            let thread = std::thread::spawn(move || assert_eq!(copy.bytes(), (index as u64).to_be_bytes()));
+            let thread =
+                std::thread::spawn(move || assert_eq!(copy.bytes(), (index as u64).to_be_bytes()));
             drop(lease);
             thread.join().unwrap();
             assert!(pool.try_acquire().is_some());

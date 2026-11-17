@@ -4,10 +4,11 @@
 
 use kargus_common::{
     CanonicalProcessAnchor, KargusConnectPayloadRaw, KargusEventRecord, KargusFilePayloadRaw,
-    KargusLifecyclePayloadRaw, KargusMmapPayloadRaw, KARGUS_CONNECT_FLAG_NON_IP, KARGUS_EVENT_CONNECT,
-    KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE, KARGUS_EVENT_MAGIC, KARGUS_EVENT_MMAP,
-    KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_WRITE_INTENT, KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK,
-    KARGUS_MMAP_FLAG_FILELESS, KARGUS_MMAP_FLAG_WX_VIOLATION,
+    KargusLifecyclePayloadRaw, KargusMmapPayloadRaw, KARGUS_CONNECT_FLAG_NON_IP,
+    KARGUS_EVENT_CONNECT, KARGUS_EVENT_EXEC, KARGUS_EVENT_FILE, KARGUS_EVENT_LIFECYCLE,
+    KARGUS_EVENT_MAGIC, KARGUS_EVENT_MMAP, KARGUS_FILE_FLAG_DELETED, KARGUS_FILE_FLAG_WRITE_INTENT,
+    KARGUS_LIFECYCLE_EXIT, KARGUS_LIFECYCLE_FORK, KARGUS_MMAP_FLAG_FILELESS,
+    KARGUS_MMAP_FLAG_WX_VIOLATION,
 };
 use kargus_obs::normalizer::proto::*;
 use kargus_obs::normalizer::ReusableNormalizer;
@@ -621,7 +622,10 @@ fn test_lifecycle_modality_normalization_and_validation() {
         assert_eq!(lc.lifecycle_subtype, KARGUS_LIFECYCLE_EXIT);
         assert_eq!(lc.child_pid, 7890);
         assert_eq!(lc.exit_code, 137);
-        assert!(lc.child_anchor.is_none(), "final exit must not fabricate a child anchor");
+        assert!(
+            lc.child_anchor.is_none(),
+            "final exit must not fabricate a child anchor"
+        );
     } else {
         panic!("Expected ObservationPayload::Lifecycle");
     }
@@ -646,7 +650,7 @@ fn test_mmap_modality_normalization_and_validation() {
     record.anchor.cgroup_uuid[0..8].copy_from_slice(&24576u64.to_le_bytes());
 
     let mut mmap_raw = KargusMmapPayloadRaw {
-        prot: 0x5, // PROT_READ | PROT_EXEC
+        prot: 0x5,  // PROT_READ | PROT_EXEC
         flags: 0x2, // MAP_PRIVATE
         mmap_flags: 0,
         addr: 0x7fff0000,
@@ -693,7 +697,7 @@ fn test_mmap_modality_normalization_and_validation() {
 
     // 2. Anonymous W^X Violation Mapping ([anon])
     let mut mmap_wx = KargusMmapPayloadRaw {
-        prot: 0x7, // PROT_READ | PROT_WRITE | PROT_EXEC
+        prot: 0x7,   // PROT_READ | PROT_WRITE | PROT_EXEC
         flags: 0x22, // MAP_PRIVATE | MAP_ANONYMOUS
         mmap_flags: KARGUS_MMAP_FLAG_WX_VIOLATION | KARGUS_MMAP_FLAG_FILELESS,
         addr: 0x10000000,
@@ -730,4 +734,3 @@ fn test_mmap_modality_normalization_and_validation() {
         panic!("Expected ObservationPayload::Mmap");
     }
 }
-

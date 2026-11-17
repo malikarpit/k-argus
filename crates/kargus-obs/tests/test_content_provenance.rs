@@ -197,7 +197,10 @@ fn test_queue_rejection_no_descriptor_leak() {
                 .as_raw_fd();
             drop(rejected_job);
             assert_eq!(unsafe { libc::fcntl(rejected_fd, libc::F_GETFD) }, -1);
-            assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::EBADF)
+            );
         }
         other => panic!("Expected TrySendError::Full, got {:?}", other),
     }

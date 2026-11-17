@@ -319,7 +319,9 @@ fn test_adversarial_hash_store_container_isolation_and_concurrency() {
     }
 
     for handle in handles {
-        handle.join().expect("Worker thread panicked under concurrency stress");
+        handle
+            .join()
+            .expect("Worker thread panicked under concurrency stress");
     }
 
     // Verify all namespaces still maintain their independent digests
@@ -473,13 +475,34 @@ fn test_adversarial_timestamp_sanity_bounds_stress() {
 
     // 3a. Exact 10^19 ns in validity_time_ns (with other times strictly less)
     let mut event_validity_10_19 = make_valid_event();
-    event_validity_10_19.temporal.as_mut().unwrap().event_time_ns = SANITY_CEILING - 100;
-    event_validity_10_19.temporal.as_mut().unwrap().observe_time_ns = SANITY_CEILING - 80;
-    event_validity_10_19.temporal.as_mut().unwrap().receive_time_ns = SANITY_CEILING - 60;
-    event_validity_10_19.temporal.as_mut().unwrap().process_time_ns = SANITY_CEILING - 40;
-    event_validity_10_19.temporal.as_mut().unwrap().validity_time_ns = SANITY_CEILING;
+    event_validity_10_19
+        .temporal
+        .as_mut()
+        .unwrap()
+        .event_time_ns = SANITY_CEILING - 100;
+    event_validity_10_19
+        .temporal
+        .as_mut()
+        .unwrap()
+        .observe_time_ns = SANITY_CEILING - 80;
+    event_validity_10_19
+        .temporal
+        .as_mut()
+        .unwrap()
+        .receive_time_ns = SANITY_CEILING - 60;
+    event_validity_10_19
+        .temporal
+        .as_mut()
+        .unwrap()
+        .process_time_ns = SANITY_CEILING - 40;
+    event_validity_10_19
+        .temporal
+        .as_mut()
+        .unwrap()
+        .validity_time_ns = SANITY_CEILING;
 
-    let res_validity_10_19 = ObservationValidator::validate(&event_validity_10_19, SANITY_CEILING - 50);
+    let res_validity_10_19 =
+        ObservationValidator::validate(&event_validity_10_19, SANITY_CEILING - 50);
     assert!(
         matches!(res_validity_10_19, Err(ValidationError::TimestampSanityExceeded(t)) if t == SANITY_CEILING),
         "Expected TimestampSanityExceeded for validity_time_ns == 10^19 ns, got: {:?}",

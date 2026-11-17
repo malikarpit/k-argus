@@ -97,19 +97,29 @@ impl ObservationValidator {
 
         // Enforce timestamp sanity bounds (10^19 ns limit, matching Zone 2)
         if temporal.event_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(temporal.event_time_ns));
+            return Err(ValidationError::TimestampSanityExceeded(
+                temporal.event_time_ns,
+            ));
         }
         if temporal.observe_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(temporal.observe_time_ns));
+            return Err(ValidationError::TimestampSanityExceeded(
+                temporal.observe_time_ns,
+            ));
         }
         if temporal.receive_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(temporal.receive_time_ns));
+            return Err(ValidationError::TimestampSanityExceeded(
+                temporal.receive_time_ns,
+            ));
         }
         if temporal.process_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(temporal.process_time_ns));
+            return Err(ValidationError::TimestampSanityExceeded(
+                temporal.process_time_ns,
+            ));
         }
         if temporal.validity_time_ns >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(temporal.validity_time_ns));
+            return Err(ValidationError::TimestampSanityExceeded(
+                temporal.validity_time_ns,
+            ));
         }
 
         // 1. Enforce 5-point temporal coordinate causality (INV-E03): te <= to <= tr <= tp < tv
@@ -164,7 +174,8 @@ impl ObservationValidator {
         } as i32;
         if event.syscall_type != expected_syscall {
             return Err(ValidationError::SyscallPayloadMismatch(
-                event.syscall_type, expected_syscall,
+                event.syscall_type,
+                expected_syscall,
             ));
         }
         match payload {
@@ -246,7 +257,9 @@ impl ObservationValidator {
             return Err(ValidationError::ZeroPidfdBirth);
         }
         if anchor.pidfd_birth_nsec >= Self::MAX_SANE_MONOTONIC_TIMESTAMP_NS {
-            return Err(ValidationError::TimestampSanityExceeded(anchor.pidfd_birth_nsec));
+            return Err(ValidationError::TimestampSanityExceeded(
+                anchor.pidfd_birth_nsec,
+            ));
         }
         if anchor.mnt_ns_id < Self::MIN_DYNAMIC_MNT_NS {
             return Err(ValidationError::InvalidMntNs(anchor.mnt_ns_id));
@@ -514,4 +527,3 @@ mod tests {
         );
     }
 }
-

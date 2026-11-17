@@ -168,7 +168,9 @@ fn test_hybrid_drain_burst_and_empty_fallback() {
     );
 
     // Second check: buffer is now empty, consume returns 0
-    let empty_consume = observer.consume_events(|_ev| Ok(())).expect("empty consume");
+    let empty_consume = observer
+        .consume_events(|_ev| Ok(()))
+        .expect("empty consume");
     assert_eq!(empty_consume, 0);
 
     // Poll on empty returns 0

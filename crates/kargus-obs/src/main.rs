@@ -19,7 +19,7 @@ use kargus_obs::evidence::{
     DSSE_PAYLOAD_TYPE_PROTO,
 };
 use kargus_obs::frame_pool::{
-    enqueue, enqueue_bound, EnqueueError, FrameLease, FramePool, LOCAL_FRAME_SLOTS,
+    enqueue, enqueue_bound_until, EnqueueError, FrameLease, FramePool, LOCAL_FRAME_SLOTS,
     MESH_FRAME_SLOTS,
 };
 use kargus_obs::normalizer::{AsyncHashEnricher, ReusableNormalizer};
@@ -39,6 +39,8 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 static RUNNING: AtomicBool = AtomicBool::new(true);
+static QUIESCE_REQUESTED: AtomicBool = AtomicBool::new(false);
+static QUIESCE_COMPLETED: AtomicBool = AtomicBool::new(false);
 static EGRESS_STOP: DrainDeadline = DrainDeadline::new();
 static EGRESS_DROPS: AtomicU64 = AtomicU64::new(0);
 
@@ -47,12 +49,50 @@ extern "C" fn sig_handler(_sig: std::os::raw::c_int) {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+extern "C" fn quiesce_sig_handler(_sig: std::os::raw::c_int) {
+    QUIESCE_REQUESTED.store(true, Ordering::SeqCst);
+}
+
 fn setup_signal_handlers() {
     unsafe {
         libc::signal(libc::SIGINT, sig_handler as *const () as usize);
         libc::signal(libc::SIGTERM, sig_handler as *const () as usize);
+        libc::signal(libc::SIGUSR1, quiesce_sig_handler as *const () as usize);
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
+}
+
+fn legacy_event_id(key_id: &str, epoch: u64, event_id: &str) -> String {
+    format!("ev1-{}-{}-{}", key_id, epoch, event_id)
+}
+
+fn rejection_context(
+    record: &KargusEventRecord,
+    obs: &kargus_obs::normalizer::proto::ObservationEvent,
+) -> String {
+    let mut context = format!(
+        "raw_event_type={} source_pid={} raw_ppid={} raw_birth_ns={} cgroup_id={} mount_ns_id={} uid={} gid={} event_id={}",
+        record.event_type,
+        record.anchor.host_pid,
+        record.ppid,
+        record.anchor.pidfd_birth_nsec,
+        record.anchor.cgroup_id(),
+        record.anchor.mnt_ns_id,
+        record.uid,
+        record.gid,
+        obs.event_id
+    );
+    if let Some(kargus_obs::normalizer::proto::ObservationPayload::Lifecycle(lifecycle)) =
+        obs.payload.as_ref()
+    {
+        if let Some(child_anchor) = lifecycle.child_anchor.as_ref() {
+            context.push_str(&format!(
+                " normalized_lifecycle_child_pid={} normalized_lifecycle_child_birth_ns={}",
+                lifecycle.child_pid, child_anchor.pidfd_birth_nsec
+            ));
+        }
+    }
+    context
 }
 
 fn resolve_user_uid(user_name: &str) -> std::io::Result<u32> {
@@ -78,7 +118,10 @@ fn resolve_user_uid(user_name: &str) -> std::io::Result<u32> {
         }
         Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
-            format!("System user '{}' could not be resolved via getpwnam", user_name),
+            format!(
+                "System user '{}' could not be resolved via getpwnam",
+                user_name
+            ),
         ))
     }
 }
@@ -92,12 +135,15 @@ struct DaemonConfig {
     quiet: bool,
     canonical_json: bool,
     local_ipc_version: u16,
+    origin_timing_v2: bool,
+    observation_uid: Option<u32>,
     socket_path: Option<String>,
     socket_peer_uid: Option<u32>,
     socket_peer_user: Option<String>,
     mesh_socket_path: Option<String>,
     mesh_socket_peer_uid: Option<u32>,
     mesh_socket_peer_user: Option<String>,
+    node_route_manifest: Option<String>,
     mock_mode: bool,
     key_file: Option<String>,
     epoch_file: Option<String>,
@@ -116,12 +162,16 @@ impl DaemonConfig {
         let mut quiet = false;
         let mut canonical_json = false;
         let mut local_ipc_version = 1;
+        let mut origin_timing_v2 = false;
+        let mut observation_uid = None;
         let mut socket_path = None;
         let mut socket_peer_uid = None;
         let mut socket_peer_user: Option<String> = env::var("KARGUS_SOCKET_PEER_USER").ok();
         let mut mesh_socket_path = None;
         let mut mesh_socket_peer_uid = None;
-        let mut mesh_socket_peer_user: Option<String> = env::var("KARGUS_MESH_SOCKET_PEER_USER").ok();
+        let mut mesh_socket_peer_user: Option<String> =
+            env::var("KARGUS_MESH_SOCKET_PEER_USER").ok();
+        let mut node_route_manifest = None;
         let mut mock_mode = false;
         let mut key_file = None;
         let mut epoch_file = None;
@@ -227,6 +277,14 @@ impl DaemonConfig {
                     mesh_socket_peer_user = Some(args[i + 1].clone());
                     i += 1;
                 }
+                "--node-route-manifest" if i + 1 < args.len() => {
+                    node_route_manifest = Some(args[i + 1].clone());
+                    i += 1;
+                }
+                "--node-route-manifest" => {
+                    eprintln!("[FATAL] --node-route-manifest requires a path.");
+                    std::process::exit(2);
+                }
                 "--mesh-socket-peer-user" => {
                     eprintln!("[FATAL] --mesh-socket-peer-user requires a username.");
                     std::process::exit(2);
@@ -241,6 +299,22 @@ impl DaemonConfig {
                         }
                     };
                     i += 1;
+                }
+                "--origin-timing-v2" => {
+                    origin_timing_v2 = true;
+                }
+                "--observation-uid" => {
+                    let uid = args.get(i + 1).and_then(|value| value.parse::<u32>().ok());
+                    match uid {
+                        Some(uid) if uid != 0 && observation_uid.is_none() => {
+                            observation_uid = Some(uid);
+                            i += 1;
+                        }
+                        _ => {
+                            eprintln!("[FATAL] --observation-uid requires one nonzero UID");
+                            std::process::exit(2);
+                        }
+                    }
                 }
                 "--mock" => {
                     mock_mode = true;
@@ -284,9 +358,12 @@ impl DaemonConfig {
                     println!("  --socket-peer-uid <N>     Required peer UID when --socket-out is configured");
                     println!("  --socket-peer-user <NAME> Required peer user when --socket-out is configured (resolves dynamically via getpwnam)");
                     println!("  --local-ipc-version <1|2> Explicit local protocol; v1 default, no downgrade");
+                    println!("  --origin-timing-v2        Bind actual Linux origin clock to one signed v2 envelope on both outputs");
+                    println!("  --observation-uid <N>     Limit evidence creation to the specified nonzero workload UID");
                     println!("  --mesh-socket-out <PATH>  Stream framed DSSE Protobuf to mesh gateway UDS socket");
                     println!("  --mesh-socket-peer-uid <N> Required peer UID when --mesh-socket-out is configured");
                     println!("  --mesh-socket-peer-user <NAME> Required peer user when --mesh-socket-out is configured (resolves dynamically via getpwnam)");
+                    println!("  --node-route-manifest <PATH> Opt-in root-owned live cgroup-to-node endpoint inventory (Linux only)");
                     println!("  --key-file <PATH>         Path to 32-byte Ed25519 signing key seed file (ADR-0005/0016)");
                     println!("  --epoch-file <PATH>       Private persistent monotonic epoch state (required outside --mock)");
                     println!("  --allow-direct-bpf-load   Allow direct BPF probe loading without pre-pinned loader maps (R-03)");
@@ -305,7 +382,10 @@ impl DaemonConfig {
         if socket_peer_uid.is_none() {
             if let Some(ref user) = socket_peer_user {
                 socket_peer_uid = Some(resolve_user_uid(user).unwrap_or_else(|e| {
-                    eprintln!("[FATAL] Could not resolve --socket-peer-user '{}': {}", user, e);
+                    eprintln!(
+                        "[FATAL] Could not resolve --socket-peer-user '{}': {}",
+                        user, e
+                    );
                     std::process::exit(1);
                 }));
             }
@@ -313,7 +393,10 @@ impl DaemonConfig {
         if mesh_socket_peer_uid.is_none() {
             if let Some(ref user) = mesh_socket_peer_user {
                 mesh_socket_peer_uid = Some(resolve_user_uid(user).unwrap_or_else(|e| {
-                    eprintln!("[FATAL] Could not resolve --mesh-socket-peer-user '{}': {}", user, e);
+                    eprintln!(
+                        "[FATAL] Could not resolve --mesh-socket-peer-user '{}': {}",
+                        user, e
+                    );
                     std::process::exit(1);
                 }));
             }
@@ -333,12 +416,15 @@ impl DaemonConfig {
             quiet,
             canonical_json,
             local_ipc_version,
+            origin_timing_v2,
+            observation_uid,
             socket_path,
             socket_peer_uid,
             socket_peer_user,
             mesh_socket_path,
             mesh_socket_peer_uid,
             mesh_socket_peer_user,
+            node_route_manifest,
             mock_mode,
             key_file,
             epoch_file,
@@ -412,12 +498,72 @@ fn verify_socket_peer_uid(_stream: &UnixStream, _expected_uid: u32) -> std::io::
 fn main() -> std::process::ExitCode {
     setup_signal_handlers();
     let config = DaemonConfig::from_args();
+    // Refuse unsupported timing before signer, epoch or native collector effects.
+    let origin_clock = if config.origin_timing_v2 {
+        if config.mock_mode || !cfg!(target_os = "linux") {
+            eprintln!("[FATAL] origin timing v2 requires actual Linux observation");
+            return std::process::ExitCode::FAILURE;
+        }
+        match kargus_protocol::clock_sample::SystemClockSampler::new().and_then(|sampler| {
+            sampler.capture().map_err(std::io::Error::other)?;
+            Ok(sampler)
+        }) {
+            Ok(sampler) => Some(sampler),
+            Err(error) => {
+                eprintln!("[FATAL] Origin timing clock unavailable: {}", error);
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     if config.local_ipc_version == 2
-        && (config.socket_path.is_none() || config.mesh_socket_path.is_some())
+        && (config.socket_path.is_none()
+            || (config.mesh_socket_path.is_some() && !config.origin_timing_v2))
     {
         eprintln!("[FATAL] Local IPC v2 requires local output and separate mesh compatibility qualification");
         return std::process::ExitCode::FAILURE;
     }
+
+    let node_router = if let Some(path) = config.node_route_manifest.as_deref() {
+        if config.mock_mode || config.mesh_socket_path.is_some() {
+            eprintln!("[FATAL] --node-route-manifest requires live Linux observation and cannot be combined with --mesh-socket-out");
+            return std::process::ExitCode::FAILURE;
+        }
+        match kargus_obs::node_route::NodeRouter::load(Path::new(path)) {
+            Ok(router) => Some(router),
+            Err(error) => {
+                eprintln!("[FATAL] component=kargus-obs error_code=REFUSED_NODE_ROUTE_INVENTORY detail={error}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+
+    // D03/M2: refuse a second native consumer before signing, epoch or BPF effects.
+    // Hold the descriptor for this entire process; mock fixtures keep their scope.
+    let mut collector_owner = if !config.mock_mode && cfg!(target_os = "linux") {
+        match kargus_obs::collector_owner::CollectorOwner::acquire(Path::new(
+            "/run/kargus-obs/collector.lock",
+        )) {
+            Ok(owner) => Some(owner),
+            Err(error) => {
+                let code = if error.kind() == std::io::ErrorKind::WouldBlock {
+                    "REFUSED_DUPLICATE_COLLECTOR"
+                } else {
+                    "REFUSED_COLLECTOR_OWNERSHIP"
+                };
+                eprintln!(
+                    "[FATAL] component=kargus-obs error_code={} detail={}",
+                    code, error
+                );
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
 
     // Initialize cryptographic signer with secure key hierarchy (ADR-0005, ADR-0016)
     let signer = if let Some(ref path) = config.key_file {
@@ -539,11 +685,20 @@ fn main() -> std::process::ExitCode {
     eprintln!("  DSSE Mode: {}", config.dsse_mode);
     eprintln!("  Session Epoch: {}", session_epoch);
     eprintln!("  Signer KeyID: {}", signer.key_id());
+    if let Some(uid) = config.observation_uid {
+        eprintln!("  Observation Scope: workload UID {uid}");
+    }
     eprintln!("  Socket Output: {:?}", config.socket_path);
     eprintln!("  Socket Peer User: {:?}", config.socket_peer_user);
     if config.mesh_socket_path.is_some() {
         eprintln!("  Mesh Socket Output: {:?}", config.mesh_socket_path);
-        eprintln!("  Mesh Socket Peer User: {:?}", config.mesh_socket_peer_user);
+        eprintln!(
+            "  Mesh Socket Peer User: {:?}",
+            config.mesh_socket_peer_user
+        );
+    }
+    if let Some(path) = config.node_route_manifest.as_deref() {
+        eprintln!("  Node Route Inventory: {path}");
     }
 
     let mut observer = if config.mock_mode {
@@ -603,7 +758,10 @@ fn main() -> std::process::ExitCode {
         let probe_bytes = match std::fs::read(probe_path) {
             Ok(bytes) => bytes,
             Err(e) => {
-                eprintln!("[FATAL] Failed to read BPF object file {}: {}", config.bpf_obj_path, e);
+                eprintln!(
+                    "[FATAL] Failed to read BPF object file {}: {}",
+                    config.bpf_obj_path, e
+                );
                 std::process::exit(1);
             }
         };
@@ -617,13 +775,42 @@ fn main() -> std::process::ExitCode {
                 "[FATAL] BPF object digest verification failed for {}: {}",
                 config.bpf_obj_path, e
             );
-            eprintln!("Refusing to attach unverified bytecode to kernel LSM (REQ-KERN-001, Finding 3).");
+            eprintln!(
+                "Refusing to attach unverified bytecode to kernel LSM (REQ-KERN-001, Finding 3)."
+            );
             std::process::exit(1);
         }
         eprintln!(
             "  [LOADER] BPF object digest verified successfully for {}",
             config.bpf_obj_path
         );
+
+        if let Some(owner) = collector_owner.as_mut() {
+            let identity = (|| -> std::io::Result<String> {
+                let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+                let stat = std::fs::read_to_string("/proc/self/stat")?;
+                let fields = stat
+                    .rsplit_once(") ")
+                    .ok_or_else(|| std::io::Error::other("process start identity unavailable"))?
+                    .1;
+                let ticks = fields
+                    .split_whitespace()
+                    .nth(19)
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .ok_or_else(|| std::io::Error::other("invalid process start ticks"))?;
+                owner.begin_native(boot.trim(), ticks)
+            })();
+            match identity {
+                Ok(receipt) => eprintln!(
+                    "component=kargus-obs event=COLLECTOR_ACQUIRED receipt={}",
+                    receipt
+                ),
+                Err(error) => {
+                    eprintln!("[FATAL] Collector owner receipt unavailable: {}", error);
+                    return std::process::ExitCode::FAILURE;
+                }
+            }
+        }
 
         match BpfObserver::load_and_attach_with_pins(&config.bpf_obj_path, Some(&pin_dir)) {
             Ok(obs) => {
@@ -653,7 +840,7 @@ fn main() -> std::process::ExitCode {
 
     if config.socket_path.is_some() && config.socket_peer_uid.is_none() {
         eprintln!("[FATAL] --socket-peer-uid or --socket-peer-user is required with --socket-out.");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
 
     if let Some(ref path) = config.socket_path {
@@ -670,7 +857,7 @@ fn main() -> std::process::ExitCode {
                         "[FATAL] Refusing unauthenticated Zone 2 socket peer: {}",
                         error
                     );
-                    std::process::exit(1);
+                    return std::process::ExitCode::FAILURE;
                 }
                 eprintln!("  Connected to Zone 2 UDS socket: {}", path);
                 ipc_stream = Some(stream);
@@ -680,7 +867,7 @@ fn main() -> std::process::ExitCode {
                     "[FATAL] Could not connect to configured Zone 2 socket {}: {}",
                     path, e
                 );
-                std::process::exit(1);
+                return std::process::ExitCode::FAILURE;
             }
         }
     }
@@ -701,6 +888,50 @@ fn main() -> std::process::ExitCode {
         .mesh_socket_path
         .as_ref()
         .map(|_| FramePool::new(MESH_FRAME_SLOTS));
+    let mut node_egress = Vec::new();
+    let mut node_egress_threads = Vec::new();
+    if let Some(router) = node_router.as_ref() {
+        if let Err(error) = router.validate_live() {
+            eprintln!("[FATAL] component=kargus-obs error_code=REFUSED_NODE_ROUTE_LIVENESS detail={error}");
+            return std::process::ExitCode::FAILURE;
+        }
+        // Each logical node receives through its own bounded queue and authenticated
+        // endpoint worker, while all events retain the one observer signer.
+        let routes = router.targets();
+        for target in routes {
+            let pool = FramePool::new(LOCAL_FRAME_SLOTS);
+            let (sender, receiver) = sync_channel::<FrameLease>(LOCAL_FRAME_SLOTS);
+            let endpoint = target.endpoint.clone();
+            let peer_uid = target.expected_peer_uid;
+            let node_id = target.node_id;
+            let ledger = Arc::clone(&loss_ledger);
+            node_egress_threads.push(
+                std::thread::Builder::new()
+                    .name(format!("kargus-obs-node-{node_id}-egress"))
+                    .spawn(move || {
+                        let mut stream: Option<UnixStream> = None;
+                        while let Ok(frame) = receiver.recv() {
+                            match send_legacy(
+                                &mut stream,
+                                &endpoint,
+                                peer_uid,
+                                frame.bytes(),
+                                &EGRESS_STOP,
+                            ) {
+                                LegacyDelivery::TransportAcknowledged => {
+                                    ledger.record_mesh_egress_success()
+                                }
+                                LegacyDelivery::Rejected => ledger.record_mesh_egress_drop(),
+                                LegacyDelivery::Abandoned => ledger.record_mesh_egress_abandoned(),
+                                LegacyDelivery::Unknown => ledger.record_mesh_egress_unknown(),
+                            }
+                        }
+                    })
+                    .expect("Failed to spawn node egress worker"),
+            );
+            node_egress.push((node_id, pool, sender));
+        }
+    }
     let (egress_tx, egress_rx) = sync_channel::<FrameLease>(LOCAL_FRAME_SLOTS);
     let egress_thread = if let Some(stream) = ipc_stream {
         let sock_path = config.socket_path.clone();
@@ -745,10 +976,8 @@ fn main() -> std::process::ExitCode {
                                 signer: [0; 32],
                                 payload: [0; 32],
                             };
-                            let mut frames = [
-                                (&[][..], empty_binding, Instant::now());
-                                LOCAL_V2_BATCH_SIZE
-                            ];
+                            let mut frames =
+                                [(&[][..], empty_binding, Instant::now()); LOCAL_V2_BATCH_SIZE];
                             let mut packed = 0;
                             for lease in leases.iter().take(count).flatten() {
                                 if let Some(binding) = lease.binding() {
@@ -799,6 +1028,11 @@ fn main() -> std::process::ExitCode {
                             LegacyDelivery::TransportAcknowledged => {
                                 egress_ledger.record_egress_success()
                             }
+                            LegacyDelivery::Rejected => {
+                                egress_ledger
+                                    .egress_rejected
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
                             LegacyDelivery::Abandoned => {
                                 EGRESS_DROPS.fetch_add(1, Ordering::Relaxed);
                                 egress_ledger.record_egress_abandoned();
@@ -818,7 +1052,7 @@ fn main() -> std::process::ExitCode {
 
     if config.mesh_socket_path.is_some() && config.mesh_socket_peer_uid.is_none() {
         eprintln!("[FATAL] --mesh-socket-peer-uid or --mesh-socket-peer-user is required with --mesh-socket-out.");
-        std::process::exit(1);
+        return std::process::ExitCode::FAILURE;
     }
 
     let (mesh_egress_tx, mesh_egress_rx) = sync_channel::<FrameLease>(MESH_FRAME_SLOTS);
@@ -846,6 +1080,7 @@ fn main() -> std::process::ExitCode {
                             LegacyDelivery::TransportAcknowledged => {
                                 mesh_ledger.record_mesh_egress_success()
                             }
+                            LegacyDelivery::Rejected => mesh_ledger.record_mesh_egress_drop(),
                             LegacyDelivery::Abandoned => mesh_ledger.record_mesh_egress_abandoned(),
                             LegacyDelivery::Unknown => mesh_ledger.record_mesh_egress_unknown(),
                         }
@@ -886,9 +1121,25 @@ fn main() -> std::process::ExitCode {
     } else {
         0
     });
+    let mut origin_encode_buf = Vec::with_capacity(if config.origin_timing_v2 { 65536 } else { 0 });
     eprintln!("Starting observation loop (Press Ctrl+C to terminate)...");
 
     while RUNNING.load(Ordering::SeqCst) {
+        if QUIESCE_REQUESTED.swap(false, Ordering::SeqCst)
+            && !QUIESCE_COMPLETED.load(Ordering::SeqCst)
+        {
+            match observer.quiesce() {
+                Ok(()) => {
+                    QUIESCE_COMPLETED.store(true, Ordering::SeqCst);
+                    eprintln!("[OBS_QUIESCED] owned_links=6");
+                }
+                Err(error) => {
+                    eprintln!("[FATAL] Observer quiesce failed: {}", error);
+                    ingestion_failed = true;
+                    break;
+                }
+            }
+        }
         let mut callback_cancelled = false;
         let mut event_handler = |record: &KargusEventRecord| -> Result<(), ()> {
             if !RUNNING.load(Ordering::SeqCst) {
@@ -900,6 +1151,29 @@ fn main() -> std::process::ExitCode {
             // this callback; snapshots are never treated as a global sequence.
             loss_ledger.record_kernel_batch(1, 0);
 
+            // Kernel hooks and enforcement remain active. The scoped broker
+            // avoids signing its own pipeline's file and socket activity.
+            if config.observation_uid.is_some_and(|uid| uid != record.uid) {
+                loss_ledger
+                    .observation_scope_excluded
+                    .fetch_add(1, Ordering::Relaxed);
+                return Ok(());
+            }
+
+            let routed_node = if let Some(router) = node_router.as_ref() {
+                match router.route(record) {
+                    Ok(target) => Some(target.node_id),
+                    Err(error) => {
+                        eprintln!("[REJECT D03/M3] error_code=REFUSED_UNMAPPED_NODE_EVENT detail={error:?}");
+                        loss_ledger.record_validation_rejected();
+                        total_rejected += 1;
+                        return Ok(());
+                    }
+                }
+            } else {
+                None
+            };
+
             // Stamp each callback when the broker actually receives this event;
             // sampling before poll would let an empty wait age every event in
             // the next batch and manufacture stale receive coordinates.
@@ -910,7 +1184,7 @@ fn main() -> std::process::ExitCode {
                         "[FATAL] Boottime clock unavailable on observation path: {}",
                         error
                     );
-                    std::process::exit(1);
+                    return Err(());
                 }
             };
             let mut obs = match normalizer.normalize(record, receive_ns) {
@@ -920,7 +1194,7 @@ fn main() -> std::process::ExitCode {
                         "[FATAL] Monotonic clock unavailable during normalization: {}",
                         error
                     );
-                    std::process::exit(1);
+                    return Err(());
                 }
             };
 
@@ -930,7 +1204,11 @@ fn main() -> std::process::ExitCode {
             }
             // 1. Ingress Semantic Validation (Phase ENG-04-B01, INV-E07)
             if let Err(e) = ObservationValidator::validate(&obs, receive_ns) {
-                eprintln!("[REJECT INV-E07] Observation validation failed: {}", e);
+                eprintln!(
+                    "[REJECT INV-E07] Observation validation failed: {}; {}",
+                    e,
+                    rejection_context(record, &obs)
+                );
                 loss_ledger.record_validation_rejected();
                 total_rejected += 1;
                 return Ok(());
@@ -941,13 +1219,24 @@ fn main() -> std::process::ExitCode {
             if let Err(e) =
                 replay_cache.check_sequence(sensor_id, session_epoch, obs.kernel_sequence)
             {
-                eprintln!("[REJECT INV-E07] Sequence check failed: {}", e);
+                eprintln!(
+                    "[REJECT INV-E07] Sequence check failed: {}; {}",
+                    e,
+                    rejection_context(record, &obs)
+                );
                 loss_ledger.record_validation_rejected();
                 total_rejected += 1;
                 return Ok(());
             }
 
             loss_ledger.record_validation_admitted();
+            // V1 replay identity must remain unique when a persistent process
+            // survives an observer restart and its kernel sequence starts over.
+            // The enrolled signer and existing durable epoch add scope without
+            // changing replay admission, freshness checks or signed-byte rules.
+            if config.local_ipc_version == 1 {
+                obs.event_id = legacy_event_id(signer.key_id(), session_epoch, &obs.event_id);
+            }
 
             // 3. Serialize payload bytes for deduplication & DSSE envelope (Zero heap allocation arena)
             proto_encode_buf.clear();
@@ -973,8 +1262,60 @@ fn main() -> std::process::ExitCode {
             }
 
             // 5. Wrap in in-toto DSSE Signed EvidenceObject (Phase ENG-04-B03)
-            let evidence = if config.local_ipc_version == 2 {
+            if config.local_ipc_version == 2 {
                 kargus_obs::local_v2::encode_observation(&obs, session_epoch, &mut v2_encode_buf);
+            }
+            let evidence = if let Some(clock) = origin_clock.as_ref() {
+                // Every original sample follows normalization in BOOTTIME. No
+                // origin expiry is rebased to arrival, retry or receiver time.
+                let signed = (|| {
+                    let sample = clock.capture().map_err(|error| error.to_string())?;
+                    let validity = obs
+                        .temporal
+                        .as_ref()
+                        .ok_or("missing observation temporal coordinate")?
+                        .validity_time_ns;
+                    let timing = sample
+                        .origin_binding(
+                            kargus_protocol::freshness::OriginClockDomain::Boottime,
+                            validity,
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let (encoding, inner) = if config.local_ipc_version == 2 {
+                        (
+                            kargus_protocol::observation_v2::ObservationEncoding::LocalV2Proto,
+                            v2_encode_buf.as_slice(),
+                        )
+                    } else {
+                        (
+                            kargus_protocol::observation_v2::ObservationEncoding::V1Proto,
+                            proto_encode_buf.as_slice(),
+                        )
+                    };
+                    kargus_obs::origin_timing::sign_encoded(
+                        &signer,
+                        encoding,
+                        inner,
+                        &timing,
+                        &mut origin_encode_buf,
+                    )
+                    .map_err(|error| error.to_string())
+                })();
+                match signed {
+                    Ok(evidence) => evidence,
+                    Err(error) => {
+                        loss_ledger
+                            .payload_encoding_rejected
+                            .fetch_add(1, Ordering::Relaxed);
+                        total_rejected += 1;
+                        eprintln!(
+                            "[FATAL] Origin timing unavailable; no evidence emitted: {}",
+                            error
+                        );
+                        return Err(());
+                    }
+                }
+            } else if config.local_ipc_version == 2 {
                 EvidenceObject::create_signed(
                     &signer,
                     kargus_obs::local_v2::PAYLOAD_TYPE,
@@ -1003,7 +1344,14 @@ fn main() -> std::process::ExitCode {
                 } else {
                     None
                 };
-                match enqueue_bound(&evidence, pool, &egress_tx, binding) {
+                match enqueue_bound_until(
+                    &evidence,
+                    pool,
+                    &egress_tx,
+                    binding,
+                    Instant::now() + Duration::from_secs(2),
+                    &EGRESS_STOP,
+                ) {
                     Ok(()) => {
                         loss_ledger.egress_enqueued.fetch_add(1, Ordering::Relaxed);
                     }
@@ -1038,10 +1386,38 @@ fn main() -> std::process::ExitCode {
                     }
                 }
             }
+            if let Some(node_id) = routed_node {
+                if let Some((_, pool, sender)) = node_egress
+                    .iter()
+                    .find(|(configured_node, _, _)| *configured_node == node_id)
+                {
+                    loss_ledger
+                        .mesh_egress_attempted
+                        .fetch_add(1, Ordering::Relaxed);
+                    match enqueue(&evidence, pool, sender) {
+                        Ok(()) => {
+                            loss_ledger
+                                .mesh_egress_enqueued
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(EnqueueError::Encoding) => {
+                            loss_ledger
+                                .mesh_egress_encoding_rejected
+                                .fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(EnqueueError::Capacity | EnqueueError::Disconnected) => {
+                            loss_ledger.record_mesh_egress_drop()
+                        }
+                    }
+                } else {
+                    eprintln!("[FATAL] component=kargus-obs error_code=REFUSED_MISSING_NODE_EGRESS node_id={node_id}");
+                    return Err(());
+                }
+            }
 
             // 7. Structured JSON or Human-Readable Output
             if !config.quiet && config.json_output {
-                if config.canonical_json {
+                if config.canonical_json || config.origin_timing_v2 {
                     if let Ok(json_str) = serde_json::to_string(&evidence) {
                         diagnostic_output.try_emit(json_str);
                     }
@@ -1140,7 +1516,10 @@ fn main() -> std::process::ExitCode {
             {
                 Ok(_) => {}
                 Err(error) => {
-                    eprintln!("[ERROR] Kernel drop measurement unavailable or regressed: {}", error);
+                    eprintln!(
+                        "[ERROR] Kernel drop measurement unavailable or regressed: {}",
+                        error
+                    );
                     ingestion_failed = true;
                     break;
                 }
@@ -1157,14 +1536,44 @@ fn main() -> std::process::ExitCode {
         }
 
         // In mock mode without continuous feeding, break when queue is drained
-        if config.mock_mode && total_processed >= 3 {
+        if config.mock_mode && loss_ledger.kernel_received.load(Ordering::Relaxed) >= 3 {
             break;
+        }
+    }
+
+    // Stop the native producer before final accounting and owner-lock release.
+    if !config.mock_mode && !QUIESCE_COMPLETED.load(Ordering::SeqCst) {
+        match observer.quiesce() {
+            Ok(()) => {
+                QUIESCE_COMPLETED.store(true, Ordering::SeqCst);
+                eprintln!("component=kargus-obs outcome=QUIESCED scope=owned-links");
+            }
+            Err(error) => {
+                ingestion_failed = true;
+                eprintln!("[ERROR] Native observer cleanup incomplete: {}", error);
+            }
+        }
+    }
+
+    if !config.mock_mode && QUIESCE_COMPLETED.load(Ordering::SeqCst) {
+        if let Some(owner) = collector_owner.as_mut() {
+            match owner.finish_clean() {
+                Ok(receipt) => eprintln!(
+                    "component=kargus-obs event=COLLECTOR_CLEAN receipt={}",
+                    receipt
+                ),
+                Err(error) => {
+                    ingestion_failed = true;
+                    eprintln!("[ERROR] Collector cleanup receipt unavailable: {}", error);
+                }
+            }
         }
     }
 
     EGRESS_STOP.request();
     drop(egress_tx);
     drop(mesh_egress_tx);
+    drop(node_egress);
     if let Some(handle) = egress_thread {
         let _ = handle.join();
     }
@@ -1172,12 +1581,16 @@ fn main() -> std::process::ExitCode {
     if let Some(handle) = mesh_egress_thread {
         let _ = handle.join();
     }
+    for handle in node_egress_threads {
+        let _ = handle.join();
+    }
 
     hash_enricher.shutdown(&EGRESS_STOP);
 
     let diagnostic_drops = diagnostic_output.finish();
     eprintln!("  Diagnostic Output Drops: {}", diagnostic_drops);
-    let drop_count = observer.query_drop_count()
+    let drop_count = observer
+        .query_drop_count()
         .map_err(std::io::Error::other)
         .and_then(|count| kernel_drop_cursor.record_sample(count, &loss_ledger));
     let accounting_complete = !ingestion_failed && drop_count.is_ok();
@@ -1198,8 +1611,12 @@ fn main() -> std::process::ExitCode {
         eprintln!("  Total Egress Drops (Saturated IPC): {}", egress_drops);
     }
     eprintln!("=== Loss Accounting Ledger ===");
-    eprintln!("component=kargus-obs metric=kernel_drop_snapshot_records value={} diagnostic=true",
-        loss_ledger.kernel_drop_snapshot_records.load(Ordering::Relaxed));
+    eprintln!(
+        "component=kargus-obs metric=kernel_drop_snapshot_records value={} diagnostic=true",
+        loss_ledger
+            .kernel_drop_snapshot_records
+            .load(Ordering::Relaxed)
+    );
     eprintln!(
         "  Kernel Received: {}",
         loss_ledger.kernel_received.load(Ordering::Relaxed)
@@ -1224,6 +1641,12 @@ fn main() -> std::process::ExitCode {
         loss_ledger.broker_rejected.load(Ordering::Relaxed)
     );
     eprintln!(
+        "  Observation Scope Excluded: {}",
+        loss_ledger
+            .observation_scope_excluded
+            .load(Ordering::Relaxed)
+    );
+    eprintln!(
         "  Dedup Duplicates: {}",
         loss_ledger.dedup_duplicates.load(Ordering::Relaxed)
     );
@@ -1234,6 +1657,10 @@ fn main() -> std::process::ExitCode {
     eprintln!(
         "  Egress Drops: {}",
         loss_ledger.egress_drops.load(Ordering::Relaxed)
+    );
+    eprintln!(
+        "  Broker Queue Drops: {}",
+        loss_ledger.broker_queue_drops.load(Ordering::Relaxed)
     );
     eprintln!(
         "  Egress Abandoned: {}",
@@ -1309,6 +1736,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_observer_restarts_cannot_reuse_a_persistent_process_event_id() {
+        let first = legacy_event_id("enrolled-a", 17, "ev-1782-292");
+        let restarted = legacy_event_id("enrolled-a", 18, "ev-1782-292");
+        let other_signer = legacy_event_id("enrolled-b", 17, "ev-1782-292");
+        assert_ne!(first, restarted);
+        assert_ne!(first, other_signer);
+        assert_eq!(first, legacy_event_id("enrolled-a", 17, "ev-1782-292"));
+    }
+
+    #[test]
+    fn rejection_context_includes_raw_and_normalized_identity_scalars() {
+        let mut cgroup_uuid = [0; 16];
+        cgroup_uuid[..8].copy_from_slice(&88u64.to_ne_bytes());
+        let record = KargusEventRecord {
+            event_type: 17,
+            ppid: 98,
+            uid: 1001,
+            gid: 1002,
+            anchor: CanonicalProcessAnchor {
+                host_pid: 1234,
+                pidfd_birth_nsec: 5678,
+                mnt_ns_id: 4026532001,
+                cgroup_uuid,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let obs = kargus_obs::normalizer::proto::ObservationEvent {
+            event_id: "evt-context-test".to_string(),
+            temporal: None,
+            syscall_type: 0,
+            kernel_sequence: 1,
+            payload: Some(
+                kargus_obs::normalizer::proto::ObservationPayload::Lifecycle(
+                    kargus_obs::normalizer::proto::ProcessLifecycleEvent {
+                        child_pid: 4321,
+                        child_anchor: Some(kargus_obs::normalizer::proto::ProcessAnchor {
+                            pidfd_birth_nsec: 8765,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                ),
+            ),
+        };
+
+        let context = rejection_context(&record, &obs);
+        for field in [
+            "raw_event_type=17",
+            "source_pid=1234",
+            "raw_ppid=98",
+            "raw_birth_ns=5678",
+            "cgroup_id=88",
+            "mount_ns_id=4026532001",
+            "uid=1001",
+            "gid=1002",
+            "event_id=evt-context-test",
+            "normalized_lifecycle_child_pid=4321",
+            "normalized_lifecycle_child_birth_ns=8765",
+        ] {
+            assert!(context.contains(field), "missing {field}: {context}");
+        }
+    }
+
+    #[test]
     fn test_resolve_user_uid_numeric() {
         assert_eq!(resolve_user_uid("1000").unwrap(), 1000);
         assert_eq!(resolve_user_uid("0").unwrap(), 0);
@@ -1346,10 +1839,7 @@ mod tests {
 
         // Mismatched digest fails with InvalidData
         let bad_digest = [0xFFu8; 32];
-        let err = kargus_loader::BpfProbeManifest::validate_probe_digest(
-            probe_sample,
-            &bad_digest
-        );
+        let err = kargus_loader::BpfProbeManifest::validate_probe_digest(probe_sample, &bad_digest);
         assert!(err.is_err());
         assert_eq!(err.unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     }
