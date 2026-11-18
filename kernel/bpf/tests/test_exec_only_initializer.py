@@ -51,6 +51,7 @@ int bpf_object__find_map_fd_by_name(const struct bpf_object *, const char *);
 int bpf_map__set_pin_path(struct bpf_map *, const char *);
 const char *bpf_map__pin_path(const struct bpf_map *);
 int bpf_map__pin(struct bpf_map *, const char *);
+int bpf_map__unpin(struct bpf_map *, const char *);
 struct ring_buffer *ring_buffer__new(int, int (*)(void *,void *,size_t), void *, const struct ring_buffer_opts *);
 void ring_buffer__free(struct ring_buffer *);
 int ring_buffer__poll(struct ring_buffer *, int);
@@ -61,12 +62,18 @@ int bpf_map_lookup_elem(int, const void *, void *);
 """
 HARNESS = r"""
 #include <assert.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <bpf/libbpf.h>
 #include "bpf_shim.h"
+
+/* The host oracle compiles the Linux branch but never opens a pin. */
+#ifndef O_PATH
+#define O_PATH 0
+#endif
 /* Deliberately declared here so the pre-patch run reaches a missing-symbol RED. */
 extern struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *);
 static const char *scenario;
@@ -176,6 +183,7 @@ int bpf_map_lookup_elem(int fd,const void *k,void *v) {
  (void)v; return -1;
 }
 int bpf_map__pin(struct bpf_map *m,const char *p) { (void)m;(void)p;pins++;return 0; }
+int bpf_map__unpin(struct bpf_map *m,const char *p) { (void)m;(void)p;abort(); }
 int bpf_link__pin(struct bpf_link *l,const char *p) { (void)l;(void)p;pins++;return 0; }
 /* Intercept legacy libc effects too; the process cannot touch shared pin paths. */
 char *fake_getenv(const char *name) { assert(strcmp(name,"KARGUS_BPF_PIN_DIR")==0);env_reads++;return NULL; }

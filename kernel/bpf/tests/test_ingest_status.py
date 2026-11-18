@@ -21,15 +21,22 @@ HEADER = HEADER.replace(
     "int bpf_link__pin(struct bpf_link *, const char *);\n",
     "int bpf_link__pin(struct bpf_link *, const char *);\n"
     "const char *bpf_link__pin_path(const struct bpf_link *);\n"
-    "int bpf_link__unpin(struct bpf_link *);\n",
+    "int bpf_link__unpin(struct bpf_link *);\n"
+    "int bpf_map__unpin(struct bpf_map *, const char *);\n",
 )
 C_SOURCE=r'''
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <bpf/libbpf.h>
+
+/* The host oracle compiles the Linux branch but never opens a pin. */
+#ifndef O_PATH
+#define O_PATH 0
+#endif
 static int fault, allocs, frees;
 static void *tracked_calloc(size_t n,size_t size) {
     allocs++;
@@ -43,7 +50,7 @@ static void tracked_free(void *p) { if(p) frees++; free(p); }
 #undef calloc
 #undef free
 static struct kargus_bpf_context context;
-static int ring_mode, delivered;
+static int ring_mode, delivered, ring_pending, ring_position, fail_at;
 static int receive(void *user,const void *data,size_t size) {
     assert(user==&delivered && data && size==1);delivered++;return -9;
 }
@@ -61,9 +68,42 @@ int bpf_map_lookup_elem(int fd,const void *key,void *value) {
     stats[0].total_drops=fault==6?ULLONG_MAX:fault==8?4:fault==10?4294967301ULL:0;
     stats[1].total_drops=fault==6?1:fault==8?7:fault==10?4294967303ULL:0;return 0;
 }
-int ring_buffer__consume(struct ring_buffer *r){assert(r==context.rb);if(ring_mode==2){unsigned char d=0;return internal_sample_fn(&context,&d,1);}return -7;}
-int ring_buffer__poll(struct ring_buffer *r,int timeout){assert(r==context.rb && timeout==3);return -8;}
+static int drain_fake_ring(void) {
+    int count=0;
+    while (ring_pending>0) {
+        unsigned char data=ring_position++ % 251;
+        ring_pending--;
+        int error=internal_sample_fn(&context,&data,1);
+        if (error<0) return error;
+        count++;
+    }
+    return count;
+}
+int ring_buffer__consume(struct ring_buffer *r){assert(r==context.rb);if(ring_mode==3)return drain_fake_ring();if(ring_mode==2){unsigned char d=0;return internal_sample_fn(&context,&d,1);}return -7;}
+int ring_buffer__poll(struct ring_buffer *r,int timeout){assert(r==context.rb && timeout==3);return ring_mode==3?drain_fake_ring():-8;}
 int status_ring(void){ring_mode=0;assert(kargus_bpf_consume(&context)==-7);assert(kargus_bpf_poll(&context,3)==-8);ring_mode=2;delivered=0;kargus_bpf_set_callback(&context,receive,&delivered);assert(kargus_bpf_consume(&context)==-9 && delivered==1);kargus_bpf_set_callback(&context,receive,NULL);assert(context.cb_ctx==NULL);return 1;}
+static int receive_batch(void *user,const void *data,size_t size) {
+    assert(user==&delivered && size==1 && *(const unsigned char *)data==delivered%251);
+    delivered++;
+    return delivered==fail_at ? -EINPROGRESS : 0;
+}
+int status_batch(int mode) {
+    ring_mode=3;
+    delivered=ring_position=0;
+    ring_pending=300;
+    fail_at=mode==2 ? 128 : 0;
+    kargus_bpf_set_callback(&context,receive_batch,&delivered);
+    int count=mode==1 ? kargus_bpf_poll(&context,3) : kargus_bpf_consume(&context);
+    int expected=mode==2 ? -EINPROGRESS : 128;
+    if (count!=expected) return count;
+    assert(delivered==128 && ring_pending==172);
+    int next=kargus_bpf_consume(&context);
+    if (next!=128) return next;
+    assert(delivered==256);
+    assert(kargus_bpf_poll(&context,3)==44 && delivered==300);
+    assert(kargus_bpf_consume(&context)==0);
+    return 1;
+}
 /* Unused construction/privileged functions must never be reached. */
 #define NEVER() do { abort(); } while(0)
 libbpf_print_fn_t libbpf_set_print(libbpf_print_fn_t f){(void)f;NEVER();}
@@ -92,7 +132,8 @@ C_SOURCE = C_SOURCE.replace(
     "int bpf_link__pin(struct bpf_link*p,const char*n){(void)p;(void)n;NEVER();}\n",
     "int bpf_link__pin(struct bpf_link*p,const char*n){(void)p;(void)n;NEVER();}\n"
     "const char *bpf_link__pin_path(const struct bpf_link*p){(void)p;NEVER();}\n"
-    "int bpf_link__unpin(struct bpf_link*p){(void)p;NEVER();}\n",
+    "int bpf_link__unpin(struct bpf_link*p){(void)p;NEVER();}\n"
+    "int bpf_map__unpin(struct bpf_map*m,const char*p){(void)m;(void)p;NEVER();}\n",
 )
 
 def bounded(argv,cwd):
@@ -156,6 +197,11 @@ class IngestStatus(unittest.TestCase):
                 ctx=self.lib.status_context(mode);self.assertEqual(self.lib.kargus_bpf_get_drops(ctx),expected)
         ctx=self.lib.status_context(5);self.assertEqual(self.lib.kargus_bpf_get_drops(ctx),0)
     def test_c_ring_errors_and_callback_forwarding(self):self.lib.status_context(0);self.assertEqual(self.lib.status_ring(),1)
+    def test_native_calls_yield_between_batches(self):
+        self.lib.status_context(0)
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.lib.status_batch(mode), 1)
 
 
 class BrokerTerminationStatus(unittest.TestCase):
@@ -190,6 +236,7 @@ class BrokerTerminationStatus(unittest.TestCase):
         prefix = r'''
 use std::sync::atomic::{AtomicBool,AtomicU64,Ordering};
 static RUNNING:AtomicBool=AtomicBool::new(true);
+static QUIESCE_REQUESTED:AtomicBool=AtomicBool::new(false);
 static EGRESS_DROPS:AtomicU64=AtomicU64::new(0);
 mod kargus_ebpf {
     #[derive(Debug)] pub enum BpfObserverError { PollInterrupted, Other }
@@ -230,6 +277,7 @@ impl LossAccountingLedger {
         setup = r'''
  let mode=std::env::args().nth(1).unwrap();
  RUNNING.store(!mode.starts_with("stop_"),Ordering::SeqCst);
+ QUIESCE_REQUESTED.store(mode.starts_with("quiesce_"),Ordering::SeqCst);
  let observer=Observer{unknown:mode.contains("unknown"),
      count:if mode.contains("regressed_since_last") {14} else {0}};
  let mut ingestion_failed=false;
@@ -249,10 +297,12 @@ impl LossAccountingLedger {
    mesh_egress_abandoned:AtomicU64::new(0),mesh_egress_unknown:AtomicU64::new(0)
  };
  if mode.contains("regressed_since_last") {kernel_drop_cursor.record_sample(15,&loss_ledger).unwrap();}
+ let mut iteration=0;
  loop {
+   iteration+=1;
    let callback_cancelled=mode.contains("callback");
    let poll_res:Result<usize,kargus_ebpf::BpfObserverError>=
-     if mode.contains("intr") {Err(kargus_ebpf::BpfObserverError::PollInterrupted)}
+     if mode.contains("intr") && iteration==1 {Err(kargus_ebpf::BpfObserverError::PollInterrupted)}
      else if mode.contains("error") {Err(kargus_ebpf::BpfObserverError::Other)}
      else {Ok(0)};
 '''
@@ -264,6 +314,8 @@ impl LossAccountingLedger {
             "error_unknown": False,
             "stop_intr": True,
             "intr_running": False,
+            "quiesce_intr": True,
+            "quiesce_error": False,
             "stop_error": False,
             "stop_intr_unknown": False,
             "stop_clean": True,

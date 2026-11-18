@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "bpf_shim.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +13,11 @@
 #if defined(__linux__)
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+
+static const char stock_pin_dir[] = "/sys/fs/bpf/kargus";
+enum { KARGUS_RING_BATCH = 128 };
 
 struct kargus_bpf_context {
     struct bpf_object *obj;
@@ -21,6 +28,7 @@ struct kargus_bpf_context {
     int drops_map_fd;
     kargus_sample_cb cb;
     void *cb_ctx;
+    unsigned int batch_remaining;
 };
 
 struct kargus_drop_stats {
@@ -30,10 +38,13 @@ struct kargus_drop_stats {
 
 static int internal_sample_fn(void *ctx, void *data, size_t size) {
     struct kargus_bpf_context *kctx = (struct kargus_bpf_context *)ctx;
-    if (kctx && kctx->cb) {
-        return kctx->cb(kctx->cb_ctx, data, size);
-    }
-    return 0;
+    if (!kctx) return 0;
+    int result = kctx->cb ? kctx->cb(kctx->cb_ctx, data, size) : 0;
+    if (result < 0) return result;
+    /* libbpf advances past the delivered sample before returning the callback
+     * error. Keep the batch limit compatible with libbpf 1.3 for both paths. */
+    if (--kctx->batch_remaining == 0) return -EINPROGRESS;
+    return result;
 }
 
 static int libbpf_print_fn(enum libbpf_print_level level, const char *format, va_list args) {
@@ -58,6 +69,27 @@ static const char *const g_link_pin_subpaths[KARGUS_HOOK_COUNT] = {
     "kargus_sched_exit_link",
     "kargus_lsm_mmap_link"
 };
+
+/* bpffs creates pins as 0600. Preserve the stock service group's access to the
+ * active map/link pair. Use the opened inode so a symlink cannot redirect chmod. */
+static int share_owned_pin(const char *path) {
+    int fd = open(path, O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -errno;
+
+    int result;
+    struct stat st;
+    if (fstat(fd, &st) < 0) {
+        result = -errno;
+    } else if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_gid != getegid()) {
+        result = -EPERM;
+    } else {
+        char fd_path[64];
+        snprintf(fd_path, sizeof(fd_path), "/proc/self/fd/%d", fd);
+        result = chmod(fd_path, 0660) == 0 ? 0 : -errno;
+    }
+    close(fd);
+    return result;
+}
 
 struct kargus_bpf_context *kargus_bpf_init_exec_only_no_pins(const char *obj_path) {
     if (!obj_path || !obj_path[0]) {
@@ -123,6 +155,8 @@ rollback:
 
 struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const char *pin_dir) {
     libbpf_set_print(libbpf_print_fn);
+    struct bpf_map *shared_map = NULL;
+    char map_pin_path[512];
 
     struct kargus_bpf_context *kctx = (struct kargus_bpf_context *)calloc(1, sizeof(*kctx));
     if (!kctx) return NULL;
@@ -177,23 +211,38 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
     }
     if (!resolved_pin_dir) {
         struct stat st;
-        if (stat("/sys/fs/bpf/kargus", &st) == 0 && S_ISDIR(st.st_mode)) {
-            resolved_pin_dir = "/sys/fs/bpf/kargus";
+        if (stat(stock_pin_dir, &st) == 0 && S_ISDIR(st.st_mode)) {
+            resolved_pin_dir = stock_pin_dir;
         }
     }
 
     /* Perform atomic bpffs pinning if pin directory is available (VULN-17) */
     if (resolved_pin_dir) {
         char pin_path[512];
+        struct stat dir_stat;
+        bool share_stock_pair = strcmp(resolved_pin_dir, stock_pin_dir) == 0 &&
+            lstat(resolved_pin_dir, &dir_stat) == 0 && S_ISDIR(dir_stat.st_mode) &&
+            dir_stat.st_uid == 0 && dir_stat.st_gid == getegid() &&
+            (dir_stat.st_mode & (S_IWGRP | S_IRWXO)) == S_IWGRP;
 
         // 1. Pin kargus_denied_cgroups map (required by Zone 3E PEP BpfLsmKernelBackend)
-        snprintf(pin_path, sizeof(pin_path), "%s/kargus_denied_cgroups_v2", resolved_pin_dir);
-        unlink(pin_path); // Remove stale pin to prevent -EEXIST
+        snprintf(map_pin_path, sizeof(map_pin_path), "%s/kargus_denied_cgroups_v2", resolved_pin_dir);
+        unlink(map_pin_path); // Remove stale pin to prevent -EEXIST
         struct bpf_map *denied_map = bpf_object__find_map_by_name(kctx->obj, "kargus_denied_cgroups");
         if (denied_map) {
-            if (bpf_map__pin(denied_map, pin_path) < 0) {
-                fprintf(stderr, "[BPF-SHIM] Warning: Failed to pin denied_cgroups to '%s': %s\n", pin_path, strerror(errno));
+            if (bpf_map__pin(denied_map, map_pin_path) < 0) {
+                fprintf(stderr, "[BPF-SHIM] Warning: Failed to pin denied_cgroups to '%s': %s\n", map_pin_path, strerror(errno));
+                if (share_stock_pair) goto rollback;
+            } else if (share_stock_pair) {
+                shared_map = denied_map;
+                int result = share_owned_pin(map_pin_path);
+                if (result < 0) {
+                    fprintf(stderr, "[BPF-SHIM] Failed to share denied_cgroups pin: %s\n", strerror(-result));
+                    goto rollback;
+                }
             }
+        } else if (share_stock_pair) {
+            goto rollback;
         }
 
         // 2. Pin LSM links for persistent verified attachment
@@ -202,6 +251,13 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
             unlink(pin_path);
             if (kctx->links[i] && bpf_link__pin(kctx->links[i], pin_path) < 0) {
                 fprintf(stderr, "[BPF-SHIM] Warning: Failed to pin link '%s': %s\n", pin_path, strerror(errno));
+                if (share_stock_pair) goto rollback;
+            } else if (share_stock_pair && i == KARGUS_HOOK_BPRM_EXEC) {
+                int result = share_owned_pin(pin_path);
+                if (result < 0) {
+                    fprintf(stderr, "[BPF-SHIM] Failed to share exec link pin: %s\n", strerror(-result));
+                    goto rollback;
+                }
             }
         }
     }
@@ -214,6 +270,9 @@ struct kargus_bpf_context *kargus_bpf_init_with_pins(const char *obj_path, const
     return kctx;
 
 rollback:
+    if (shared_map && bpf_map__unpin(shared_map, map_pin_path) < 0) {
+        fprintf(stderr, "[BPF-SHIM] Rollback could not unpin denied_cgroups\n");
+    }
     for (int i = 0; i < KARGUS_HOOK_COUNT; i++) {
         if (kctx->links[i]) {
             if (bpf_link__pin_path(kctx->links[i]) && bpf_link__unpin(kctx->links[i]) < 0) {
@@ -239,14 +298,23 @@ void kargus_bpf_set_callback(struct kargus_bpf_context *ctx, kargus_sample_cb cb
     ctx->cb_ctx = cb_ctx;
 }
 
+static int ring_batch_result(const struct kargus_bpf_context *ctx, int result) {
+    /* Only translate our own yield. A caller error with the same code leaves
+     * batch_remaining unchanged and must propagate. */
+    if (result == -EINPROGRESS && ctx->batch_remaining == 0) return KARGUS_RING_BATCH;
+    return result;
+}
+
 int kargus_bpf_poll(struct kargus_bpf_context *ctx, int timeout_ms) {
     if (!ctx || !ctx->rb) return -EINVAL;
-    return ring_buffer__poll(ctx->rb, timeout_ms);
+    ctx->batch_remaining = KARGUS_RING_BATCH;
+    return ring_batch_result(ctx, ring_buffer__poll(ctx->rb, timeout_ms));
 }
 
 int kargus_bpf_consume(struct kargus_bpf_context *ctx) {
     if (!ctx || !ctx->rb) return -EINVAL;
-    return ring_buffer__consume(ctx->rb);
+    ctx->batch_remaining = KARGUS_RING_BATCH;
+    return ring_batch_result(ctx, ring_buffer__consume(ctx->rb));
 }
 
 int kargus_bpf_quiesce(struct kargus_bpf_context *ctx) {
