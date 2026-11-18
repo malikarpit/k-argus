@@ -89,6 +89,7 @@ artifacts/
 .cache/
 graphify-out/
 tasks/
+.taste-skill
 
 # 8. Local Research Run Records & Ephemeral Artifacts (Per ADR-0012)
 # Summary reports (research/analysis/) and manifests (research/manifests/) are tracked.
@@ -147,3 +148,13 @@ vm-vz-*
 demo/.state/
 lab/.state/
 showtime/.state/
+
+# 12. Local Consolidated Archive & Ephemeral QA/Trial Outputs
+/archive/
+docs/architecture-gap-and-evolution/display-layer/verification/2026-11-24-*/
+docs/architecture-gap-and-evolution/display-layer/verification/2026-11-25-*/
+docs/architecture-gap-and-evolution/display-layer/verification/2026-11-29-*/
+docs/project-state/demo-phase-2-2026-11-02/execution/D08-M3/startup-benign-*/
+docs/project-state/demo-phase-2-2026-11-02/evidence/revisions/v1.2/
+docs/project-state/demo-phase-2-2026-11-02/evidence/revisions/v1.3/preimage/
+docs/project-state/demo-phase-2-2026-11-02/evidence/revisions/v1.3/*.pdf
