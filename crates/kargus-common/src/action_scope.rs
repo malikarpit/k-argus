@@ -183,42 +183,44 @@ pub fn validate_resource_scope(
 ) -> Result<(), ScopeValidationError> {
     match action {
         ContainmentActionType::ActionTypeNetworkRelease => {
-            if target_resource.trim().is_empty() {
-                return Err(ScopeValidationError::MissingRequiredResourceScope(action));
-            }
-            if target_resource == "*"
-                || target_resource.eq_ignore_ascii_case("all")
-                || target_resource.eq_ignore_ascii_case("any")
-            {
-                return Err(ScopeValidationError::WildcardResourceDisallowed(
-                    target_resource.to_string(),
-                ));
-            }
-            let parts: Vec<&str> = target_resource.split('/').collect();
-            if parts.len() != 2 {
-                return Err(ScopeValidationError::InvalidResourceFormat(
-                    target_resource.to_string(),
-                    "expected CIDR notation <ip>/<prefix>".to_string(),
-                ));
-            }
-            let prefixlen: u8 = parts[1].parse().map_err(|e| {
-                ScopeValidationError::InvalidResourceFormat(
-                    target_resource.to_string(),
-                    format!("{e}"),
-                )
-            })?;
-            if prefixlen == 0 {
-                return Err(ScopeValidationError::UnconstrainedWildcardRelease(
-                    target_resource.to_string(),
-                ));
-            }
-            if parts[0].parse::<std::net::Ipv4Addr>().is_err()
-                && parts[0].parse::<std::net::Ipv6Addr>().is_err()
-            {
-                return Err(ScopeValidationError::InvalidResourceFormat(
-                    target_resource.to_string(),
-                    "invalid IP address".to_string(),
-                ));
+            if !target_resource.is_empty() {
+                if target_resource.trim().is_empty() {
+                    return Err(ScopeValidationError::MissingRequiredResourceScope(action));
+                }
+                if target_resource == "*"
+                    || target_resource.eq_ignore_ascii_case("all")
+                    || target_resource.eq_ignore_ascii_case("any")
+                {
+                    return Err(ScopeValidationError::WildcardResourceDisallowed(
+                        target_resource.to_string(),
+                    ));
+                }
+                let parts: Vec<&str> = target_resource.split('/').collect();
+                if parts.len() != 2 {
+                    return Err(ScopeValidationError::InvalidResourceFormat(
+                        target_resource.to_string(),
+                        "expected CIDR notation <ip>/<prefix>".to_string(),
+                    ));
+                }
+                let prefixlen: u8 = parts[1].parse().map_err(|e| {
+                    ScopeValidationError::InvalidResourceFormat(
+                        target_resource.to_string(),
+                        format!("{e}"),
+                    )
+                })?;
+                if prefixlen == 0 {
+                    return Err(ScopeValidationError::UnconstrainedWildcardRelease(
+                        target_resource.to_string(),
+                    ));
+                }
+                if parts[0].parse::<std::net::Ipv4Addr>().is_err()
+                    && parts[0].parse::<std::net::Ipv6Addr>().is_err()
+                {
+                    return Err(ScopeValidationError::InvalidResourceFormat(
+                        target_resource.to_string(),
+                        "invalid IP address".to_string(),
+                    ));
+                }
             }
         }
         ContainmentActionType::ActionTypeNetworkIsolate => {
@@ -462,6 +464,15 @@ mod tests {
             "198.51.100.42/32"
         )
         .is_ok());
+
+        // Empty scope retains the cgroup-scoped KARGUS_DENY_SOCKET release path,
+        // while whitespace-only scope must still be rejected.
+        assert!(
+            validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "").is_ok()
+        );
+        assert!(
+            validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "   ").is_err()
+        );
 
         // Root cgroup thaw must reject
         assert!(validate_resource_scope(ContainmentActionType::ActionTypeCgroupThaw, "/").is_err());
