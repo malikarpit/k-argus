@@ -1,4 +1,5 @@
 use ed25519_dalek::VerifyingKey;
+use kargus_mesh::display_receipts::{DisplayReceipts, ReceiptStage};
 use kargus_mesh::equivocation::AntiEquivocationTracker;
 use kargus_mesh::tls::{
     create_client_config, parse_certificate, parse_private_key, SpiffeVerifier,
@@ -47,8 +48,24 @@ fn trace_demo_receipt(direction: &str, identity: &[u8; 32], raw: &[u8]) {
     );
 }
 
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    #[cfg(target_os = "linux")]
+    {
+        // Sparse journal indexes and allocator arenas can charge a full 2 MiB
+        // page on a small write. Set the process policy before Tokio starts
+        // so those charges cannot starve cold-code faults under MemoryHigh.
+        if unsafe { libc::prctl(libc::PR_SET_THP_DISABLE, 1_u64, 0_u64, 0_u64, 0_u64) } != 0 {
+            eprintln!(
+                "component=kargus-mesh event=THP_POLICY_UNAVAILABLE error={}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<String> = std::env::args().collect();
 
     let mut listen_addr = "127.0.0.1:51820".to_string();
@@ -72,6 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut allowed_observer_uid: Option<u32> = std::env::var("KARGUS_OBSERVER_UID")
         .ok()
         .and_then(|s| s.parse().ok());
+    let mut max_relay_hops: u32 = kargus_mesh::DEFAULT_MAX_RELAY_HOPS;
 
     let mut i = 1;
     while i < args.len() {
@@ -164,6 +182,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 ));
                 i += 2;
             }
+            "--max-relay-hops" if i + 1 < args.len() => {
+                max_relay_hops = args[i + 1]
+                    .parse::<u32>()
+                    .map_err(|e| format!("Invalid --max-relay-hops: {e}"))?;
+                i += 2;
+            }
             "--observer-identity" if i + 1 < args.len() => {
                 if observer_identity.replace(args[i + 1].clone()).is_some() {
                     return Err("duplicate --observer-identity".into());
@@ -207,7 +231,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             "--help" | "-h" => {
                 eprintln!("--trace-demo-receipts captures up to 256 validated public custody receipts on stderr");
-                eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR] [--egress-socket PATH] [--assessor-uid UID] [--ingress-socket PATH --allowed-observer-uid UID --observer-identity SPIFFE_ID --observer-key RAW_PUBLIC_KEY --outbound-peer SPIFFE_ID=IP:PORT ...]");
+                eprintln!("Usage: kargus-mesh --allowed-peer <SPIFFE_ID> --peer-key <SPIFFE_ID>=<32-byte-raw-Ed25519-public-key-file> [--listen ADDR] [--spiffe-id ID] [--cert FILE] [--key FILE] [--ca FILE] [--state-dir DIR] [--egress-socket PATH] [--assessor-uid UID] [--ingress-socket PATH --allowed-observer-uid UID --observer-identity SPIFFE_ID --observer-key RAW_PUBLIC_KEY --outbound-peer SPIFFE_ID=IP:PORT ...] [--relay-peer SPIFFE_ID=IP:PORT] [--max-relay-hops N]");
                 return Ok(());
             }
             _ => {
@@ -414,12 +438,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let replay_tracker = AntiEquivocationTracker::open_persistent(&state_dir)?;
     eprintln!("  Durable Replay:  ready (64 peer identities maximum)");
-    let validator = Arc::new(ReceiverValidator::new_with_tracker(
-        local_spiffe_id.clone(),
-        peer_pubkeys,
-        5_000_000_000,
-        replay_tracker,
-    ));
+    let validator = Arc::new(
+        ReceiverValidator::new_with_tracker(
+            local_spiffe_id.clone(),
+            peer_pubkeys,
+            5_000_000_000,
+            replay_tracker,
+        )
+        .with_max_relay_hops(max_relay_hops),
+    );
 
     // Recover authoritative ownership before exposing a listener. Existing spool
     // records retain their legacy reader; newly accepted peer work uses this WAL.
@@ -496,7 +523,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         DEFAULT_MAX_QUEUE_CAPACITY,
     )
     .await?;
-    let server = server.with_inbound_owner(inbound_owner.clone());
+    let display_receipts = DisplayReceipts::start_from_environment().unwrap_or_else(|error| {
+        eprintln!("component=kargus-mesh event=DISPLAY_RECEIPTS_UNAVAILABLE error={error}");
+        None
+    });
+    let server = server
+        .with_inbound_owner(inbound_owner.clone())
+        .with_display_receipts(display_receipts.clone());
 
     let work_notifier = Arc::new(tokio::sync::Notify::new());
 
@@ -563,6 +596,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let owner_clone = owner.clone();
             let notifier_clone = work_notifier.clone();
             let shutdown_clone = shutdown_rx.clone();
+            let receipts = display_receipts.clone();
 
             tokio::spawn(async move {
                 run_outbound_peer_worker(
@@ -571,6 +605,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     connector,
                     notifier_clone,
                     shutdown_clone,
+                    receipts,
                 )
                 .await;
             });
@@ -585,7 +620,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let mut relay_channels: Vec<(
         String,
-        tokio::sync::mpsc::Sender<kargus_mesh::types::AdmittedEvidence>,
+        tokio::sync::mpsc::Sender<(kargus_mesh::types::AdmittedEvidence, u32)>,
     )> = Vec::new();
 
     for (peer_identity, peer_addr) in relay_peers {
@@ -646,10 +681,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             );
 
             // Forward to eligible relay peer channels:
-            // Route loop and self-relay prevention:
+            // Route loop, self-relay, and hop-budget prevention:
             // 1. Do NOT relay back to immediate transport sender (admitted.transport_sender_spiffe_id)
             // 2. Do NOT relay back to original observer (admitted.original_observer_id)
             // 3. Do NOT relay to self (local_spiffe_id)
+            // 4. Do NOT exceed configured --max-relay-hops budget
+            let incoming_hops = queued.relay_hops();
+            if incoming_hops >= max_relay_hops {
+                if !relay_channels_for_queue.is_empty() {
+                    eprintln!(
+                        "[RELAY-DISPATCH] Relay hop budget exhausted for msg_id={} (hops={}, max_relay_hops={}); stopping relay",
+                        admitted.message_id, incoming_hops, max_relay_hops
+                    );
+                }
+                continue;
+            }
+            let next_hop = incoming_hops.saturating_add(1);
             for (peer_id, tx) in relay_channels_for_queue.iter() {
                 if peer_id != &admitted.transport_sender_spiffe_id
                     && peer_id != &admitted.original_observer_id
@@ -657,7 +704,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 {
                     match tokio::time::timeout(
                         std::time::Duration::from_millis(50),
-                        tx.send(admitted.clone()),
+                        tx.send((admitted.clone(), next_hop)),
                     )
                     .await
                     {
@@ -775,6 +822,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                 ));
                             }
                             trace_demo_receipt("assessor_rx", &work.identity, &ack);
+                            if let Some(receipts) = &display_receipts {
+                                receipts.observe(
+                                    ReceiptStage::AssessorReceipt,
+                                    request.original_mesh_frame,
+                                );
+                            }
                             Ok::<_, std::io::Error>(())
                         })
                         .await
@@ -996,6 +1049,7 @@ async fn run_outbound_peer_worker(
     connector: tokio_rustls::TlsConnector,
     work_notifier: Arc<tokio::sync::Notify>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    display_receipts: Option<Arc<DisplayReceipts>>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use kargus_mesh::codec::MeshLengthPrefixedCodec;
@@ -1332,6 +1386,9 @@ async fn run_outbound_peer_worker(
             ack.status,
         ) {
             Ok(AckOutcome::Recorded) => {
+                if let Some(receipts) = &display_receipts {
+                    receipts.observe(ReceiptStage::PeerAck, &attempt.frame_bytes);
+                }
                 // Canonical accepted ACKs contain public identifiers only.
                 // Unknown fields or diagnostic strings stay out of capture.
                 if TRACE_DEMO_RECEIPTS.load(Ordering::Relaxed)
@@ -1442,7 +1499,7 @@ async fn run_relay_peer_worker(
     peer_addr: SocketAddr,
     local_spiffe_id: String,
     connector: tokio_rustls::TlsConnector,
-    mut relay_rx: tokio::sync::mpsc::Receiver<kargus_mesh::types::AdmittedEvidence>,
+    mut relay_rx: tokio::sync::mpsc::Receiver<(kargus_mesh::types::AdmittedEvidence, u32)>,
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     delivery: RelayDeliveryContext,
 ) {
@@ -1490,7 +1547,7 @@ async fn run_relay_peer_worker(
             break;
         }
 
-        let admitted = tokio::select! {
+        let (admitted, hop_count) = tokio::select! {
             _ = shutdown_rx.changed() => {
                 if *shutdown_rx.borrow() {
                     break;
@@ -1589,7 +1646,7 @@ async fn run_relay_peer_worker(
             }),
             evidence: Some(orig_evidence),
             payload_digest: admitted.payload_digest.to_vec(),
-            trace_id: format!("{}-relay", admitted.message_id),
+            trace_id: kargus_mesh::format_relay_trace_id(&admitted.message_id, hop_count),
         };
 
         let mut frame_bytes = Vec::with_capacity(msg.encoded_len());

@@ -1032,3 +1032,263 @@ async fn relay_loop_prevention_never_bounces_frame_back_to_sender() {
     daemon_a.kill();
     daemon_b.kill();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn relay_max_hops_enforces_configured_hop_budget_across_four_nodes() {
+    const NODE_4: &str = "spiffe://kargus.mesh/node/node-4";
+    let certificates = certificates::generate_test_certs_with_nodes(4);
+    let certs = certificates.path().join("certs");
+
+    let test_dir = tempfile::Builder::new()
+        .prefix("kargus-m3-relay-hops-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+
+    let uid = unsafe { libc::geteuid() };
+
+    // Node 4 (would be 2nd relay hop: A -> B (hop 0) -> C (hop 1) -> D (hop 2))
+    let state_d = test_dir.path().join("state-d");
+    fs::create_dir_all(&state_d).unwrap();
+    fs::set_permissions(&state_d, fs::Permissions::from_mode(0o700)).unwrap();
+    let egress_d = test_dir.path().join("egress-d.sock");
+    let consumer_d = Consumer::start(&egress_d);
+    let addr_d = reserve_addr();
+    let log_d = test_dir.path().join("node-d.log");
+    let stderr_d = File::create(&log_d).unwrap();
+
+    let mut cmd_d = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
+    cmd_d
+        .env_remove("KARGUS_ASSESS_SOCKET")
+        .env_remove("KARGUS_MESH_INGRESS_SOCKET")
+        .env_remove("KARGUS_OBSERVER_UID")
+        .args(["--listen", &addr_d.to_string(), "--spiffe-id", NODE_4])
+        .arg("--cert")
+        .arg(certs.join("node-4.crt"))
+        .arg("--key")
+        .arg(certs.join("node-4.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_d)
+        .args(["--allowed-peer", NODE_3, "--peer-key"])
+        .arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--max-relay-hops", "1"])
+        .arg("--egress-socket")
+        .arg(&egress_d)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
+        .stdout(Stdio::null())
+        .stderr(stderr_d);
+
+    let mut daemon_d = DaemonProcess {
+        child: cmd_d.spawn().unwrap(),
+        log: log_d.clone(),
+        addr: addr_d,
+    };
+    daemon_d.wait_ready().await;
+
+    // Node 3 (accepts hop 1 from Node 2, must NOT forward hop 2 to Node 4 due to --max-relay-hops 1)
+    let state_c = test_dir.path().join("state-c");
+    fs::create_dir_all(&state_c).unwrap();
+    fs::set_permissions(&state_c, fs::Permissions::from_mode(0o700)).unwrap();
+    let egress_c = test_dir.path().join("egress-c.sock");
+    let consumer_c = Consumer::start(&egress_c);
+    let addr_c = reserve_addr();
+    let log_c = test_dir.path().join("node-c.log");
+    let stderr_c = File::create(&log_c).unwrap();
+
+    let mut cmd_c = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
+    cmd_c
+        .env_remove("KARGUS_ASSESS_SOCKET")
+        .env_remove("KARGUS_MESH_INGRESS_SOCKET")
+        .env_remove("KARGUS_OBSERVER_UID")
+        .args(["--listen", &addr_c.to_string(), "--spiffe-id", NODE_3])
+        .arg("--cert")
+        .arg(certs.join("node-3.crt"))
+        .arg("--key")
+        .arg(certs.join("node-3.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_c)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--allowed-peer", NODE_4, "--peer-key"])
+        .arg(format!("{NODE_4}={}", certs.join("node-4.pub").display()))
+        .args(["--relay-peer", &format!("{NODE_4}={addr_d}")])
+        .args(["--max-relay-hops", "1"])
+        .arg("--egress-socket")
+        .arg(&egress_c)
+        .arg("--assessor-uid")
+        .arg(uid.to_string())
+        .stdout(Stdio::null())
+        .stderr(stderr_c);
+
+    let mut daemon_c = DaemonProcess {
+        child: cmd_c.spawn().unwrap(),
+        log: log_c.clone(),
+        addr: addr_c,
+    };
+    daemon_c.wait_ready().await;
+
+    // Node 2 (receives hop 0 from Node 1, relays hop 1 to Node 3)
+    let state_b = test_dir.path().join("state-b");
+    fs::create_dir_all(&state_b).unwrap();
+    fs::set_permissions(&state_b, fs::Permissions::from_mode(0o700)).unwrap();
+    let addr_b = reserve_addr();
+    let log_b = test_dir.path().join("node-b.log");
+    let stderr_b = File::create(&log_b).unwrap();
+
+    let mut cmd_b = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
+    cmd_b
+        .env_remove("KARGUS_ASSESS_SOCKET")
+        .env_remove("KARGUS_MESH_INGRESS_SOCKET")
+        .env_remove("KARGUS_OBSERVER_UID")
+        .args(["--listen", &addr_b.to_string(), "--spiffe-id", NODE_2])
+        .arg("--cert")
+        .arg(certs.join("node-2.crt"))
+        .arg("--key")
+        .arg(certs.join("node-2.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_b)
+        .args(["--allowed-peer", NODE_1, "--peer-key"])
+        .arg(format!("{NODE_1}={}", certs.join("node-1.pub").display()))
+        .args(["--allowed-peer", NODE_3, "--peer-key"])
+        .arg(format!("{NODE_3}={}", certs.join("node-3.pub").display()))
+        .args(["--relay-peer", &format!("{NODE_3}={addr_c}")])
+        .args(["--max-relay-hops", "1"])
+        .stdout(Stdio::null())
+        .stderr(stderr_b);
+
+    let mut daemon_b = DaemonProcess {
+        child: cmd_b.spawn().unwrap(),
+        log: log_b.clone(),
+        addr: addr_b,
+    };
+    daemon_b.wait_ready().await;
+
+    // Node 1 (origin)
+    let state_a = test_dir.path().join("state-a");
+    fs::create_dir_all(&state_a).unwrap();
+    fs::set_permissions(&state_a, fs::Permissions::from_mode(0o700)).unwrap();
+    let ingress_a = test_dir.path().join("ingress-a.sock");
+    let addr_a = reserve_addr();
+    let log_a = test_dir.path().join("node-a.log");
+    let stderr_a = File::create(&log_a).unwrap();
+
+    let mut cmd_a = Command::new(env!("CARGO_BIN_EXE_kargus-mesh"));
+    cmd_a
+        .env_remove("KARGUS_ASSESS_SOCKET")
+        .env_remove("KARGUS_MESH_INGRESS_SOCKET")
+        .env_remove("KARGUS_OBSERVER_UID")
+        .args(["--listen", &addr_a.to_string(), "--spiffe-id", NODE_1])
+        .arg("--cert")
+        .arg(certs.join("node-1.crt"))
+        .arg("--key")
+        .arg(certs.join("node-1.key"))
+        .arg("--ca")
+        .arg(certs.join("mesh-ca.crt"))
+        .arg("--state-dir")
+        .arg(&state_a)
+        .args(["--allowed-peer", NODE_2, "--peer-key"])
+        .arg(format!("{NODE_2}={}", certs.join("node-2.pub").display()))
+        .args(["--outbound-peer", &format!("{NODE_2}={addr_b}")])
+        .arg("--ingress-socket")
+        .arg(&ingress_a)
+        .arg("--allowed-observer-uid")
+        .arg(uid.to_string())
+        .args(["--observer-identity", NODE_1, "--observer-key"])
+        .arg(certs.join("node-1.pub"))
+        .stdout(Stdio::null())
+        .stderr(stderr_a);
+
+    let mut daemon_a = DaemonProcess {
+        child: cmd_a.spawn().unwrap(),
+        log: log_a.clone(),
+        addr: addr_a,
+    };
+    daemon_a.wait_ready().await;
+
+    let now = kargus_common::try_monotonic_now_ns().unwrap();
+    let payload = serde_json::json!({
+        "event_id": "relay-hop-bound-053",
+        "host_boot_uuid": "boot-node-1-canonical",
+        "event_time_ns": now.saturating_sub(10_000),
+        "observe_time_ns": now.saturating_sub(5_000),
+        "validity_time_ns": now + 60_000_000_000,
+        "content": "execve(/usr/bin/hop-bound-test)",
+    })
+    .to_string()
+    .into_bytes();
+
+    let signed_envelope = create_signed_envelope(&certs, "node-1", NODE_1, &payload);
+    let mut ingress_stream = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Ok(stream) = UnixStream::connect(&ingress_a).await {
+                return stream;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    ingress_stream
+        .write_all(&(signed_envelope.len() as u32).to_be_bytes())
+        .await
+        .unwrap();
+    ingress_stream.write_all(&signed_envelope).await.unwrap();
+    let mut ack = [0u8; 4];
+    ingress_stream.read_exact(&mut ack).await.unwrap();
+    assert_eq!(ack, [0u8; 4]);
+
+    let delivered_c = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if consumer_c.count() >= 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        delivered_c.is_ok(),
+        "Node C must receive 1-hop relayed frame. Log B:\n{}\nLog C:\n{}",
+        fs::read_to_string(&log_b).unwrap_or_default(),
+        fs::read_to_string(&log_c).unwrap_or_default()
+    );
+
+    // Wait for hop-budget check at Node C and verify Node D never receives a 2nd relay hop.
+    let hop_exhausted = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let c_log = fs::read_to_string(&log_c).unwrap_or_default();
+            if c_log.contains("Relay hop budget exhausted") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        hop_exhausted.is_ok(),
+        "Node C must log hop budget exhaustion. Log C:\n{}",
+        fs::read_to_string(&log_c).unwrap_or_default()
+    );
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        consumer_d.count(),
+        0,
+        "Node D must NOT receive evidence beyond --max-relay-hops 1"
+    );
+
+    daemon_a.kill();
+    daemon_b.kill();
+    daemon_c.kill();
+    daemon_d.kill();
+}

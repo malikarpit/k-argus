@@ -301,12 +301,45 @@ pub fn extract_payload_ttl_ns(payload: &[u8]) -> Option<u64> {
     None
 }
 
+pub const DEFAULT_MAX_RELAY_HOPS: u32 = 8;
+
+/// Parses the relay hop counter encoded in `MeshEvidenceMessage.trace_id`
+/// (`"<message_id>-relay;hop=<N>"` or legacy `"<message_id>-relay"`).
+pub fn parse_relay_hop_count(trace_id: &str) -> Result<u32, String> {
+    let mut parsed: Option<u32> = None;
+    for part in trace_id.split(';') {
+        if let Some(raw_hop) = part.strip_prefix("hop=") {
+            if parsed.is_some() {
+                return Err("Duplicate relay hop counter in trace_id".into());
+            }
+            let value = raw_hop
+                .parse::<u32>()
+                .map_err(|_| format!("Malformed relay hop counter '{raw_hop}' in trace_id"))?;
+            parsed = Some(value);
+        }
+    }
+    if let Some(value) = parsed {
+        return Ok(value);
+    }
+    if trace_id.ends_with("-relay") {
+        Ok(1)
+    } else {
+        Ok(0)
+    }
+}
+
+/// Formats a relay `trace_id` carrying an explicit monotonically incremented hop counter.
+pub fn format_relay_trace_id(message_id: &str, hop: u32) -> String {
+    format!("{message_id}-relay;hop={hop}")
+}
+
 pub struct ReceiverValidator {
     pub local_spiffe_id: String,
     enrolled_keys: HashMap<String, VerifyingKey>,
     enrolled_key_hash_ids: HashMap<String, String>,
     equivocation_tracker: AntiEquivocationTracker,
     pub max_drift_ns: u64, // Default: 5,000,000,000 ns (5.0s)
+    pub max_relay_hops: Option<u32>,
 }
 
 impl ReceiverValidator {
@@ -349,7 +382,13 @@ impl ReceiverValidator {
             enrolled_key_hash_ids,
             equivocation_tracker,
             max_drift_ns,
+            max_relay_hops: None,
         }
+    }
+
+    pub fn with_max_relay_hops(mut self, max_hops: u32) -> Self {
+        self.max_relay_hops = Some(max_hops);
+        self
     }
 
     pub fn durable_replay_ready(&self) -> bool {
@@ -1088,6 +1127,32 @@ impl ReceiverValidator {
             };
         }
 
+        let incoming_hops = match parse_relay_hop_count(&msg.trace_id) {
+            Ok(hops) => {
+                if !is_direct_observation {
+                    hops.max(1)
+                } else {
+                    hops
+                }
+            }
+            Err(reason) => {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::SchemaViolation(reason),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+        };
+        if let Some(limit) = self.max_relay_hops {
+            if incoming_hops > limit {
+                return ValidationOutcome::Rejected {
+                    error: ValidationError::SchemaViolation(format!(
+                        "Relay hop budget exceeded: {incoming_hops} > {limit}"
+                    )),
+                    authenticated_header: Some(auth_header),
+                };
+            }
+        }
+
         // Verify every semantic integrity binding before mutating any receiver
         // state.  A valid signer may still submit a malformed envelope; that
         // envelope must not consume replay-cache capacity.
@@ -1231,5 +1296,19 @@ impl ReceiverValidator {
             receiver_arrival_timestamp_ns: current_time_ns,
             payload_digest,
         })
+    }
+}
+
+#[cfg(test)]
+mod relay_hop_tests {
+    use super::*;
+
+    #[test]
+    fn parse_relay_hop_count_handles_direct_legacy_and_explicit_hops() {
+        assert_eq!(parse_relay_hop_count("trace-001").unwrap(), 0);
+        assert_eq!(parse_relay_hop_count("msg-1-relay").unwrap(), 1);
+        assert_eq!(parse_relay_hop_count(&format_relay_trace_id("msg-1", 3)).unwrap(), 3);
+        assert!(parse_relay_hop_count("msg-1-relay;hop=abc").is_err());
+        assert!(parse_relay_hop_count("msg-1-relay;hop=1;hop=2").is_err());
     }
 }

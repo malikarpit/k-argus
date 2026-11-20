@@ -9,8 +9,18 @@ DefaultDependencies=no
 Type=oneshot
 RemainAfterExit=yes
 User=root
-Group=root
+Group=kargus
 EnvironmentFile=-/etc/kargus/kargus-loader.env
+# A stock private bpffs mount needs traversal by the existing service group.
+ExecStartPre=:/bin/sh -ec ' \
+  test "${KARGUS_BPF_PIN_DIR:-/sys/fs/bpf/kargus}" = /sys/fs/bpf/kargus || exit 0; \
+  test "$(/usr/bin/stat -f -c %%T /sys/fs/bpf)" = bpf_fs; \
+  if test "$(/usr/bin/stat -c %%u:%%g:%%a /sys/fs/bpf)" = 0:0:1700; then \
+    /usr/bin/chgrp kargus /sys/fs/bpf; \
+  fi; \
+  if test "$(/usr/bin/stat -c %%u:%%g:%%a /sys/fs/bpf)" = "0:$(/usr/bin/id -g):1700"; then \
+    /usr/bin/chmod g+x /sys/fs/bpf; \
+  fi'
 ExecStart=/usr/bin/kargus-loader
 ExecStartPost=-/usr/bin/chgrp -R kargus /sys/fs/bpf/kargus
 ExecStartPost=-/usr/bin/chmod -R g+rwX /sys/fs/bpf/kargus

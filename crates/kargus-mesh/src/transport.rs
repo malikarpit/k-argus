@@ -1,4 +1,5 @@
 use crate::codec::{MeshLengthPrefixedCodec, MAX_FRAME_SIZE};
+use crate::display_receipts::{DisplayReceipts, ReceiptStage};
 use crate::inbound_work::InboundWorkOwner;
 use crate::tls::{create_server_config, parse_certificate, parse_private_key, SpiffeVerifier};
 use crate::types::proto::{MeshAckMessage, MeshStatus};
@@ -36,6 +37,7 @@ pub struct MeshServer {
     connection_budget: Arc<Semaphore>,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
     inbound_owner: Option<Arc<InboundWorkOwner>>,
+    display_receipts: Option<Arc<DisplayReceipts>>,
 }
 
 /// An admitted frame that retains its weighted queue-memory reservation until
@@ -43,6 +45,7 @@ pub struct MeshServer {
 /// reference and avoid retaining an unaccounted copy beyond this item's life.
 pub struct QueuedAdmittedEvidence {
     evidence: AdmittedEvidence,
+    relay_hops: u32,
     _memory_permit: OwnedSemaphorePermit,
 }
 
@@ -64,6 +67,10 @@ enum ValidationDelivery {
 impl QueuedAdmittedEvidence {
     pub fn evidence(&self) -> &AdmittedEvidence {
         &self.evidence
+    }
+
+    pub fn relay_hops(&self) -> u32 {
+        self.relay_hops
     }
 }
 
@@ -113,6 +120,7 @@ impl MeshServer {
                 connection_budget: Arc::new(Semaphore::new(DEFAULT_MAX_CONNECTIONS)),
                 peer_budgets: Arc::new(Mutex::new(HashMap::new())),
                 inbound_owner: None,
+                display_receipts: None,
             },
             queue_rx,
         ))
@@ -126,6 +134,11 @@ impl MeshServer {
     /// The constructor without an owner remains a component-test interface.
     pub fn with_inbound_owner(mut self, owner: Arc<InboundWorkOwner>) -> Self {
         self.inbound_owner = Some(owner);
+        self
+    }
+
+    pub fn with_display_receipts(mut self, receipts: Option<Arc<DisplayReceipts>>) -> Self {
+        self.display_receipts = receipts;
         self
     }
 
@@ -153,6 +166,7 @@ impl MeshServer {
                     let queue_memory_budget = Arc::clone(&self.queue_memory_budget);
                     let peer_budgets = Arc::clone(&self.peer_budgets);
                     let inbound_owner = self.inbound_owner.clone();
+                    let display_receipts = self.display_receipts.clone();
                     let permit = match self.connection_budget.clone().try_acquire_owned() {
                         Ok(permit) => permit,
                         Err(_) => {
@@ -163,7 +177,7 @@ impl MeshServer {
 
                     tokio::spawn(async move {
                         if let Err(e) = handle_connection(stream, peer_addr, acceptor, validator, queue_tx,
-                            ConnectionResources { queue_memory_budget, _connection_permit: permit, peer_budgets, inbound_owner }).await {
+                            ConnectionResources { queue_memory_budget, _connection_permit: permit, peer_budgets, inbound_owner, display_receipts }).await {
                             eprintln!("[INFO] Peer connection ({}) closed: {}", peer_addr, e);
                         }
                     });
@@ -178,6 +192,7 @@ struct ConnectionResources {
     _connection_permit: OwnedSemaphorePermit,
     peer_budgets: Arc<Mutex<HashMap<String, usize>>>,
     inbound_owner: Option<Arc<InboundWorkOwner>>,
+    display_receipts: Option<Arc<DisplayReceipts>>,
 }
 
 async fn handle_connection(
@@ -193,6 +208,7 @@ async fn handle_connection(
         _connection_permit,
         peer_budgets,
         inbound_owner,
+        display_receipts,
     } = resources;
     // Do not let unauthenticated slow handshakes hold one of the bounded
     // connection slots indefinitely.
@@ -302,12 +318,21 @@ async fn handle_connection(
         let validator = Arc::clone(&validator);
         let validation_peer = client_spiffe_id.clone();
         let inbound_owner = inbound_owner.clone();
+        let display_receipts = display_receipts.clone();
         let delivery = tokio::task::spawn_blocking(move || {
+            let mut relay_hops = 0u32;
             match validator.validate_frame_with_retained_commit(
                 &raw_bytes,
                 &validation_peer,
                 current_time_ns,
                 |message, observer| {
+                    let parsed_hops =
+                        crate::validator::parse_relay_hop_count(&message.trace_id).unwrap_or(0);
+                    relay_hops = if observer != validation_peer {
+                        parsed_hops.max(1)
+                    } else {
+                        parsed_hops
+                    };
                     if let Some(owner) = &inbound_owner {
                         return owner.commit(
                             &validation_peer,
@@ -321,6 +346,9 @@ async fn handle_connection(
                 },
             ) {
                 ValidationOutcome::Admitted(admitted) => {
+                    if let Some(receipts) = display_receipts.filter(|_| inbound_owner.is_some()) {
+                        receipts.observe(ReceiptStage::MeshCustody, &raw_bytes);
+                    }
                     let message_id = admitted.message_id.clone();
                     let sequence_dot = admitted.sequence_dot;
                     // Sending from the blocking task makes validation + durable
@@ -329,6 +357,7 @@ async fn handle_connection(
                     // progress, successful admission still reaches the queue.
                     queue_permit.send(QueuedAdmittedEvidence {
                         evidence: admitted,
+                        relay_hops,
                         _memory_permit: memory_permit,
                     });
                     ValidationDelivery::Admitted {
@@ -530,6 +559,7 @@ mod resource_lifetime_tests {
             ConnectionResources {
                 queue_memory_budget: Arc::new(Semaphore::new(DEFAULT_MAX_QUEUE_BYTES)),
                 inbound_owner: None,
+                display_receipts: None,
                 _connection_permit: permit,
                 peer_budgets: Arc::new(Mutex::new(HashMap::new())),
             },

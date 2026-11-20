@@ -4,6 +4,7 @@ pub mod assessor_ingress;
 pub mod clock_sample;
 pub mod codec;
 pub mod crdt;
+pub mod display_receipts;
 pub mod durable_freshness;
 pub mod equivocation;
 pub mod freshness;
@@ -40,4 +41,7 @@ pub use transport::{
     MeshServer, QueuedAdmittedEvidence, DEFAULT_MAX_QUEUE_BYTES, DEFAULT_MAX_QUEUE_CAPACITY,
 };
 pub use types::*;
-pub use validator::{compute_dsse_pae, ReceiverValidator, ValidationError};
+pub use validator::{
+    compute_dsse_pae, format_relay_trace_id, parse_relay_hop_count, ReceiverValidator,
+    ValidationError, DEFAULT_MAX_RELAY_HOPS,
+};
