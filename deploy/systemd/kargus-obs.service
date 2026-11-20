@@ -10,10 +10,13 @@ StartLimitIntervalSec=30s
 Type=simple
 User=_kargus-obs
 Group=kargus
-RuntimeDirectory=kargus-obs
+RuntimeDirectory=kargus-obs kargus-obs-metrics
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes
 EnvironmentFile=-/etc/kargus/kargus-obs.env
+Environment=KARGUS_OBS_DISPLAY_METRICS=1
+# Keep freed libbpf metadata and frame storage from growing the glibc arenas.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072 MALLOC_MMAP_THRESHOLD_=32768
 ExecStart=/usr/bin/kargus-obs --bpf-obj ${KARGUS_BPF_OBJECT} --socket-out /run/kargus-assess/obs.sock --socket-peer-user _kargus-assess --key-file ${KARGUS_OBS_KEY_FILE} --epoch-file /var/lib/kargus-obs/epoch.state --dsse
 Restart=on-failure
 RestartSec=2s
@@ -27,6 +30,7 @@ ProtectHome=true
 PrivateTmp=true
 PrivateDevices=false
 ProtectKernelTunables=true
+ReadWritePaths=-/sys/fs/bpf/kargus
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_UNIX
 RestrictRealtime=true

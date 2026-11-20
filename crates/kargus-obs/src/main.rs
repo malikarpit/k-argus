@@ -5,6 +5,8 @@
 //! and signing with in-toto DSSE Ed25519 envelopes with zero dynamic heap allocations.
 //! Conforms to ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0010, ADR-0015, ADR-0016, and ADR-0017.
 
+mod display_metrics;
+
 use kargus_common::{
     try_boottime_now_ns, CanonicalProcessAnchor, KargusEventRecord, PersistentEpochStore,
     KARGUS_EVENT_EXEC, KARGUS_EVENT_MAGIC,
@@ -877,6 +879,17 @@ fn main() -> std::process::ExitCode {
         config.local_ipc_version
     );
     let loss_ledger = Arc::new(LossAccountingLedger::new());
+    let _display_metrics = match display_metrics::DisplayMetricsPublisher::start_from_environment(
+        config.mock_mode,
+        Arc::clone(&loss_ledger),
+        &EGRESS_DROPS,
+    ) {
+        Ok(publisher) => publisher,
+        Err(error) => {
+            eprintln!("[WARN] Display metrics unavailable: {error}");
+            None
+        }
+    };
     let normalizer = normalizer.with_loss_ledger(Arc::clone(&loss_ledger));
     // Pools count queued AND worker-held frames, with no per-message payload clone.
     // Independent mesh storage cannot retain all local delivery slots.
@@ -1461,37 +1474,9 @@ fn main() -> std::process::ExitCode {
             res
         } else {
             // Adaptive hybrid ingestion:
-            // First busy-drain active memory-mapped ring buffer pages with 0 syscalls
-            // up to a bounded burst limit (MAX_CONSUME_BURST = 128).
-            // When ring buffer is empty (0 consumed), fall back to bounded epoll wait
-            // on the kernel wait queue.
-            const MAX_CONSUME_BURST: usize = 128;
-            let mut burst_consumed = 0;
-
-            let loop_res = loop {
-                match observer.consume_events(&mut event_handler) {
-                    Ok(n) if n > 0 => {
-                        burst_consumed += n;
-                        if burst_consumed >= MAX_CONSUME_BURST || !RUNNING.load(Ordering::SeqCst) {
-                            break Ok(burst_consumed);
-                        }
-                    }
-                    Ok(_) => {
-                        break Ok(burst_consumed);
-                    }
-                    Err(e) => {
-                        break Err(e);
-                    }
-                }
-            };
-
-            if burst_consumed == 0 && loop_res.is_ok() && RUNNING.load(Ordering::SeqCst) {
-                observer.poll_events(config.timeout_ms.min(50), &mut event_handler)
-            } else if loop_res.is_ok() {
-                Ok(burst_consumed)
-            } else {
-                loop_res
-            }
+            // Busy-drain a bounded batch with zero syscalls before falling back
+            // to a bounded epoll wait. Recheck signals and loss between batches.
+            observer.poll_events(config.timeout_ms.min(50), &mut event_handler)
         };
 
         if let Err(e) = poll_res {
@@ -1502,6 +1487,13 @@ fn main() -> std::process::ExitCode {
                     || matches!(e, kargus_ebpf::BpfObserverError::PollInterrupted))
             {
                 break;
+            }
+            // SIGUSR1 can interrupt epoll before the loop checks the quiesce
+            // request. Return to the loop to detach producers and drain.
+            if matches!(e, kargus_ebpf::BpfObserverError::PollInterrupted)
+                && QUIESCE_REQUESTED.load(Ordering::SeqCst)
+            {
+                continue;
             }
             eprintln!("[ERROR] Observer polling error: {}", e);
             ingestion_failed = true;
