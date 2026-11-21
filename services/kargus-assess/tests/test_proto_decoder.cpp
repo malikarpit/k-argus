@@ -257,6 +257,16 @@ void test_origin_observation_envelope_v2() {
     assert(!decode(wrapper(inner, 2)));
     assert(!decode(wrapper(inner, 4)));
 
+    // The same supported encoding and test observation under an unknown schema
+    // version must fail as invalid even when the envelope is signed correctly.
+    Bytes unknown_schema = valid;
+    assert(unknown_schema.size() >= 2 && unknown_schema[0] == 0x08 && unknown_schema[1] == 2);
+    unknown_schema[1] = 3;
+    kargus::assess::EvidenceVerificationFailure version_failure;
+    assert(!decode(unknown_schema, mime, &version_failure));
+    assert(version_failure == kargus::assess::EvidenceVerificationFailure::Invalid);
+    assert(decode(valid));
+
     // Invalid signed wrapper data is rejected; an unsigned/tampered wrapper
     // fails DSSE authentication before its wrapper semantics are observable.
     Bytes duplicate = valid;

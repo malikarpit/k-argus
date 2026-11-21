@@ -4,6 +4,7 @@
 #include <iostream>
 #include <iomanip>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <optional>
 #include <charconv>
@@ -20,6 +21,7 @@
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <chrono>
 #include <fstream>
 #include <fcntl.h>
@@ -218,6 +220,8 @@ void print_usage(const char* prog) {
               << "  --desired-state <PATH>          Path to declarative desired state policy file\n"
               << "  --reconcile-interval-ms <MS>    Drift reconciliation scan interval in milliseconds (default: 500)\n"
               << "  --incident-projection-trace   Emit local-v1 graph witness IDs for demo verification\n"
+              << "  --local-v1-t1-pair-trace     Emit at most 256 read-only local-v1 T1 pair results\n"
+              << "  --local-v1-t1-pair-hypothesis <H> Declared diagnostic hypothesis: MALICIOUS or BENIGN\n"
               << "  --local-ipc-version <1|2>       Explicit local protocol; legacy v1 default, no downgrade\n"
               << "  --local-state-profile <PATH>    Measured v1 JSON allocation profile, required for local IPC v2\n"
               << "  --daemon                        Run in persistent daemon mode\n"
@@ -405,6 +409,289 @@ inline ProcessAnchorInfo to_anchor_info(const kargus::assess::ParsedSocketConnec
 
 inline ProcessAnchorInfo to_anchor_info(const kargus::assess::ParsedFileOpen& file) {
     return {file.host_boot_uuid, file.cgroup_uuid, file.birth_time_ns, file.host_pid, file.mnt_ns_id};
+}
+
+std::string encode_assessment_log_value(std::string_view value) {
+    static constexpr char hex[] = "0123456789ABCDEF";
+    std::string encoded;
+    encoded.reserve(value.size());
+    for (const unsigned char ch : value) {
+        const bool safe = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                          (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' ||
+                          ch == '.' || ch == ':';
+        if (safe) {
+            encoded.push_back(static_cast<char>(ch));
+        } else {
+            encoded.push_back('%');
+            encoded.push_back(hex[ch >> 4]);
+            encoded.push_back(hex[ch & 0x0f]);
+        }
+    }
+    return encoded;
+}
+
+std::string assessment_timestamp_utc() {
+    const auto now = std::chrono::system_clock::now();
+    const auto whole_seconds = std::chrono::time_point_cast<std::chrono::seconds>(now);
+    const auto time_value = std::chrono::system_clock::to_time_t(whole_seconds);
+    std::tm utc{};
+    if (gmtime_r(&time_value, &utc) == nullptr) return "unknown";
+    const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(now - whole_seconds).count();
+    std::ostringstream timestamp;
+    timestamp << std::put_time(&utc, "%Y-%m-%dT%H:%M:%S") << '.'
+              << std::setw(3) << std::setfill('0') << milliseconds << 'Z';
+    return timestamp.str();
+}
+
+struct LocalV1T1TraceEntry {
+    kargus::assess::EvidenceItemView evidence;
+    std::string process_anchor;
+    std::string semantic_digest;
+};
+
+bool read_local_v1_protobuf_varint(const uint8_t*& ptr, const uint8_t* end, uint64_t& value) {
+    value = 0;
+    for (unsigned int index = 0; index < 10; ++index) {
+        if (ptr == end) return false;
+        const uint8_t byte = *ptr++;
+        if (index == 9 && (byte & 0xfe) != 0) return false;
+        value |= static_cast<uint64_t>(byte & 0x7f) << (index * 7);
+        if ((byte & 0x80) == 0) return true;
+    }
+    return false;
+}
+
+std::string local_v1_semantic_digest(const uint8_t* raw_payload, size_t raw_payload_size) {
+    if (raw_payload == nullptr || raw_payload_size == 0) return {};
+    const uint8_t* ptr = raw_payload;
+    const uint8_t* const end = ptr + raw_payload_size;
+    blake3_hasher hasher;
+    blake3_hasher_init(&hasher);
+    bool retained_semantic_field = false;
+
+    while (ptr < end) {
+        const uint8_t* const field_begin = ptr;
+        uint64_t key = 0;
+        if (!read_local_v1_protobuf_varint(ptr, end, key) || (key >> 3) == 0) return {};
+        const uint64_t field_number = key >> 3;
+        const uint8_t wire_type = static_cast<uint8_t>(key & 0x07);
+        switch (wire_type) {
+            case 0: {
+                uint64_t ignored = 0;
+                if (!read_local_v1_protobuf_varint(ptr, end, ignored)) return {};
+                break;
+            }
+            case 1:
+                if (static_cast<size_t>(end - ptr) < 8) return {};
+                ptr += 8;
+                break;
+            case 2: {
+                uint64_t length = 0;
+                if (!read_local_v1_protobuf_varint(ptr, end, length) ||
+                    length > static_cast<uint64_t>(end - ptr)) return {};
+                ptr += static_cast<size_t>(length);
+                break;
+            }
+            case 5:
+                if (static_cast<size_t>(end - ptr) < 4) return {};
+                ptr += 4;
+                break;
+            default:
+                // Groups are not emitted by ObservationEvent. Refuse to pair
+                // rather than omit a field shape the normalizer cannot retain.
+                return {};
+        }
+
+        const bool identity_or_time = (field_number == 1 && wire_type == 2) ||
+                                      (field_number == 2 && wire_type == 2) ||
+                                      (field_number == 4 && wire_type == 0);
+        if (!identity_or_time) {
+            blake3_hasher_update(&hasher, field_begin, static_cast<size_t>(ptr - field_begin));
+            retained_semantic_field = true;
+        }
+    }
+    if (!retained_semantic_field) return {};
+
+    uint8_t digest[BLAKE3_OUT_LEN];
+    blake3_hasher_finalize(&hasher, digest, sizeof(digest));
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(sizeof(digest) * 2);
+    for (const uint8_t byte : digest) {
+        result.push_back(hex[byte >> 4]);
+        result.push_back(hex[byte & 0x0f]);
+    }
+    return result;
+}
+
+std::string local_v1_semantic_digest(const kargus::assess::ParsedEvidence& evidence) {
+    const auto observation = evidence.original_observation_bytes();
+    if (!observation.empty())
+        return local_v1_semantic_digest(observation.data(), observation.size());
+    return local_v1_semantic_digest(evidence.raw_payload.data(), evidence.raw_payload.size());
+}
+
+std::optional<LocalV1T1TraceEntry> make_local_v1_t1_trace_entry(
+    const kargus::assess::EvidenceItemView& source,
+    std::string_view host_boot_uuid,
+    std::string_view cgroup_uuid,
+    uint64_t birth_time_ns,
+    uint32_t host_pid,
+    uint64_t mnt_ns_id,
+    std::string semantic_digest) {
+    if (source.evidence_id.empty() || source.signing_key_id.empty() || host_boot_uuid.empty() ||
+        cgroup_uuid.empty() || birth_time_ns == 0 || host_pid == 0 || mnt_ns_id == 0 ||
+        source.occurred_at_ns == 0 || semantic_digest.empty()) {
+        return std::nullopt;
+    }
+
+    LocalV1T1TraceEntry entry;
+    entry.evidence = source;
+    entry.evidence.target_entity_id = "cgroup:" + std::string(cgroup_uuid);
+    // Local-v1 does not carry a causal-root field. Keep that uncertainty
+    // explicit; the process anchor is an identity, not a causal assertion.
+    entry.evidence.causal_root_id.clear();
+    entry.evidence.source_sensor_id = std::string(host_boot_uuid);
+    entry.evidence.upstream_input_id = "local-ipc-v1";
+    entry.evidence.host_identity = std::string(host_boot_uuid);
+    entry.evidence.administrative_domain_id = "default-mesh";
+    entry.evidence.occurred_at_ns = source.occurred_at_ns;
+    entry.process_anchor = "proc:v1:" + std::string(host_boot_uuid) + ":" +
+        std::string(cgroup_uuid) + ":" + std::to_string(birth_time_ns) + ":" +
+        std::to_string(host_pid) + ":" + std::to_string(mnt_ns_id);
+    entry.semantic_digest = std::move(semantic_digest);
+    return entry;
+}
+
+bool same_local_v1_support_origin(const LocalV1T1TraceEntry& prior,
+                                  const LocalV1T1TraceEntry& current) {
+    constexpr uint64_t kSupportWindowNs = 5'000'000'000ULL;
+    return !prior.evidence.evidence_id.empty() && !current.evidence.evidence_id.empty() &&
+           prior.evidence.evidence_id != current.evidence.evidence_id &&
+           !prior.process_anchor.empty() && prior.process_anchor == current.process_anchor &&
+           prior.semantic_digest == current.semantic_digest &&
+           prior.evidence.target_entity_id == current.evidence.target_entity_id &&
+           !prior.evidence.signing_key_id.empty() &&
+           prior.evidence.signing_key_id == current.evidence.signing_key_id &&
+           !prior.evidence.host_identity.empty() &&
+           prior.evidence.host_identity == current.evidence.host_identity &&
+           prior.evidence.source_sensor_id == current.evidence.source_sensor_id &&
+           prior.evidence.upstream_input_id == current.evidence.upstream_input_id &&
+           prior.evidence.administrative_domain_id == current.evidence.administrative_domain_id &&
+           prior.evidence.occurred_at_ns <= current.evidence.occurred_at_ns &&
+           current.evidence.occurred_at_ns - prior.evidence.occurred_at_ns <= kSupportWindowNs;
+}
+
+void emit_local_v1_t1_pair_result(
+    const std::vector<kargus::assess::EvidenceItemView>& pair,
+    std::string_view process_anchor,
+    const kargus::assess::CandidateIndependenceModel& model,
+    std::string_view declared_hypothesis) {
+    const auto result = model.evaluate(pair);
+    std::ostringstream evidence_ids;
+    for (size_t i = 0; i < result.certificate.evidence_ids.size(); ++i) {
+        if (i != 0) evidence_ids << ',';
+        evidence_ids << encode_assessment_log_value(result.certificate.evidence_ids[i]);
+    }
+    std::ostringstream clusters;
+    for (size_t i = 0; i < result.clusters.size(); ++i) {
+        if (i != 0) clusters << ';';
+        clusters << i << ':';
+        for (size_t j = 0; j < result.clusters[i].size(); ++j) {
+            if (j != 0) clusters << ',';
+            const size_t index = result.clusters[i][j];
+            if (index < pair.size()) {
+                clusters << encode_assessment_log_value(pair[index].evidence_id);
+            }
+        }
+    }
+    const auto& origin = pair.front();
+    std::ostringstream record;
+    record << "[T1_LOCAL_V1_PAIR_RESULT] timestamp_utc=" << assessment_timestamp_utc()
+           << " component=kargus-assess"
+           << " event_id=" << encode_assessment_log_value(pair.back().evidence_id)
+           << " evidence_id=" << evidence_ids.str()
+           << " trace_id=" << result.certificate.canonical_digest
+           << " peer_id=none error_code=NONE outcome=ASSESSED"
+           << " schema=kargus.assess.local-v1-t1-pair.v1"
+           << " support_certificate_digest=" << result.certificate.canonical_digest
+           << " evidence_ids=" << evidence_ids.str()
+           << " target_entity_id=" << encode_assessment_log_value(result.certificate.target_entity_id)
+           << " window_start_ns=" << result.certificate.window_start_ns
+           << " window_end_ns=" << result.certificate.window_end_ns
+           << " hypothesis=" << encode_assessment_log_value(declared_hypothesis)
+           << " hypothesis_source=diagnostic_operator_input"
+           << " model_hypothesis=" << encode_assessment_log_value(result.certificate.hypothesis)
+           << " issuer_key_id=" << encode_assessment_log_value(origin.signing_key_id)
+           << " issuer_key_basis=verified_dsse_signer_key_id"
+           << " signing_key_id=" << encode_assessment_log_value(origin.signing_key_id)
+           << " host_identity=" << encode_assessment_log_value(origin.host_identity)
+           << " failure_domain_id=" << encode_assessment_log_value("host-boot:" + origin.host_identity)
+           << " failure_domain_basis=host_boot_uuid"
+           << " source_sensor_id=" << encode_assessment_log_value(origin.source_sensor_id)
+           << " source_sensor_id_basis=signed_host_boot_uuid_projection"
+           << " upstream_input_id=" << encode_assessment_log_value(origin.upstream_input_id)
+           << " upstream_input_basis=assessor_local_v1_ingress"
+           << " administrative_domain_id=" << encode_assessment_log_value(origin.administrative_domain_id)
+           << " administrative_domain_basis=assessor_default_profile"
+           << " causal_root_id=unavailable causal_root_basis=not_carried_by_local_v1"
+           << " process_anchor=" << encode_assessment_log_value(process_anchor)
+           << " process_anchor_basis=signed_local_v1_observation_fields"
+           << " semantic_match=normalized_raw_payload_digest"
+           << " semantic_digest_basis=signed_observation_event_bytes"
+           << " semantic_omitted_fields=event_id,temporal,kernel_sequence"
+           << " correlation_clusters=" << clusters.str()
+           << " cluster_count=" << result.discrete_cluster_count
+           << " n_eff_info=" << std::fixed << std::setprecision(17) << result.n_eff_info
+           << " n_eff_low=" << result.n_eff_low
+           << " n_div_fail=" << result.n_div_fail
+           << " conflict_mass=" << result.conflict_mass
+           << " model_version=" << encode_assessment_log_value(result.certificate.analytical_model_version)
+           << " verdict=" << encode_assessment_log_value(result.verdict)
+           << " scope_violation=" << (result.scope_violation ? "true" : "false")
+           << " authority=NONE";
+    std::cout << record.str() << '\n';
+}
+
+void maybe_emit_local_v1_t1_pair(
+    const kargus::assess::EvidenceItemView& source,
+    std::string_view host_boot_uuid,
+    std::string_view cgroup_uuid,
+    uint64_t birth_time_ns,
+    uint32_t host_pid,
+    uint64_t mnt_ns_id,
+    std::string semantic_digest,
+    std::string_view declared_hypothesis,
+    std::vector<LocalV1T1TraceEntry>& recent,
+    std::size_t& results_emitted,
+    const kargus::assess::CandidateIndependenceModel& model) {
+    if (results_emitted >= 256) return;
+    auto current = make_local_v1_t1_trace_entry(source, host_boot_uuid, cgroup_uuid,
+        birth_time_ns, host_pid, mnt_ns_id, std::move(semantic_digest));
+    if (!current) return;
+
+    constexpr uint64_t kSupportWindowNs = 5'000'000'000ULL;
+    const uint64_t cutoff_ns = current->evidence.occurred_at_ns > kSupportWindowNs
+        ? current->evidence.occurred_at_ns - kSupportWindowNs : 0;
+    recent.erase(std::remove_if(recent.begin(), recent.end(), [cutoff_ns](const auto& item) {
+        return item.evidence.occurred_at_ns < cutoff_ns;
+    }), recent.end());
+
+    const auto prior = std::find_if(recent.rbegin(), recent.rend(), [&](const auto& candidate) {
+        return same_local_v1_support_origin(candidate, *current);
+    });
+    std::optional<LocalV1T1TraceEntry> prior_entry;
+    if (prior != recent.rend()) prior_entry = *prior;
+    recent.push_back(*current);
+    if (recent.size() > 100) recent.erase(recent.begin(), recent.begin() + (recent.size() - 100));
+
+    if (!prior_entry) return;
+    std::vector<kargus::assess::EvidenceItemView> pair{
+        prior_entry->evidence, current->evidence};
+    const bool malicious_claim = declared_hypothesis == "MALICIOUS";
+    for (auto& evidence : pair) evidence.is_malicious_claim = malicious_claim;
+    emit_local_v1_t1_pair_result(pair, current->process_anchor, model, declared_hypothesis);
+    ++results_emitted;
 }
 
 std::string compute_consequence_certificate_hash(
@@ -1066,6 +1353,8 @@ int main(int argc, char* argv[]) {
     bool daemon_mode = false;
     bool demo_mode = false;
     bool incident_projection_trace = false;
+    bool local_v1_t1_pair_trace = false;
+    std::string local_v1_t1_pair_hypothesis;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -1079,6 +1368,17 @@ int main(int argc, char* argv[]) {
             daemon_mode = true;
         } else if (arg == "--incident-projection-trace") {
             incident_projection_trace = true;
+            daemon_mode = true;
+        } else if (arg == "--local-v1-t1-pair-trace") {
+            local_v1_t1_pair_trace = true;
+            daemon_mode = true;
+        } else if (arg == "--local-v1-t1-pair-hypothesis" && i + 1 < argc) {
+            local_v1_t1_pair_hypothesis = argv[++i];
+            if (local_v1_t1_pair_hypothesis != "MALICIOUS" &&
+                local_v1_t1_pair_hypothesis != "BENIGN") {
+                std::cerr << "[ERROR] --local-v1-t1-pair-hypothesis must be MALICIOUS or BENIGN.\n";
+                return kUsageError;
+            }
             daemon_mode = true;
         } else if (arg == "--local-ipc-version" && i+1<argc) {
             const std::string version=argv[++i];
@@ -1162,6 +1462,15 @@ int main(int argc, char* argv[]) {
             print_usage(argv[0]);
             return kUsageError;
         }
+    }
+
+    if (local_v1_t1_pair_trace != !local_v1_t1_pair_hypothesis.empty()) {
+        std::cerr << "[ERROR] local-v1 T1 pair trace and declared hypothesis must be supplied together.\n";
+        return kUsageError;
+    }
+    if (local_v1_t1_pair_trace && local_ipc_version != 1) {
+        std::cerr << "[ERROR] local-v1 T1 pair trace requires --local-ipc-version 1.\n";
+        return kUsageError;
     }
 
     if (demo_mode && (daemon_mode || !ipc_socket.empty() || allowed_uid.has_value() ||
@@ -1270,6 +1579,8 @@ int main(int argc, char* argv[]) {
         std::unordered_map<std::string, kargus::assess::EpistemicMultiValueRegister> crdt_registers;
         std::unordered_map<std::string, std::string> last_node_for_host_and_pid;
         std::unordered_map<std::string, std::vector<kargus::assess::EvidenceItemView>> evidence_windows;
+        std::size_t local_v1_t1_pair_results_emitted = 0;
+        std::vector<LocalV1T1TraceEntry> local_v1_t1_trace_window;
         // The local v2 archive/compact store owns retained evidence. Allocate the
         // legacy full evidence arena only for explicit v1 or the separate mesh
         // path, so v2 does not retain both representations of every event.
@@ -1946,6 +2257,12 @@ int main(int argc, char* argv[]) {
                                 }
                             }
 
+                            if (local_v1_t1_pair_trace) {
+                                maybe_emit_local_v1_t1_pair(ev_view, conn.host_boot_uuid, conn.cgroup_uuid,
+                                    conn.birth_time_ns, conn.host_pid, conn.mnt_ns_id,
+                                    local_v1_semantic_digest(evidence), local_v1_t1_pair_hypothesis,
+                                    local_v1_t1_trace_window, local_v1_t1_pair_results_emitted, ind_model);
+                            }
                             admitted=true;
                             return;
                         }
@@ -2019,6 +2336,12 @@ int main(int argc, char* argv[]) {
                                 }
                             }
 
+                            if (local_v1_t1_pair_trace) {
+                                maybe_emit_local_v1_t1_pair(ev_view, file.host_boot_uuid, file.cgroup_uuid,
+                                    file.birth_time_ns, file.host_pid, file.mnt_ns_id,
+                                    local_v1_semantic_digest(evidence), local_v1_t1_pair_hypothesis,
+                                    local_v1_t1_trace_window, local_v1_t1_pair_results_emitted, ind_model);
+                            }
                             admitted=true;
                             return;
                         }
@@ -2308,6 +2631,12 @@ int main(int argc, char* argv[]) {
                                               << proposal_socket << "\n";
                                 }
                             }
+                        }
+                        if (local_v1_t1_pair_trace) {
+                            maybe_emit_local_v1_t1_pair(ev_view, exec.host_boot_uuid, exec.cgroup_uuid,
+                                exec.birth_time_ns, exec.host_pid, exec.mnt_ns_id,
+                                local_v1_semantic_digest(evidence), local_v1_t1_pair_hypothesis,
+                                local_v1_t1_trace_window, local_v1_t1_pair_results_emitted, ind_model);
                         }
                         admitted=true;
                     };

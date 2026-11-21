@@ -4,6 +4,7 @@
 Every payload is synthetic and signed in memory with an ephemeral test key.
 This verifies the daemon's protobuf/DSSE/IPC/replay/custody boundary; it does
 not claim that any event came from a kernel hook or a real workload process.
+The T1 pair-result check verifies the running assessor's read-only output only.
 """
 from __future__ import annotations
 
@@ -34,7 +35,13 @@ from demo.guest import d06_reconcile  # noqa: E402
 
 MAX_FRAME = 64 * 1024
 PAYLOAD_TYPE = d06_reconcile.PAYLOAD_TYPE
+ORIGIN_WRAPPER_TYPE = "application/vnd.kargus.observation.v2+proto"
 RECEIPT_PREFIX = "[D06_RECEIPT] "
+LOCAL_T1_SUPPORT_WINDOW_NS = 5_000_000_000
+
+
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _boot_id() -> str:
@@ -76,12 +83,61 @@ def _key_id(public_key: bytes) -> str:
 
 
 def _signed_frame(private_key: ed25519.Ed25519PrivateKey, key_id: str,
-                  event, payload_type: str = PAYLOAD_TYPE) -> bytes:
-    payload = event.SerializeToString(deterministic=True)
+                  event, payload_type: str = PAYLOAD_TYPE,
+                  payload_override: Optional[bytes] = None) -> bytes:
+    payload = event.SerializeToString(deterministic=True) if payload_override is None else payload_override
     pae = d06_reconcile.dsse_pae(payload_type.encode("utf-8"), payload)
     signature = private_key.sign(pae)
     private_key.public_key().verify(signature, pae)
     return d06_reconcile.encode_evidence_envelope(payload_type, payload, key_id, signature)
+
+
+def _normalized_local_observation(event) -> bytes:
+    normalized = type(event)()
+    normalized.CopyFrom(event)
+    normalized.event_id = ""
+    normalized.kernel_sequence = 0
+    normalized.ClearField("temporal")
+    return normalized.SerializeToString(deterministic=True)
+
+
+def _origin_wrapped_local_v1_payload(event) -> bytes:
+    observation = event.SerializeToString(deterministic=True)
+    process_time = event.temporal.process_time_ns
+    validity_time = event.temporal.validity_time_ns
+    sample_utc = 1_700_000_000_000_000_000
+    remaining = validity_time - process_time
+    timing = (
+        d06_reconcile._field(1, event.exec.anchor.host_boot_uuid.encode("ascii")) +
+        d06_reconcile._varint(2 << 3) + d06_reconcile._varint(2) +
+        d06_reconcile._varint(3 << 3) + d06_reconcile._varint(process_time) +
+        d06_reconcile._varint(4 << 3) + d06_reconcile._varint(sample_utc) +
+        d06_reconcile._varint(5 << 3) + d06_reconcile._varint(1) +
+        d06_reconcile._varint(6 << 3) + d06_reconcile._varint(0) +
+        d06_reconcile._varint(7 << 3) + d06_reconcile._varint(sample_utc + remaining) +
+        d06_reconcile._varint(8 << 3) + d06_reconcile._varint(1))
+    return (
+        d06_reconcile._varint(1 << 3) + d06_reconcile._varint(2) +
+        d06_reconcile._varint(2 << 3) + d06_reconcile._varint(1) +
+        d06_reconcile._field(3, observation) + d06_reconcile._field(4, timing))
+
+
+def _t1_pair_records(log_text: str) -> list[dict[str, str]]:
+    prefix = "[T1_LOCAL_V1_PAIR_RESULT] "
+    records = []
+    for line in log_text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        fields = {}
+        for item in line[len(prefix):].split():
+            key, separator, value = item.partition("=")
+            if not separator:
+                raise AssertionError("malformed T1 local-v1 pair result field")
+            if key in fields:
+                raise AssertionError(f"duplicate T1 local-v1 pair result field: {key}")
+            fields[key] = value
+        records.append(fields)
+    return records
 
 
 def _recv_exact(sock: socket.socket, size: int) -> Optional[bytes]:
@@ -168,7 +224,8 @@ class LocalV1DaemonRegression:
         self.log_file = self.log_path.open("ab", buffering=0)
         args = [str(self.binary), "--daemon", "--ipc-socket", str(self.socket_path),
                 "--allowed-peer-uid", str(allowed_uid), "--evidence-key-file",
-                str(self.public_path), "--local-ipc-version", "1"]
+                str(self.public_path), "--local-ipc-version", "1",
+                "--local-v1-t1-pair-trace", "--local-v1-t1-pair-hypothesis", "MALICIOUS"]
         args.extend(extra_args)
         self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL,
                                         stdout=self.log_file, stderr=subprocess.STDOUT,
@@ -383,6 +440,14 @@ class LocalV1DaemonRegression:
             "schema": "kargus.local-v1-daemon-regression.v1",
             "status": status,
             "binary": str(self.binary),
+            "binary_sha256": _sha256_file(self.binary),
+            "assessor_source_sha256": _sha256_file(
+                ROOT / "services/kargus-assess/src/main.cpp"),
+            "test_source_sha256": _sha256_file(Path(__file__).resolve()),
+            "local_protocol_helper_sha256": _sha256_file(
+                ROOT / "demo/guest/d06_reconcile.py"),
+            "d2_031_pair_payload_type": PAYLOAD_TYPE,
+            "d2_031_declared_support_window_ns": LOCAL_T1_SUPPORT_WINDOW_NS,
             "host_platform": sys.platform,
             "attempt_count": self.attempt_count,
             "accepted_synthetic_event_ids": self.accepted_event_ids,
@@ -574,7 +639,199 @@ class LocalV1DaemonRegression:
         self._accept(new_key_event_id, event=new_key_event, key=new_key,
                      key_id=new_key_id, frame=new_key_frame)
         self._assert_historical_custody_preserved(old_custody)
+
+        # A same-target observation with a changed process anchor must not be
+        # reported as the same local support pair.
+        changed_anchor_first = self._event(f"synthetic-t1-anchor-a-{os.urandom(5).hex()}")
+        changed_anchor_second = self._event(f"synthetic-t1-anchor-b-{os.urandom(5).hex()}")
+        changed_anchor_first.exec.anchor.mnt_ns_id += 1
+        changed_anchor_second.exec.anchor.mnt_ns_id += 2
+        changed_anchor_first_frame = _signed_frame(self.observation_key,
+                                                    self.observation_key_id, changed_anchor_first)
+        changed_anchor_second_frame = _signed_frame(self.observation_key,
+                                                     self.observation_key_id, changed_anchor_second)
+        self._accept(changed_anchor_first.event_id, event=changed_anchor_first,
+                     frame=changed_anchor_first_frame)
+        self._accept(changed_anchor_second.event_id, event=changed_anchor_second,
+                     frame=changed_anchor_second_frame)
+
+        # Same process identity and signer with different observation semantics
+        # must not be treated as the plan's normalized-equality support pair.
+        changed_semantics_first = self._event(
+            f"synthetic-t1-semantics-a-{os.urandom(5).hex()}")
+        changed_semantics_second = self._event(
+            f"synthetic-t1-semantics-b-{os.urandom(5).hex()}")
+        semantic_namespace = changed_semantics_first.exec.anchor.mnt_ns_id + 3
+        changed_semantics_first.exec.anchor.mnt_ns_id = semantic_namespace
+        changed_semantics_second.exec.anchor.mnt_ns_id = semantic_namespace
+        changed_semantics_second.exec.binary_path = "/usr/bin/false"
+        changed_semantics_second.exec.argv[0] = "/usr/bin/false"
+        if _normalized_local_observation(changed_semantics_first) == \
+                _normalized_local_observation(changed_semantics_second):
+            raise AssertionError("semantic mismatch fixture unexpectedly normalized equal")
+        changed_semantics_first_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, changed_semantics_first)
+        changed_semantics_second_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, changed_semantics_second)
+        self._accept(changed_semantics_first.event_id, event=changed_semantics_first,
+                     frame=changed_semantics_first_frame)
+        self._accept(changed_semantics_second.event_id, event=changed_semantics_second,
+                     frame=changed_semantics_second_frame)
+
+        # Unknown signed payload fields are semantic bytes too. Local-v1's
+        # current decoder skips them, so the pair trace must retain and compare
+        # these raw bytes instead of relying on its parsed-field projection.
+        unknown_field_first = self._event(
+            f"synthetic-t1-unknown-a-{os.urandom(5).hex()}")
+        unknown_field_second = self._event(
+            f"synthetic-t1-unknown-b-{os.urandom(5).hex()}")
+        unknown_namespace = unknown_field_first.exec.anchor.mnt_ns_id + 4
+        unknown_field_first.exec.anchor.mnt_ns_id = unknown_namespace
+        unknown_field_second.exec.anchor.mnt_ns_id = unknown_namespace
+        unknown_payload_first = unknown_field_first.SerializeToString(deterministic=True) + b"\x78\x01"
+        unknown_payload_second = unknown_field_second.SerializeToString(deterministic=True) + b"\x78\x02"
+        unknown_field_first_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, unknown_field_first,
+            payload_override=unknown_payload_first)
+        unknown_field_second_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, unknown_field_second,
+            payload_override=unknown_payload_second)
+        self._accept(unknown_field_first.event_id, event=unknown_field_first,
+                     frame=unknown_field_first_frame)
+        self._accept(unknown_field_second.event_id, event=unknown_field_second,
+                     frame=unknown_field_second_frame)
+
+        # TEST-D2-031 uses two direct local-v1 payloads with fresh event IDs
+        # and sequences. Keep the wrapper path in a separate component pair so
+        # the acceptance pair cannot mix payload types.
+        pair_first = self._event(f"synthetic-t1-pair-a-{os.urandom(5).hex()}")
+        pair_second = self._event(f"synthetic-t1-pair-b-{os.urandom(5).hex()}")
+        payload_first = pair_first.SerializeToString(deterministic=True)
+        payload_second = pair_second.SerializeToString(deterministic=True)
+        if pair_first.event_id == pair_second.event_id or \
+                pair_first.kernel_sequence == pair_second.kernel_sequence or \
+                payload_first == payload_second or \
+                _normalized_local_observation(pair_first) != _normalized_local_observation(pair_second):
+            raise AssertionError("local-v1 pair did not preserve semantic fields under fresh identity")
+        pair_first_frame = _signed_frame(self.observation_key, self.observation_key_id, pair_first)
+        pair_second_frame = _signed_frame(self.observation_key, self.observation_key_id, pair_second)
+        self._accept(pair_first.event_id, event=pair_first, frame=pair_first_frame)
+        self._accept(pair_second.event_id, event=pair_second, frame=pair_second_frame)
+
+        # Exercise validated local-v1 origin-wrapper parsing independently.
+        # A distinct namespace prevents this adapter-coverage pair from being
+        # mistaken for the direct local-v1 acceptance pair above.
+        wrapped_first = self._event(f"synthetic-t1-wrapped-a-{os.urandom(5).hex()}")
+        wrapped_second = self._event(f"synthetic-t1-wrapped-b-{os.urandom(5).hex()}")
+        wrapped_namespace = pair_first.exec.anchor.mnt_ns_id + 5
+        wrapped_first.exec.anchor.mnt_ns_id = wrapped_namespace
+        wrapped_second.exec.anchor.mnt_ns_id = wrapped_namespace
+        if _normalized_local_observation(wrapped_first) != \
+                _normalized_local_observation(wrapped_second):
+            raise AssertionError("wrapped local-v1 control did not preserve semantic fields")
+        wrapped_first_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, wrapped_first,
+            payload_type=ORIGIN_WRAPPER_TYPE,
+            payload_override=_origin_wrapped_local_v1_payload(wrapped_first))
+        wrapped_second_frame = _signed_frame(
+            self.observation_key, self.observation_key_id, wrapped_second,
+            payload_type=ORIGIN_WRAPPER_TYPE,
+            payload_override=_origin_wrapped_local_v1_payload(wrapped_second))
+        self._accept(wrapped_first.event_id, event=wrapped_first, frame=wrapped_first_frame)
+        self._accept(wrapped_second.event_id, event=wrapped_second, frame=wrapped_second_frame)
         log_after_reenrollment = self._stop()
+
+        pair_records = _t1_pair_records(log_after_reenrollment)
+        encoded_pair_ids = f"{pair_first.event_id},{pair_second.event_id}"
+        matching_pairs = [record for record in pair_records
+                          if record.get("evidence_ids") == encoded_pair_ids]
+        if len(matching_pairs) != 1:
+            raise AssertionError("running assessor did not emit exactly one result for the signed pair")
+        pair_result = matching_pairs[0]
+        wrapped_pair_ids = f"{wrapped_first.event_id},{wrapped_second.event_id}"
+        wrapped_matching_pairs = [record for record in pair_records
+                                  if record.get("evidence_ids") == wrapped_pair_ids]
+        if len(wrapped_matching_pairs) != 1:
+            raise AssertionError("running assessor did not trace the isolated wrapper control pair")
+        wrapped_result = wrapped_matching_pairs[0]
+        if wrapped_result.get("semantic_match") != "normalized_raw_payload_digest" or \
+                wrapped_result.get("semantic_digest_basis") != "signed_observation_event_bytes" or \
+                wrapped_result.get("cluster_count") != "1" or \
+                float(wrapped_result.get("n_eff_info", "inf")) >= 2.0 or \
+                float(wrapped_result.get("n_eff_low", "inf")) >= 2.0:
+            raise AssertionError("wrapped local-v1 control did not retain pair semantics and support")
+        if pair_result.get("schema") != "kargus.assess.local-v1-t1-pair.v1":
+            raise AssertionError("running assessor emitted an unsupported pair-result schema")
+        if pair_result.get("component") != "kargus-assess" or \
+                pair_result.get("event_id") != pair_second.event_id or \
+                pair_result.get("evidence_id") != encoded_pair_ids or \
+                pair_result.get("peer_id") != "none" or \
+                pair_result.get("error_code") != "NONE" or \
+                pair_result.get("outcome") != "ASSESSED" or \
+                not pair_result.get("timestamp_utc", "").endswith("Z") or \
+                pair_result.get("trace_id") != pair_result.get("support_certificate_digest"):
+            raise AssertionError("pair result is missing the required structured assessment log fields")
+        if pair_result.get("target_entity_id") != f"cgroup:{pair_first.exec.anchor.cgroup_uuid}" or \
+                pair_result.get("hypothesis") != "MALICIOUS" or \
+                pair_result.get("hypothesis_source") != "diagnostic_operator_input" or \
+                pair_result.get("model_hypothesis") != "MALICIOUS":
+            raise AssertionError("pair result is not bound to the declared hypothesis and event target")
+        if pair_result.get("window_start_ns") != str(pair_first.temporal.observe_time_ns) or \
+                pair_result.get("window_end_ns") != str(pair_second.temporal.observe_time_ns):
+            raise AssertionError("pair result time window does not bind the signed observations")
+        pair_window_ns = (pair_second.temporal.observe_time_ns -
+                          pair_first.temporal.observe_time_ns)
+        if pair_window_ns < 0 or pair_window_ns > LOCAL_T1_SUPPORT_WINDOW_NS:
+            raise AssertionError("direct local-v1 pair fell outside the declared support window")
+        if pair_result.get("issuer_key_id") != self.observation_key_id or \
+                pair_result.get("signing_key_id") != self.observation_key_id or \
+                pair_result.get("host_identity") != pair_first.exec.anchor.host_boot_uuid or \
+                pair_result.get("failure_domain_id") != \
+                f"host-boot:{pair_first.exec.anchor.host_boot_uuid}" or \
+                pair_result.get("failure_domain_basis") != "host_boot_uuid" or \
+                pair_result.get("issuer_key_basis") != "verified_dsse_signer_key_id" or \
+                pair_result.get("source_sensor_id") != pair_first.exec.anchor.host_boot_uuid or \
+                pair_result.get("source_sensor_id_basis") != "signed_host_boot_uuid_projection" or \
+                pair_result.get("upstream_input_id") != "local-ipc-v1" or \
+                pair_result.get("upstream_input_basis") != "assessor_local_v1_ingress" or \
+                pair_result.get("administrative_domain_basis") != "assessor_default_profile":
+            raise AssertionError("pair result provenance does not match the signed source records")
+        process_anchor = pair_result.get("process_anchor", "")
+        expected_process_anchor = (
+            f"proc:v1:{pair_first.exec.anchor.host_boot_uuid}:"
+            f"{pair_first.exec.anchor.cgroup_uuid}:{pair_first.exec.anchor.pidfd_birth_nsec}:"
+            f"{pair_first.exec.anchor.host_pid}:{pair_first.exec.anchor.mnt_ns_id}")
+        if process_anchor != expected_process_anchor:
+            raise AssertionError("pair result does not expose the signed five-tuple process anchor")
+        if pair_result.get("causal_root_id") != "unavailable" or \
+                pair_result.get("causal_root_basis") != "not_carried_by_local_v1" or \
+                pair_result.get("process_anchor_basis") != "signed_local_v1_observation_fields" or \
+                pair_result.get("semantic_match") != "normalized_raw_payload_digest" or \
+                pair_result.get("semantic_digest_basis") != "signed_observation_event_bytes" or \
+                pair_result.get("semantic_omitted_fields") != "event_id,temporal,kernel_sequence":
+            raise AssertionError("pair result conflates process identity, causal root or semantic match")
+        if pair_result.get("correlation_clusters") != \
+                f"0:{pair_first.event_id},{pair_second.event_id}" or \
+                pair_result.get("cluster_count") != "1":
+            raise AssertionError("T1 did not place both exact evidence IDs in one correlation cluster")
+        if float(pair_result.get("n_eff_info", "inf")) >= 2.0 or \
+                float(pair_result.get("n_eff_low", "inf")) >= 2.0:
+            raise AssertionError("same-origin signed pair reached two independent witnesses")
+        if pair_result.get("model_version") != "T1-v2.1.0" or \
+                pair_result.get("scope_violation") != "false" or \
+                pair_result.get("authority") != "NONE" or \
+                len(pair_result.get("support_certificate_digest", "")) != 64:
+            raise AssertionError("pair result is incomplete or has authority-bearing state")
+        for record in pair_records:
+            if record.get("evidence_ids") == \
+                    f"{changed_anchor_first.event_id},{changed_anchor_second.event_id}":
+                raise AssertionError("different process anchors were grouped as one support pair")
+            if record.get("evidence_ids") == \
+                    f"{changed_semantics_first.event_id},{changed_semantics_second.event_id}":
+                raise AssertionError("different semantic observations were grouped as one support pair")
+            if record.get("evidence_ids") == \
+                    f"{unknown_field_first.event_id},{unknown_field_second.event_id}":
+                raise AssertionError("different unknown protobuf fields were omitted from pair equality")
 
         all_daemon_logs = log_before_restart + log_after_restart + log_after_reenrollment
         receipts = [line for line in all_daemon_logs.splitlines()
@@ -629,7 +886,7 @@ def main() -> int:
         regression.run()
         regression.write_result("PASS")
         print(f"Evidence packet: {regression.temp}")
-        print("PASS local-v1 daemon: synthetic signed admission, rejection, replay, custody and restart")
+        print("PASS local-v1 daemon: signed admission/rejection/replay/custody/restart and pair-bound T1 result")
         return 0
     except Exception as exc:
         regression.write_result("FAIL", str(exc))
