@@ -9,6 +9,7 @@ Validates ADR-0007, ADR-0010, ADR-0013, ADR-0016, and NEG-PKG-01..NEG-PKG-16.
 
 import io
 import os
+import struct
 import tarfile
 import tempfile
 import unittest
@@ -21,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tools.release.package_elf import require_linux_executable
 from tools.release.verify_package import ArReader, verify_deb_package
 
 
@@ -72,13 +74,14 @@ def get_default_control_files():
 
 
 def get_default_data_files():
+    elf = mock_elf_header(62)
     return {
-        "usr/bin/kargus-loader": (0o755, b"ELF_MOCK"),
-        "usr/bin/kargus-obs": (0o755, b"ELF_MOCK"),
-        "usr/bin/kargus-assess": (0o755, b"ELF_MOCK"),
-        "usr/bin/kargus-auth": (0o755, b"ELF_MOCK"),
-        "usr/bin/kargus-pep": (0o755, b"ELF_MOCK"),
-        "usr/bin/kargus-mesh": (0o755, b"ELF_MOCK"),
+        "usr/bin/kargus-loader": (0o755, elf),
+        "usr/bin/kargus-obs": (0o755, elf),
+        "usr/bin/kargus-assess": (0o755, elf),
+        "usr/bin/kargus-auth": (0o755, elf),
+        "usr/bin/kargus-pep": (0o755, elf),
+        "usr/bin/kargus-mesh": (0o755, elf),
         "usr/lib/kargus/bpf/kargus_lsm_exec.bpf.o": (0o644, b"BPF_MOCK"),
         "usr/lib/systemd/system/kargus-loader.service": (0o644, b"UNIT_MOCK"),
         "usr/lib/systemd/system/kargus-obs.service": (0o644, b"UNIT_MOCK"),
@@ -91,7 +94,22 @@ def get_default_data_files():
     }
 
 
+def mock_elf_header(machine):
+    header = bytearray(64)
+    header[:7] = b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HHI", header, 16, 3, machine, 1)
+    return bytes(header)
+
+
 class TestPackageVerification(unittest.TestCase):
+
+    def test_arm64_elf_headers_are_required(self):
+        header = mock_elf_header(183)
+        require_linux_executable(header, "arm64", "kargus-mesh")
+        with self.assertRaisesRegex(ValueError, "incompatible ELF executable"):
+            require_linux_executable(header, "amd64", "kargus-mesh")
+        with self.assertRaisesRegex(ValueError, "expected a Linux ELF64 executable"):
+            require_linux_executable(b"\xcf\xfa\xed\xfe" + bytes(60), "arm64", "kargus-mesh")
 
     def test_valid_synthetic_package(self):
         deb_bytes = create_mock_deb(get_default_control_files(), get_default_data_files())

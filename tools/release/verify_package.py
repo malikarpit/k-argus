@@ -16,6 +16,11 @@ import sys
 import tarfile
 from pathlib import Path
 
+if __package__:
+    from .package_elf import require_linux_executable
+else:
+    from package_elf import require_linux_executable
+
 MAX_PACKAGE_SIZE_BYTES = 20 * 1024 * 1024  # 20 MB ceiling (INV-PKG-07)
 MAX_TOTAL_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MB uncompressed quota
 MAX_MEMBER_COUNT = 2000  # Maximum tar member count
@@ -129,8 +134,11 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
 
     # 3a. Control metadata
     ctrl_text = control_files["control"][1].decode("utf-8", errors="ignore")
-    if not any(f"Architecture: {arch}" in ctrl_text for arch in ["amd64", "arm64", "any"]):
-        raise ValueError("control: Architecture must be amd64, arm64, or any")
+    architectures = [line.partition(":")[2].strip() for line in ctrl_text.splitlines()
+                     if line.startswith("Architecture:")]
+    if len(architectures) != 1 or architectures[0] not in ("amd64", "arm64"):
+        raise ValueError("control: exactly one amd64 or arm64 architecture is required")
+    arch = architectures[0]
     print("  [PASS] Debian control metadata verified (Package: kargus, valid architecture)")
 
     # 3b. Conffiles protection (INV-PKG-05)
@@ -181,7 +189,7 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
     found_bpf = set()
     found_units = set()
 
-    for path, (info, _) in data_files.items():
+    for path, (info, content) in data_files.items():
         if not path:
             continue
 
@@ -204,8 +212,9 @@ def verify_deb_package(deb_path: Path, repo_root: Path = None):
         # Catalog required components
         if path.startswith("usr/bin/"):
             found_binaries.add(os.path.basename(path))
-            if info.mode & 0o111 == 0:
+            if not info.isfile() or info.mode & 0o111 == 0:
                 raise ValueError(f"Executable {path} must be executable")
+            require_linux_executable(content, arch, path)
         elif path.startswith("usr/lib/kargus/bpf/") and path.endswith(".bpf.o"):
             found_bpf.add(os.path.basename(path))
         elif path.startswith("usr/lib/systemd/system/") and path.endswith(".service"):

@@ -20,6 +20,11 @@ import sys
 import tarfile
 from pathlib import Path
 
+if __package__:
+    from .package_elf import require_linux_executable
+else:
+    from package_elf import require_linux_executable
+
 CANONICAL_MTIME = 1728648000  # 2026-10-11T12:00:00Z (deterministic epoch)
 
 CORE_BINARIES = [
@@ -223,6 +228,7 @@ def build_deb_package(repo_root: Path, dist_dir: Path, arch: str, version: str =
         # Verify non-empty and non-stub
         if len(data) < 1024:
             raise ValueError(f"FATAL: Binary {bin_name} is abnormally small ({len(data)} bytes). Refusing stub!")
+        require_linux_executable(data, arch, bin_name)
 
         data_entries.append({
             "name": f"./usr/bin/{bin_name}",
@@ -357,7 +363,7 @@ def main():
     parser = argparse.ArgumentParser(description="Hermetic Debian Package Builder for K-ARGUS")
     parser.add_argument("--repo-root", default=".", help="Repository root path")
     parser.add_argument("--dist", default="dist", help="Output distribution directory")
-    parser.add_argument("--arch", default=None, help="Architecture (amd64, arm64, etc.)")
+    parser.add_argument("--arch", choices=("amd64", "arm64"), help="Linux package architecture")
     parser.add_argument("--version", default="0.1.0", help="Package version string")
     args = parser.parse_args()
 
