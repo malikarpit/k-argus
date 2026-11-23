@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use kargus_common::{
     parse_cgroup_id, parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns,
-    CapabilityEnvelope, CapabilityToken, ContainmentExecutionRequest, ExecutionOutcome,
-    PinnedCgroupHandle,
+    CapabilityEnvelope, CapabilityToken, ContainmentActionType, ContainmentExecutionRequest,
+    ExecutionOutcome, PinnedCgroupHandle,
 };
 use kargus_pep::{
     AdmissionContext, AuditLogger, BpfLsmActuator, CgroupRecoverySupervisor,
@@ -541,13 +541,32 @@ mod owner_binding_tests {
     }
 
     #[test]
-    fn shared_map_owner_rejects_non_map_actions() {
+    fn shared_map_owner_allows_map_actions_and_rejects_local_cgroup_actions() {
+        use super::map_owner_request_allowed;
         use kargus_common::ContainmentActionType as Action;
         assert!(map_owner_action_allowed(Action::ActionTypeBpfLsmBlock));
         assert!(map_owner_action_allowed(Action::ActionTypeBpfLsmRelease));
+        assert!(map_owner_action_allowed(Action::ActionTypeNetworkIsolate));
+        assert!(map_owner_action_allowed(Action::ActionTypeNetworkRelease));
         assert!(!map_owner_action_allowed(Action::ActionTypeCgroupFreeze));
-        assert!(!map_owner_action_allowed(Action::ActionTypeNetworkIsolate));
-        assert!(!map_owner_action_allowed(Action::ActionTypeNetworkRelease));
+        assert!(!map_owner_action_allowed(Action::ActionTypeCgroupThaw));
+
+        let empty_net = kargus_common::CapabilityToken {
+            action_type: Action::ActionTypeNetworkIsolate as i32,
+            ..Default::default()
+        };
+        assert!(map_owner_request_allowed(&empty_net));
+        let empty_net_rel = kargus_common::CapabilityToken {
+            action_type: Action::ActionTypeNetworkRelease as i32,
+            ..Default::default()
+        };
+        assert!(map_owner_request_allowed(&empty_net_rel));
+        let xdp_cidr_net = kargus_common::CapabilityToken {
+            action_type: Action::ActionTypeNetworkIsolate as i32,
+            target_resource: "198.51.100.0/24".to_string(),
+            ..Default::default()
+        };
+        assert!(!map_owner_request_allowed(&xdp_cidr_net));
     }
 }
 
@@ -655,6 +674,101 @@ mod owner_proxy_tests {
         let unexpected_owner_uid = if peer.uid == 0 { 1 } else { 0 };
         assert!(verify_owner_server_uid(peer, unexpected_owner_uid).is_err());
     }
+
+    #[test]
+    fn node_proxy_executes_cgroup_freeze_locally_and_refuses_without_local_auth() {
+        use super::{
+            handle_node_proxy_client, PepAdmissionProfile, PepPipelineWorker,
+            DEFAULT_BPF_LSM_MAP_PIN_PATH,
+        };
+        use kargus_common::{CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome};
+        use kargus_pep::BpfLsmActuator;
+        use prost::Message;
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        let dir = std::env::temp_dir().join(format!("kargus-node-proxy-local-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let profile = PepAdmissionProfile {
+            boot_uuid: [1; 16],
+            authority_public_key: [2; 32],
+            dry_run_mode: true,
+            is_essential_service: false,
+            allow_network_release: true,
+            allow_bpf_release: true,
+            allow_management_plane_override: false,
+            target_incarnation_epoch: 1,
+        };
+        let mut worker = PepPipelineWorker::new(
+            "node-local".into(),
+            &dir.join("audit.wal"),
+            false,
+            BpfLsmActuator::new(),
+            None,
+            profile,
+        )
+        .unwrap();
+
+        let token = CapabilityToken {
+            capability_id: "cap-local-freeze-1".into(),
+            issuer_authority_id: "auth-1".into(),
+            action_type: ContainmentActionType::ActionTypeCgroupFreeze as i32,
+            ..Default::default()
+        };
+        let envelope = CapabilityEnvelope {
+            payload_type: "application/vnd.kargus.capability+proto".into(),
+            payload: token.encode_to_vec(),
+            signatures: vec![],
+        };
+        let frame = envelope.encode_to_vec();
+        let current_uid = unsafe { libc::geteuid() };
+        let nonexistent_owner = Path::new(DEFAULT_BPF_LSM_MAP_PIN_PATH);
+
+        // Without local_auth_configured, CgroupFreeze must fail closed locally without dialing owner.
+        let (proxy_stream, mut caller) = UnixStream::pair().unwrap();
+        caller.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+        caller.write_all(&frame).unwrap();
+        let err = handle_node_proxy_client(
+            proxy_stream,
+            current_uid,
+            nonexistent_owner,
+            Path::new("/sys/fs/cgroup"),
+            Some(&mut worker),
+            false,
+        )
+        .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+        // With local_auth_configured, CgroupFreeze is routed to local_worker (not owner_socket!)
+        // and emits a PEP outcome frame (RejectedSignatureInvalid for unsigned test envelope).
+        let (proxy_stream, mut caller) = UnixStream::pair().unwrap();
+        caller.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+        caller.write_all(&frame).unwrap();
+        handle_node_proxy_client(
+            proxy_stream,
+            current_uid,
+            nonexistent_owner,
+            Path::new("/sys/fs/cgroup"),
+            Some(&mut worker),
+            true,
+        )
+        .unwrap();
+        let mut resp_len_bytes = [0u8; 4];
+        caller.read_exact(&mut resp_len_bytes).unwrap();
+        let resp_len = u32::from_be_bytes(resp_len_bytes) as usize;
+        assert!(resp_len >= 16);
+        let mut resp = vec![0u8; resp_len];
+        caller.read_exact(&mut resp).unwrap();
+        let outcome = i32::from_be_bytes(resp[0..4].try_into().unwrap());
+        assert_eq!(outcome, ExecutionOutcome::RejectedSignatureInvalid as i32);
+
+        drop(worker);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 impl PepPipelineWorker {
@@ -704,7 +818,10 @@ impl PepPipelineWorker {
         ))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Each worker owns its explicit isolated admission and persistence dependencies")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Each worker owns its explicit isolated admission and persistence dependencies"
+    )]
     fn with_components(
         node_id: String,
         state_dir: PathBuf,
@@ -837,27 +954,10 @@ mod pep_pipeline_worker_tests {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_client(
-    mut stream: UnixStream,
-    worker: &mut PepPipelineWorker,
-    cgroup_root: &Path,
-    allowed_uid: u32,
-    owner_binding: Option<&OwnerBinding>,
-) -> io::Result<()> {
-    // A connected local peer must not hold the single-threaded reference
-    // monitor indefinitely by sending a partial frame or refusing to read.
-    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let peer = verify_peer_credentials(&stream, allowed_uid)?;
-    let peer_uid = peer.uid;
-    if let Some(binding) = owner_binding {
-        verify_owner_peer(peer, binding, cgroup_root)?;
-    }
-    // Read 4-byte length prefix
+fn read_bounded_client_frame(stream: &mut UnixStream) -> io::Result<Option<([u8; 4], Vec<u8>)>> {
     let mut len_buf = [0u8; 4];
     if stream.read_exact(&mut len_buf).is_err() {
-        return Ok(());
+        return Ok(None);
     }
     let msg_len = u32::from_be_bytes(len_buf) as usize;
     if msg_len == 0 || msg_len > MAX_IPC_FRAME_BYTES {
@@ -866,36 +966,22 @@ fn handle_client(
             "Capability envelope exceeds maximum allowed size (1 MB)",
         ));
     }
-
     let mut payload = vec![0u8; msg_len];
     stream.read_exact(&mut payload)?;
+    Ok(Some((len_buf, payload)))
+}
 
-    // Handle CHALLENGE_REQUEST opcode (0x01) (VULN-19, INV-AUTH-11)
-    if msg_len == 1 && payload[0] == 0x01 {
-        let challenge = TargetPepPipeline::issue_challenge(2000)?;
-        match worker
-            .pending_challenges
-            .insert_with_client(challenge.nonce, challenge, peer_uid)
-        {
-            Ok(()) => {
-                let resp_len = (16u32).to_be_bytes();
-                stream.write_all(&resp_len)?;
-                stream.write_all(&challenge.nonce)?;
-                stream.flush()?;
-                return Ok(());
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                let err_code = 0xFFFF_FFFEu32.to_be_bytes();
-                let _ = stream.write_all(&err_code);
-                let _ = stream.flush();
-                return Err(e);
-            }
-            Err(e) => return Err(e),
-        }
-    }
+type DecodedClientRequest = (
+    CapabilityEnvelope,
+    CapabilityToken,
+    Option<[u8; 32]>,
+    Option<Vec<u8>>,
+    Option<u64>,
+);
 
+fn decode_client_request(payload: &[u8]) -> io::Result<DecodedClientRequest> {
     let (envelope, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) =
-        if let Ok(req) = ContainmentExecutionRequest::decode(&payload[..]) {
+        if let Ok(req) = ContainmentExecutionRequest::decode(payload) {
             if let Some(env) = req.envelope {
                 let pk = if req.presenter_public_key.len() == 32 {
                     let mut arr = [0u8; 32];
@@ -911,7 +997,7 @@ fn handle_client(
                 };
                 (env, pk, pop, Some(req.execution_time_ns))
             } else {
-                let env = CapabilityEnvelope::decode(&payload[..]).map_err(|e| {
+                let env = CapabilityEnvelope::decode(payload).map_err(|e| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
                         format!("Protobuf decode error: {}", e),
@@ -920,7 +1006,7 @@ fn handle_client(
                 (env, None, None, None)
             }
         } else {
-            let env = CapabilityEnvelope::decode(&payload[..]).map_err(|e| {
+            let env = CapabilityEnvelope::decode(payload).map_err(|e| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("Protobuf decode error: {}", e),
@@ -935,16 +1021,84 @@ fn handle_client(
             format!("Capability token decode error: {}", e),
         )
     })?;
+    Ok((
+        envelope,
+        token,
+        presenter_pubkey,
+        proof_of_possession_sig,
+        presenter_execution_time_ns,
+    ))
+}
 
-    if let Some(binding) = owner_binding {
-        verify_owner_target(binding, &token, cgroup_root)?;
-        if !map_owner_action_allowed(token.action_type()) {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "shared map owner only accepts BPF LSM block/release capabilities",
-            ));
+fn write_challenge_response(stream: &mut UnixStream, nonce: &[u8; 16]) -> io::Result<()> {
+    let resp_len = (16u32).to_be_bytes();
+    stream.write_all(&resp_len)?;
+    stream.write_all(nonce)?;
+    stream.flush()
+}
+
+fn issue_local_challenge_to_stream(
+    stream: &mut UnixStream,
+    worker: &mut PepPipelineWorker,
+    peer_uid: u32,
+) -> io::Result<()> {
+    let challenge = TargetPepPipeline::issue_challenge(2000)?;
+    match worker
+        .pending_challenges
+        .insert_with_client(challenge.nonce, challenge, peer_uid)
+    {
+        Ok(()) => write_challenge_response(stream, &challenge.nonce),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+            let err_code = 0xFFFF_FFFEu32.to_be_bytes();
+            let _ = stream.write_all(&err_code);
+            let _ = stream.flush();
+            Err(e)
         }
+        Err(e) => Err(e),
     }
+}
+
+fn forward_undo_action_for(token: &CapabilityToken) -> Option<ContainmentActionType> {
+    match token.action_type() {
+        ContainmentActionType::ActionTypeCgroupFreeze => {
+            Some(ContainmentActionType::ActionTypeCgroupThaw)
+        }
+        ContainmentActionType::ActionTypeBpfLsmBlock => {
+            Some(ContainmentActionType::ActionTypeBpfLsmRelease)
+        }
+        ContainmentActionType::ActionTypeNetworkIsolate if token.target_resource.is_empty() => {
+            Some(ContainmentActionType::ActionTypeNetworkRelease)
+        }
+        _ => None,
+    }
+}
+
+fn is_journaled_undo_action(token: &CapabilityToken) -> bool {
+    matches!(
+        token.action_type(),
+        ContainmentActionType::ActionTypeCgroupThaw | ContainmentActionType::ActionTypeBpfLsmRelease
+    ) || (token.action_type() == ContainmentActionType::ActionTypeNetworkRelease
+        && token.target_resource.is_empty())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_decoded_pep_request(
+    stream: &mut UnixStream,
+    worker: &mut PepPipelineWorker,
+    cgroup_root: &Path,
+    peer: PeerCredentials,
+    owner_binding: Option<&OwnerBinding>,
+    decoded: DecodedClientRequest,
+) -> io::Result<()> {
+    let (envelope, token, presenter_pubkey, proof_of_possession_sig, presenter_execution_time_ns) =
+        decoded;
+
+    let unsupported_owner_action = if let Some(binding) = owner_binding {
+        verify_owner_target(binding, &token, cgroup_root)?;
+        !map_owner_request_allowed(&token)
+    } else {
+        false
+    };
 
     let now_ns = try_monotonic_now_ns()?;
     let now_wall_unix_ns = try_wall_clock_now_ns()?;
@@ -956,7 +1110,10 @@ fn handle_client(
     // Refresh admission context with exact current timestamp per request (Fixes Frozen Timestamp DoS / Replay)
     // Zero-Clock Target Challenge verification binding (VULN-19, INV-AUTH-11)
     let mut pending_challenge = None;
-    if !token.target_challenge_nonce.is_empty() && token.target_challenge_nonce.len() == 16 {
+    if !unsupported_owner_action
+        && !token.target_challenge_nonce.is_empty()
+        && token.target_challenge_nonce.len() == 16
+    {
         let mut nonce_arr = [0u8; 16];
         nonce_arr.copy_from_slice(&token.target_challenge_nonce);
         let now_boot = kargus_common::try_boottime_now_ns().unwrap_or(now_ns);
@@ -985,32 +1142,54 @@ fn handle_client(
         pipeline = pipeline.with_xdp_actuator(actuator);
     }
     if let Some(binding) = owner_binding {
-        verify_owner_peer(peer_credentials(&stream)?, binding, cgroup_root)?;
+        verify_owner_peer(peer_credentials(stream)?, binding, cgroup_root)?;
         verify_owner_target(binding, &token, cgroup_root)?;
     }
-    let mut result = pipeline.execute_containment(
-        audit_id,
-        proposal_id,
-        &envelope,
-        &token,
-        proof_of_possession_sig.as_deref(),
-        presenter_pubkey.as_ref(),
-        &mut worker.replay_tracker,
-        &request_admission_ctx,
-        cgroup_root,
-    );
+    let mut result = if unsupported_owner_action {
+        pipeline.refuse_unsupported_owner_action(
+            audit_id,
+            proposal_id,
+            &envelope,
+            &token,
+            proof_of_possession_sig.as_deref(),
+            presenter_pubkey.as_ref(),
+            &mut worker.replay_tracker,
+            &request_admission_ctx,
+        )
+    } else {
+        pipeline.execute_containment(
+            audit_id,
+            proposal_id,
+            &envelope,
+            &token,
+            proof_of_possession_sig.as_deref(),
+            presenter_pubkey.as_ref(),
+            &mut worker.replay_tracker,
+            &request_admission_ctx,
+            cgroup_root,
+        )
+    };
+    let _ = peer;
 
     // Track active containment leases in durable journal for supervised lifecycle & expiry recovery
-    // Finding 4 & Finding 5: Durably commit freeze lease to disk BEFORE transmitting success response over UDS.
+    // Finding 4 & Finding 5: Durably commit lease to disk BEFORE transmitting success response over UDS.
     // If commit fails, fail closed (do NOT return success).
     if result.outcome == ExecutionOutcome::AdmittedAndEnforced {
-        if token.action_type == kargus_common::ContainmentActionType::ActionTypeCgroupFreeze as i32
-        {
+        if let Some(undo_action) = forward_undo_action_for(&token) {
             if let Some(target) = token.target_process.as_ref() {
                 if let Some(validity) = token.validity.as_ref() {
                     let cgroup_id = parse_cgroup_id(&target.cgroup_uuid).unwrap_or(0);
-                    let canonical_path =
+                    let resolved_path =
                         resolve_canonical_cgroup_path(target.host_pid, &target.cgroup_uuid);
+                    let canonical_path = if let Some(binding) = owner_binding {
+                        if target.host_pid <= 1 || resolved_path == target.cgroup_uuid {
+                            binding.relative_cgroup_path.clone()
+                        } else {
+                            resolved_path
+                        }
+                    } else {
+                        resolved_path
+                    };
                     let commit_res =
                         worker
                             .containment_journal
@@ -1020,9 +1199,7 @@ fn handle_client(
                                 cgroup_path: canonical_path,
                                 target_pid: target.host_pid,
                                 admitted_action: token.action_type,
-                                authorized_undo_action:
-                                    kargus_common::ContainmentActionType::ActionTypeCgroupThaw
-                                        as i32,
+                                authorized_undo_action: undo_action as i32,
                                 created_at_unix_ns: request_admission_ctx.current_wall_time_unix_ns,
                                 lease_valid_until_unix_ns: validity.not_after_ns,
                                 pep_pid: std::process::id(),
@@ -1041,13 +1218,16 @@ fn handle_client(
                     }
                 }
             }
-        } else if token.action_type
-            == kargus_common::ContainmentActionType::ActionTypeCgroupThaw as i32
-        {
-            if let Err(e) = worker.containment_journal.update_lease_state(
+        } else if is_journaled_undo_action(&token) {
+            let cgroup_id = token
+                .target_process
+                .as_ref()
+                .and_then(|t| parse_cgroup_id(&t.cgroup_uuid))
+                .unwrap_or(0);
+            if let Err(e) = worker.containment_journal.release_active_leases_for_undo(
+                cgroup_id,
+                token.action_type,
                 &token.capability_id,
-                LeaseState::ReleasedNormally,
-                None,
             ) {
                 eprintln!(
                     "[PEP] Failed to update lease state for capability {}: {}",
@@ -1083,6 +1263,36 @@ fn handle_client(
     );
 
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_client(
+    mut stream: UnixStream,
+    worker: &mut PepPipelineWorker,
+    cgroup_root: &Path,
+    allowed_uid: u32,
+    owner_binding: Option<&OwnerBinding>,
+) -> io::Result<()> {
+    // A connected local peer must not hold the single-threaded reference
+    // monitor indefinitely by sending a partial frame or refusing to read.
+    stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let peer = verify_peer_credentials(&stream, allowed_uid)?;
+    let peer_uid = peer.uid;
+    if let Some(binding) = owner_binding {
+        verify_owner_peer(peer, binding, cgroup_root)?;
+    }
+    let Some((_len_buf, payload)) = read_bounded_client_frame(&mut stream)? else {
+        return Ok(());
+    };
+
+    // Handle CHALLENGE_REQUEST opcode (0x01) (VULN-19, INV-AUTH-11)
+    if payload.len() == 1 && payload[0] == 0x01 {
+        return issue_local_challenge_to_stream(&mut stream, worker, peer_uid);
+    }
+
+    let decoded = decode_client_request(&payload)?;
+    execute_decoded_pep_request(&mut stream, worker, cgroup_root, peer, owner_binding, decoded)
 }
 
 fn peer_credentials(stream: &UnixStream) -> io::Result<PeerCredentials> {
@@ -1212,6 +1422,24 @@ fn validate_owner_socket_endpoint(path: &Path) -> io::Result<()> {
     }
 }
 
+fn exchange_frame_with_owner(
+    owner_path: &Path,
+    expected_owner_uid: u32,
+    request_len: &[u8; 4],
+    request_payload: &[u8],
+) -> io::Result<([u8; 4], Vec<u8>)> {
+    validate_owner_socket_endpoint(owner_path)?;
+    let mut owner = UnixStream::connect(owner_path)?;
+    owner.set_read_timeout(Some(Duration::from_secs(2)))?;
+    owner.set_write_timeout(Some(Duration::from_secs(2)))?;
+    verify_owner_server_uid(peer_credentials(&owner)?, expected_owner_uid)?;
+    owner.write_all(request_len)?;
+    owner.write_all(request_payload)?;
+    owner.flush()?;
+    read_bounded_frame(&mut owner)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn relay_to_owner(
     client: &mut UnixStream,
     owner_path: &Path,
@@ -1225,23 +1453,134 @@ fn relay_to_owner(
     relay_framed_message(client, &mut owner)
 }
 
+fn relay_buffered_request_to_owner(
+    client: &mut UnixStream,
+    owner_path: &Path,
+    expected_owner_uid: u32,
+    request_len: &[u8; 4],
+    request_payload: &[u8],
+) -> io::Result<()> {
+    let (response_len, response_payload) =
+        exchange_frame_with_owner(owner_path, expected_owner_uid, request_len, request_payload)?;
+    client.write_all(&response_len)?;
+    client.write_all(&response_payload)?;
+    client.flush()
+}
+
 fn handle_node_proxy_client(
     mut stream: UnixStream,
     allowed_client_uid: u32,
     owner_socket: &Path,
+    cgroup_root: &Path,
+    mut local_worker: Option<&mut PepPipelineWorker>,
+    local_auth_configured: bool,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    verify_peer_credentials(&stream, allowed_client_uid)?;
-    relay_to_owner(&mut stream, owner_socket, 0)
+    let peer = verify_peer_credentials(&stream, allowed_client_uid)?;
+    let Some((len_buf, payload)) = read_bounded_client_frame(&mut stream)? else {
+        return Ok(());
+    };
+
+    if payload.len() == 1 && payload[0] == 0x01 {
+        match exchange_frame_with_owner(owner_socket, 0, &len_buf, &payload) {
+            Ok((resp_len, resp_payload)) => {
+                if resp_payload.len() == 16 {
+                    if let Some(worker) = local_worker.as_deref_mut() {
+                        let mut nonce = [0u8; 16];
+                        nonce.copy_from_slice(&resp_payload);
+                        if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
+                            let challenge = kargus_common::clock::TargetChallenge::new(
+                                nonce, now_boot, 2000,
+                            );
+                            let _ = worker.pending_challenges.insert_with_client(
+                                nonce,
+                                challenge,
+                                peer.uid,
+                            );
+                        }
+                    }
+                }
+                stream.write_all(&resp_len)?;
+                stream.write_all(&resp_payload)?;
+                return stream.flush();
+            }
+            Err(owner_err) => {
+                if local_auth_configured {
+                    if let Some(worker) = local_worker.as_deref_mut() {
+                        return issue_local_challenge_to_stream(&mut stream, worker, peer.uid);
+                    }
+                }
+                return Err(owner_err);
+            }
+        }
+    }
+
+    let decoded = decode_client_request(&payload)?;
+    let action = decoded.1.action_type();
+    if matches!(
+        action,
+        ContainmentActionType::ActionTypeCgroupFreeze | ContainmentActionType::ActionTypeCgroupThaw
+    ) {
+        if !local_auth_configured {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "local cgroup freeze/thaw requires --auth-pubkey and writable --state-dir",
+            ));
+        }
+        let Some(worker) = local_worker else {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "local cgroup freeze/thaw requires writable --state-dir",
+            ));
+        };
+        return execute_decoded_pep_request(&mut stream, worker, cgroup_root, peer, None, decoded);
+    }
+
+    relay_buffered_request_to_owner(&mut stream, owner_socket, 0, &len_buf, &payload)
 }
 
 fn run_node_proxy_daemon(
     socket_path: &Path,
     owner_socket: &Path,
+    cgroup_root: &Path,
     allowed_client_uid: u32,
+    mut local_worker: Option<PepPipelineWorker>,
+    local_auth_configured: bool,
 ) -> io::Result<()> {
     validate_owner_socket_endpoint(owner_socket)?;
+    if let Some(worker) = local_worker.as_mut() {
+        if let Ok(now_wall) = try_wall_clock_now_ns() {
+            let expired = CgroupRecoverySupervisor::recover_all_expired_leases(
+                &mut worker.containment_journal,
+                now_wall,
+                |path, cgroup_id| resolve_verified_cgroup_handle(cgroup_root, path, cgroup_id),
+                None,
+                None,
+                Duration::from_millis(50),
+            );
+            for (lease_id, outcome) in expired {
+                println!(
+                    "[PEP-RECOVERY] Node {} recovered expired local lease {} on startup: {:?}",
+                    worker.node_id, lease_id, outcome
+                );
+            }
+            let crashed = CgroupRecoverySupervisor::recover_all_crash_leases(
+                &mut worker.containment_journal,
+                std::process::id(),
+                |path, cgroup_id| resolve_verified_cgroup_handle(cgroup_root, path, cgroup_id),
+                None,
+                None,
+                Duration::from_millis(50),
+            );
+            for (lease_id, outcome) in crashed {
+                println!(
+                    "[PEP-RECOVERY] Node {} recovered crashed local lease {} on startup: {:?}",
+                    worker.node_id, lease_id, outcome
+                );
+            }
+        }
+    }
     let parent = socket_path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
@@ -1276,13 +1615,45 @@ fn run_node_proxy_daemon(
     PEP_RUNNING.store(true, Ordering::SeqCst);
     install_signal_handlers();
     listener.set_nonblocking(true)?;
+    let mut last_recovery_check = std::time::Instant::now();
     while PEP_RUNNING.load(Ordering::SeqCst) {
+        if let Some(worker) = local_worker.as_mut() {
+            if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
+                worker.pending_challenges.prune_stale(now_boot);
+            }
+            if last_recovery_check.elapsed() >= Duration::from_millis(100) {
+                last_recovery_check = std::time::Instant::now();
+                if let Ok(now_wall) = try_wall_clock_now_ns() {
+                    let results = CgroupRecoverySupervisor::recover_all_expired_leases(
+                        &mut worker.containment_journal,
+                        now_wall,
+                        |path, cgroup_id| {
+                            resolve_verified_cgroup_handle(cgroup_root, path, cgroup_id)
+                        },
+                        None,
+                        None,
+                        Duration::from_millis(50),
+                    );
+                    for (lease_id, outcome) in results {
+                        println!(
+                            "[PEP-RECOVERY] Node {} supervised restoration for expired local lease {}: {:?}",
+                            worker.node_id, lease_id, outcome
+                        );
+                    }
+                }
+            }
+        }
         match listener.accept() {
             Ok((stream, _addr)) => {
                 let _ = stream.set_nonblocking(false);
-                if let Err(error) =
-                    handle_node_proxy_client(stream, allowed_client_uid, owner_socket)
-                {
+                if let Err(error) = handle_node_proxy_client(
+                    stream,
+                    allowed_client_uid,
+                    owner_socket,
+                    cgroup_root,
+                    local_worker.as_mut(),
+                    local_auth_configured,
+                ) {
                     let code = if error.kind() == io::ErrorKind::PermissionDenied {
                         "PERMISSION_DENIED"
                     } else {
@@ -1375,7 +1746,13 @@ fn map_owner_action_allowed(action: kargus_common::ContainmentActionType) -> boo
         action,
         kargus_common::ContainmentActionType::ActionTypeBpfLsmBlock
             | kargus_common::ContainmentActionType::ActionTypeBpfLsmRelease
+            | kargus_common::ContainmentActionType::ActionTypeNetworkIsolate
+            | kargus_common::ContainmentActionType::ActionTypeNetworkRelease
     )
+}
+
+fn map_owner_request_allowed(token: &CapabilityToken) -> bool {
+    map_owner_action_allowed(token.action_type()) && token.target_resource.is_empty()
 }
 
 fn verify_owner_peer(
@@ -1425,7 +1802,10 @@ fn verify_owner_target(
         )
     })?;
     let boot = parse_uuid_to_bytes(&target.host_boot_uuid).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "owner request target boot is invalid")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "owner request target boot is invalid",
+        )
     })?;
     if boot != owner.boot_uuid {
         eprintln!("[IPC] Shared owner target refused: FOREIGN_BOOT_SCOPE");
@@ -1602,6 +1982,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut socket_path = PathBuf::from("/run/kargus/kargus-pep.sock");
     let mut cgroup_root = PathBuf::from("/sys/fs/cgroup");
     let mut state_dir = PathBuf::from("/var/lib/kargus/kargus-pep");
+    let mut state_dir_explicit = false;
     let mut xdp_interface: Option<String> = None;
     let mut bpf_map_pin: Option<PathBuf> = None;
     let mut bpf_link_pin: Option<PathBuf> = None;
@@ -1646,6 +2027,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--state-dir" => {
                 if i + 1 < args.len() {
                     state_dir = PathBuf::from(&args[i + 1]);
+                    state_dir_explicit = true;
                     i += 1;
                 }
             }
@@ -1856,6 +2238,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    let local_auth_configured = auth_pubkey_bytes.is_some();
     let trusted_auth_pubkey = match auth_pubkey_bytes {
         Some(key) => key,
         None if owner_manifest_path.is_some() || owner_proxy_socket.is_some() => [0; 32],
@@ -1863,7 +2246,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("--auth-pubkey is required; built-in authority keys are forbidden".into())
         }
     };
-    if owner_manifest_path.is_none() && owner_proxy_socket.is_none() {
+    if owner_manifest_path.is_none() && (owner_proxy_socket.is_none() || local_auth_configured) {
         let hex_pubkey: String = trusted_auth_pubkey
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -1884,13 +2267,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             BpfLsmActuator::new()
         }
     };
+    let local_boot_uuid = read_local_boot_uuid()?;
+    let base_profile = PepAdmissionProfile {
+        boot_uuid: local_boot_uuid,
+        authority_public_key: trusted_auth_pubkey,
+        dry_run_mode,
+        is_essential_service,
+        allow_network_release,
+        allow_bpf_release,
+        allow_management_plane_override,
+        target_incarnation_epoch,
+    };
     if let Some(owner_socket) = owner_proxy_socket.as_deref() {
         let allowed_client_uid =
             allowed_client_uid.ok_or("--allowed-client-uid is required in node proxy mode")?;
-        run_node_proxy_daemon(&socket_path, owner_socket, allowed_client_uid)?;
+        let local_worker = match PepPipelineWorker::new(
+            node_id.clone(),
+            &state_dir.join("audit.wal"),
+            allow_in_memory_audit,
+            bpf_actuator.clone(),
+            None,
+            base_profile,
+        ) {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                if state_dir_explicit || local_auth_configured {
+                    return Err(format!(
+                        "node mode local worker state at {} unavailable: {error}",
+                        state_dir.display()
+                    )
+                    .into());
+                }
+                eprintln!(
+                    "[PEP] Node proxy starting without local cgroup state ({}): {error}",
+                    state_dir.display()
+                );
+                None
+            }
+        };
+        run_node_proxy_daemon(
+            &socket_path,
+            owner_socket,
+            &cgroup_root,
+            allowed_client_uid,
+            local_worker,
+            local_auth_configured,
+        )?;
         return Ok(());
     }
-    let local_boot_uuid = read_local_boot_uuid()?;
 
     let xdp_actuator = if let Some(interface) = xdp_interface {
         let actuator = XdpActuator::new(&interface)?;
@@ -1925,16 +2349,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let base_profile = PepAdmissionProfile {
-        boot_uuid: local_boot_uuid,
-        authority_public_key: trusted_auth_pubkey,
-        dry_run_mode,
-        is_essential_service,
-        allow_network_release,
-        allow_bpf_release,
-        allow_management_plane_override,
-        target_incarnation_epoch,
-    };
     let owner_mode = owner_manifest_path.is_some();
     let mut serving_nodes = if let Some(manifest_path) = owner_manifest_path.as_deref() {
         if !bpf_actuator.verify_attachment() {
@@ -1993,34 +2407,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .len()
     );
 
-    // Initial crash-recovery sweep for each independently persisted node worker.
-    if !owner_mode {
-        for node in &mut serving_nodes {
-            if let Ok(now_wall) = try_wall_clock_now_ns() {
-                let results = CgroupRecoverySupervisor::recover_expired_leases(
-                    &mut node.worker.containment_journal,
-                    now_wall,
-                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
-                    Duration::from_millis(50),
+    // Initial crash-recovery and expiry sweep across all enabled M3 backends
+    // (`CgroupFreeze`, `BpfLsmBlock`, `NetworkIsolate`), strictly scoped per node.
+    for node in &mut serving_nodes {
+        let allowed_cgroup_id = node.binding.as_ref().map(|b| b.cgroup_id);
+        let bpf_ref = (!node_mode).then_some(&node.worker.bpf_actuator);
+        if let Ok(now_wall) = try_wall_clock_now_ns() {
+            let results = CgroupRecoverySupervisor::recover_all_expired_leases(
+                &mut node.worker.containment_journal,
+                now_wall,
+                |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
+                bpf_ref,
+                allowed_cgroup_id,
+                Duration::from_millis(50),
+            );
+            for (lease_id, outcome) in results {
+                println!(
+                    "[PEP-RECOVERY] Node {} recovered lease {} on startup: {:?}",
+                    node.worker.node_id, lease_id, outcome
                 );
-                for (lease_id, outcome) in results {
-                    println!(
-                        "[PEP-RECOVERY] Node {} recovered lease {} on startup: {:?}",
-                        node.worker.node_id, lease_id, outcome
-                    );
-                }
-                let crash_results = CgroupRecoverySupervisor::recover_pep_crash(
-                    &mut node.worker.containment_journal,
-                    std::process::id(),
-                    |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
-                    Duration::from_millis(50),
+            }
+            let crash_results = CgroupRecoverySupervisor::recover_all_crash_leases(
+                &mut node.worker.containment_journal,
+                std::process::id(),
+                |path, cgroup_id| resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id),
+                bpf_ref,
+                allowed_cgroup_id,
+                Duration::from_millis(50),
+            );
+            for (lease_id, outcome) in crash_results {
+                println!(
+                    "[PEP-RECOVERY] Node {} recovered crashed lease {} on startup: {:?}",
+                    node.worker.node_id, lease_id, outcome
                 );
-                for (lease_id, outcome) in crash_results {
-                    println!(
-                        "[PEP-RECOVERY] Node {} recovered crashed lease {} on startup: {:?}",
-                        node.worker.node_id, lease_id, outcome
-                    );
-                }
             }
         }
     }
@@ -2071,17 +2490,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // Periodic recovery sweep for expired containment leases
-        if !owner_mode && last_recovery_check.elapsed() >= Duration::from_millis(100) {
+        // Periodic recovery sweep for expired containment leases across all enabled M3 backends
+        if last_recovery_check.elapsed() >= Duration::from_millis(100) {
             last_recovery_check = std::time::Instant::now();
             if let Ok(now_wall) = try_wall_clock_now_ns() {
                 for node in &mut serving_nodes {
-                    let results = CgroupRecoverySupervisor::recover_expired_leases(
+                    let allowed_cgroup_id = node.binding.as_ref().map(|b| b.cgroup_id);
+                    let bpf_ref = (!node_mode).then_some(&node.worker.bpf_actuator);
+                    let results = CgroupRecoverySupervisor::recover_all_expired_leases(
                         &mut node.worker.containment_journal,
                         now_wall,
                         |path, cgroup_id| {
                             resolve_verified_cgroup_handle(&cgroup_root, path, cgroup_id)
                         },
+                        bpf_ref,
+                        allowed_cgroup_id,
                         Duration::from_millis(50),
                     );
                     for (lease_id, outcome) in results {

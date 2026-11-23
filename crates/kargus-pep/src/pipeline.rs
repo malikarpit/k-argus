@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use kargus_common::enforcement::{ActionContract, ContainmentInstruction};
 use kargus_common::{
-    conflict_domain_key, parse_cgroup_id, parse_uuid_to_bytes, ActionAuditRecord, CapabilityEnvelope,
-    CapabilityToken, ConfirmationLevel, ContainmentActionType, ExecutionOutcome,
+    conflict_domain_key, parse_cgroup_id, parse_uuid_to_bytes, ActionAuditRecord,
+    CapabilityEnvelope, CapabilityToken, ConfirmationLevel, ContainmentActionType,
+    ExecutionOutcome,
 };
 
 use crate::actuator::bpf::{KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET};
@@ -79,8 +80,8 @@ impl ConflictDomain {
             .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
         let boot = parse_uuid_to_bytes(&target.host_boot_uuid)
             .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
-        let cgroup = parse_cgroup_id(&target.cgroup_uuid)
-            .ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
+        let cgroup =
+            parse_cgroup_id(&target.cgroup_uuid).ok_or(ExecutionOutcome::RejectedTargetMismatch)?;
         let resource = &token.target_resource;
         let label = if resource.is_empty() {
             format!("domain:{cgroup}")
@@ -459,6 +460,71 @@ impl<'a> TargetPepPipeline<'a> {
     pub fn with_xdp_actuator(mut self, xdp_actuator: &'a XdpActuator) -> Self {
         self.xdp_actuator = Some(xdp_actuator);
         self
+    }
+
+    /// Authenticates and records a refusal for a capability whose action is
+    /// outside a shared-map owner's actuator allowlist. This path deliberately
+    /// runs only the canonical read-only admission preflight: it never reserves
+    /// a conflict domain, commits replay state, or reaches an actuator. Callers
+    /// must leave target challenges unconsumed and pass a context without a
+    /// pending challenge so challenge-bearing requests fail closed as well.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve explicit admission inputs for the owner-only validation path"
+    )]
+    pub fn refuse_unsupported_owner_action<R: PepReplayTracker>(
+        &mut self,
+        audit_id: String,
+        proposal_id: String,
+        envelope: &CapabilityEnvelope,
+        token: &CapabilityToken,
+        proof_of_possession_sig: Option<&[u8]>,
+        presenter_pubkey: Option<&[u8; 32]>,
+        replay_tracker: &mut R,
+        admission_ctx: &AdmissionContext,
+    ) -> PipelineExecutionResult {
+        let started = Instant::now();
+        let mut validation_ctx = admission_ctx.clone();
+        validation_ctx.dry_run_mode = true;
+        validation_ctx.pending_challenge_nonce = None;
+        validation_ctx.challenge_issued_boottime_ns = None;
+        validation_ctx.challenge_ttl_ms = None;
+
+        let preflight_outcome = evaluate_admission(
+            envelope,
+            token,
+            proof_of_possession_sig,
+            presenter_pubkey,
+            replay_tracker,
+            &validation_ctx,
+        );
+        let outcome = if preflight_outcome == ExecutionOutcome::DryRunAdmitted {
+            ExecutionOutcome::RejectedActuatorUnavailable
+        } else {
+            preflight_outcome
+        };
+        let latency_ns = started.elapsed().as_nanos() as u64;
+        let fencing_token = if token.conflict_domain_fence == 0 {
+            token
+                .epochs
+                .as_ref()
+                .map_or(1, |epochs| epochs.policy_epoch)
+        } else {
+            token.conflict_domain_fence
+        };
+        let (outcome, confirmation_level, audit_record) = self.record_audit(
+            AuditIdentity {
+                audit_id,
+                capability_id: token.capability_id.clone(),
+                proposal_id,
+            },
+            outcome,
+            admission_ctx.current_time_ns,
+            latency_ns,
+            ConfirmationLevel::Unspecified,
+            fencing_token,
+        );
+        PipelineExecutionResult::failed(outcome, confirmation_level, audit_record, latency_ns)
     }
 
     /// Generates a fresh 16-byte target challenge nonce bound to the target's current CLOCK_BOOTTIME.
@@ -1329,6 +1395,17 @@ impl<'a> TargetPepPipeline<'a> {
                     _ => Ok(OracleObservation::TimeoutOrUnknown),
                 }
             }
+            ContainmentActionType::ActionTypeNetworkRelease if token.target_resource.is_empty() => {
+                self.bpf_actuator
+                    .get_containment_flags(target_cgroup_id)
+                    .map(|flags| match flags {
+                        Some(value) if value & KARGUS_DENY_SOCKET != 0 => {
+                            OracleObservation::TimeoutOrUnknown
+                        }
+                        _ => OracleObservation::EffectObserved { latency_micros: 0 },
+                    })
+                    .map_err(|error| std::io::Error::other(error.to_string()))
+            }
             ContainmentActionType::ActionTypeNetworkRelease => {
                 match (self.xdp_actuator, admitted_xdp_mutation.as_ref()) {
                     (Some(actuator), Some(receipt)) => kargus_common::try_boottime_now_ns()
@@ -1462,7 +1539,22 @@ impl<'a> TargetPepPipeline<'a> {
                     }
                 }
                 ContainmentActionType::ActionTypeNetworkRelease => {
-                    if let (Some(actuator), Some(receipt)) =
+                    if token.target_resource.is_empty() {
+                        if let Some(receipt) = admitted_bpf_mutation.as_ref() {
+                            if let Err(e) = self.bpf_actuator.set_containment_flags_after_admission(
+                                receipt,
+                                target_cgroup_id,
+                                KARGUS_DENY_SOCKET,
+                            ) {
+                                eprintln!(
+                                    "[PEP-CRITICAL] Post-actuation cgroup network rollback failed: {}",
+                                    e
+                                );
+                            } else {
+                                eprintln!("[PEP-FAILSAFE] Post-actuation cgroup network rollback verified: KARGUS_DENY_SOCKET restored");
+                            }
+                        }
+                    } else if let (Some(actuator), Some(receipt)) =
                         (self.xdp_actuator, admitted_xdp_mutation.as_ref())
                     {
                         if let Err(e) = actuator.block_ip_after_admission(receipt, receipt.prefix())
@@ -1536,11 +1628,17 @@ mod d03_conflict_domain_tests {
         let directory = std::env::temp_dir().join(format!(
             "kargus-d03-domain-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
         ));
         std::fs::create_dir(&directory).unwrap();
         std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let domain = ConflictDomain { label: "domain:42".into(), key: [42; 32] };
+        let domain = ConflictDomain {
+            label: "domain:42".into(),
+            key: [42; 32],
+        };
         {
             let mut replay = DurablePepReplayStore::open(&directory).unwrap();
             assert!(DurablePepReplayStore::open(&directory).is_err());
@@ -1555,14 +1653,24 @@ mod d03_conflict_domain_tests {
         assert_eq!(replay.conflict_domain_watermark(&domain.key), Some(1100));
         let locks = ConflictDomainLockTable::new();
         for fence in [0, 1, 1099, 1100] {
-            let token = CapabilityToken { conflict_domain_fence: fence, ..Default::default() };
-            assert_eq!(domain.reserve(&token, 1, &locks, &replay),
-                       Err(ExecutionOutcome::RejectedFenceSuperseded));
+            let token = CapabilityToken {
+                conflict_domain_fence: fence,
+                ..Default::default()
+            };
+            assert_eq!(
+                domain.reserve(&token, 1, &locks, &replay),
+                Err(ExecutionOutcome::RejectedFenceSuperseded)
+            );
         }
-        let token = CapabilityToken { conflict_domain_fence: 1101, ..Default::default() };
+        let token = CapabilityToken {
+            conflict_domain_fence: 1101,
+            ..Default::default()
+        };
         assert!(domain.reserve(&token, 1101, &locks, &replay).is_ok());
-        assert_eq!(domain.reserve(&token, 1101, &locks, &replay),
-                   Err(ExecutionOutcome::RejectedFenceSuperseded));
+        assert_eq!(
+            domain.reserve(&token, 1101, &locks, &replay),
+            Err(ExecutionOutcome::RejectedFenceSuperseded)
+        );
         locks.release(&domain.label);
         assert!(domain.reserve(&token, 1101, &locks, &replay).is_ok());
         drop(replay);

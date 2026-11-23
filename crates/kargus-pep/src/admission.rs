@@ -289,10 +289,6 @@ pub fn evaluate_admission<R: PepReplayTracker>(
             return ExecutionOutcome::RejectedLocalInvariantVeto;
         }
     }
-    if action == ContainmentActionType::ActionTypeNetworkRelease && token.target_resource.is_empty()
-    {
-        return ExecutionOutcome::RejectedParameterOutOfBounds;
-    }
     if !token.target_resource.is_empty() {
         if token.target_resource.len() > 64
             || !matches!(
@@ -759,5 +755,102 @@ mod tests {
         );
         assert_eq!(base_ctx.pending_challenge_nonce, Some([0xAA; 16]));
         assert_eq!(base_ctx.local_target_incarnation_epoch, 1);
+    }
+
+    #[test]
+    fn cgroup_scoped_network_release_passes_when_enabled_and_vetoes_when_disabled() {
+        use ed25519_dalek::{Signer, SigningKey};
+        use kargus_common::{
+            ActionProposalObject, FreshnessEpochs, ParameterBounds, ProcessAnchor, SignatureEntry,
+            ValidityWindow,
+        };
+        let auth_sk = SigningKey::from_bytes(&[0x31; 32]);
+        let auth_pk = auth_sk.verifying_key().to_bytes();
+        let pres_sk = SigningKey::from_bytes(&[0x32; 32]);
+        let pres_pk = pres_sk.verifying_key().to_bytes();
+
+        let minter = kargus_auth::CapabilityMinter::new(
+            "auth-test".to_string(),
+            &auth_sk.to_bytes(),
+            "key-1".to_string(),
+            kargus_auth::PolicyEngine::new(kargus_auth::PolicyRuleSet::default()),
+        );
+        let mut proposal = ActionProposalObject {
+            proposal_id: "prop-net-rel-empty".to_string(),
+            target_process: Some(ProcessAnchor {
+                host_boot_uuid: "00000000-0000-0000-0000-000000000001".to_string(),
+                cgroup_uuid: "4096".to_string(),
+                pidfd_birth_nsec: 1000,
+                host_pid: 4242,
+                mnt_ns_id: 4026531840,
+            }),
+            action_type: ContainmentActionType::ActionTypeNetworkRelease as i32,
+            estimated_availability_impact: 0.05,
+            estimated_security_benefit: 0.90,
+            supporting_evidence_ids: vec!["ev-1".to_string()],
+            consequence_certificate_hash: String::new(),
+            proposal_time_ns: 1_000_000_000,
+            analytical_model_version: "T1-v2.1.0".to_string(),
+            target_resource: String::new(),
+            target_challenge_nonce: Vec::new(),
+            required_target_incarnation: 1,
+            require_human_override: false,
+        };
+        proposal.consequence_certificate_hash =
+            kargus_auth::compute_consequence_certificate_hash(&proposal);
+
+        let (token, envelope) = minter
+            .mint_capability(
+                &proposal,
+                "spiffe://kargus/enforcer/node-1",
+                &pres_pk,
+                1,
+                "00000000-0000-0000-0000-0000000000b1",
+                1_000_000_500,
+                5000,
+            )
+            .expect("minting empty-resource NetworkRelease must succeed");
+        let _ = (&token.authorized_undo_action, &ParameterBounds::default(), &FreshnessEpochs::default(), &ValidityWindow::default(), &SignatureEntry::default(), &auth_sk.sign(b"x"));
+        let dpop = kargus_auth::presenter::sign_dpop(&pres_sk, &envelope.payload, 1_000_000_500);
+        let mut tracker = crate::replay::SlidingBitmaskReplayTracker::new(1);
+
+        let mut ctx = AdmissionContext {
+            local_boot_uuid: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            local_cgroup_uuid: [0; 16],
+            local_pidfd_birth_nsec: 0,
+            local_host_pid: 0,
+            local_mnt_ns_id: 0,
+            min_policy_epoch: 1,
+            current_topology_epoch: 1,
+            current_time_ns: 1_000_000_500,
+            presenter_execution_time_ns: Some(1_000_000_500),
+            current_wall_time_unix_ns: 1_000_000_500,
+            key_lifecycle_time_unix_sec: 1,
+            authority_public_key: &auth_pk,
+            key_ring: None,
+            dry_run_mode: true,
+            actuator_ready: true,
+            active_affected_nodes: 0,
+            is_essential_service: false,
+            allow_network_release: false,
+            allow_bpf_release: true,
+            allow_management_plane_override: false,
+            clock_assessment: None,
+            pending_challenge_nonce: None,
+            challenge_issued_boottime_ns: None,
+            challenge_ttl_ms: None,
+            local_target_incarnation_epoch: 1,
+            expected_consequence_cert_hash: None,
+            require_consequence_certificate: false,
+        };
+        assert_eq!(
+            evaluate_admission(&envelope, &token, Some(&dpop), Some(&pres_pk), &mut tracker, &ctx),
+            ExecutionOutcome::RejectedLocalInvariantVeto
+        );
+        ctx.allow_network_release = true;
+        assert_eq!(
+            evaluate_admission(&envelope, &token, Some(&dpop), Some(&pres_pk), &mut tracker, &ctx),
+            ExecutionOutcome::DryRunAdmitted
+        );
     }
 }

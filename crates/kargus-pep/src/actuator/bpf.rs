@@ -274,6 +274,63 @@ impl BpfLsmKernelBackend {
         }
     }
 
+    fn clear_recovered_cgroup_flags(
+        &self,
+        cgroup_id: u64,
+        flags: u32,
+    ) -> Result<bool, ActuatorError> {
+        let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else {
+            return Ok(false);
+        };
+        let existing = policy.flags;
+        let remaining = existing & !flags;
+        if !self.verify() {
+            return Err(ActuatorError::BpfError(
+                "BPF link/map binding changed before recovery clearance".into(),
+            ));
+        }
+        if remaining == existing {
+            return Ok(false);
+        }
+        policy.flags = remaining;
+        for flag in [KARGUS_DENY_EXEC, KARGUS_DENY_SOCKET, KARGUS_DENY_FILE] {
+            if flags & flag != 0 {
+                if let Some(expiry) = policy.expiry_mut(flag) {
+                    *expiry = 0;
+                }
+            }
+        }
+        let key_bytes = cgroup_id.to_ne_bytes();
+        if remaining == 0 {
+            bpf_map_delete_elem(self.map_fd.as_raw_fd(), key_bytes.as_ptr()).map_err(|error| {
+                ActuatorError::BpfError(format!(
+                    "bpf(BPF_MAP_DELETE_ELEM) failed during recovery for cgroup {cgroup_id}: {error}"
+                ))
+            })?;
+        } else {
+            let value_bytes = policy.to_ne_bytes();
+            bpf_map_update_elem(
+                self.map_fd.as_raw_fd(),
+                key_bytes.as_ptr(),
+                value_bytes.as_ptr(),
+                BPF_ANY,
+            )
+            .map_err(|error| {
+                ActuatorError::BpfError(format!(
+                    "bpf(BPF_MAP_UPDATE_ELEM) failed during recovery for cgroup {cgroup_id}: {error}"
+                ))
+            })?;
+        }
+        let observed = self.lookup_cgroup_flags(cgroup_id)?.unwrap_or(0);
+        if observed & flags != 0 {
+            return Err(ActuatorError::BpfError(format!(
+                "recovery verification failed: flags {:#x} still active on cgroup {cgroup_id}",
+                observed & flags
+            )));
+        }
+        Ok(true)
+    }
+
     /// Queries active containment policy flags directly from the in-kernel map.
     fn lookup_cgroup_flags(&self, cgroup_id: u64) -> Result<Option<u32>, ActuatorError> {
         let Some(mut policy) = self.lookup_cgroup_policy(cgroup_id)? else {
@@ -530,6 +587,35 @@ impl BpfLsmActuator {
         Err(ActuatorError::BpfError(
             "containment removal requires a separately admitted recovery action".into(),
         ))
+    }
+
+    /// Crate-private bounded lease recovery path used exclusively by
+    /// `CgroupRecoverySupervisor` for expired or crashed journaled leases.
+    pub(crate) fn clear_recovered_flags(
+        &self,
+        cgroup_id: u64,
+        flags: u32,
+    ) -> Result<bool, ActuatorError> {
+        if flags == 0 || flags & !KARGUS_SUPPORTED_DENY_FLAGS != 0 {
+            return Err(ActuatorError::BpfError(
+                "recovery flags are empty or contain unsupported bits".into(),
+            ));
+        }
+        #[cfg(unix)]
+        {
+            let guard = self
+                .inner
+                .write()
+                .map_err(|error| ActuatorError::BpfError(error.to_string()))?;
+            if let Some(ref backend) = *guard {
+                if !backend.verify() {
+                    return Self::unavailable();
+                }
+                return backend.clear_recovered_cgroup_flags(cgroup_id, flags);
+            }
+        }
+        let _ = cgroup_id;
+        Self::unavailable()
     }
 
     /// Queries containment policy flags directly from the kernel map.

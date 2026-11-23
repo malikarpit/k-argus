@@ -27,8 +27,8 @@ pub use reconciliation::{
     ReconciliationStatus,
 };
 pub use recovery::{
-    CgroupFreezeWatchdog, CgroupRecoverySupervisor, CgroupWatchdogHandle, ContainmentLeaseRecord,
-    DurableContainmentJournal, DurableNetworkLeaseJournal, LeaseState,
+    BackendRecoveryOutcome, CgroupFreezeWatchdog, CgroupRecoverySupervisor, CgroupWatchdogHandle,
+    ContainmentLeaseRecord, DurableContainmentJournal, DurableNetworkLeaseJournal, LeaseState,
     NetworkContainmentLeaseRecord, NetworkRecoverySupervisor, ThawOutcome,
 };
 pub use xdp::{

@@ -43,7 +43,8 @@ pub use replay::{
 
 pub use actuator::{
     default_protected_ipv4_subnets, default_protected_ipv6_subnets, plan_reconciliation_diff,
-    refuse_resurrect_expired_lease, ActuatorError, BpfLsmActuator, CallerZone, CgroupFreezeError,
+    refuse_resurrect_expired_lease, ActuatorError, BackendRecoveryOutcome, BpfLsmActuator,
+    CallerZone, CgroupFreezeError,
     CgroupFreezePoller, CgroupFreezeWatchdog, CgroupFreezerActuator, CgroupRecoverySupervisor,
     CgroupWatchdogHandle, ContainmentLeaseRecord, ControllerOwnership, CorrectiveDriftProposal,
     DeclaredSecurityPosture, DenialMechanismScope, DurableContainmentJournal,

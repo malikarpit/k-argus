@@ -26,7 +26,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use kargus_common::PinnedCgroupHandle;
+use crate::actuator::bpf::{
+    BpfLsmActuator, KARGUS_DENY_EXEC, KARGUS_DENY_FILE, KARGUS_DENY_SOCKET,
+};
+use kargus_common::{ContainmentActionType, PinnedCgroupHandle};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +61,14 @@ pub struct ContainmentLeaseRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThawOutcome {
     FullyThawed,
+    LeafThawedAncestorFrozen { reason: String },
+    TimedOut,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BackendRecoveryOutcome {
+    Recovered,
     LeafThawedAncestorFrozen { reason: String },
     TimedOut,
     Failed(String),
@@ -273,6 +284,36 @@ impl DurableContainmentJournal {
         Ok(true)
     }
 
+    /// Marks active leases for a released cgroup/undo action as `ReleasedNormally`.
+    /// Matches either the exact `lease_id` or active leases bound to the same
+    /// `cgroup_id` and `authorized_undo_action`.
+    pub fn release_active_leases_for_undo(
+        &mut self,
+        cgroup_id: u64,
+        authorized_undo_action: i32,
+        capability_id: &str,
+    ) -> io::Result<usize> {
+        let matching_ids: Vec<String> = self
+            .leases
+            .iter()
+            .filter(|l| {
+                l.state == LeaseState::Active
+                    && (l.lease_id == capability_id
+                        || (cgroup_id != 0
+                            && l.cgroup_id == cgroup_id
+                            && l.authorized_undo_action == authorized_undo_action))
+            })
+            .map(|l| l.lease_id.clone())
+            .collect();
+        let mut updated = 0;
+        for lease_id in matching_ids {
+            if self.update_lease_state(&lease_id, LeaseState::ReleasedNormally, None)? {
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
+
     /// Returns references to all leases currently in `Active` state.
     pub fn active_leases(&self) -> Vec<&ContainmentLeaseRecord> {
         self.leases
@@ -485,7 +526,11 @@ impl CgroupRecoverySupervisor {
         let expired_ids: Vec<(String, String, u64)> = journal
             .leases
             .iter()
-            .filter(|l| l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns))
+            .filter(|l| {
+                l.state == LeaseState::Active
+                    && l.admitted_action == ContainmentActionType::ActionTypeCgroupFreeze as i32
+                    && Self::is_lease_expired(l, current_time_ns)
+            })
             .map(|l| (l.lease_id.clone(), l.cgroup_path.clone(), l.cgroup_id))
             .collect();
 
@@ -593,7 +638,11 @@ impl CgroupRecoverySupervisor {
         let orphaned_ids: Vec<(String, String, u64)> = journal
             .leases
             .iter()
-            .filter(|l| l.state == LeaseState::Active && l.pep_pid != current_pep_pid)
+            .filter(|l| {
+                l.state == LeaseState::Active
+                    && l.admitted_action == ContainmentActionType::ActionTypeCgroupFreeze as i32
+                    && l.pep_pid != current_pep_pid
+            })
             .map(|l| (l.lease_id.clone(), l.cgroup_path.clone(), l.cgroup_id))
             .collect();
 
@@ -686,6 +735,274 @@ impl CgroupRecoverySupervisor {
         }
 
         results
+    }
+
+    fn bpf_flags_for_admitted_action(admitted_action: i32) -> Option<u32> {
+        if admitted_action == ContainmentActionType::ActionTypeBpfLsmBlock as i32 {
+            Some(KARGUS_DENY_EXEC | KARGUS_DENY_SOCKET | KARGUS_DENY_FILE)
+        } else if admitted_action == ContainmentActionType::ActionTypeNetworkIsolate as i32 {
+            Some(KARGUS_DENY_SOCKET)
+        } else {
+            None
+        }
+    }
+
+    fn recover_all_leases_inner<F>(
+        journal: &mut DurableContainmentJournal,
+        candidate_ids: Vec<String>,
+        terminal_state: LeaseState,
+        handle_resolver: F,
+        bpf_actuator: Option<&BpfLsmActuator>,
+        allowed_cgroup_id: Option<u64>,
+        timeout: Duration,
+    ) -> Vec<(String, BackendRecoveryOutcome)>
+    where
+        F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle>,
+    {
+        let mut results = Vec::new();
+        for lease_id in &candidate_ids {
+            let Some(lease) = journal.get_lease(lease_id).cloned() else {
+                continue;
+            };
+            if lease.state != LeaseState::Active {
+                continue;
+            }
+            if allowed_cgroup_id.is_some_and(|allowed| allowed != lease.cgroup_id) {
+                let msg = format!(
+                    "lease cgroup_id {} is outside registered node scope",
+                    lease.cgroup_id
+                );
+                let _ = journal.update_lease_state(
+                    lease_id,
+                    LeaseState::RecoveryFailed,
+                    Some(msg.clone()),
+                );
+                results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+                continue;
+            }
+            if lease.admitted_action == ContainmentActionType::ActionTypeCgroupFreeze as i32 {
+                let handle_res = handle_resolver(&lease.cgroup_path, lease.cgroup_id).and_then(
+                    |handle| {
+                        Self::verify_cgroup_handle_identity(&handle, lease.cgroup_id)?;
+                        Ok(handle)
+                    },
+                );
+                match handle_res {
+                    Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
+                        Ok(ThawOutcome::FullyThawed) => {
+                            match journal.update_lease_state(lease_id, terminal_state, None) {
+                                Ok(_) => results
+                                    .push((lease_id.clone(), BackendRecoveryOutcome::Recovered)),
+                                Err(e) => results.push((
+                                    lease_id.clone(),
+                                    BackendRecoveryOutcome::Failed(format!(
+                                        "failed to persist state update to journal: {}",
+                                        e
+                                    )),
+                                )),
+                            }
+                        }
+                        Ok(ThawOutcome::LeafThawedAncestorFrozen { reason }) => {
+                            match journal.update_lease_state(
+                                lease_id,
+                                LeaseState::AncestorFrozen,
+                                Some(reason.clone()),
+                            ) {
+                                Ok(_) => results.push((
+                                    lease_id.clone(),
+                                    BackendRecoveryOutcome::LeafThawedAncestorFrozen { reason },
+                                )),
+                                Err(e) => results.push((
+                                    lease_id.clone(),
+                                    BackendRecoveryOutcome::Failed(format!(
+                                        "failed to persist state update to journal: {}",
+                                        e
+                                    )),
+                                )),
+                            }
+                        }
+                        Ok(ThawOutcome::TimedOut) => {
+                            match journal.update_lease_state(
+                                lease_id,
+                                LeaseState::RecoveryFailed,
+                                Some("timed out waiting for frozen 0".to_string()),
+                            ) {
+                                Ok(_) => results
+                                    .push((lease_id.clone(), BackendRecoveryOutcome::TimedOut)),
+                                Err(e) => results.push((
+                                    lease_id.clone(),
+                                    BackendRecoveryOutcome::Failed(format!(
+                                        "failed to persist state update to journal: {}",
+                                        e
+                                    )),
+                                )),
+                            }
+                        }
+                        Ok(ThawOutcome::Failed(err)) => {
+                            let _ = journal.update_lease_state(
+                                lease_id,
+                                LeaseState::RecoveryFailed,
+                                Some(err.clone()),
+                            );
+                            results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(err)));
+                        }
+                        Err(e) => {
+                            let msg = format!("thaw IO failure: {}", e);
+                            let _ = journal.update_lease_state(
+                                lease_id,
+                                LeaseState::RecoveryFailed,
+                                Some(msg.clone()),
+                            );
+                            results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+                        }
+                    },
+                    Err(e) => {
+                        let msg = format!("cgroup handle resolution failed: {}", e);
+                        let _ = journal.update_lease_state(
+                            lease_id,
+                            LeaseState::RecoveryFailed,
+                            Some(msg.clone()),
+                        );
+                        results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+                    }
+                }
+            } else if let Some(action_flags) =
+                Self::bpf_flags_for_admitted_action(lease.admitted_action)
+            {
+                let still_held_flags = journal
+                    .leases
+                    .iter()
+                    .filter(|other| {
+                        other.state == LeaseState::Active
+                            && other.lease_id != lease.lease_id
+                            && other.cgroup_id == lease.cgroup_id
+                            && !candidate_ids.contains(&other.lease_id)
+                    })
+                    .filter_map(|other| Self::bpf_flags_for_admitted_action(other.admitted_action))
+                    .fold(0u32, |acc, bits| acc | bits);
+                let flags_to_clear = action_flags & !still_held_flags;
+                if flags_to_clear == 0 {
+                    match journal.update_lease_state(lease_id, terminal_state, None) {
+                        Ok(_) => {
+                            results.push((lease_id.clone(), BackendRecoveryOutcome::Recovered))
+                        }
+                        Err(e) => results.push((
+                            lease_id.clone(),
+                            BackendRecoveryOutcome::Failed(format!(
+                                "failed to persist state update to journal: {}",
+                                e
+                            )),
+                        )),
+                    }
+                    continue;
+                }
+                let Some(bpf) = bpf_actuator else {
+                    let msg = "BPF LSM actuator unavailable for lease recovery".to_string();
+                    let _ = journal.update_lease_state(
+                        lease_id,
+                        LeaseState::RecoveryFailed,
+                        Some(msg.clone()),
+                    );
+                    results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+                    continue;
+                };
+                match bpf.clear_recovered_flags(lease.cgroup_id, flags_to_clear) {
+                    Ok(_) => match journal.update_lease_state(lease_id, terminal_state, None) {
+                        Ok(_) => {
+                            results.push((lease_id.clone(), BackendRecoveryOutcome::Recovered))
+                        }
+                        Err(e) => results.push((
+                            lease_id.clone(),
+                            BackendRecoveryOutcome::Failed(format!(
+                                "failed to persist state update to journal: {}",
+                                e
+                            )),
+                        )),
+                    },
+                    Err(e) => {
+                        let msg = format!("BPF lease recovery failed: {}", e);
+                        let _ = journal.update_lease_state(
+                            lease_id,
+                            LeaseState::RecoveryFailed,
+                            Some(msg.clone()),
+                        );
+                        results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+                    }
+                }
+            } else {
+                let msg = format!(
+                    "unsupported admitted_action {} in containment journal",
+                    lease.admitted_action
+                );
+                let _ = journal.update_lease_state(
+                    lease_id,
+                    LeaseState::RecoveryFailed,
+                    Some(msg.clone()),
+                );
+                results.push((lease_id.clone(), BackendRecoveryOutcome::Failed(msg)));
+            }
+        }
+        results
+    }
+
+    /// Evaluates all active leases across all enabled M3 backends (`CgroupFreeze`,
+    /// `BpfLsmBlock`, `NetworkIsolate`) and recovers those whose lease has expired.
+    pub fn recover_all_expired_leases<F>(
+        journal: &mut DurableContainmentJournal,
+        current_time_ns: u64,
+        handle_resolver: F,
+        bpf_actuator: Option<&BpfLsmActuator>,
+        allowed_cgroup_id: Option<u64>,
+        timeout: Duration,
+    ) -> Vec<(String, BackendRecoveryOutcome)>
+    where
+        F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle>,
+    {
+        let expired_ids: Vec<String> = journal
+            .leases
+            .iter()
+            .filter(|l| l.state == LeaseState::Active && Self::is_lease_expired(l, current_time_ns))
+            .map(|l| l.lease_id.clone())
+            .collect();
+        Self::recover_all_leases_inner(
+            journal,
+            expired_ids,
+            LeaseState::RecoveredOnExpiry,
+            handle_resolver,
+            bpf_actuator,
+            allowed_cgroup_id,
+            timeout,
+        )
+    }
+
+    /// Evaluates all active leases across all enabled M3 backends from a previous
+    /// (crashed/SIGKILL) PEP instance and recovers only this node's owned rules.
+    pub fn recover_all_crash_leases<F>(
+        journal: &mut DurableContainmentJournal,
+        current_pep_pid: u32,
+        handle_resolver: F,
+        bpf_actuator: Option<&BpfLsmActuator>,
+        allowed_cgroup_id: Option<u64>,
+        timeout: Duration,
+    ) -> Vec<(String, BackendRecoveryOutcome)>
+    where
+        F: Fn(&str, u64) -> io::Result<PinnedCgroupHandle>,
+    {
+        let orphaned_ids: Vec<String> = journal
+            .leases
+            .iter()
+            .filter(|l| l.state == LeaseState::Active && l.pep_pid != current_pep_pid)
+            .map(|l| l.lease_id.clone())
+            .collect();
+        Self::recover_all_leases_inner(
+            journal,
+            orphaned_ids,
+            LeaseState::RecoveredAfterCrash,
+            handle_resolver,
+            bpf_actuator,
+            allowed_cgroup_id,
+            timeout,
+        )
     }
 }
 
@@ -1305,6 +1622,160 @@ mod tests {
 
         let updated = journal.get_lease("lease-mismatch-01").expect("get lease");
         assert_eq!(updated.state, LeaseState::RecoveryFailed);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_multi_backend_recovery_preserves_other_nodes_and_active_sibling_leases() {
+        let dir = std::env::temp_dir().join(format!(
+            "kargus_multi_backend_recovery_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create dir");
+        let journal_path = dir.join("containment_journal.wal");
+        let mut journal = DurableContainmentJournal::open(&journal_path).expect("open journal");
+
+        // 1. Wrong-node cgroup_id in journal must fail closed without touching BPF map.
+        let foreign_lease = ContainmentLeaseRecord {
+            lease_id: "lease-foreign-node".to_string(),
+            cgroup_id: 9999,
+            cgroup_path: "node-2/workload".to_string(),
+            target_pid: 3002,
+            admitted_action: ContainmentActionType::ActionTypeNetworkIsolate as i32,
+            authorized_undo_action: ContainmentActionType::ActionTypeNetworkRelease as i32,
+            created_at_unix_ns: 1_000,
+            lease_valid_until_unix_ns: 2_000,
+            pep_pid: 1111,
+            pep_incarnation_epoch: 1,
+            state: LeaseState::Active,
+            failure_reason: None,
+        };
+        // 2. Expired NetworkIsolate lease on owned cgroup 1001 while BpfLsmBlock is STILL active.
+        let expired_net_lease = ContainmentLeaseRecord {
+            lease_id: "lease-net-expired".to_string(),
+            cgroup_id: 1001,
+            cgroup_path: "node-1/workload".to_string(),
+            target_pid: 3001,
+            admitted_action: ContainmentActionType::ActionTypeNetworkIsolate as i32,
+            authorized_undo_action: ContainmentActionType::ActionTypeNetworkRelease as i32,
+            created_at_unix_ns: 1_000,
+            lease_valid_until_unix_ns: 2_000,
+            pep_pid: std::process::id(),
+            pep_incarnation_epoch: 1,
+            state: LeaseState::Active,
+            failure_reason: None,
+        };
+        let active_bpf_lease = ContainmentLeaseRecord {
+            lease_id: "lease-bpf-active".to_string(),
+            cgroup_id: 1001,
+            cgroup_path: "node-1/workload".to_string(),
+            target_pid: 3001,
+            admitted_action: ContainmentActionType::ActionTypeBpfLsmBlock as i32,
+            authorized_undo_action: ContainmentActionType::ActionTypeBpfLsmRelease as i32,
+            created_at_unix_ns: 1_000,
+            lease_valid_until_unix_ns: 9_000,
+            pep_pid: std::process::id(),
+            pep_incarnation_epoch: 1,
+            state: LeaseState::Active,
+            failure_reason: None,
+        };
+        // 3. Crashed BpfLsmBlock lease on owned cgroup 1001 when no active sibling holds flags
+        // and actuator is unattached -> must fail closed as RecoveryFailed.
+        let crashed_bpf_lease = ContainmentLeaseRecord {
+            lease_id: "lease-bpf-crashed".to_string(),
+            cgroup_id: 1001,
+            cgroup_path: "node-1/workload".to_string(),
+            target_pid: 3001,
+            admitted_action: ContainmentActionType::ActionTypeBpfLsmBlock as i32,
+            authorized_undo_action: ContainmentActionType::ActionTypeBpfLsmRelease as i32,
+            created_at_unix_ns: 1_000,
+            lease_valid_until_unix_ns: 9_000,
+            pep_pid: 88888,
+            pep_incarnation_epoch: 1,
+            state: LeaseState::Active,
+            failure_reason: None,
+        };
+
+        journal.commit_lease(foreign_lease).unwrap();
+        journal.commit_lease(expired_net_lease).unwrap();
+        journal.commit_lease(active_bpf_lease).unwrap();
+        let unattached_bpf = BpfLsmActuator::new();
+
+        // Scope check rejects foreign cgroup 9999; expired NetworkIsolate resolves cleanly
+        // without clearing KARGUS_DENY_SOCKET because active_bpf_lease still holds it!
+        let results = CgroupRecoverySupervisor::recover_all_expired_leases(
+            &mut journal,
+            5_000,
+            |_path, _cid| Err(io::Error::new(io::ErrorKind::NotFound, "unused")),
+            Some(&unattached_bpf),
+            Some(1001),
+            Duration::from_millis(50),
+        );
+        assert_eq!(results.len(), 2);
+        assert!(matches!(
+            results
+                .iter()
+                .find(|(id, _)| id == "lease-foreign-node")
+                .unwrap()
+                .1,
+            BackendRecoveryOutcome::Failed(_)
+        ));
+        assert_eq!(
+            results
+                .iter()
+                .find(|(id, _)| id == "lease-net-expired")
+                .unwrap()
+                .1,
+            BackendRecoveryOutcome::Recovered
+        );
+        assert_eq!(
+            journal.get_lease("lease-foreign-node").unwrap().state,
+            LeaseState::RecoveryFailed
+        );
+        assert_eq!(
+            journal.get_lease("lease-net-expired").unwrap().state,
+            LeaseState::RecoveredOnExpiry
+        );
+        assert_eq!(
+            journal.get_lease("lease-bpf-active").unwrap().state,
+            LeaseState::Active
+        );
+
+        // release_active_leases_for_undo transitions active BPF lease when BpfLsmRelease runs.
+        let released = journal
+            .release_active_leases_for_undo(
+                1001,
+                ContainmentActionType::ActionTypeBpfLsmRelease as i32,
+                "cap-unrelated-release-id",
+            )
+            .unwrap();
+        assert_eq!(released, 1);
+        assert_eq!(
+            journal.get_lease("lease-bpf-active").unwrap().state,
+            LeaseState::ReleasedNormally
+        );
+
+        // Crash recovery with unattached BPF actuator fails closed on crashed_bpf_lease.
+        journal.commit_lease(crashed_bpf_lease).unwrap();
+        let crash_results = CgroupRecoverySupervisor::recover_all_crash_leases(
+            &mut journal,
+            std::process::id(),
+            |_path, _cid| Err(io::Error::new(io::ErrorKind::NotFound, "unused")),
+            Some(&unattached_bpf),
+            Some(1001),
+            Duration::from_millis(50),
+        );
+        assert_eq!(crash_results.len(), 1);
+        assert!(matches!(
+            crash_results[0].1,
+            BackendRecoveryOutcome::Failed(_)
+        ));
+        assert_eq!(
+            journal.get_lease("lease-bpf-crashed").unwrap().state,
+            LeaseState::RecoveryFailed
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
