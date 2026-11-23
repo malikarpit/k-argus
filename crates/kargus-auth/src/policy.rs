@@ -565,13 +565,8 @@ impl PolicyEngine {
             ContainmentActionType::ActionTypeNetworkIsolate
                 | ContainmentActionType::ActionTypeNetworkRelease
         );
-        if action == ContainmentActionType::ActionTypeNetworkRelease
-            && proposal.target_resource.is_empty()
-        {
-            return Err(PolicyEvaluationError::InvalidResourceScope);
-        }
         if proposal.target_resource.is_empty() {
-            // Empty scope retains the established cgroup-scoped NETWORK_ISOLATE path.
+            // Empty scope retains the established cgroup-scoped NETWORK_ISOLATE / NETWORK_RELEASE path.
         } else if network_scope_action {
             let may_include_management_scope = self.rules.allow_management_plane_override;
             if !is_safe_canonical_ipv4_prefix(
@@ -1172,6 +1167,16 @@ mod tests {
 
         // Release of non-management subnet is permitted without override
         proposal.target_resource = "192.0.2.0/24".to_string();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
+        assert!(release_engine.evaluate(&proposal).is_ok());
+
+        // Empty resource scope retains cgroup-scoped NETWORK_ISOLATE / NETWORK_RELEASE
+        proposal.action_type = ContainmentActionType::ActionTypeNetworkIsolate as i32;
+        proposal.target_resource = String::new();
+        proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
+        assert!(release_engine.evaluate(&proposal).is_ok());
+
+        proposal.action_type = ContainmentActionType::ActionTypeNetworkRelease as i32;
         proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
         assert!(release_engine.evaluate(&proposal).is_ok());
     }

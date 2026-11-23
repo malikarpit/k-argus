@@ -4,7 +4,7 @@
 //! `broker_public_key_hex`, `evidence_hex` (array of 1..=16 original EvidenceObject
 //! protobufs), `approved_proposal_hex` (pre-challenge ActionProposalObject protobuf),
 //! `target_workload_name`, `target_is_critical`, `target_max_action` (integer protobuf
-//! enum; only 1 / CGROUP_FREEZE is accepted), `target_incarnation`, `certificate`
+//! enum; reversible M3 actions 1/2/3/7/8/9 are accepted), `target_incarnation`, `certificate`
 //! (the ConsequenceCertificateRecord fields in snake_case; `assurance_class` is the
 //! Rust enum name), `evidence_acquired_boottime_ns`, and `evidence_acquired_unix_ns`.
 //! All byte strings are lowercase hexadecimal. No caller-supplied evidence claims are
@@ -252,27 +252,66 @@ pub fn load_bytes_at(
             "proposal is noncanonical, challenged, or consequence UNKNOWN",
         ));
     }
-    if proposal.action_type != ContainmentActionType::ActionTypeCgroupFreeze as i32
+    let proposal_action = kargus_common::parse_action_type(proposal.action_type)
+        .map_err(|_| invalid("proposal action type is unsupported"))?;
+    if !is_supported_m3_basis_action(proposal_action)
         || proposal.target_process.is_none()
         || proposal.supporting_evidence_ids.is_empty()
     {
         return Err(invalid(
-            "proposal is outside initial reversible-freeze basis",
+            "proposal is outside supported reversible containment basis",
         ));
     }
+    if !proposal.target_resource.is_empty()
+        && !matches!(
+            proposal_action,
+            ContainmentActionType::ActionTypeNetworkIsolate
+                | ContainmentActionType::ActionTypeNetworkRelease
+        )
+    {
+        return Err(invalid(
+            "non-network proposal must not specify target_resource",
+        ));
+    }
+    kargus_common::validate_resource_scope(proposal_action, &proposal.target_resource)
+        .map_err(|_| invalid("proposal target_resource scope is invalid"))?;
     let freeze_metadata: Vec<_> = proposal
         .analytical_model_version
         .split(';')
         .filter(|part| part.starts_with("freeze-ms="))
         .collect();
-    if !(1..=500).contains(&b.lease_duration_ms)
-        || freeze_metadata.as_slice() != [format!("freeze-ms={}", b.lease_duration_ms).as_str()]
-    {
+    let lease_metadata: Vec<_> = proposal
+        .analytical_model_version
+        .split(';')
+        .filter(|part| part.starts_with("lease-ms="))
+        .collect();
+    if !(1..=500).contains(&b.lease_duration_ms) {
+        return Err(invalid(
+            "proposal lease duration does not match bounded basis lease",
+        ));
+    }
+    let expected_freeze = format!("freeze-ms={}", b.lease_duration_ms);
+    let expected_lease = format!("lease-ms={}", b.lease_duration_ms);
+    let metadata_matches = match proposal_action {
+        ContainmentActionType::ActionTypeCgroupFreeze => {
+            freeze_metadata.as_slice() == [expected_freeze.as_str()] && lease_metadata.is_empty()
+        }
+        _ => {
+            (freeze_metadata.as_slice() == [expected_freeze.as_str()]
+                && lease_metadata.is_empty())
+                || (lease_metadata.as_slice() == [expected_lease.as_str()]
+                    && freeze_metadata.is_empty())
+        }
+    };
+    if !metadata_matches {
         return Err(invalid(
             "proposal freeze lease metadata does not match bounded basis lease",
         ));
     }
-    if b.target_max_action != ContainmentActionType::ActionTypeCgroupFreeze as i32
+    let max_action = kargus_common::parse_action_type(b.target_max_action)
+        .map_err(|_| invalid("invalid target enrollment"))?;
+    if !is_supported_m3_basis_action(max_action)
+        || (proposal_action as u32) > (max_action as u32)
         || b.target_workload_name.trim().is_empty()
         || b.target_incarnation == 0
     {
@@ -437,7 +476,7 @@ pub fn load_bytes_at(
         cgroup_uuid: target.cgroup_uuid.clone(),
         workload_name: b.target_workload_name,
         is_critical_service: b.target_is_critical,
-        max_permitted_action: ContainmentActionType::ActionTypeCgroupFreeze,
+        max_permitted_action: max_action,
         active_incarnation: b.target_incarnation,
     });
     let mut certificate_store = InMemoryCertificateStore::new();
@@ -725,6 +764,18 @@ fn unix_ns() -> io::Result<u64> {
         .map_err(|_| invalid("wall clock predates Unix epoch"))
 }
 
+fn is_supported_m3_basis_action(action: ContainmentActionType) -> bool {
+    matches!(
+        action,
+        ContainmentActionType::ActionTypeCgroupFreeze
+            | ContainmentActionType::ActionTypeCgroupThaw
+            | ContainmentActionType::ActionTypeBpfLsmBlock
+            | ContainmentActionType::ActionTypeBpfLsmRelease
+            | ContainmentActionType::ActionTypeNetworkIsolate
+            | ContainmentActionType::ActionTypeNetworkRelease
+    )
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
 }
@@ -970,5 +1021,125 @@ mod tests {
         let (mut mismatch, _) = fixture();
         mismatch["lease_duration_ms"] = 200.into();
         assert!(load_json(&mismatch).is_err());
+    }
+
+    #[test]
+    fn supports_all_m3_reversible_actions_and_enforces_ceilings_and_scope() {
+        use crate::policy::TargetEnrollmentRegistry;
+        fn make_action_bundle(
+            action: ContainmentActionType,
+            max_action: ContainmentActionType,
+            target_resource: &str,
+            model_version: &str,
+        ) -> serde_json::Value {
+            let (mut base, _) = fixture();
+            let mut proposal = ActionProposalObject::decode(
+                decode_lower_hex(base["approved_proposal_hex"].as_str().unwrap())
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap();
+            proposal.action_type = action as i32;
+            proposal.target_resource = target_resource.to_owned();
+            proposal.analytical_model_version = model_version.to_owned();
+            proposal.consequence_certificate_hash = compute_consequence_certificate_hash(&proposal);
+            base["approved_proposal_hex"] = hx(&proposal.encode_to_vec()).into();
+            base["target_max_action"] = (max_action as i32).into();
+            base["certificate"]["certificate_hash"] =
+                proposal.consequence_certificate_hash.clone().into();
+            base
+        }
+
+        let supported = [
+            (
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                ContainmentActionType::ActionTypeCgroupFreeze,
+                "",
+                "T1-v2.1.0;freeze-ms=100",
+            ),
+            (
+                ContainmentActionType::ActionTypeCgroupThaw,
+                ContainmentActionType::ActionTypeCgroupThaw,
+                "",
+                "T1-v2.1.0;lease-ms=100",
+            ),
+            (
+                ContainmentActionType::ActionTypeBpfLsmBlock,
+                ContainmentActionType::ActionTypeBpfLsmBlock,
+                "",
+                "T1-v2.1.0;lease-ms=100",
+            ),
+            (
+                ContainmentActionType::ActionTypeBpfLsmRelease,
+                ContainmentActionType::ActionTypeBpfLsmRelease,
+                "",
+                "T1-v2.1.0;freeze-ms=100",
+            ),
+            (
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                ContainmentActionType::ActionTypeNetworkIsolate,
+                "",
+                "T1-v2.1.0;lease-ms=100",
+            ),
+            (
+                ContainmentActionType::ActionTypeNetworkRelease,
+                ContainmentActionType::ActionTypeNetworkRelease,
+                "",
+                "T1-v2.1.0;lease-ms=100",
+            ),
+        ];
+        for (action, max_action, resource, model) in supported {
+            let mut bundle = make_action_bundle(action, max_action, resource, model);
+            let basis = load_json(&bundle).expect("supported M3 action must load");
+            assert_eq!(basis.approved_proposal.action_type, action as i32);
+            let enrolled = basis
+                .target_registry
+                .lookup_target("boot-test", "cgroup-1")
+                .expect("target enrolled");
+            assert_eq!(enrolled.max_permitted_action, max_action);
+
+            // prepare_bundle_at must also preserve and accept each M3 action.
+            bundle["certificate"]["certificate_hash"] = "".into();
+            bundle["certificate"]["supporting_evidence_digest"] = "".into();
+            let prepared =
+                prepare_bundle_at(&serde_json::to_vec(&bundle).unwrap(), "boot-test", NOW, WALL)
+                    .expect("prepare_bundle_at must succeed for M3 action");
+            assert!(load_bytes_at(&prepared, "boot-test", NOW, WALL).is_ok());
+        }
+
+        // Proposal exceeding target_max_action must fail closed.
+        let exceeds = make_action_bundle(
+            ContainmentActionType::ActionTypeBpfLsmBlock,
+            ContainmentActionType::ActionTypeCgroupFreeze,
+            "",
+            "T1-v2.1.0;lease-ms=100",
+        );
+        assert!(load_json(&exceeds).is_err());
+
+        // Destructive / non-M3 actions must still fail closed.
+        for forbidden in [
+            ContainmentActionType::ActionTypeProcessTerminate,
+            ContainmentActionType::ActionTypeNodeDrain,
+            ContainmentActionType::ActionTypeSafeHold,
+        ] {
+            let bad = make_action_bundle(forbidden, forbidden, "", "T1-v2.1.0;lease-ms=100");
+            assert!(load_json(&bad).is_err());
+        }
+
+        // Wildcard network release or non-empty target_resource for BPF must fail closed.
+        let wildcard = make_action_bundle(
+            ContainmentActionType::ActionTypeNetworkRelease,
+            ContainmentActionType::ActionTypeNetworkRelease,
+            "0.0.0.0/0",
+            "T1-v2.1.0;lease-ms=100",
+        );
+        assert!(load_json(&wildcard).is_err());
+        let bad_bpf_scope = make_action_bundle(
+            ContainmentActionType::ActionTypeBpfLsmBlock,
+            ContainmentActionType::ActionTypeBpfLsmBlock,
+            "198.51.100.0/24",
+            "T1-v2.1.0;lease-ms=100",
+        );
+        assert!(load_json(&bad_bpf_scope).is_err());
     }
 }
