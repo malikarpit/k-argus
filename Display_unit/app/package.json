@@ -1,0 +1,17 @@
+{
+  "name": "kargus-visual-console-handover",
+  "private": true,
+  "version": "0.1.0-reconstruction",
+  "type": "module",
+  "description": "Dependency-free K-ARGUS operator console and offline workbench",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "preview": "node scripts/build-standalone.mjs",
+    "build:preview": "node scripts/build-standalone.mjs",
+    "check": "node scripts/check.mjs",
+    "test:browser": "node scripts/run-browser-tests.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

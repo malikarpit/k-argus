@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "mode": "synthetic",
+  "record_id": "fixture:node-03:connect-attempt:001",
+  "source": {
+    "node_id": "node-03",
+    "component": "kargus-obs",
+    "generation": "synthetic-demo-001",
+    "clock_domain": "source_monotonic",
+    "source_time_ns": null,
+    "sampled_at": "2026-10-27T16:22:41Z"
+  },
+  "received_at": "2026-10-27T16:22:44Z",
+  "availability": "proposed",
+  "origin": "configured",
+  "quality": "fresh",
+  "complete": false,
+  "unavailable_reason": null,
+  "hidden_count_decimal": null,
+  "cursor": null,
+  "correlation": {
+    "event_ref": "synthetic:event:001",
+    "evidence_ref": "synthetic:evidence:001",
+    "proposal_ref": null,
+    "capability_ref": null,
+    "audit_ref": null,
+    "linkage_status": "synthetic"
+  },
+  "summary": {
+    "kind": "endpoint",
+    "title": "Source-local connect() attempt",
+    "status": "attempt_observed",
+    "source_label": "node-03 / auth-service",
+    "target_label": null,
+    "counter_decimal": null,
+    "value": null,
+    "unit": null
+  }
+}
