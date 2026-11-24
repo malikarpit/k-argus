@@ -1,0 +1,58 @@
+.mesh-svg{width:100%;height:100%;display:block;overflow:visible}.mesh-link{cursor:pointer}.mesh-link .visible-link{stroke:var(--stroke);stroke-width:2}.mesh-link.related .visible-link,.mesh-link.is-related .visible-link{stroke:var(--ink);stroke-width:3}.mesh-link:hover .visible-link,.mesh-link:focus-visible .visible-link{stroke:var(--ink);stroke-width:4.5}.mesh-node{cursor:pointer;outline:none}.node-disc{fill:var(--paper);stroke:var(--ink);stroke-width:2.5}.mesh-node.selected .node-disc{fill:var(--ink);stroke:var(--ink)}.mesh-node.selected .node-number{fill:var(--paper)}.mesh-node:hover .node-disc,.mesh-node:focus-visible .node-disc,.mesh-node.is-related .node-disc{stroke-width:4.5}.mesh-node.stale .node-disc{stroke:var(--muted);stroke-dasharray:7 4;opacity:.75}.mesh-node.is-dimmed,.mesh-node[data-dimmed="true"],.mesh-link.is-dimmed,.mesh-link[data-dimmed="true"]{opacity:.24}.node-number{fill:var(--ink);font-weight:700;font-size:18px;font-variant-numeric:tabular-nums}.node-label{fill:var(--muted);font-size:13px;font-weight:550}.node-halo{fill:none;stroke:var(--focus);stroke-width:2;stroke-dasharray:5 5}.transport-destination .node-disc{stroke-width:5}.svg-caption{fill:var(--muted);font-size:12px}
+/* Motion: transitions only when the user has not opted out of motion. */
+@media(prefers-reduced-motion:no-preference){
+  .mesh-link .visible-link{transition:stroke .2s,stroke-width .2s,opacity .15s}
+  .node-disc{transition:fill .2s,stroke .2s,stroke-width .2s}
+  .mesh-node{transition:opacity .15s}
+}
+.hole{position:relative;z-index:4;background:var(--ink);color:var(--paper);border:1px solid var(--ink);text-align:center;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:hidden}.hole-title{font-weight:700;font-size:11px;margin-bottom:14px}.hole-circle{width:304px;height:304px;border-radius:50%}.hole-circle::before{content:"";position:absolute;inset:10px;border:1px dashed var(--surface);border-radius:50%;opacity:.3;pointer-events:none}.hole-inner{display:grid;grid-template-columns:repeat(3,auto);align-items:center;gap:6px;color:var(--paper);font-size:11px}.hole-inner span:nth-child(odd){border:1px solid #9b9b9b;padding:5px 7px}.hole-inner .hole-rule{opacity:.65;font-size:10px}.hole-action{border:1px solid currentColor;color:inherit;background:none;padding:6px 10px;min-height:32px;font-size:11px;font-weight:600;margin-top:12px;z-index:2;border-radius:var(--control-radius,6px)}.hole-action:hover{background:var(--paper);color:var(--ink)}.hole-section{width:min(80%,650px);min-height:253px;padding:16px}.hole-section .pipeline{margin:0;max-width:100%}.hole-section .pipeline-stage{min-width:0;padding:7px 3px}.hole-section .pipeline-stage strong{font-size:11px}.hole-section .pipeline-stage small,.hole-section .stage-top{font-size:10px}.hole-section .pipe-arrow{color:var(--paper)}.hole-seam{width:min(79%,620px);min-height:185px;padding:20px}.seam-row{display:flex;align-items:center;gap:18px;font-size:13px}.seam-row>span:first-child,.seam-row>span:last-child{padding:10px;border:1px solid var(--paper)}.hole-seam p{font-size:11px;line-height:1.5;max-width:410px}
+.pipeline{display:flex;align-items:stretch;gap:6px;margin:18px 0 0}.pipeline-stage{flex:1;min-width:90px;min-height:90px;background:var(--paper);color:var(--ink);border:1px solid var(--hairline);border-radius:var(--radius-sm,4px);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:12px 6px;gap:5px}.pipeline-stage.is-active{background:var(--ink);color:var(--paper);border-color:var(--ink)}.pipeline-stage .stage-top{font-size:11px;color:var(--muted)}.pipeline-stage.is-active .stage-top{color:var(--paper)}.pipeline-stage strong{font-size:12px;font-weight:600}.pipeline-stage small{font-size:11px;white-space:nowrap}.pipe-arrow{align-self:center;font-size:15px;color:var(--muted)}.hole .pipeline-stage{background:#2b2b2b;color:#fff;border:1px solid #777}.hole .pipeline-stage.is-active{background:#f3f3f3;color:#111}.hole .pipeline-stage.is-active .stage-top{color:#333}
+@media(max-width:1100px){.hole-circle{width:248px;height:248px}.hole-title{margin-bottom:11px}.hole-inner{font-size:11px}.hole-action{margin-top:11px}.pipeline{gap:2px}.pipeline-stage{min-width:70px}.pipeline-stage small{white-space:normal;text-align:center}.pipe-arrow{font-size:11px}}
+@media(max-width:720px){.hole-circle{width:222px;height:222px}.hole-inner{gap:3px}.hole-inner span:nth-child(odd){padding:4px}.hole-title{font-size:11px}.hole-section{min-height:218px}.hole-section .pipeline{overflow-x:auto;width:100%}.hole-section .pipeline-stage{min-width:65px}.mesh-svg .node-label{font-size:16px}.graph-legend{gap:10px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+/* Visual aperture is a cutaway, not a click-trap over neighboring graph nodes. */
+.hole{pointer-events:none}.hole-action,.hole-section .pipeline{pointer-events:auto}
+
+/* Put the cutaway beside the map, outside its node hit areas. */
+.graph-stage {height: auto; min-height: 0; overflow: visible;}
+.graph-caption, .graph-legend {position: static;}
+.graph-caption {padding: 10px 14px;}
+.graph-composition {display: grid; align-items: center; min-width: 0; padding: 0 14px 12px;}
+.graph-composition.has-aperture {grid-template-columns: minmax(0, 1fr) auto; gap: 12px;}
+.graph-canvas {height: clamp(210px, 33vh, 340px); min-width: 0;}
+.graph-composition .hole {position: relative; inset: auto; transform: none; pointer-events: auto;}
+.graph-composition .hole-circle {width: 184px; height: 184px;}
+.graph-composition .hole-circle .hole-title {margin-bottom: 9px;}
+.graph-composition .hole-circle .hole-inner {font-size: 11px; gap: 4px;}
+.graph-composition .hole-circle .hole-inner span:nth-child(odd) {padding: 3px 5px;}
+.graph-composition .hole-circle .hole-action {margin-top: 8px;}
+.graph-composition .hole-section, .graph-composition .hole-seam {
+  width: 100%; min-height: 0; border-radius: 6px;
+}
+.graph-composition .hole-section .pipeline {overflow-x: auto; max-width: 100%;}
+.mesh-link.unknown-link .visible-link {stroke: var(--warning); stroke-dasharray: 8 6;}
+.mesh-link.evidence-relay .visible-link {stroke: var(--success); stroke-width: 5;}
+.mesh-node.local-event .node-disc {stroke: var(--success); stroke-width: 6;}
+@media (max-width: 720px) {
+  .graph-composition.has-aperture {grid-template-columns: minmax(0, 1fr);}
+  .graph-composition .hole-circle {justify-self: center;}
+  .graph-canvas {height: 210px;}
+  .graph-composition .hole-inner span {font-size: 11px;}
+  .seam-row {gap: 7px; flex-wrap: wrap; justify-content: center;}
+}
+
+/* Workbench figure and the selected-node cutaway share type and scale. */
+.graph-canvas {height: clamp(190px, 28vh, 280px);}
+.node-halo {stroke: var(--focus); stroke-width: 2;}
+.mesh-node.selected .node-disc {fill: var(--focus); stroke: var(--focus);}
+.theme-dark .mesh-node.selected .node-number {fill: var(--paper);}
+.graph-caption, .graph-legend, .lens-btn {font: 13px/1.35 inherit; letter-spacing: 0;}
+.hole-inner, .hole-title, .hole-action, .graph-composition .hole-circle .hole-inner,
+.hole-inner .hole-rule, .graph-composition .hole-inner span {
+  font-size: 11px;
+}
+.pipeline-stage .stage-top, .pipeline-stage small,
+.hole-section .pipeline-stage small, .hole-section .stage-top {font-size: 11px; line-height: 1.25;}
+@media(max-width: 720px) {
+  .graph-canvas {height: 200px;}
+}

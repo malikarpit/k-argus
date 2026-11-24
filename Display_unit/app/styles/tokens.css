@@ -1,0 +1,272 @@
+:root{font-family:Inter,"Helvetica Neue",Arial,system-ui,sans-serif;font-synthesis:none}*{box-sizing:border-box}html,body{margin:0;min-height:100%;width:100%}button,select,input,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.48}
+/* Crisp 2px keyboard focus ring across light and dark surfaces. */
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+dialog{overscroll-behavior:contain}
+#app{min-height:100vh}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DEFAULT PALETTE — LIGHT · MONOCHROME (B&W + Stepped Neutral Surfaces)
+   Strictly achromatic black, white, and gray shades; WCAG 2.2 AA >= 5.2:1.
+   --ink #090909 on --paper #ffffff -> 19.8:1 PASS   --muted #454545 on --paper -> 9.7:1 PASS
+   --danger #ffffff on --danger-bg #090909 -> 19.8:1 PASS
+   ═══════════════════════════════════════════════════════════════════════════ */
+.workbench{
+  /* Surfaces — crisp 3-tier neutral depth stepping */
+  --surface:    #eaeaea;
+  --paper:      #ffffff;
+  --panel:      #ececec;
+  --well:       #f4f4f4;
+  --frame:      #e3e3e3;
+  --stage:      #d4d4d4;
+  /* Ink — high-contrast black-to-charcoal scale (>= 5.2:1 on all surfaces) */
+  --ink:        #090909;
+  --muted:      #454545;
+  --secondary-text: #1c1c1c;
+  /* Borders — quiet structural hairlines vs crisp control strokes */
+  --stroke:     #8c8c8c;
+  --hairline:   #d4d4d4;
+  --grid:       #dcdcdc;
+  /* Accent & Focus */
+  --focus:          #090909;
+  --accent:         #090909;
+  --accent-surface: #e0e0e0;
+  --primary-ink:    #ffffff;
+  /* Semantic status (achromatic) */
+  --warning:    #111111;
+  --warning-bg: #dcdcdc;
+  --danger:     #ffffff;
+  --danger-bg:  #090909;
+  --info:       #111111;
+  --info-bg:    #e4e4e4;
+  --success:    #111111;
+  --success-bg: #e6e6e6;
+  /* Chart */
+  --chart-green: #090909;
+  --chart-amber: #525252;
+  --chart-grid:  #c2c2c2;
+  /* Elevation — reserved strictly for dialogs, drawers, popovers & floating overlays */
+  --shadow:        0 12px 32px #00000024;
+  --raised-shadow: none;
+  /* Spacing scale */
+  --space-1:4px; --space-2:8px; --space-3:12px;
+  --space-4:16px;--space-5:24px;--space-6:32px;
+  /* Radius scale */
+  --radius-sm:4px;--radius-md:8px;--radius-lg:12px;--radius-xl:16px;
+  --control-radius: 6px;
+  --panel-radius:   10px;
+
+  color-scheme:light;color:var(--ink);background:var(--surface);min-height:100vh;
+  font-variant-numeric:tabular-nums;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DEFAULT PALETTE — DARK · MONOCHROME (Obsidian Void + Sculpted Graphite)
+   --ink #f5f5f5 on --paper #1b1b1b -> 16.0:1 PASS   --muted #c2c2c2 on --panel #262626 -> 8.3:1 PASS
+   --danger #050505 on --danger-bg #f5f5f5 -> 18.9:1 PASS
+   ═══════════════════════════════════════════════════════════════════════════ */
+.workbench.theme-dark:not(.palette-slate),
+:root[data-theme="dark"] .workbench:not(.palette-slate){
+  color-scheme:dark;
+  --surface:    #070707;
+  --paper:      #1b1b1b;
+  --panel:      #262626;
+  --well:       #121212;
+  --frame:      #0c0c0c;
+  --stage:      #121212;
+  --ink:        #f5f5f5;
+  --muted:      #c2c2c2;
+  --secondary-text: #e4e4e4;
+  --stroke:     #585858;
+  --hairline:   #2e2e2e;
+  --grid:       #323232;
+  --focus:          #ffffff;
+  --accent:         #ffffff;
+  --accent-surface: #333333;
+  --primary-ink:    #050505;
+  --warning:    #f5f5f5;
+  --warning-bg: #2e2e2e;
+  --danger:     #050505;
+  --danger-bg:  #f5f5f5;
+  --info:       #f5f5f5;
+  --info-bg:    #2b2b2b;
+  --success:    #ffffff;
+  --success-bg: #2a2a2a;
+  --chart-green: #ffffff;
+  --chart-amber: #b0b0b0;
+  --chart-grid:  #3a3a3a;
+  --shadow:        0 14px 36px #00000090;
+  --raised-shadow: none;
+}
+@media(prefers-color-scheme:dark){
+  :root:not([data-theme="light"]) .workbench:not(.theme-light):not(.palette-slate){
+    color-scheme:dark;
+    --surface:#070707;--paper:#1b1b1b;--panel:#262626;--well:#121212;--frame:#0c0c0c;--stage:#121212;
+    --ink:#f5f5f5;--muted:#c2c2c2;--secondary-text:#e4e4e4;--stroke:#585858;--hairline:#2e2e2e;--grid:#323232;
+    --focus:#ffffff;--accent:#ffffff;--accent-surface:#333333;--primary-ink:#050505;
+    --warning:#f5f5f5;--warning-bg:#2e2e2e;--danger:#050505;--danger-bg:#f5f5f5;
+    --info:#f5f5f5;--info-bg:#2b2b2b;--success:#ffffff;--success-bg:#2a2a2a;
+    --chart-green:#ffffff;--chart-amber:#b0b0b0;--chart-grid:#3a3a3a;
+    --shadow:0 14px 36px #00000090;--raised-shadow:none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PRESERVED PALETTE — LIGHT · SLATE-INDIGO & DARK · MIDNIGHT NAVY
+   User-selectable restore point preserving the slate-indigo + semantic color scheme.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.workbench.palette-slate{
+  color-scheme:light;
+  --surface:#f7f8fa;--paper:#ffffff;--panel:#eef0f4;--well:#f1f3f7;--frame:#f0f2f6;--stage:#e8eaf0;
+  --ink:#0f1117;--muted:#4f566b;--secondary-text:#3d5080;--stroke:#c4c9d4;--hairline:#e2e5ed;--grid:#e4e7ee;
+  --focus:#2D5BE3;--accent:#2D5BE3;--accent-surface:#e8eeff;--primary-ink:#ffffff;
+  --warning:#92400E;--warning-bg:#fef3c7;--danger:#b91c1c;--danger-bg:#fee2e2;
+  --info:#2D5BE3;--info-bg:#e8eeff;--success:#1B6B44;--success-bg:#d1fae5;
+  --chart-green:#1B6B44;--chart-amber:#92400E;--chart-grid:#cdd1db;
+  --shadow:0 8px 24px #0b152424;--raised-shadow:none;
+}
+.workbench.palette-slate.theme-dark,
+:root[data-theme="dark"] .workbench.palette-slate{
+  color-scheme:dark;
+  --surface:#0d0f14;--paper:#161b25;--panel:#1e2435;--well:#121722;--frame:#151a24;--stage:#1a2030;
+  --ink:#e8eaf0;--muted:#98a2ba;--secondary-text:#a0b4d4;--stroke:#2e3856;--hairline:#242c44;--grid:#232a3f;
+  --focus:#7ba7ff;--accent:#7ba7ff;--accent-surface:#1a2a4a;--primary-ink:#0b101b;
+  --warning:#fbbf24;--warning-bg:#2a1f0a;--danger:#f87171;--danger-bg:#3b1515;
+  --info:#7ba7ff;--info-bg:#1a2a4a;--success:#34d399;--success-bg:#0a2a1e;
+  --chart-green:#34d399;--chart-amber:#fbbf24;--chart-grid:#2a3350;
+  --shadow:0 12px 32px #00000060;--raised-shadow:none;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BASE TYPOGRAPHY
+   ═══════════════════════════════════════════════════════════════════════════ */
+.workbench{font-size:14px;line-height:1.5}
+.workbench h1{font-size:28px;font-weight:700;line-height:1.2;letter-spacing:-.035em;margin:16px 0 10px}
+.workbench h2{font-size:18px;font-weight:700;letter-spacing:-.02em}
+.workbench h3{font-size:15px;font-weight:650}
+.workbench :is(h1,h2,h3){text-wrap:balance}
+.workbench :is(p,.dest-source,.fine-print,.subline){text-wrap:pretty}
+.muted{color:var(--muted)}
+.meta-kicker{font-size:11.5px;line-height:1.35;letter-spacing:.01em;text-transform:none;font-weight:600;color:var(--muted)}
+.num,td.num,th.num,.workbench :is(table,.ana-table,.dest-table,.flow-table,.data-table,.compare-table,.ana-temporal-table,.ana-bystander-table,.live-service-table,.console-records,.case-comparison) :is(th,td).num{text-align:right;font-variant-numeric:tabular-nums}
+
+/* Literal code, digests, IDs and JSON only */
+code,pre,kbd,samp,.mono{
+  font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace
+}
+.mono{font-size:12px}
+.small-tag{font-size:11px;padding:4px 9px;border:1px solid var(--hairline);background:var(--well);white-space:nowrap;border-radius:var(--radius-sm);font-variant-numeric:tabular-nums}
+.fine-print{font-size:12px;color:var(--muted);line-height:1.55}
+.status-tag{
+  border:1px solid var(--hairline);display:inline-flex;align-items:center;gap:4px;
+  padding:3px 8px;font-size:11px;font-weight:600;line-height:1.3;border-radius:var(--radius-sm);
+  font-variant-numeric:tabular-nums;
+}
+.status-good{background:var(--success-bg);color:var(--success)}
+.status-warn{background:var(--warning-bg);color:var(--warning)}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   COMPONENT PRIMITIVES & UNIFORM CONTROL SCALE (32 compact / 36 default / 40 primary)
+   ═══════════════════════════════════════════════════════════════════════════ */
+.outline-button,.primary-button,.path-switch,.feature-button{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  border:1px solid var(--stroke);padding:6px 12px;background:var(--paper);
+  color:var(--ink);font-size:13px;font-weight:580;line-height:1.25;
+  min-height:36px;border-radius:var(--control-radius);box-sizing:border-box;
+}
+.outline-button:hover,.feature-button:hover,.path-switch:hover{background:var(--panel);border-color:var(--ink)}
+.primary-button{
+  background:var(--accent);border-color:var(--accent);color:var(--primary-ink,#fff);
+  min-height:40px;padding:8px 16px;font-weight:620;
+}
+.primary-button:hover{opacity:.9}
+@media(prefers-reduced-motion:no-preference){
+  .outline-button,.primary-button,.path-switch,.feature-button,.mode-btn,.lens-btn,.run-picker button,.live-filters button,.replay-step-control,.replay-branch,.kg-btn-xs{
+    transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease,opacity 140ms ease,transform 80ms ease;
+  }
+  :is(.outline-button,.primary-button,.path-switch,.feature-button,.mode-btn,.lens-btn,.run-picker button,.live-filters button,.replay-step-control,.replay-branch,.kg-btn-xs):active:not(:disabled){
+    transform:translateY(1px);
+  }
+}
+.wide{width:100%}
+.micro{color:var(--muted);font-size:12px}
+
+.frame-panel{
+  border:1px solid var(--hairline);padding:20px;background:var(--paper);
+  min-width:0;border-radius:var(--panel-radius);box-shadow:none;
+}
+.frame-panel h3,.frame-panel h2{margin:4px 0 14px}
+.panel-top{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.section-header{
+  display:flex;align-items:center;justify-content:space-between;
+  border-bottom:1px solid var(--hairline);padding-bottom:14px;gap:10px;
+  font-size:12px;font-weight:600;color:var(--muted);
+}
+.truth-note{
+  padding:12px 14px;border:1px solid var(--hairline);border-radius:var(--radius-md);
+  background:var(--well);margin-top:18px;font-size:12px;line-height:1.55;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STATUS TAG SEMANTIC COLOURS (non-colour cues retained in mono & slate)
+   ═══════════════════════════════════════════════════════════════════════════ */
+.status-tag:is(.tag-good,.tag-proved){
+  color:var(--success);background:var(--success-bg);
+  border-color:color-mix(in srgb,var(--success) 35%,transparent)
+}
+.status-tag:is(.tag-warning,.tag-hold,.status-warn){
+  color:var(--warning);background:var(--warning-bg);
+  border-color:color-mix(in srgb,var(--warning) 45%,transparent)
+}
+.status-tag:is(.tag-failed,.status-danger){
+  color:var(--danger);background:var(--danger-bg);
+  border-color:color-mix(in srgb,var(--danger) 35%,transparent)
+}
+.status-tag:is(.tag-info,.status-info){
+  color:var(--info);background:var(--info-bg);
+  border-color:color-mix(in srgb,var(--info) 35%,transparent)
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PROGRESSIVE CUSTOM SELECT PICKER & ACCORDION POLISH (#96, #97)
+   ═══════════════════════════════════════════════════════════════════════════ */
+@supports (appearance: base-select){
+  .workbench select,
+  .workbench select::picker(select){
+    appearance:base-select;
+  }
+  .workbench select::picker(select){
+    background:var(--paper);
+    color:var(--ink);
+    border:1px solid var(--stroke);
+    border-radius:var(--radius-md);
+    padding:4px;
+    box-shadow:var(--shadow); /* taste-skill-ignore: popover picker */
+  }
+  .workbench select option{
+    padding:6px 10px;
+    border-radius:var(--radius-sm);
+    color:var(--ink);
+  }
+  .workbench select option:hover,
+  .workbench select option:checked{
+    background:var(--panel);
+  }
+}
+
+@supports (interpolate-size: allow-keywords){
+  .workbench details{interpolate-size:allow-keywords}
+  @media(prefers-reduced-motion:no-preference){
+    .workbench details::details-content{
+      transition:block-size 180ms ease,opacity 160ms ease,content-visibility 180ms allow-discrete;
+      overflow:clip;
+    }
+    .workbench details:not([open])::details-content{
+      block-size:0;
+      opacity:0;
+    }
+    .workbench details[open]::details-content{
+      block-size:auto;
+      opacity:1;
+    }
+  }
+}
