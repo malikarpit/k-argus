@@ -7,7 +7,7 @@ TEST-D2-030 through TEST-D2-040:
 - TEST-D2-026: Valid local evidence signature
 - TEST-D2-027: Altered signed payload refusal
 - TEST-D2-030: Duplicate nonce replay rejection
-- TEST-D2-031: Same payload new envelope identity (content dedup)
+- TEST-D2-031: Legacy opaque-box content-dedup component check only; does not satisfy the signed local-v1 case
 - TEST-D2-032: Wrong issuer role refusal
 - TEST-D2-033: Unknown or revoked issuer refusal
 - TEST-D2-034: Malformed and oversized evidence frames
@@ -190,8 +190,9 @@ def test_d2_030_duplicate_nonce_replay():
 
 def test_d2_031_same_payload_new_envelope_identity():
     """
-    TEST-D2-031: Rewrap identical payload bytes with fresh authorized signature, nonce,
-    and envelope ID; verify content deduplication prevents counting a second independent witness.
+    Retained legacy opaque-box check only. It uses nonce/envelope-ID fields that
+    local-v1 does not carry and is not acceptance evidence for TEST-D2-031.
+    The signed local-v1 all-node case remains NOT_RUN under plan version 1.2.
     """
     verifier, obs_privkey, obs_identity, _, _, temporal = _setup_test_env()
     payload = b"event:file_write|target:/tmp/shared_log"
