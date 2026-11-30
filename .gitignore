@@ -151,6 +151,9 @@ showtime/.state/
 
 # 12. Local Consolidated Archive & Ephemeral QA/Trial Outputs
 /archive/
+/docs/final-report/
+/docs/project-state/presentations/
+/docs/project-state/K-ARGUS-Demo-Study-Guide.md
 docs/architecture-gap-and-evolution/display-layer/verification/2026-11-24-*/
 docs/architecture-gap-and-evolution/display-layer/verification/2026-11-25-*/
 docs/architecture-gap-and-evolution/display-layer/verification/2026-11-29-*/
