@@ -167,31 +167,32 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
 }
 .ax-op { color: var(--cobalt); font-weight: 700; }
 
-/* Deep carbon contrast strip — Proof & Axioms separated cleanly from subtle warm paper */
+/* Seamless editorial proof strip directly on warm paper — crisp hairlines, zero dark slab */
 .proof-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  background: #111216;
-  border: 1px solid #111216;
-  border-radius: 6px;
-  overflow: hidden;
-  box-shadow: 0 18px 40px -24px rgba(17, 18, 22, 0.45);
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
 }
 .proof-cell {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 16px 16px;
-  border-right: 1px solid rgba(255, 255, 255, 0.1);
-  color: #f8fafc;
+  padding: 18px 18px 16px 0;
+  margin-right: 18px;
+  border-right: 1px solid var(--line);
+  color: var(--ink);
   min-width: 0;
   position: relative;
-  transition: background 180ms ease;
+  transition: color 160ms ease, background 160ms ease;
 }
-.proof-cell:last-child { border-right: 0; }
-.proof-cell:hover { background: #1c2233; text-decoration: none; }
-.proof-cell strong { font-size: 20px; font-weight: 700; color: #ffffff; letter-spacing: -0.02em; }
-.proof-cell span { font-size: 12px; color: #b8bfcc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proof-cell:not(:first-child) { padding-left: 4px; }
+.proof-cell:last-child { border-right: 0; margin-right: 0; padding-right: 0; }
+.proof-cell:hover { text-decoration: none; }
+.proof-cell:hover strong { color: var(--cobalt); }
+.proof-cell strong { font-size: 22px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; transition: color 160ms ease; }
+.proof-cell span { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Scroll-linked hairline reading progress + nav spy */
 .read-progress {
@@ -218,55 +219,55 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
   background: var(--cobalt);
 }
 
-/* Intentional dark engineering terminal & colophon anchor */
+/* Harmonious paper-toned code block & colophon footer */
 .repro-box {
-  background: #111216;
-  border: 1px solid #262936;
+  background: var(--plate);
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   overflow: hidden;
-  box-shadow: 0 20px 44px -26px rgba(17, 18, 22, 0.5);
 }
 .repro-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 14px;
-  background: #181a22;
-  border-bottom: 1px solid #262936;
+  padding: 10px 16px;
+  background: var(--tint);
+  border-bottom: 1px solid var(--line);
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--ink-2);
   gap: 8px;
   flex-wrap: wrap;
 }
-.repro-head strong { color: #ffffff; }
-.repro-head .t-btn { background: #262936; color: #f8fafc; border-color: #3f4457; }
-.repro-head .t-btn:hover { background: var(--cobalt); border-color: var(--cobalt); color: #ffffff; }
+.repro-head strong { color: var(--ink); }
+.repro-head .t-btn { background: var(--plate); color: var(--ink); border-color: var(--line-strong); }
+.repro-head .t-btn:hover { background: var(--ink); border-color: var(--ink); color: var(--plate); }
 .repro-pre {
   margin: 0;
   padding: 16px 18px;
   font-size: 13px;
   line-height: 1.78;
-  color: #e2e8f0;
+  color: var(--ink);
+  background: #fdfcf9;
   overflow-x: auto;
 }
 
 .colophon {
-  border-top: 1px solid #262936;
+  border-top: 1px solid var(--line);
   padding: 24px 0 34px;
-  background: #111216;
+  background: var(--tint);
 }
 .colophon-inner {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   font-size: 12px;
-  color: #b8bfcc;
+  color: var(--ink-2);
   flex-wrap: wrap;
 }
-.colophon-inner strong { color: #ffffff; }
+.colophon-inner strong { color: var(--ink); }
 .colophon-links { display: flex; gap: 16px; flex-wrap: wrap; }
-.colophon-links a { color: #cbd5e1; }
-.colophon-links a:hover { color: #93c5fd; }
+.colophon-links a { color: var(--ink-2); }
+.colophon-links a:hover { color: var(--cobalt); }
 
 /* Animated SVG bus dashes & subtle tactile motion */
 @keyframes busDash {
@@ -318,7 +319,7 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
   pointer-events: none;
   opacity: 0;
   transition: opacity 200ms ease;
-  background: radial-gradient(220px circle at var(--mx) var(--my), rgba(96, 165, 250, 0.16), transparent 65%);
+  background: radial-gradient(180px circle at var(--mx) var(--my), rgba(29, 78, 216, 0.06), transparent 65%);
 }
 .proof-cell:hover::after { opacity: 1; }
 #latencyBar {
@@ -780,7 +781,8 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
   .plate-split, .slab-layout, .chart-grid, .gallery-grid { grid-template-columns: 1fr; }
   .envelope-stage, .slab-stack, .chart-card { border-right: 0; border-bottom: 1px solid var(--line); }
   .proof-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .proof-cell { border-bottom: 1px solid var(--line); }
+  .proof-cell { border-bottom: 1px solid var(--line); margin-right: 0; padding: 14px 12px 14px 0; }
+  .proof-cell:nth-child(2n) { border-right: 0; }
   .pp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pp-cell { border-bottom: 1px solid var(--line); }
   .phi-bar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
