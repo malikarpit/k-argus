@@ -1307,7 +1307,10 @@ mod relay_hop_tests {
     fn parse_relay_hop_count_handles_direct_legacy_and_explicit_hops() {
         assert_eq!(parse_relay_hop_count("trace-001").unwrap(), 0);
         assert_eq!(parse_relay_hop_count("msg-1-relay").unwrap(), 1);
-        assert_eq!(parse_relay_hop_count(&format_relay_trace_id("msg-1", 3)).unwrap(), 3);
+        assert_eq!(
+            parse_relay_hop_count(&format_relay_trace_id("msg-1", 3)).unwrap(),
+            3
+        );
         assert!(parse_relay_hop_count("msg-1-relay;hop=abc").is_err());
         assert!(parse_relay_hop_count("msg-1-relay;hop=1;hop=2").is_err());
     }

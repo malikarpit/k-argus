@@ -297,8 +297,7 @@ pub fn load_bytes_at(
             freeze_metadata.as_slice() == [expected_freeze.as_str()] && lease_metadata.is_empty()
         }
         _ => {
-            (freeze_metadata.as_slice() == [expected_freeze.as_str()]
-                && lease_metadata.is_empty())
+            (freeze_metadata.as_slice() == [expected_freeze.as_str()] && lease_metadata.is_empty())
                 || (lease_metadata.as_slice() == [expected_lease.as_str()]
                     && freeze_metadata.is_empty())
         }
@@ -1101,9 +1100,13 @@ mod tests {
             // prepare_bundle_at must also preserve and accept each M3 action.
             bundle["certificate"]["certificate_hash"] = "".into();
             bundle["certificate"]["supporting_evidence_digest"] = "".into();
-            let prepared =
-                prepare_bundle_at(&serde_json::to_vec(&bundle).unwrap(), "boot-test", NOW, WALL)
-                    .expect("prepare_bundle_at must succeed for M3 action");
+            let prepared = prepare_bundle_at(
+                &serde_json::to_vec(&bundle).unwrap(),
+                "boot-test",
+                NOW,
+                WALL,
+            )
+            .expect("prepare_bundle_at must succeed for M3 action");
             assert!(load_bytes_at(&prepared, "boot-test", NOW, WALL).is_ok());
         }
 

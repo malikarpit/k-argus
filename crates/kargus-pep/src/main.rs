@@ -681,14 +681,17 @@ mod owner_proxy_tests {
             handle_node_proxy_client, PepAdmissionProfile, PepPipelineWorker,
             DEFAULT_BPF_LSM_MAP_PIN_PATH,
         };
-        use kargus_common::{CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome};
+        use kargus_common::{
+            CapabilityEnvelope, CapabilityToken, ContainmentActionType, ExecutionOutcome,
+        };
         use kargus_pep::BpfLsmActuator;
         use prost::Message;
         use std::io::Read;
         use std::os::unix::fs::PermissionsExt;
         use std::path::Path;
 
-        let dir = std::env::temp_dir().join(format!("kargus-node-proxy-local-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("kargus-node-proxy-local-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -730,7 +733,9 @@ mod owner_proxy_tests {
 
         // Without local_auth_configured, CgroupFreeze must fail closed locally without dialing owner.
         let (proxy_stream, mut caller) = UnixStream::pair().unwrap();
-        caller.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+        caller
+            .write_all(&(frame.len() as u32).to_be_bytes())
+            .unwrap();
         caller.write_all(&frame).unwrap();
         let err = handle_node_proxy_client(
             proxy_stream,
@@ -746,7 +751,9 @@ mod owner_proxy_tests {
         // With local_auth_configured, CgroupFreeze is routed to local_worker (not owner_socket!)
         // and emits a PEP outcome frame (RejectedSignatureInvalid for unsigned test envelope).
         let (proxy_stream, mut caller) = UnixStream::pair().unwrap();
-        caller.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
+        caller
+            .write_all(&(frame.len() as u32).to_be_bytes())
+            .unwrap();
         caller.write_all(&frame).unwrap();
         handle_node_proxy_client(
             proxy_stream,
@@ -1076,7 +1083,8 @@ fn forward_undo_action_for(token: &CapabilityToken) -> Option<ContainmentActionT
 fn is_journaled_undo_action(token: &CapabilityToken) -> bool {
     matches!(
         token.action_type(),
-        ContainmentActionType::ActionTypeCgroupThaw | ContainmentActionType::ActionTypeBpfLsmRelease
+        ContainmentActionType::ActionTypeCgroupThaw
+            | ContainmentActionType::ActionTypeBpfLsmRelease
     ) || (token.action_type() == ContainmentActionType::ActionTypeNetworkRelease
         && token.target_resource.is_empty())
 }
@@ -1292,7 +1300,14 @@ fn handle_client(
     }
 
     let decoded = decode_client_request(&payload)?;
-    execute_decoded_pep_request(&mut stream, worker, cgroup_root, peer, owner_binding, decoded)
+    execute_decoded_pep_request(
+        &mut stream,
+        worker,
+        cgroup_root,
+        peer,
+        owner_binding,
+        decoded,
+    )
 }
 
 fn peer_credentials(stream: &UnixStream) -> io::Result<PeerCredentials> {
@@ -1490,14 +1505,11 @@ fn handle_node_proxy_client(
                         let mut nonce = [0u8; 16];
                         nonce.copy_from_slice(&resp_payload);
                         if let Ok(now_boot) = kargus_common::try_boottime_now_ns() {
-                            let challenge = kargus_common::clock::TargetChallenge::new(
-                                nonce, now_boot, 2000,
-                            );
-                            let _ = worker.pending_challenges.insert_with_client(
-                                nonce,
-                                challenge,
-                                peer.uid,
-                            );
+                            let challenge =
+                                kargus_common::clock::TargetChallenge::new(nonce, now_boot, 2000);
+                            let _ = worker
+                                .pending_challenges
+                                .insert_with_client(nonce, challenge, peer.uid);
                         }
                     }
                 }

@@ -471,7 +471,8 @@ mod tests {
             validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "").is_ok()
         );
         assert!(
-            validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "   ").is_err()
+            validate_resource_scope(ContainmentActionType::ActionTypeNetworkRelease, "   ")
+                .is_err()
         );
 
         // Root cgroup thaw must reject

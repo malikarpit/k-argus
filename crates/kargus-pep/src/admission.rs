@@ -810,7 +810,14 @@ mod tests {
                 5000,
             )
             .expect("minting empty-resource NetworkRelease must succeed");
-        let _ = (&token.authorized_undo_action, &ParameterBounds::default(), &FreshnessEpochs::default(), &ValidityWindow::default(), &SignatureEntry::default(), &auth_sk.sign(b"x"));
+        let _ = (
+            &token.authorized_undo_action,
+            &ParameterBounds::default(),
+            &FreshnessEpochs::default(),
+            &ValidityWindow::default(),
+            &SignatureEntry::default(),
+            &auth_sk.sign(b"x"),
+        );
         let dpop = kargus_auth::presenter::sign_dpop(&pres_sk, &envelope.payload, 1_000_000_500);
         let mut tracker = crate::replay::SlidingBitmaskReplayTracker::new(1);
 
@@ -844,12 +851,26 @@ mod tests {
             require_consequence_certificate: false,
         };
         assert_eq!(
-            evaluate_admission(&envelope, &token, Some(&dpop), Some(&pres_pk), &mut tracker, &ctx),
+            evaluate_admission(
+                &envelope,
+                &token,
+                Some(&dpop),
+                Some(&pres_pk),
+                &mut tracker,
+                &ctx
+            ),
             ExecutionOutcome::RejectedLocalInvariantVeto
         );
         ctx.allow_network_release = true;
         assert_eq!(
-            evaluate_admission(&envelope, &token, Some(&dpop), Some(&pres_pk), &mut tracker, &ctx),
+            evaluate_admission(
+                &envelope,
+                &token,
+                Some(&dpop),
+                Some(&pres_pk),
+                &mut tracker,
+                &ctx
+            ),
             ExecutionOutcome::DryRunAdmitted
         );
     }

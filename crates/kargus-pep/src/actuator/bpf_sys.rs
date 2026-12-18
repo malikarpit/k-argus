@@ -591,7 +591,7 @@ pub fn bpf_link_create_xdp(prog_fd: RawFd, ifindex: u32) -> io::Result<OwnedFd> 
 
 #[cfg(test)]
 mod bpf_link_info_layout_tests {
-    use super::{BPF_ATTACH_TYPE_LSM_MAC, BpfLinkInfo};
+    use super::{BpfLinkInfo, BPF_ATTACH_TYPE_LSM_MAC};
     use std::mem::{align_of, offset_of, size_of};
 
     #[test]

@@ -67,7 +67,13 @@ impl ConflictDomainLockTable {
 
     /// Reserve a domain whose signed order is checked in the durable replay store.
     pub(crate) fn reserve_durable_domain(&self, domain: &str) -> Result<(), &'static str> {
-        if self.state.write().unwrap().active_locks.insert(domain.to_string()) {
+        if self
+            .state
+            .write()
+            .unwrap()
+            .active_locks
+            .insert(domain.to_string())
+        {
             Ok(())
         } else {
             Err(ERR_CONFLICT_CONCURRENT)

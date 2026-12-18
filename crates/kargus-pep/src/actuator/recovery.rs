@@ -781,12 +781,11 @@ impl CgroupRecoverySupervisor {
                 continue;
             }
             if lease.admitted_action == ContainmentActionType::ActionTypeCgroupFreeze as i32 {
-                let handle_res = handle_resolver(&lease.cgroup_path, lease.cgroup_id).and_then(
-                    |handle| {
+                let handle_res =
+                    handle_resolver(&lease.cgroup_path, lease.cgroup_id).and_then(|handle| {
                         Self::verify_cgroup_handle_identity(&handle, lease.cgroup_id)?;
                         Ok(handle)
-                    },
-                );
+                    });
                 match handle_res {
                     Ok(handle) => match Self::thaw_owned_scope(&handle, timeout) {
                         Ok(ThawOutcome::FullyThawed) => {

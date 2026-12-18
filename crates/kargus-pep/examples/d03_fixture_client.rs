@@ -70,13 +70,13 @@ fn main() {
 mod linux {
     use ed25519_dalek::SigningKey;
     use kargus_auth::{
-        CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet,
         build_execution_request, compute_consequence_certificate_hash,
         presenter::{present_capability_with_receipt, request_target_challenge},
+        CapabilityMinter, PersistentTargetSequenceStore, PolicyEngine, PolicyRuleSet,
     };
     use kargus_common::{
-        ActionProposalObject, ContainmentActionType, ExecutionOutcome, ProcessAnchor,
-        parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns,
+        parse_uuid_to_bytes, try_monotonic_now_ns, try_wall_clock_now_ns, ActionProposalObject,
+        ContainmentActionType, ExecutionOutcome, ProcessAnchor,
     };
     use serde::Deserialize;
     use std::error::Error;
@@ -143,7 +143,11 @@ mod linux {
     }
 
     fn require(ok: bool, detail: &'static str) -> Result<(), Box<dyn Error>> {
-        if ok { Ok(()) } else { Err(detail.into()) }
+        if ok {
+            Ok(())
+        } else {
+            Err(detail.into())
+        }
     }
 
     fn valid_run_id(value: &str) -> bool {
@@ -504,9 +508,7 @@ mod linux {
             action_type: action as i32,
             estimated_availability_impact: 0.01,
             estimated_security_benefit: 0.95,
-            supporting_evidence_ids: vec![
-                "SCENARIO-BASIS: disposable D03 fixture only".to_string(),
-            ],
+            supporting_evidence_ids: vec!["SCENARIO-BASIS: disposable D03 fixture only".to_string()],
             consequence_certificate_hash: String::new(),
             proposal_time_ns: now,
             analytical_model_version: "d03-map-owner-fixture-v1".to_string(),
@@ -819,7 +821,7 @@ mod linux {
 
     #[cfg(test)]
     mod remote_witness_tests {
-        use super::{Config, parse_remote_witness};
+        use super::{parse_remote_witness, Config};
         use std::path::PathBuf;
 
         fn config() -> Config {
@@ -881,36 +883,30 @@ mod linux {
         fn rejects_local_boot_run_mismatch_and_non_child_targets() {
             let mut value = valid_witness();
             let raw = serde_json::to_vec(&value).unwrap();
-            assert!(
-                parse_remote_witness(
-                    &raw,
-                    "aaaaaaaa-0000-4000-8000-000000000001",
-                    &config(),
-                    "bbbbbbbb-0000-4000-8000-000000000002",
-                )
-                .is_err()
-            );
-            assert!(
-                parse_remote_witness(
-                    &raw,
-                    "aaaaaaaa-0000-4000-8000-000000000009",
-                    &config(),
-                    "cccccccc-0000-4000-8000-000000000003",
-                )
-                .is_err()
-            );
+            assert!(parse_remote_witness(
+                &raw,
+                "aaaaaaaa-0000-4000-8000-000000000001",
+                &config(),
+                "bbbbbbbb-0000-4000-8000-000000000002",
+            )
+            .is_err());
+            assert!(parse_remote_witness(
+                &raw,
+                "aaaaaaaa-0000-4000-8000-000000000009",
+                &config(),
+                "cccccccc-0000-4000-8000-000000000003",
+            )
+            .is_err());
             value["target_cgroup_path"] =
                 serde_json::json!("kargus-d2-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
             let raw = serde_json::to_vec(&value).unwrap();
-            assert!(
-                parse_remote_witness(
-                    &raw,
-                    "aaaaaaaa-0000-4000-8000-000000000001",
-                    &config(),
-                    "cccccccc-0000-4000-8000-000000000003",
-                )
-                .is_err()
-            );
+            assert!(parse_remote_witness(
+                &raw,
+                "aaaaaaaa-0000-4000-8000-000000000001",
+                &config(),
+                "cccccccc-0000-4000-8000-000000000003",
+            )
+            .is_err());
         }
     }
 

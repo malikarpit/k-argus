@@ -158,15 +158,17 @@ fn test_signed_conflict_order_survives_reopen_and_process_replacement() {
     );
     let mint = |proposal: &ActionProposalObject, nonce: &str| {
         let mut sequences = PersistentTargetSequenceStore::open(authority_dir.path()).unwrap();
-        minter.mint_capability_with_persistent_sequence(
-            proposal,
-            "spiffe://kargus/enforcer/node-1",
-            &presenter.verifying_key().to_bytes(),
-            &mut sequences,
-            nonce,
-            1_000_000_500,
-            1500,
-        ).unwrap()
+        minter
+            .mint_capability_with_persistent_sequence(
+                proposal,
+                "spiffe://kargus/enforcer/node-1",
+                &presenter.verifying_key().to_bytes(),
+                &mut sequences,
+                nonce,
+                1_000_000_500,
+                1500,
+            )
+            .unwrap()
     };
     let block = create_valid_proposal(ContainmentActionType::ActionTypeBpfLsmBlock, "");
     let mut release = create_valid_proposal(ContainmentActionType::ActionTypeBpfLsmRelease, "");
@@ -174,8 +176,14 @@ fn test_signed_conflict_order_survives_reopen_and_process_replacement() {
     let (first, first_envelope) = mint(&block, "00000000-0000-4000-8000-000000000001");
     let (second, _) = mint(&release, "00000000-0000-4000-8000-000000000002");
     assert_eq!(first.epochs, second.epochs);
-    assert_eq!((first.target_sequence_number, second.target_sequence_number), (1, 1));
-    assert_eq!((first.conflict_domain_fence, second.conflict_domain_fence), (1, 2));
+    assert_eq!(
+        (first.target_sequence_number, second.target_sequence_number),
+        (1, 1)
+    );
+    assert_eq!(
+        (first.conflict_domain_fence, second.conflict_domain_fence),
+        (1, 2)
+    );
 
     let key = conflict_domain_key(&TEST_BOOT_BYTES_A, 24576, "");
     let sibling = conflict_domain_key(&TEST_BOOT_BYTES_A, 24577, "");
@@ -185,7 +193,14 @@ fn test_signed_conflict_order_survives_reopen_and_process_replacement() {
         tampered.conflict_domain_fence += 1;
         let context = create_test_context(&authority_public, 1_000_000_500);
         assert_eq!(
-            evaluate_admission(&first_envelope, &tampered, None, None, &mut target, &context),
+            evaluate_admission(
+                &first_envelope,
+                &tampered,
+                None,
+                None,
+                &mut target,
+                &context
+            ),
             ExecutionOutcome::RejectedSignatureInvalid,
         );
         assert_eq!(target.conflict_domain_watermark(&key), None);

@@ -205,7 +205,10 @@ impl CapabilityMinter {
         )
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Capability signing binds explicit sequence, fence, presenter, and lease inputs")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Capability signing binds explicit sequence, fence, presenter, and lease inputs"
+    )]
     fn mint(
         &self,
         proposal: &ActionProposalObject,
