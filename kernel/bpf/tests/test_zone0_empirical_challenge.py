@@ -50,7 +50,7 @@ class Zone0EmpiricalChallengeTests(unittest.TestCase):
 typedef uint8_t  __u8;
 typedef uint16_t __u16;
 typedef uint32_t __u32;
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 
 #ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
@@ -330,7 +330,7 @@ int main(void) {
 #include <assert.h>
 #include <stdatomic.h>
 
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 typedef uint32_t __u32;
 
 #define NUM_PRODUCERS 8
@@ -603,7 +603,7 @@ int main(void) {
 #define KARGUS_HOST_SYNTAX_CHECK 1
 
 typedef uint32_t __u32;
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 

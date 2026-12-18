@@ -748,9 +748,9 @@ fn boottime_ns() -> io::Result<u64> {
         if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        return Ok((ts.tv_sec as u64)
+        Ok((ts.tv_sec as u64)
             .saturating_mul(1_000_000_000)
-            .saturating_add(ts.tv_nsec as u64));
+            .saturating_add(ts.tv_nsec as u64))
     }
     #[cfg(not(target_os = "linux"))]
     Err(invalid("live basis requires Linux BOOTTIME"))

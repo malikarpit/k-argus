@@ -605,7 +605,7 @@ int main(void) {
 #pragma once
 #include <stdint.h>
 typedef uint32_t __u32;
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 #define SEC(name)
@@ -631,7 +631,7 @@ static inline uint16_t bpf_ntohs(uint16_t val) { return ((val & 0xFF) << 8) | ((
 #pragma once
 #include <stdint.h>
 typedef uint32_t __u32;
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 

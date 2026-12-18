@@ -111,7 +111,7 @@ class Zone0RemediationTests(unittest.TestCase):
 #define KARGUS_HOST_SYNTAX_CHECK 1
 
 typedef uint32_t __u32;
-typedef uint64_t __u64;
+typedef unsigned long long __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 
