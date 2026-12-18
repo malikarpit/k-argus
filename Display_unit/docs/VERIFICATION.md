@@ -6,7 +6,7 @@ The pinned debug package stalled in instruction page-fault reclaim before listen
 
 The mesh now disables transparent huge pages for its Linux process before Tokio starts. A fresh internal ARM64 candidate replaced only that executable in the optimized package. In an isolated Ubuntu 26.04.1 guest, it kept the shipped 12 MiB `MemoryHigh`, 16 MiB `MemoryMax` and 10% CPU quota. The old journal and archive hashes matched across the reboot. A new signed observation received an Accepted ACK. Independent verification joined the exact signed frame to the durable WAL, assessor archive and both checkpoints on the actual console API. The new service invocation returned an empty receipt sample before the observation arrived.
 
-The first successful guest used a RAM-backed disk. A second clean lifecycle with the exact same candidate passed on host-backed storage, matching the failure controls. Across 35 post-reboot samples per run, current cgroup usage peaked at 6,819,840 bytes on RAM-backed storage and 6,799,360 bytes on host-backed storage. Both samples reported zero `MemoryHigh` events, direct scans and OOM kills. CPU throttling still occurred. The internal package combines retained ARM64 artifacts with the rebuilt mesh. Release qualification, fleet behavior and formal performance testing remain open. [ARM64 cold-boot evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-mesh-cold-boot-pressure.json)
+The first successful guest used a RAM-backed disk. A second clean lifecycle with the exact same candidate passed on host-backed storage, matching the failure controls. Across 35 post-reboot samples per run, current cgroup usage peaked at 6,819,840 bytes on RAM-backed storage and 6,799,360 bytes on host-backed storage. Both samples reported zero `MemoryHigh` events, direct scans and OOM kills. CPU throttling still occurred. The internal package combines retained ARM64 artifacts with the rebuilt mesh. Release qualification, fleet behavior and formal performance testing remain open. ARM64 cold-boot evidence (archived internal verification capture)
 
 ## ARM64 persistent package and reboot · 22 November 2026
 
@@ -14,7 +14,7 @@ The historical ARM64 package contained Mach-O executables and predated the recei
 
 Before reboot, the actual console API displayed both receiver checkpoints for one benign synthetic observation. The sender accepted the transport ACK. Independent readback matched the exact receiver journal frame and assessor archive. The kernel boot identity changed across a stop and boot cycle. The package remained installed, the enabled mesh unit started automatically, the prior WAL and archive hashes matched, and the unprivileged API returned an empty feed for the new invocation.
 
-The second observation completed mutual TLS and stalled before a transport ACK. There was no new custody record. Two mesh workers were in `mem_cgroup_handle_over_high` and the mesh cgroup held 13,602,816 bytes against the shipped 12 MiB `MemoryHigh` and 16 MiB `MemoryMax`. Memory pressure and CPU throttling were observed during the stall. The cause remains open. Service limits stayed at their shipped values. The sender and services were stopped, test private keys were removed, and the disposable guest was retained in the stopped state. [ARM64 package and reboot evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-package-reboot.json)
+The second observation completed mutual TLS and stalled before a transport ACK. There was no new custody record. Two mesh workers were in `mem_cgroup_handle_over_high` and the mesh cgroup held 13,602,816 bytes against the shipped 12 MiB `MemoryHigh` and 16 MiB `MemoryMax`. Memory pressure and CPU throttling were observed during the stall. The cause remains open. Service limits stayed at their shipped values. The sender and services were stopped, test private keys were removed, and the disposable guest was retained in the stopped state. ARM64 package and reboot evidence (archived internal verification capture)
 
 ## Shipped mesh unit startup and restart on ARM64 · 22 November 2026
 
@@ -22,7 +22,7 @@ The ARM64 guest ran the byte-identical shipped mesh unit and the pinned native b
 
 Two distinct benign synthetic observations received authenticated transport ACKs. The independent verifier matched each DSSE signature, exact receiver journal frame and committed assessor request. Restart kept the same durable state directory and created a new PID and systemd invocation. The unprivileged API returned two receipt checkpoints for the first frame, an empty sample for the new invocation while the old sample was still within its time-to-live, and two checkpoints for the new frame. The API withdrew the feed when the service stopped and returned offline when the guest stopped.
 
-Chrome replayed the five captured API responses at 320 px and confirmed the old digest disappeared, the new digest appeared and the retained index stayed available. Cleanup initially found private assessor housekeeping files in the test runtime directory. Ownership and listener readback verified they belonged to the stopped test process before removal. The standard paths and runtime account were restored, and both ARM64 guests were stopped. Persistent packaging, reboot and fleet behavior were outside this check. [Shipped unit restart evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-shipped-mesh-restart.json)
+Chrome replayed the five captured API responses at 320 px and confirmed the old digest disappeared, the new digest appeared and the retained index stayed available. Cleanup initially found private assessor housekeeping files in the test runtime directory. Ownership and listener readback verified they belonged to the stopped test process before removal. The standard paths and runtime account were restored, and both ARM64 guests were stopped. Persistent packaging, reboot and fleet behavior were outside this check. Shipped unit restart evidence (archived internal verification capture)
 
 ## Live mesh receipt feed on ARM64 · 22 November 2026
 
@@ -30,13 +30,13 @@ Evidence displays three checkpoint types from the local mesh service. A peer ACK
 
 The mesh service publishes an allowlisted JSON sample about every two seconds in a dedicated runtime directory. The collector checks file ownership, rejects symlinks and binds the snapshot to the active mesh PID and systemd invocation. The API expires each checkpoint after 30 seconds and withdraws an expired or unavailable source. A sample holds up to 16 checkpoints and can omit earlier or contended observations. The retained Evidence index remains available offline.
 
-A two-kernel ARM64 trace matched six sampled frame digests across all three checkpoints to raw Accepted ACKs, the receiver journal, assessor archives and KMR2 receipts. The controlled workload marker also passed the durable custody oracle. Its receiver display rows were outside the bounded sample. Both guest configurations were restored and both guests stopped. A separate ARM64 loopback run delivered the receiver's live custody and assessor receipt to the actual console API as an unprivileged collector. Chrome replayed that API sample and verified both row and source expiry at 320 px. [Scoped live receipt evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-live-mesh-receipts.json)
+A two-kernel ARM64 trace matched six sampled frame digests across all three checkpoints to raw Accepted ACKs, the receiver journal, assessor archives and KMR2 receipts. The controlled workload marker also passed the durable custody oracle. Its receiver display rows were outside the bounded sample. Both guest configurations were restored and both guests stopped. A separate ARM64 loopback run delivered the receiver's live custody and assessor receipt to the actual console API as an unprivileged collector. Chrome replayed that API sample and verified both row and source expiry at 320 px. Scoped live receipt evidence (archived internal verification capture)
 
 ## ARM64 kernel observation across two guests · 22 November 2026
 
 One verified `/usr/bin/sleep` execution observation crossed from kargus-demo to kargus-vm through mutually authenticated TLS 1.3 over local SSH forwards. Both guests ran AArch64 Linux with distinct boot identities. The test used the pinned ARM64 artifacts from D10/M2. The sender ran the observer, assessor and mesh processes. The receiver ran the assessor and mesh processes.
 
-The independent verifier bound the original observer-signed DSSE envelope to the outbound frame and raw Accepted peer ACK. It matched the exact frame in the receiver journal to the assessor's committed archive and the raw KMR2 Retained receipt. The verification selected the bounded workload marker by its process identity and signature. Incidental observations were outside this join. [Cross-kernel ARM64 custody evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-cross-kernel-custody.json)
+The independent verifier bound the original observer-signed DSSE envelope to the outbound frame and raw Accepted peer ACK. It matched the exact frame in the receiver journal to the assessor's committed archive and the raw KMR2 Retained receipt. The verification selected the bounded workload marker by its process identity and signature. Incidental observations were outside this join. Cross-kernel ARM64 custody evidence (archived internal verification capture)
 
 The Evidence index now opens the fresh trace at `#/evidence/path/arm64-a-to-b` in both entry points. The workbench shows the signed observation, peer ACK, mesh custody and assessor receipt as separate steps. The route labels the capture as retained and shows remote graph projection as unverified. The sampled live inspector still has no receipt feed, and its API returned offline after guest shutdown.
 
@@ -48,7 +48,7 @@ One synthetic V1 execution observation crossed a mutually authenticated TLS 1.3 
 
 The native sender validated an Accepted ACK bound to the exact message ID and sequence dot. The offline verifier checked the DSSE signature with OpenSSL, reconstructed the assessor request from the committed receiver journal, and matched it byte for byte to the assessor archive after shutdown. The receiver recorded Downstream Owned and captured a KMR2 Retained receipt with the same work ID and request digest. The admitted observation carried zero local action authority.
 
-The single ACK round trip was 48.655 ms against the 2 ms target. The run provides no performance qualification. Live kernel observation, graph projection, a second kernel, a persistent installation, and ingestion of this trace by the console API remain open. Both guests were stopped after the temporary paths and listener were verified absent. [ARM64 custody evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-peer-assessor-custody.json)
+The single ACK round trip was 48.655 ms against the 2 ms target. The run provides no performance qualification. Live kernel observation, graph projection, a second kernel, a persistent installation, and ingestion of this trace by the console API remain open. Both guests were stopped after the temporary paths and listener were verified absent. ARM64 custody evidence (archived internal verification capture)
 
 ## ARM64 mesh, authority and PEP listener ownership · 22 November 2026
 
@@ -62,7 +62,7 @@ Three checksum-verified ARM64 binaries from the retained local build were staged
 
 The independent namespace-aware socket inventory saw exactly one matching listener for each path. Each sample showed an active service in the actual console inspection response. The shared runtime directory was 0750, so the collector reported all three paths under that directory as unavailable while the selected service ran. The collector did not infer listener ownership or peer authentication from filesystem metadata.
 
-Initial cleanup stopped the services and removed the binaries, but five macOS archive metadata files remained in the temporary directory. A brief second boot removed those exact files and verified the temporary paths, credentials and units were absent. All five expected endpoints were absent after cleanup. Both Lima guests stopped normally. [Scoped ARM64 evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-mesh-authority-pep-listeners.json)
+Initial cleanup stopped the services and removed the binaries, but five macOS archive metadata files remained in the temporary directory. A brief second boot removed those exact files and verified the temporary paths, credentials and units were absent. All five expected endpoints were absent after cleanup. Both Lima guests stopped normally. Scoped ARM64 evidence (archived internal verification capture)
 
 Together with the separate assessor pass, all five socket owners have been verified in scoped runs. Durable installation, concurrent operation, mTLS peer authentication and live application receipts remain unverified.
 
@@ -72,7 +72,7 @@ The normal AArch64 Linux 6.8.0-149-generic guest ran a checksum-matched assessor
 
 The independent kernel inventory found one listener at each assessor path, obs.sock and mesh.sock. Both matched the same systemd main PID and cgroup. The process UID matched the owner of both socket files. The files used mode 0660 and the directory used mode 0750. The unprivileged collector reported both paths as unavailable, rather than absent. Chrome agreed with the actual console API, showing two unavailable paths and three absent paths. No active peer or delivery result was inferred.
 
-The temporary stage was stopped and its files were removed. The last cleanup command returned an error when attempting to reset failure state for an unloaded unit. Independent readback then found the original assessor unit loaded, disabled, inactive and without a main PID, with all five paths absent. Both Lima guests were stopped at the end, and the offline API withdrew all endpoint readings. [Scoped ownership evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-assessor-listener-ownership.json)
+The temporary stage was stopped and its files were removed. The last cleanup command returned an error when attempting to reset failure state for an unloaded unit. Independent readback then found the original assessor unit loaded, disabled, inactive and without a main PID, with all five paths absent. Both Lima guests were stopped at the end, and the offline API withdrew all endpoint readings. Scoped ownership evidence (archived internal verification capture)
 
 This pass verifies the two assessor listeners for the temporary stack. Durable installation and the authority, mesh gateway, and PEP listener checks remain open. No peer sessions or receipts were exercised.
 
@@ -80,13 +80,13 @@ This pass verifies the two assessor listeners for the temporary stack. Durable i
 
 The existing kargus-demo guest booted normally on AArch64 Linux 6.8.0-149-generic. The kernel listener inventory and file metadata showed all five configured paths absent. systemd loaded only the assessor among the expected socket owners. Its temporary startup failed before spawning the process because the installed unit requires /etc/kargus/kargus-assess.env, which was absent. The assessor binary and desired-state file were also absent. The authority, target PEP and mesh service units were missing.
 
-The real console API reported the assessor as failed and all five paths as absent. Chrome displayed the same five states without intercepting the API response and kept live peer coverage unavailable. After shutdown, the API returned offline and omitted current socket readings. Both Lima guests were stopped at the end of the check. [Normal-boot evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-installed-endpoints.json)
+The real console API reported the assessor as failed and all five paths as absent. Chrome displayed the same five states without intercepting the API response and kept live peer coverage unavailable. After shutdown, the API returned offline and omitted current socket readings. Both Lima guests were stopped at the end of the check. Normal-boot evidence (archived internal verification capture)
 
 Positive listener ownership remains blocked by the installed stack. Verification requires the intended build, configuration and service units on the ARM64 guest. Peer authentication and live receipts require their own observations.
 
 ## ARM64 Linux endpoint collector · 22 November 2026
 
-The exact guest collector passed on AArch64 Linux 6.8.0-147-generic under UID 65534. A 512 MiB diagnostic VM booted the retained kernel directly with the existing disk attached read-only and no network devices or shared directories. The guest mounted the ext4 root read-only without journal replay and mounted /run as tmpfs. Both the guest and host launcher exited zero. Lima reported both normal guests stopped afterward. Disk metadata and control-file fingerprints matched before and after. The init shell logged a missing early /dev/null before mounting devtmpfs. The test then ran and powered off normally. [Scoped ARM64 evidence](../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-endpoint-collector.json)
+The exact guest collector passed on AArch64 Linux 6.8.0-147-generic under UID 65534. A 512 MiB diagnostic VM booted the retained kernel directly with the existing disk attached read-only and no network devices or shared directories. The guest mounted the ext4 root read-only without journal replay and mounted /run as tmpfs. Both the guest and host launcher exited zero. Lima reported both normal guests stopped afterward. Disk metadata and control-file fingerprints matched before and after. The init shell logged a missing early /dev/null before mounting devtmpfs. The test then ran and powered off normally. Scoped ARM64 evidence (archived internal verification capture)
 
 | Scenario | Result |
 | --- | --- |
@@ -442,7 +442,7 @@ The server uses fixed arguments, a two-second cache, one in-flight sample, five 
 | Is audit history complete and intact? | Accepted packet provenance in the recorded view | Cursor continuity, retention, gap and audit checkpoint verification |
 | Are resources and latency within budget? | Current service memory accounting and cumulative CPU time when present | Pressure, configured guardrails, whole-node metrics, event loss and verified latency windows |
 
-Authoritative source detail and future envelope requirements are in [File 13](../../docs/architecture-gap-and-evolution/13_OPERATOR_CONSOLE_AND_DISPLAY_LAYER_SPECIFICATION.md). Kernel attachment and event loss remain unknown even when a daemon is running. There is no all-clear or incident count derived from missing data. D27 qualification remains open.
+Authoritative source detail and future envelope requirements are in File 13 (archived internal verification capture). Kernel attachment and event loss remain unknown even when a daemon is running. There is no all-clear or incident count derived from missing data. D27 qualification remains open.
 
 ### What was exercised
 
@@ -523,9 +523,9 @@ Saved verification screenshots: `dashboard_light.png`, `dashboard_dark.png`, `tr
 ## Known verification gaps
 
 - The **modular development app** was not navigated through Playwright/Chromium on HTTP due to an environment-level navigation restriction; successful local HTTP response and source/standalone checks were recorded instead.
-- Test fixture results do not certify K-mesh runtime correctness, production Linux kernel behavior, cryptographic signature validity, mTLS connectivity, policy admission, or performance at 5,000 nodes.
+- Test fixture results do not certify K-ARGUS runtime correctness, production Linux kernel behavior, cryptographic signature validity, mTLS connectivity, policy admission, or performance at 5,000 nodes.
 - WCAG compliance, exhaustive browser compatibility and assistive-tech testing were **not** performed.
-- The original private Sites deployment was not re-opened or exported during this handover, so no source diff or feature parity claim is possible.
+- This standalone frontend is maintained directly under `Display_unit/app/` with SHA-256 manifest verification.
 
 ## Manual acceptance on user's Mac
 

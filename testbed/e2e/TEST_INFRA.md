@@ -1,7 +1,7 @@
 # K-ARGUS End-to-End (E2E) Test Infrastructure Specification
 
 **Document ID:** `TEST-INFRA-2026-01`  
-**Classification:** 🔒 PROPRIETARY & CONFIDENTIAL — K-ARGUS Test Architecture  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — K-ARGUS Test Architecture  
 **Release Target:** K-ARGUS v1.0.0 Production Hardening & E2E Validation  
 **Location:** `.agents/teamwork/test_writer_e2e_1/TEST_INFRA.md` & `testbed/e2e/TEST_INFRA.md`
 

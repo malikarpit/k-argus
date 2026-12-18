@@ -11,7 +11,7 @@ Its full SHA-256 fingerprint of the **raw 32-byte public key** is:
 `dist/provenance-attestation.json` and `dist/release.pub` are preserved historical
 evidence under that identity. They cannot establish release authorship. Their
 pre-change hashes and validation results are recorded in
-[the F01 report](../../docs/project-state/f01-release-signing-remediation.md).
+the F01 release-signing remediation record.
 Removing the source constant does not erase its recoverability from Git history.
 
 ## Provision and enroll before production signing

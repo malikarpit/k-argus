@@ -1,7 +1,7 @@
 # Formal Research Adjudication Report: Problem 11 (Distributed Failure and Partition Campaign)
 
 **Document Version:** `1.0.0-SEALED`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Evaluation Date:** `2026-10-10T18:20:26Z`  
 **Governing Phase:** `ENG-13` (Maturity Increment `Post-MVP: Research & Release`)  
 **Governing Invariants:** `INV-P11-01` through `INV-P11-12`  

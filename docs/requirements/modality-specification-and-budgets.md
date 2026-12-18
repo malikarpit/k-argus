@@ -1,6 +1,6 @@
 # K-ARGUS Modality Specification & Collection Budget Allocation
 
-**Classification & Status:** 🔒 **PROPRIETARY & CONFIDENTIAL** — Canonical Technical Contract (`v1.0.0-C05-B01`).  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — Canonical Technical Contract (`v1.0.0-C05-B01`).  
 **Phase & Roadmap Alignment:** `C05 — Add observation modalities as complete slices` (`C05-B01`).  
 **Controlling Architecture Decision Records:** `ADR-0003`, `ADR-0004`, `ADR-0006`, `ADR-0010`, `ADR-0015`, `ADR-0017`, `ADR-0025`.  
 **Invariants Bound:** `INV-E01`, `INV-E03`, `INV-E07`, `P6.7`, `P6.8`, `ADR-0017`, `ADR-0020`.

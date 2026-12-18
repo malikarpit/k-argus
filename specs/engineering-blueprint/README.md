@@ -3,7 +3,7 @@
 **Purpose:** Turn the existing K-ARGUS architecture and research specifications into a buildable, testable, debuggable, high-performance Linux-first system without silently resolving open design decisions.
 
 **Plan version:** `0.2.0-ULTIMATE-CONTENDER`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Created:** 2026-10-09  
 **Status:** Canonical Engineering Plan & Competitive Enhancement Architecture  
 **Working project name:** K-ARGUS

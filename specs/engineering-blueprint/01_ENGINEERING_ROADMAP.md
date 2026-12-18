@@ -1,7 +1,7 @@
 # K-ARGUS Engineering Roadmap
 
 **Document Version:** `2.0.0-CANONICAL`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Status:** Master execution plan — dependency-ordered phases, batches, exit gates, and maturity increments.  
 **Planning Method:** Dependency-ordered phases and batches with observable exit gates rather than calendar promises.  
 **Rule:** No phase advances solely because its code compiles; each gate requires the specified observable evidence.  

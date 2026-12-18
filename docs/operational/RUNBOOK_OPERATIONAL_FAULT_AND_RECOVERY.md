@@ -1,6 +1,6 @@
 # K-ARGUS Operational Fault, Containment & Recovery Runbook
 
-**Document Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — Canonical Operations Runbook  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — Canonical Operations Runbook  
 **Target Systems:** K-ARGUS v0.4.0 Production Deployments  
 **Governing Standard:** ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0015, ADR-0017, ADR-0020, ADR-0024  
 **Primary Operators:** Site Reliability Engineers (SRE), Security Operations Center (SOC), Kernel Engineers  

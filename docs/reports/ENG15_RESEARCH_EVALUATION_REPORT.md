@@ -1,7 +1,7 @@
 # Phase ENG-15 Research Evaluation & Gate 5 Pilot Adjudication Report
 
 **Document ID:** `DOC-REP-ENG15-GATE5-ADJUDICATION-v1.0`  
-**Classification & Status:** 🔒 **PROPRIETARY & CONFIDENTIAL** — Canonical Research Evaluation Report  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — Canonical Research Evaluation Report  
 **Phase:** `ENG-15` (Research Evaluation & Gate 5 Campaign Authorization, Batches `ENG-15-B02`, `B04`, `B05`)  
 **Principal Architect & Engineering Lead:** **Arpit**  
 **Evaluation Date:** October 11, 2026  

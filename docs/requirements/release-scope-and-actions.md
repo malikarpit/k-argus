@@ -2,7 +2,7 @@
 
 **Document Version:** `1.0.0-CANONICAL`  
 **Status:** Canonical Release Scope & Admissible Action Specification (`C00-B04` / `ENG-00-B04`).  
-**Classification:** 🔒 PROPRIETARY & CONFIDENTIAL.  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation.  
 **Governing Standard:** Section 9 Batch `C00-B04` of [`12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md`](../architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md) and [`03_DECISION_REGISTER.md`](../../specs/engineering-blueprint/03_DECISION_REGISTER.md).
 
 ---

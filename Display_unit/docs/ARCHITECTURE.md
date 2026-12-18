@@ -1,61 +1,55 @@
-# Frontend architecture and K-ARGUS security boundaries
+# Frontend Architecture & K-ARGUS Security Boundaries
 
-## Visual modules
-
-```text
-src/main.js                 DOM boot, action event delegation, playback scheduler
-   └── state.js             one app state object; pure transition(state, action)
-   └── views.js             workbench layout, themes, navigation
-         ├── graph.js       stable fixed synthetic mesh, 4 cutaway patterns, node internals
-         ├── trace.js       typed evidence relay and local receipt animation
-         ├── operations.js  fleet/region/assurance records
-         ├── inspector.js   selected object, provenance limits, time-filtered audit
-         └── timeline.js    shared clock and event jumps
-   └── lifecycle.js         capability/veto/admitted/committed/effect states at cursor
-   └── fixtures.js          Synthetic replay data
-   └── inspection-contract.js  Fixed service scope, typed snapshot and freshness checks
-   └── live.js              System status, service inventory and visibility gaps
-```
-
-The normal console reads the loopback `GET /api/v1/inspection` endpoint. The host reads Lima lifecycle and selected properties from guest systemd. When the guest runs, the same unprivileged collector also reads the fixed guest path `/sys/kernel/security/lsm` in parallel with the systemd query. A complete, parseable list yields a boolean `bpfLsm` membership result. An unreadable or malformed list yields an unknown result. The two queries can fail independently. Earlier version-1 responses without this optional field remain valid. Hook attachment and loss require their own sources. The collector publishes bounded, allowlisted values. No credentials, raw journals, effect controls, or remote endpoints are exposed by the collector. Recorded evidence and replay use bundled data in separate views. The standalone preview has network connections disabled.
-
-## Source / trust boundaries for future real integrations
+## Visual Modules
 
 ```text
-Linux Z0 eBPF observations
-         ↓ (bounded kernel sensor)
-Rust Z1 observation broker → DSSE evidence → Z1 authenticated mesh
-         ↓                                 (remote observation only)
-C++ Z2 assessment / proposal (no actuation rights)
-         ↓
-Rust Z3A scoped capability issuance
-         ↓
-Rust Z3E target-local independent admission or veto
-         ↓ (only if admitted)
-Kernel policy commit → independently recorded effect
-
-       APPROVED SANITIZED READ-ONLY PROJECTION (NOT IMPLEMENTED)
-                             ↓
-                    Browser workbench
+app/src/main.js             DOM boot, action event delegation, playback scheduler
+   ├── state.js             Single immutable app state; pure transition(state, action)
+   ├── views.js             Workbench layout, light/dark themes, navigation
+   │     ├── graph.js       10-node mesh schematic, 4 cutaway lenses, node internals
+   │     ├── trace.js       Typed evidence relay and local trust-boundary trace theater
+   │     ├── operations.js  Fleet, region, and peacetime assurance records
+   │     ├── inspector.js   Selected entity, provenance limits, time-filtered audit
+   │     └── timeline.js    Shared forensic clock and event jumps
+   ├── lifecycle.js         Time-aware capability / admission / veto / commit state
+   ├── fixtures.js          Clearly labeled synthetic replay dataset
+   ├── inspection-contract.js  Fixed service scope, typed snapshot & freshness checks
+   └── live.js              Local collector status, service inventory, visibility gaps
 ```
 
-The display-layer exporter must be a separate least-privilege, unprivileged service that presents **read-only, bounded, redacted** observations. No private signing keys, agent control endpoints or raw kernel sockets may be exposed through this app.
+When served locally via `npm run dev`, the console reads loopback `GET /api/v1/inspection`. The unprivileged collector queries allowlisted systemd properties and reads `/sys/kernel/security/lsm` in parallel when a local Linux guest is running. A complete, parseable list yields a boolean `bpfLsm` membership flag; an unreadable or malformed list yields `unknown`. No credentials, raw journals, actuation controls, or remote endpoints are exposed. Recorded evidence and synthetic replay live in separate, explicitly labeled workspaces, and `ONE_CLICK_PREVIEW.html` disables all network fetches.
 
-### Four graph lenses are not interchangeable
+## Four-Zone Read-Only Projection Boundary
 
-- **Peering:** authenticated logical relationship; stable topology in this reconstruction.
-- **Workload:** source-local attempt observations, not established network flows.
-- **Evidence:** signed data provenance and a bounded, synthetic relay sequence.
-- **Authority:** proposal, scoped capability, independent local PEP admission, commit and observed effect.
+```text
+Zone 0  Linux eBPF LSM / XDP probes (bounded 64B cache-line ring buffer)
+   ↓
+Zone 1  Rust kargus-obs & kargus-mesh (5-tuple anchor, DSSE Ed25519, SPIFFE mTLS)
+   ↓
+Zone 2  C++20 kargus-assess (unprivileged causal DAG & zero-authority proposals O4)
+   ↓
+Zone 3A Rust kargus-auth (independent policy check & leased capability O5)
+   ↓
+Zone 3E Rust kargus-pep (target-local Phi_admit admission or veto + BLAKE3 audit O6)
+   ↓
+   ───  Read-Only Sanitized Projection (zero keys, zero actuation sockets)  ───
+   ↓
+Display_unit Browser Workbench
+```
 
-For production fidelity, different link families should eventually use separate graph semantic types and non-interchangeable tooltips. Current 10-node schematic is strictly illustrative.
+Any production display-layer exporter must remain a separate, least-privilege, unprivileged service exposing **read-only, bounded, redacted** projections only.
 
-## State and timing
+### Four Non-Interchangeable Graph Lenses
 
-`state.time` is a selected sample UTC timestamp. `lifecycleAt()` derives the highest supportable action state at that time. The fixture expires capability authority after 30 seconds, but this sample ends before expiry; the renderer makes no continuous renewal claim. Use source clock domain, uncertainty and provenance when integrating real records.
+- **Peering:** Authenticated logical mesh topology (stable node coordinates across lenses).
+- **Workload:** Source-local execution/connection attempts—never extrapolated into unverified remote flows.
+- **Evidence:** Signed DSSE provenance and bounded evidence relay hops.
+- **Authority:** Proposal (`O4`), scoped capability (`O5`), independent target-local PEP admission/veto, and audit receipt (`O6`).
 
-`traceStep` models the nine steps of one synthetic admitted path; `path='veto'` truncates it at stage 7 (0-index 6) and never renders commit/effect.
+## State & Time Semantics
 
-## Data / source truth
+`state.time` tracks a selected UTC timestamp. `lifecycleAt()` derives the highest supportable action state at that instant without retroactive assumptions. In Trace Theater, `traceStep` models the nine steps of an admitted path; `path='veto'` terminates cleanly at stage 7 (0-index 6) and never renders a kernel commit or effect claim.
 
-The existing K-mesh proposed schema is in `docs/architecture-gap-and-evolution/display-layer/display-envelope.schema.json` in the owner's private repository (observed blob SHA `db8a9326c51149a579ae7c784f60004db43300f6` during handover). It is **proposed**, not a production authority wire contract. The compatibility example in `app/fixtures/` is illustrative and is not a negotiated adapter contract.
+## Display Envelope Compatibility
+
+`app/fixtures/display-envelope.example.json` illustrates the proposed read-only `display-envelope` v1 shape documented in [`CONTRACT_MAPPING.md`](CONTRACT_MAPPING.md). It is a synthetic schema reference, not a production authority wire contract.

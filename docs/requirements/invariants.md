@@ -2,7 +2,7 @@
 
 **Document Version:** `2.1.0-REVALIDATING`
 **Status:** PARTIAL crosswalk; C00-B03 REOPENED. No complete invariant coverage or runtime proof.
-**Classification:** PROPRIETARY & CONFIDENTIAL.
+**License & Status:** Apache-2.0 — Public Open-Source Documentation.
 **Scope:** C00-B01-R01 / ENG-00-B01 and ENG-00-B03. Canonical definitions govern; accepted ADRs govern only decisions they close.
 
 ## 1. Evidence and category rules

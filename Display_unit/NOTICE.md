@@ -1,7 +1,8 @@
-# Ownership and source notices
+# Provenance & Asset Notices (`Display_unit`)
 
-This handover is intended for the user's private K-ARGUS development workflow. No license is inferred for the separately hosted original ChatGPT Sites source or for the owner's private K-mesh repository. No external library/source code, externally licensed fonts, tokens, credentials, or runtime APIs were copied into this reconstruction.
+`Display_unit` is part of the **K-ARGUS** open-source project and is licensed under the **Apache License 2.0** (see [`../LICENSE`](../LICENSE)).
 
-`reference/previous-sites-node-internals.jpg` is an earlier screenshot of the separately hosted visual prototype, provided in the conversation for visual comparison; it is **not** a screenshot of a verified deployment of the reconstruction. The four PNG images at the package root are generated local verification captures of the reconstruction.
-
-The original Sites app remains separate and is not modified by this archive. The display-envelope example is a synthetic structural reference based on the *proposed* v1 schema from the user's own K-mesh repository, not a claim of implementation acceptance.
+- **Zero Third-Party Runtime Dependencies:** All frontend HTML, CSS, JavaScript, SVG graphics, and test suites under `Display_unit/app/` are original, self-contained modules with no external third-party runtime libraries, bundled fonts, or telemetry SDKs.
+- **Verification Screenshots:** The PNG screenshots at the root of `Display_unit/` (`dashboard_dark.png`, `dashboard_light.png`, `dashboard_mobile.png`, `trace_theater_light.png`, `LOCAL_PREVIEW_dark.png`, `LOCAL_PREVIEW_light.png`) are local renders of this workbench.
+- **Historical Visual Reference:** `reference/previous-sites-node-internals.jpg` is an archived visual design reference kept strictly for layout comparison; it does not represent a live security deployment.
+- **Synthetic & Recorded Fixtures:** `app/fixtures/display-envelope.example.json` and `app/src/fixtures.js` are synthetic structural examples for offline/replay testing and do not represent live cluster telemetry or production wire acceptance.

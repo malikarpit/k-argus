@@ -1,7 +1,7 @@
 # K-ARGUS Architecture Decision Register (ADR)
 
 **Document Version:** `2.1.0-CANONICAL`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Status:** Canonical Repository Architecture Decision Register  
 **Purpose:** Prevent expensive architecture ambiguity from being resolved accidentally in code. This document records the complete historical context, rationale, exact decision, timeline, and resulting changes for every architectural, cryptographic, trust, systems, and research decision taken across the K-ARGUS repository.  
 **Related Documents:** [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md), [`02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md), [`AGENTS.md`](../../AGENTS.md), [`specs/core-problems/README.md`](../core-problems/README.md), [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](../archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md)
@@ -89,7 +89,7 @@ The codebase originated under exploratory codenames (`PROJECT-CODENAME`, `k-mesh
 2. *Monorepo under `/Users/arpit/projects/k-mesh`:* Single canonical repository containing foundation docs, blueprint, core mathematical specs, wire contracts, kernel code, and daemons. (Accepted).
 
 #### Explicit Decision Taken
-The repository is formally consolidated under `/Users/arpit/projects/k-mesh` with the canonical project name **K-ARGUS** (Knowledge-Centric Autonomous Resilient Governance & Unified Security). All code and documentation adhere to the centralized operating contract in [`AGENTS.md`](../../AGENTS.md). The license is maintained as proprietary and confidential pending formal release.
+The project uses the canonical public name **K-ARGUS** (Knowledge-Centric Autonomous Resilient Governance & Unified Security) and is published under the **Apache License 2.0**.
 
 #### Effects & Changes Produced
 - Consolidated all specifications into `Docs/` and `specs/core-problems/`.

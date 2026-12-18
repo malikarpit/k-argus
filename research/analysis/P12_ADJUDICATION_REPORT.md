@@ -1,7 +1,7 @@
 # Formal Research Adjudication Report: Problem 12 (Performance, Overhead, and Scalability Campaign)
 
 **Document Version:** `1.0.0-SEALED`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Evaluation Date:** `2026-10-10T19:27:34Z`  
 **Governing Phase:** `ENG-14` (Week 2 Capstone Gate: Performance & Scalability)  
 **Governing Invariants:** `INV-P12-01` through `INV-P12-16`  

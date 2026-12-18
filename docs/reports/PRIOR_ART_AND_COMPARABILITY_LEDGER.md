@@ -1,7 +1,7 @@
 # Prior-Art & Comparability Ledger: Literature Review, SOTA Deconstruction, and Fairness Evaluation Worksheets (Phase ENG-15-B01)
 
 **Document Version:** `1.0.0-CANONICAL-LEDGER`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL** — K-ARGUS Core Architecture Specification  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — K-ARGUS Core Architecture Specification  
 **Status:** Authoritative Research Ledger for Phase `ENG-15` (Empirical Research Capstone — Day 15)  
 **Principal Architect & Engineering Lead:** **Arpit**  
 **Governing Architecture Decision Records (ADRs):**  

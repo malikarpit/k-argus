@@ -1,7 +1,7 @@
 # K-ARGUS Canonical Technology Stack & Architecture Map
 
 **Document Version:** `1.0.0-CANONICAL`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Status:** Authoritative Repository Technology Architecture Specification  
 **Governing ADRs:** ADR-0002 (Zone 2 Language Compartmentalization Gate), ADR-0003 (Linux & BPF Toolchain), ADR-0004 (Contract Schemas), ADR-0005 (Cryptographic Primitives), ADR-0006 (IPC & Transport), ADR-0007 (Process Isolation), ADR-0014 (DAG Engine), ADR-0015 (eBPF LSM Fast Paths).
 

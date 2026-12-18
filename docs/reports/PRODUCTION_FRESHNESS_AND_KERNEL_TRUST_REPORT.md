@@ -1,7 +1,7 @@
 # K-ARGUS / K-MESH — Production Hardening & Architectural Specification Report
 ## Cross-Host Freshness, Durable Replay Lifecycle & Kernel Enforcement Trust Chain
 
-**Classification:** PROPRIETARY & CONFIDENTIAL — Architectural Oversight & Code Specification  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — Architectural Oversight & Code Specification  
 **Document ID:** `DOC-REP-PROD-HARD-2026-10`  
 **Target Systems:** K-ARGUS Linux Node Daemon (`kargus-node`), K-MESH Consensus Gateway (`kargus-mesh`), PEP Actuators (`kargus-pep`)  
 **Baseline Git Commit:** [`3ec0cce`](../../crates/kargus-mesh/src/transport.rs) on branch `main`  

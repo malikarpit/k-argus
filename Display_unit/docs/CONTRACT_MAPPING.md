@@ -1,43 +1,43 @@
-# K-mesh display-envelope compatibility notes
+# K-ARGUS Display-Envelope v1 Compatibility Notes
 
-The private K-mesh repository exposes a **proposed**, non-authoritative, read-only display envelope schema under `docs/architecture-gap-and-evolution/display-layer/display-envelope.schema.json`, observed blob SHA `db8a9326c51149a579ae7c784f60004db43300f6`.
+`app/fixtures/display-envelope.example.json` is a synthetic structural reference illustrating a proposed read-only `display-envelope` v1 projection for `Display_unit`. It is **not** a compiled Protobuf message, a live observation export, or a production authority wire contract.
 
-The `app/fixtures/display-envelope.example.json` file is a synthetic shape example. It is **not a compiled Protobuf message, not an exported live observation, and not proof of validated schema negotiation**.
+## Proposed Envelope Fields & UI Invariants
 
-| Proposed envelope field | Visual responsibility | Rule before integration |
-|---|---|---|
-| `schema_version` | Decoder/compatibility | Reject or visibly mark unsupported versions |
-| `mode` | Synthetic/replay/live badge | Never silently promote fixture or replay to live |
-| `record_id` | Stable UI identity | Scope adequately; do not join on naked PID |
-| `source.{node_id,component,generation,clock_domain}` | Source identity and timeline | Retain boot/generation; honor distinct clock domains |
-| `source_time_ns`, `sampled_at`, `received_at` | Clock alignment and freshness | Preserve origin, receive and uncertainty; no inferred synchronized ordering |
-| `availability` | Source support | Wire/internal/proposed/unavailable are not equal |
-| `origin` | Claim provenance | Configured, observed, derived and inferred must remain distinct |
-| `quality` | Known good/stale/gap states | Keep unavailable, redacted, disconnected, partial, query failed, etc. visibly distinct |
-| `complete`, `hidden_count_decimal`, `cursor` | Pagination, bounded counts | Show truncation and hidden counts; never assume complete from an empty page |
-| `correlation.*` | O0 kernel observation, O1 local record, O2 signed evidence, O3 assessment, O4 proposal, O5 capability and O6 result | Unknown joins must be disabled rather than guessed |
-| `summary.{kind,title,status,...}` | Compact cards and inspector | Labels must reflect the actual producing contract |
+| Envelope Field | Visual Responsibility | Integration Rule |
+| :--- | :--- | :--- |
+| `schema_version` | Decoder / compatibility | Reject or visibly mark unsupported versions |
+| `mode` | Live / recorded / demo / replay badge | Never silently promote fixture or replay data to live |
+| `record_id` | Stable UI identity | Scope explicitly; never join records on naked PID |
+| `source.{node_id,component,generation,clock_domain}` | Source identity & timeline | Retain boot/generation; honor distinct clock domains |
+| `source_time_ns`, `sampled_at`, `received_at` | Clock alignment & freshness | Preserve origin, receive, and uncertainty; never invent global sync |
+| `availability` | Source support status | Keep wire, internal, proposed, and unavailable visibly distinct |
+| `origin` | Claim provenance | Separate configured, observed, derived, and inferred values |
+| `quality` | Freshness & telemetry gaps | Keep unavailable, redacted, disconnected, partial, and failed states explicit |
+| `complete`, `hidden_count_decimal`, `cursor` | Bounded pagination | Surface truncation and hidden counts; never treat an empty page as all-clear |
+| `correlation.*` | `O1`–`O6` pipeline links | Disable unknown joins rather than guessing relationships |
+| `summary.{kind,title,status,...}` | Compact cards & inspector | Labels must match the exact producing contract |
 
-## Wire taxonomy and UI semantics
+## Wire Taxonomy & Anti-False-Claim Rules
 
-| UI object | Authoritative source sought | Example false claim to reject |
-|---|---|---|
-| Process lineage | Source-local observation and canonical process anchor | Remote peer evidence proving local parent/child process link |
-| Socket attempt | Source-local hook evidence | `connect()` implies established connection or transferred bytes |
-| Evidence relay | DSSE object and peer receipt | Signed message means authorized action |
-| Action proposal | Zone 2 assessment | Proposal means policy approval |
-| Capability issuance | Zone 3A signed capability | Issuance means admitted on target |
-| Local decision | Zone 3E audit | Admitted implies committed |
-| Kernel commit | Verified target write receipt | Commit implies independent effect observed |
-| Effect observation | Separate effect/oracle record | No alerts means enforcement was effective |
+| UI Object | Authoritative Source | False Claim Explicitly Rejected |
+| :--- | :--- | :--- |
+| **Process lineage** | Source-local observation & 5-tuple anchor | Remote peer evidence proving local parent/child ancestry |
+| **Socket attempt** | Source-local LSM hook evidence | `connect()` implying an established session or transferred bytes |
+| **Evidence relay** | DSSE envelope & peer receipt | Signed message implying execution authorization |
+| **Action proposal** | Zone 2 (`kargus-assess`) proposal `O4` | Proposal implying policy approval |
+| **Capability issuance** | Zone 3A (`kargus-auth`) signed token `O5` | Issuance implying admission on target |
+| **Local decision** | Zone 3E (`kargus-pep`) audit `O6` | Admission implying kernel commit succeeded |
+| **Kernel commit** | Verified target actuation receipt | Commit implying independent downstream effect |
+| **Effect observation** | Independent oracle / post-state check | Absence of alerts implying containment worked |
 
-## Data adapter plan (not implemented)
+## Planned Read-Only Adapter Sketch
 
+```text
+readonlyExporter.query({ mode, scope, cursor, limit, until })
+  -> validated sanitized display-envelope v1
+  -> mapper preserving quality, provenance, and clock domains
+  -> bounded view models for fleet, node, edge, trace, and evidence inspector
 ```
-readonlyExporter.query({mode,scope,cursor,limit,until})
-    -> validated sanitized display-envelope v1 or later
-    -> mapper with quality + provenance + clock-domain preservation
-    -> bounded view models for fleet, node, edge, trace and evidence inspector
-```
 
-Any actual query API, transport binding, limits and authentication must be reviewed in the K-mesh repository; the signature above is a **design sketch**, not a deployed endpoint or promise.
+Any concrete query transport, pagination limits, and authentication bindings remain governed by the K-ARGUS protocol contracts under [`../../proto/kargus/v1/`](../../proto/kargus/v1/) and [`../../docs/reference/protocols.md`](../../docs/reference/protocols.md).

@@ -1,7 +1,7 @@
 # K-ARGUS / K-MESH — Architectural & Engineering Specification Report
 ## Real Single-Node Vertical Slice & Distributed Conflict-Aware Pipeline
 
-**Classification:** PROPRIETARY & CONFIDENTIAL — Architectural Oversight & Production Specification  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation — Architectural Oversight & Production Specification  
 **Document ID:** `DOC-REP-SLICE-DIST-2026-10`  
 **Target Systems:** K-ARGUS Kernel Probes (`kernel/bpf`), Ingestion Broker (`kargus-obs`), Analytical Core (`services/kargus-assess`), Authority Minter (`kargus-auth`), Target PEP (`kargus-pep`), Distributed Mesh Gateway (`kargus-mesh`), Drift Reconciler (`kargus-drift`)  
 **Baseline Git Commit:** [`3ec0cce`](../../crates/kargus-mesh/src/transport.rs) on branch `main`  

@@ -1,6 +1,6 @@
 # K-ARGUS Kernel BPF Subsystem (Zone 0)
 
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Role:** In-kernel Linux Security Module (LSM) hooks and lock-free event streaming.  
 **Prerequisites:** Linux kernel >= 5.15 LTS compiled with `CONFIG_BPF_LSM=y`, `CONFIG_BPF_SYSCALL=y`, and `CONFIG_DEBUG_INFO_BTF=y`.
 

@@ -1,7 +1,7 @@
 # K-ARGUS Repository Architecture
 
 **Document Version:** `2.0.0-ULTIMATE-CONTENDER`  
-**Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
+**License & Status:** Apache-2.0 — Public Open-Source Documentation  
 **Status:** Canonical Target Architecture, Trust Domain Separation, Process Topology & Crate Layout  
 **Primary Mandate:** High-performance systems architecture engineered for microsecond datapaths ($L_{E2E} \le 10\text{ ms}$), minimal resource footprint ($\le 32\text{ MB}$ RAM, $\le 0.5\%$ CPU), uncompromising 4-zone trust boundaries, and zero telemetry exfiltration.  
 **Related Documents:** [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`03_DECISION_REGISTER.md`](03_DECISION_REGISTER.md), [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`specs/core-problems/README.md`](../core-problems/README.md)
@@ -316,7 +316,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.82.0"
-license = "Proprietary"
+license = "Apache-2.0"
 authors = ["K-ARGUS Core Team"]
 repository = "https://github.com/k-mesh/k-argus"
 
