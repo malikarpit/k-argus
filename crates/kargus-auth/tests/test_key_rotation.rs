@@ -7,7 +7,7 @@ use kargus_auth::rotation::KeyRotationManager;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[test]
 fn test_concurrent_zero_downtime_key_rotation() {
@@ -106,7 +106,15 @@ fn test_concurrent_zero_downtime_key_rotation() {
         *ring_holder.write().unwrap() = mgr.export_public_key_ring();
     }
 
-    thread::sleep(Duration::from_millis(250));
+    // Keep the drill running for at least 250ms post-rotation and until the target
+    // volume of 500 verified tokens is reached (bounded by a 10s ceiling for debug CI VMs).
+    let post_rotation_start = Instant::now();
+    while post_rotation_start.elapsed() < Duration::from_millis(250)
+        || (total_admitted.load(Ordering::Relaxed) < 500
+            && post_rotation_start.elapsed() < Duration::from_secs(10))
+    {
+        thread::sleep(Duration::from_millis(25));
+    }
 
     // Stop workers and join threads
     stop_signal.store(true, Ordering::SeqCst);
