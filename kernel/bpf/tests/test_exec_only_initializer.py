@@ -252,7 +252,7 @@ class ExecOnlyInitializerTests(unittest.TestCase):
         source = root / "oracle.c"
         source.write_text(HARNESS)
         cls.binary = root / "oracle"
-        command = [CLANG, "-std=c11", "-D__linux__", "-Wall", "-Wextra", "-Werror",
+        command = [CLANG, "-std=c11", "-D_GNU_SOURCE", "-D__linux__", "-Wall", "-Wextra", "-Werror",
                    "-I" + str(root), "-I" + str(ROOT / "crates/kargus-ebpf/src/c"),
                    "-DSHIM_SOURCE=" + json.dumps(str(ROOT / "crates/kargus-ebpf/src/c/bpf_shim.c")),
                    str(source), "-o", str(cls.binary)]

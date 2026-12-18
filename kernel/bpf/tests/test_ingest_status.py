@@ -165,7 +165,7 @@ class IngestStatus(unittest.TestCase):
         cls.root=Path(cls.tmp.name);(cls.root/'bpf').mkdir()
         (cls.root/'bpf/libbpf.h').write_text(HEADER);(cls.root/'bpf/bpf.h').write_text('#include "libbpf.h"\n')
         (cls.root/'driver.c').write_text(C_SOURCE.replace('SHIM_PATH',str(ROOT/'crates/kargus-ebpf/src/c/bpf_shim.c')))
-        bounded(['/usr/bin/clang','-shared','-fPIC','-D__linux__','-std=c11','-Wall','-Wextra','-Werror','-I',str(cls.root),str(cls.root/'driver.c'),'-o',str(cls.root/'status.dylib')],ROOT)
+        bounded(['/usr/bin/clang','-shared','-fPIC','-D_GNU_SOURCE','-D__linux__','-std=c11','-Wall','-Wextra','-Werror','-I',str(cls.root),str(cls.root/'driver.c'),'-o',str(cls.root/'status.dylib')],ROOT)
         cls.lib=ctypes.CDLL(str(cls.root/'status.dylib'));cls.lib.status_context.argtypes=[ctypes.c_int];cls.lib.status_context.restype=ctypes.c_void_p
         cls.lib.kargus_bpf_get_drops.argtypes=[ctypes.c_void_p];cls.lib.kargus_bpf_get_drops.restype=ctypes.c_ulonglong
         cls.checked=getattr(cls.lib,'kargus_bpf_get_drops_checked',None)

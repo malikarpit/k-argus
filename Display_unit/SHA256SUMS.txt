@@ -79,7 +79,7 @@ f43a15f09c1fc6e377fdc70ce4198a7b9172657cbe36239268e5212218de0b84  ./app/tests/br
 94ff2f433cbfb6286aab31e8556a5b98afc812217c342371b74a22126a779d22  ./app/tests/display-unit.browser.mjs
 fca10f36d46ed575026af04b9147c5133456764475e618190eb549d06deb0de7  ./app/tests/enterprise-cdp.mjs
 c6b98fdcab5f403cf8e724470f8e35e0c633b97458d4462e47a73b73426ac833  ./app/tests/fixture.test.mjs
-5bcbdf1957f375012697772d85f82e6d3bf30c4ec370a91c2b7f2b6db6d1c784  ./app/tests/guest-telemetry.test.mjs
+c44710855ed51b6268e943324b39ae7c3699fa35eda6b8fb24bb9a1840e847fb  ./app/tests/guest-telemetry.test.mjs
 420254c62019e36e8de862965d336acd1cceaa99c175326ac1f7f3a76218112b  ./app/tests/inspection.test.mjs
 750763f709f4d795110f90a30d8c7087d89e2008b4ce081dab7ac22e87135e38  ./app/tests/inspector.browser.mjs
 be99c973f899d5e4f2fd4ebfe0d32542556f7d52ecdd7b656ee6525c51cd80f3  ./app/tests/inspector.test.mjs

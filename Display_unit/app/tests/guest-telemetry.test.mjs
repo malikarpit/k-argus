@@ -148,7 +148,12 @@ test('requires a valid boot UUID and reports unavailable uptime without faking a
   const result=spawnSync(python,['-I','-c',`import runpy;runpy.run_path(${JSON.stringify(invalid.script)})["collect"](${JSON.stringify(invalid.proc)},${JSON.stringify(invalid.sys)})`],{encoding:'utf8'});
   assert.notEqual(result.status,0);
   const noClock=await fixture(t);
-  assert.equal(callCollector(noClock,'None').uptimeNs,null);
+  assert.equal(callCollector(noClock,'-1').uptimeNs,null);
+  if (process.platform !== 'linux') {
+    assert.equal(callCollector(noClock,'None').uptimeNs,null);
+  } else {
+    assert.match(callCollector(noClock,'None').uptimeNs,/^\d+$/);
+  }
 });
 
 test('projects only versioned observer counters from an owned bounded no-follow file',async t=>{

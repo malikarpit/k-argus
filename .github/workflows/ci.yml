@@ -17,6 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install system dependencies (protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+
       - name: Set up Python (for SPIFFE test cert generator)
         uses: actions/setup-python@v5
         with:
@@ -55,6 +60,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build libssl-dev
+
+      - name: Set up Rust (to build static libkargus_crypto.a)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Rust kargus-crypto static library
+        run: cargo build --release -p kargus-crypto
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -122,8 +136,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Rust (for BPF host control tests)
+      - name: Install system dependencies (clang, protoc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang protobuf-compiler
+
+      - name: Set up Rust (for BPF host control and offline signer tests)
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Fetch Cargo dependencies for offline signer test
+        run: cargo fetch --locked
 
       - name: Set up Python
         uses: actions/setup-python@v5
