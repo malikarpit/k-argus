@@ -1,14 +1,14 @@
 import gzip, hashlib, json, os, stat, sys
 from pathlib import Path
 
-ROOT = Path('/Users/arpit/projects/k-mesh')
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'docs/project-state/demo-phase-2-2026-11-02/execution/D04-M1/source-s2-inspection-guest-build-package-6'))
 sys.path.insert(0, str(ROOT/'testbed/netns'))
 import cpio_newc
 import stack_bundle
 import input_package
 
-PKG_DIR = ROOT/'demo/.state/phase2-d04-build/31d1606abd2b44caa9479a80ec97489b/input-package-31d1606abd2b44caa9479a80ec97489b'
+PKG_DIR = ROOT/'testbed/phase2/.state/phase2-d04-build/31d1606abd2b44caa9479a80ec97489b/input-package-31d1606abd2b44caa9479a80ec97489b'
 PRIVATE_ROOT = PKG_DIR.parent
 
 UPDATED_FILES = [

@@ -1,0 +1,8 @@
+KARGUS_D12_TOPOLOGY 1
+model d12-minimum-topology-v1
+process-role child-worker child
+service sink-service service:d12:sink-service
+service-endpoint sink-service expected-endpoint
+freshness-window-ns 5000000000
+topology-weight 1.0
+dependency child-worker sink-service SERIAL_CHAIN

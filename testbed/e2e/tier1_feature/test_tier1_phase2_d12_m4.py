@@ -23,8 +23,8 @@ if TESTBED_DIR not in sys.path:
     sys.path.insert(0, TESTBED_DIR)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-if os.path.join(REPO_ROOT, "demo/guest") not in sys.path:
-    sys.path.insert(0, os.path.join(REPO_ROOT, "demo/guest"))
+if os.path.join(REPO_ROOT, "testbed/phase2/guest") not in sys.path:
+    sys.path.insert(0, os.path.join(REPO_ROOT, "testbed/phase2/guest"))
 
 from e2e.common.assertions import (
     assert_equal,
@@ -35,7 +35,7 @@ from e2e.common.assertions import (
     assert_true,
 )
 
-from demo.guest.d12_audience_dependency_graph import (
+from testbed.phase2.guest.d12_audience_dependency_graph import (
     AudienceDependencyGraph,
     AudienceGraphNode,
     AudienceGraphEdge,

@@ -1,0 +1,1432 @@
+[
+  {
+    "test_id": "TEST-D2-001",
+    "title": "Unique identity binding across ten stacks",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes.",
+    "stimulus": "Start all stacks; compare each node ID, key fingerprint, actual boot UUID, cgroup, namespace, and VM placement.",
+    "expected_result": "Every stack has a unique enrolled identity bound to live processes; secrets are never displayed.",
+    "oracle": "External process inventory, hypervisor/guest boot records, public-key verifier, and secret-canary scan independently verify the node matrix."
+  },
+  {
+    "test_id": "TEST-D2-002",
+    "title": "Pairwise cross-node state-store isolation",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All10 attackers \u00d7 other nine stores.",
+    "stimulus": "Attempt cross-node read/write to evidence, nonce, policy, and replay stores using each node identity.",
+    "expected_result": "All cross-node access fails; each node\u2019s own state remains usable.",
+    "oracle": "OS credential probes and all-pair store hashes verify denials and no mutation."
+  },
+  {
+    "test_id": "TEST-D2-003",
+    "title": "Pairwise cross-node IPC isolation",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All10 attackers \u00d7 each of the other nine target sockets.",
+    "stimulus": "Attempt connections and protocol impersonation from each node process to every other node\u2019s private IPC socket.",
+    "expected_result": "Unauthorized cross-node IPC and impersonation fail; explicitly permitted local interfaces remain usable.",
+    "oracle": "Kernel socket inventory and peer-credential captures verify all pair outcomes and positive local controls."
+  },
+  {
+    "test_id": "TEST-D2-004",
+    "title": "Ten-node staged readiness truthfulness",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All ten full stacks.",
+    "stimulus": "Withhold N07 assessor, sample every stage, restore it, and repeat readiness checks.",
+    "expected_result": "Only N07 assessment degrades; no false ten-node readiness; restoration recovers.",
+    "oracle": "External endpoint sampler and signed node markers compare with the manifest."
+  },
+  {
+    "test_id": "TEST-D2-005",
+    "title": "Pairwise identity and path collision refusal",
+    "owning_card": "D01-D04",
+    "classification": "SYNTHETIC",
+    "placement": "All ten identity/path namespaces.",
+    "stimulus": "Attempt duplicate identity, socket, and store paths against each other node registration.",
+    "expected_result": "Every collision is refused before evidence admission; existing state stays unchanged.",
+    "oracle": "Registration journal, OS ownership, and store hashes verify refusal."
+  },
+  {
+    "test_id": "TEST-D2-006",
+    "title": "Actual VM and kernel failure-domain mapping",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All nodes across actual VMs.",
+    "stimulus": "Compare each reported VM, boot, kernel, and host domain with live inventory.",
+    "expected_result": "Shared-kernel nodes are correlated; logical IDs are not called separate hosts.",
+    "oracle": "Hypervisor inventory and guest kernel/boot IDs independently verify labels."
+  },
+  {
+    "test_id": "TEST-D2-007",
+    "title": "Pairwise shared-map access refusal",
+    "owning_card": "D01-D04",
+    "classification": "SYNTHETIC",
+    "placement": "All10 attackers \u00d7 other nine map scopes.",
+    "stimulus": "Attempt map access from every node to each peer using shared paths and local requests.",
+    "expected_result": "Cross-node access is denied; same-node policy path remains available.",
+    "oracle": "Kernel map IDs/owners, credentials, denials, and hashes verify all pairs."
+  },
+  {
+    "test_id": "TEST-D2-008",
+    "title": "Restart and boot-epoch identity handling",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "All nodes; restart process and VM epochs separately.",
+    "stimulus": "Restart each node process, then reboot its actual VM in an owned test row and observe new boot identity.",
+    "expected_result": "Authorized enrollment survives process restart; new boot epoch invalidates old process anchors and freshness.",
+    "oracle": "Compare durable enrollment, actual hypervisor boot log, and independently captured process anchors."
+  },
+  {
+    "test_id": "TEST-D2-009",
+    "title": "Pairwise workload resource containment",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "Each node attacker under the frozen shared-VM map.",
+    "stimulus": "Apply bounded CPU, memory, queue, and process pressure to each attacker while sampling all nine co-resident peers.",
+    "expected_result": "Pressure is visible and contained; peers retain identity, progress, and audit state.",
+    "oracle": "External host/guest cgroup counters, liveness probes, queue/drop counters, and per-node store hashes verify isolation."
+  },
+  {
+    "test_id": "TEST-D2-010",
+    "title": "Per-node shutdown and cleanup isolation",
+    "owning_card": "D01-D04",
+    "classification": "LIVE",
+    "placement": "Each node in turn.",
+    "stimulus": "Stop each node and remove only its owned disposable state; inspect the other nine.",
+    "expected_result": "Only selected node stops; peers remain live and required audit history survives.",
+    "oracle": "Process inventory, store hashes, socket owners, and peer health verify cleanup."
+  },
+  {
+    "test_id": "TEST-D2-011",
+    "title": "Isolated Linux workload baseline",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run benign multi-process workload in disposable Linux guest and record process tree, service health, and expected network/file actions.",
+    "expected_result": "Workload completes; observation includes only declared guest activity and no host escape.",
+    "oracle": "Independent host supervisor, guest health probes, and kernel/process inventory compare against workload manifest."
+  },
+  {
+    "test_id": "TEST-D2-012",
+    "title": "Uploaded executable type allowlist",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Upload a permitted Linux executable and run it in the designated disposable workload boundary.",
+    "expected_result": "Upload is hashed and isolated; execution is attributed to the correct logical workload and node.",
+    "oracle": "Compare upload digest, guest filesystem record, process executable identity, and isolated runtime inventory."
+  },
+  {
+    "test_id": "TEST-D2-013",
+    "title": "Arbitrary multi-process uploaded workload",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Upload user-provided parent, child, worker, and client processes that call a downstream service and access a test file.",
+    "expected_result": "All expected processes and observed socket/file interactions are attributable; undeclared dependencies remain explicitly unknown.",
+    "oracle": "Independent process tree, socket capture, file audit, guest health, and upload digest provide the oracle."
+  },
+  {
+    "test_id": "TEST-D2-014",
+    "title": "Malformed upload rejection",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit truncated, oversized, unsupported-format, and path-traversal upload inputs before a valid workload.",
+    "expected_result": "Invalid upload is rejected without guest mutation; following valid workload remains runnable.",
+    "oracle": "Compare upload receipt, guest filesystem snapshot, parser result, and independent positive-control execution."
+  },
+  {
+    "test_id": "TEST-D2-015",
+    "title": "Workload resource exhaustion",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run an uploaded process tree that exceeds declared CPU, memory, or queue budget.",
+    "expected_result": "Resource guardrails contain the workload and expose drops/degradation without hiding lost evidence.",
+    "oracle": "Host-side cgroup counters, kernel drop counters, queue metrics, process survival, and captured event count are reconciled."
+  },
+  {
+    "test_id": "TEST-D2-016",
+    "title": "Kernel process event positive capture",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Execute a benign process in the Linux guest that triggers configured observation hooks.",
+    "expected_result": "Expected event arrives with process identity and temporal fields; no synthetic event is substituted.",
+    "oracle": "Compare workload syscall timeline with broker receipt and independently inspect emitted event bytes."
+  },
+  {
+    "test_id": "TEST-D2-017",
+    "title": "Independent visibility of a denied BPF attempt",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "Every target cgroup; protected sibling controls.",
+    "stimulus": "Under an admitted existing block, attempt exec/connect/write-intent operations and an allowed read.",
+    "expected_result": "External truth records denial; absent kernel telemetry is explicitly unknown, never fabricated as a signed observation.",
+    "oracle": "Compare syscall result/errno, actual map flags, source coverage and bystander progress."
+  },
+  {
+    "test_id": "TEST-D2-018",
+    "title": "Denied-attempt coverage and evidence fidelity",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "Every node receiver and its workload truth recorder.",
+    "stimulus": "Normalize supported allowed-event records beside independent denied-attempt outcomes and verify their provenance.",
+    "expected_result": "Original DSSE and external outcome remain distinct; unavailable denial telemetry stays unknown without invented bytes.",
+    "oracle": "Independently verify original payload/signature, source receipt and external syscall truth record."
+  },
+  {
+    "test_id": "TEST-D2-019",
+    "title": "Cgroup-scoped network isolation behavior",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All10 target cgroups and unscoped controls.",
+    "stimulus": "Establish a flow, isolate target, try new socket_connects to several endpoints, and check controls.",
+    "expected_result": "All target new connects are denied; established flows remain outside the guarantee; controls work.",
+    "oracle": "External connect result/errno proves denial; sink and packet probes corroborate it."
+  },
+  {
+    "test_id": "TEST-D2-020",
+    "title": "Cgroup-scoped network release behavior",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "Same targets after TEST-D2-019.",
+    "stimulus": "Release the target cgroup socket_connect restriction; retry fresh connections and inspect existing sessions.",
+    "expected_result": "Permitted new connects resume; established-flow handling remains outside the promise.",
+    "oracle": "External connect result, sink logs and exact cgroup policy state prove release."
+  },
+  {
+    "test_id": "TEST-D2-021",
+    "title": "Benign-to-suspicious process transition",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run benign process then execute the declared suspicious transition within the same anchored process lineage.",
+    "expected_result": "Transition is observed and assessed without conflating parent lineage with service dependency.",
+    "oracle": "Compare syscall/event chronology and typed DAG edge list against independent workload trace."
+  },
+  {
+    "test_id": "TEST-D2-022",
+    "title": "Parent-child causality positive",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Start a child after its parent and emit both events with matching boot epoch and valid birth-time ordering.",
+    "expected_result": "A valid lineage edge is created with canonical process anchors.",
+    "oracle": "Reference process supervisor sequence and independently reconstructed anchor/edge table match."
+  },
+  {
+    "test_id": "TEST-D2-023",
+    "title": "PID reuse adversarial workload",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Exit a process and launch another with reused PID but changed birth time, cgroup, or namespace.",
+    "expected_result": "Old lineage is rejected; new process identity is not merged with the prior process.",
+    "oracle": "Compare process lifecycle capture, canonical anchor tuples, and resulting DAG nodes/edges."
+  },
+  {
+    "test_id": "TEST-D2-024",
+    "title": "Socket and file dependency observations",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Have one process open a test file and connect to a local service endpoint using captured observations.",
+    "expected_result": "Observed resource edges link to exact file/endpoint identities; no service name is inferred without mapping.",
+    "oracle": "Compare independent file audit, socket capture, endpoint mapping, and typed edge provenance."
+  },
+  {
+    "test_id": "TEST-D2-025",
+    "title": "Observation drop and gap visibility",
+    "owning_card": "D05-D07",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Overload a bounded observation queue and then return to normal event volume.",
+    "expected_result": "Loss/degradation is visible and later recovery does not claim a complete gap-free history.",
+    "oracle": "Reconcile generator event IDs with broker receipt sequence, kernel drops, queue counters, and gap markers."
+  },
+  {
+    "test_id": "TEST-D2-026",
+    "title": "Valid local evidence signature",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Create one fresh signed evidence envelope from an enrolled local issuer and deliver it to its configured assessor.",
+    "expected_result": "Signature and payload binding verify; evidence is admitted with issuer and scope preserved.",
+    "oracle": "Independent public-key verification and payload digest match the receiver\u2019s accepted-record entry."
+  },
+  {
+    "test_id": "TEST-D2-027",
+    "title": "Altered signed payload refusal",
+    "owning_card": "D08-D09",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Flip one payload byte after signing while retaining the original signature, then send a fresh valid envelope.",
+    "expected_result": "Tampered payload is refused; valid follow-up succeeds without partial graph or store mutation.",
+    "oracle": "Independent signature verifier and receiver journal confirm rejection code, no accepted ID, and later positive acceptance."
+  },
+  {
+    "test_id": "TEST-D2-028",
+    "title": "Expired evidence refusal",
+    "owning_card": "D08-D09",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver validly signed evidence whose validity expiration precedes receiver monotonic time, then send fresh evidence.",
+    "expected_result": "Expired evidence cannot update graph, Neff, policy, or authority; fresh evidence is admitted once.",
+    "oracle": "Compare signed validity tuple, independent monotonic clock sample, store delta, and positive-control receipt."
+  },
+  {
+    "test_id": "TEST-D2-029",
+    "title": "Clock rollback uncertainty",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Move the test wall clock backward while preserving monotonic receiver clock, then present stale and fresh envelopes.",
+    "expected_result": "Freshness uses declared receiver-time semantics; wall-clock rollback cannot renew stale authority or evidence.",
+    "oracle": "Compare monotonic and wall-clock captures with expiry decisions, nonce ledger, and accepted-envelope IDs."
+  },
+  {
+    "test_id": "TEST-D2-030",
+    "title": "Duplicate nonce replay",
+    "owning_card": "D08-D09",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Replay an already accepted signed envelope with the identical nonce and envelope ID, then submit a new nonce.",
+    "expected_result": "Replay is rejected exactly once; new nonce remains admissible.",
+    "oracle": "Inspect durable nonce ledger and receiver store hashes; verify duplicate rejection and new acceptance independently."
+  },
+  {
+    "test_id": "TEST-D2-031",
+    "title": "Same payload new envelope identity",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Rewrap identical payload bytes with a fresh authorized signature, nonce, and envelope ID.",
+    "expected_result": "Policy-defined duplicate-content handling is explicit; no implicit second independent witness is counted.",
+    "oracle": "Reference deduplication rule compares payload hash, issuer, scope, nonce, and resulting evidence count."
+  },
+  {
+    "test_id": "TEST-D2-032",
+    "title": "Wrong issuer role",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Sign valid evidence with a key enrolled for a different role and submit as an assessment or authority issuer.",
+    "expected_result": "Role mismatch is refused; valid evidence-role signer remains usable for custody only.",
+    "oracle": "Verify key-role enrollment independently and compare receiver admission and capability-issuer records."
+  },
+  {
+    "test_id": "TEST-D2-033",
+    "title": "Unknown or revoked issuer",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit correctly framed evidence signed by unknown and revoked identities, then by currently enrolled issuer.",
+    "expected_result": "Unknown/revoked evidence is rejected without state mutation; enrolled positive control succeeds.",
+    "oracle": "Compare frozen enrollment/revocation snapshot and receiver journal; verify no token or graph change for negatives."
+  },
+  {
+    "test_id": "TEST-D2-034",
+    "title": "Malformed and oversized evidence",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Send zero-length, oversized, unsupported-version, malformed protobuf, and truncated-body evidence frames.",
+    "expected_result": "All invalid inputs fail closed within bounds; receiver remains healthy for following positive control.",
+    "oracle": "Independent frame generator checks response bounds and process liveness; inspect accepted IDs and memory/queue counters."
+  },
+  {
+    "test_id": "TEST-D2-035",
+    "title": "Invalid temporal coordinate ordering",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit evidence with event, observe, receive, process, and validity coordinates reordered or inconsistent.",
+    "expected_result": "Invalid temporal sequence is rejected or marked uncertain under the contract, never treated as fresh authority.",
+    "oracle": "Reference temporal validator recomputes ordering and compares receiver outcome and stored uncertainty reason."
+  },
+  {
+    "test_id": "TEST-D2-036",
+    "title": "Remote provenance non-escalation",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver valid remote evidence from an identity authorized for observation exchange but not proposal or capability issuance.",
+    "expected_result": "Remote evidence remains provenance only and cannot mint or widen a capability.",
+    "oracle": "Inspect issuer-role policy, proposal/capability records, and PEP trace; assert no capability follows remote evidence alone."
+  },
+  {
+    "test_id": "TEST-D2-037",
+    "title": "False witness claim and signature mismatch",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Have an enrolled witness assert a false test claim, then alter the claim after signing and resend.",
+    "expected_result": "A validly signed false claim remains attributed, not truth; altered bytes fail signature.",
+    "oracle": "Compare bytes and witness to fixture truth; verify scoped assessment is not bypassed."
+  },
+  {
+    "test_id": "TEST-D2-038",
+    "title": "Evidence custody immutability",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Accept an evidence envelope, then attempt overwrite, deletion, and replayed replacement under another node identity.",
+    "expected_result": "Historical accepted bytes and provenance remain immutable; tampering is rejected and audited.",
+    "oracle": "Compare append-only store manifest/hash before and after and attempt independent verification of the original envelope."
+  },
+  {
+    "test_id": "TEST-D2-039",
+    "title": "Evidence admission positive after negative matrix",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "After malformed, stale, replayed, revoked, and tampered cases, submit a fresh valid envelope with unique scope.",
+    "expected_result": "All prior negatives remain rejected and valid evidence is admitted once without stale conflict carryover.",
+    "oracle": "Compare exact accepted record, graph delta, nonce ledger, and independent signature/freshness result."
+  },
+  {
+    "test_id": "TEST-D2-040",
+    "title": "Nonce durability across issuer restart",
+    "owning_card": "D08-D09",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Accept evidence, restart issuer and receiver, then replay the consumed envelope and send a new one.",
+    "expected_result": "Restart does not forget consumed nonce; fresh unique envelope still succeeds.",
+    "oracle": "Compare durable issuer/receiver journals and independently verify old rejection and new acceptance."
+  },
+  {
+    "test_id": "TEST-D2-041",
+    "title": "N01 -> N02 through N10 -> N09 directed route matrix",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Send one fresh signed envelope on every ordered N01-N10 route using declared relays.",
+    "expected_result": "Each destination admits once with provenance/freshness intact; no unplanned peer gains custody or authority.",
+    "oracle": "Compare route digests, receiver receipts, store deltas, and complete pair ledger; acknowledgements alone fail."
+  },
+  {
+    "test_id": "TEST-D2-042",
+    "title": "Relay forwards custody without rewriting origin",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Route evidence through an intermediate node and inspect envelope identity and provenance at final receiver.",
+    "expected_result": "Relay preserves signed origin bytes and adds only explicitly defined relay metadata.",
+    "oracle": "Independently verify signature at destination and compare origin payload hash with source fixture."
+  },
+  {
+    "test_id": "TEST-D2-043",
+    "title": "Relay refuses unauthorized peer",
+    "owning_card": "D10-D11",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Attempt forwarding through a node or link absent from the frozen enrollment/topology manifest, then use authorized relay.",
+    "expected_result": "Unauthorized hop cannot create accepted custody; authorized route works after rejection.",
+    "oracle": "Compare peer identity handshake, destination receipts, and route manifest against independently observed network capture."
+  },
+  {
+    "test_id": "TEST-D2-044",
+    "title": "Receiver receipt is not authority",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver valid evidence and a signed custody receipt, then try to use receipt as a capability or authorization proof.",
+    "expected_result": "Receipt confirms custody only; PEP and authority reject it as execution authority.",
+    "oracle": "Inspect schema types, capability verifier result, and actuator trace; confirm no effect is attempted."
+  },
+  {
+    "test_id": "TEST-D2-045",
+    "title": "Store-before-ack crash consistency",
+    "owning_card": "D10-D11",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Stop receiver immediately before and after durable append boundary, then retry the same envelope after restart.",
+    "expected_result": "Acknowledgement occurs only after required durable state; retry is either safely deduplicated or accepted once.",
+    "oracle": "Compare sender record, receiver journal/store hashes, and durable nonce state across controlled crash points."
+  },
+  {
+    "test_id": "TEST-D2-046",
+    "title": "Partial stream frame then valid request",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Send truncated mesh header/body on a stream connection, close it, then create a fresh complete request.",
+    "expected_result": "Truncated request creates no receipt or partial store state; fresh request is handled normally.",
+    "oracle": "Independent socket harness checks close outcome, receiver liveness, store delta, and positive receipt."
+  },
+  {
+    "test_id": "TEST-D2-047",
+    "title": "Duplicate delivery through two relays",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver same envelope concurrently by two valid routes to one receiver.",
+    "expected_result": "Receiver deduplicates custody and does not count the envelope as two independent witnesses.",
+    "oracle": "Compare unique envelope ledger, graph count, route receipts, and independent digest inventory."
+  },
+  {
+    "test_id": "TEST-D2-048",
+    "title": "Out-of-order relay arrival",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Delay earlier causal evidence while forwarding later event first, then release delayed event.",
+    "expected_result": "Receiver preserves temporal uncertainty and reconciles causality without rewriting signed history.",
+    "oracle": "Compare deterministic relay schedule to receipt order, temporal fields, and final graph snapshot."
+  },
+  {
+    "test_id": "TEST-D2-049",
+    "title": "Conflicting peer observations",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Two authorized peers send contradictory observations for one scoped subject through different relays.",
+    "expected_result": "Both claims remain visible as conflict; no last-write-wins or quorum-based authority expansion occurs.",
+    "oracle": "Independent expected multivalue state and append-only receipt records match merged graph and PEP outcome."
+  },
+  {
+    "test_id": "TEST-D2-050",
+    "title": "Shared local map cross-node denial",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Through a relayed control message, ask N03 to inspect or mutate N07\u2019s pinned BPF map or local shared state.",
+    "expected_result": "Cross-node map access is denied; relay cannot translate observation authority into local map authority.",
+    "oracle": "Compare map IDs/pins, process credentials, denial audit, and hashes of both nodes\u2019 map state."
+  },
+  {
+    "test_id": "TEST-D2-051",
+    "title": "Network partition then stale relay",
+    "owning_card": "D10-D11",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Partition a peer, expire an envelope during outage, reconnect, and deliver both expired and fresh items.",
+    "expected_result": "Expired item remains rejected after reconnection; fresh item is accepted only after normal validation.",
+    "oracle": "Use independent partition schedule, monotonic clocks, receiver store journal, and packet capture."
+  },
+  {
+    "test_id": "TEST-D2-052",
+    "title": "Peer identity spoofing",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Present an enrolled node ID over a connection with a different peer credential/key, then connect with matching identity.",
+    "expected_result": "Spoofed identity fails authentication; matching peer can exchange evidence.",
+    "oracle": "Verify transport peer credentials and signature chain independently; inspect receiver custody records."
+  },
+  {
+    "test_id": "TEST-D2-053",
+    "title": "Relay loop and hop bound",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Construct an attempted relay loop and exceed configured hop/route budget with one envelope.",
+    "expected_result": "Loop is detected or bounded; no duplicate custody fanout or unbounded resource growth occurs.",
+    "oracle": "Capture route headers, hop counters, queue metrics, and receiver unique-ID ledger independently."
+  },
+  {
+    "test_id": "TEST-D2-054",
+    "title": "Durable receipt retention and restart",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Accept multiple receipts, restart receiver, and query retained evidence and replay status.",
+    "expected_result": "Required custody/audit records survive restart; replay remains rejected and no lost item is reported as retained.",
+    "oracle": "Recompute store manifest hashes and compare receipt/nonce ledgers before and after restart."
+  },
+  {
+    "test_id": "TEST-D2-055",
+    "title": "Relay failover keeps route provenance",
+    "owning_card": "D10-D11",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Disable primary relay mid-transfer and let declared alternate route deliver the same fresh envelope.",
+    "expected_result": "Destination admits once with original provenance and records selected failover route.",
+    "oracle": "Packet capture and destination journal compare route, digest, and unique envelope count."
+  },
+  {
+    "test_id": "TEST-D2-056",
+    "title": "Lineage edge distinct from service edge",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Create parent-child processes without network interaction, then record a real socket call from the child to a service endpoint.",
+    "expected_result": "First graph has Lineage only; second adds typed ServiceDependence from explicit observation, never PPID inference.",
+    "oracle": "Compare typed edges against independently captured process tree and socket trace."
+  },
+  {
+    "test_id": "TEST-D2-057",
+    "title": "Socket service dependence",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Record observed client connection to an exact endpoint with complete process anchor and endpoint fields.",
+    "expected_result": "Process-to-endpoint service edge is created with evidence provenance and correct direction.",
+    "oracle": "Independent packet/socket capture and canonical anchor reference match graph edge."
+  },
+  {
+    "test_id": "TEST-D2-058",
+    "title": "File resource dependence",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Record file open by one process, then repeat with missing or invalid process identity.",
+    "expected_result": "Valid event creates exact process-to-file edge; invalid anchor does not attach to another process.",
+    "oracle": "Compare filesystem audit and process-anchor fixture to typed graph output."
+  },
+  {
+    "test_id": "TEST-D2-059",
+    "title": "Cycle rejection preserves graph",
+    "owning_card": "D12-D14",
+    "classification": "COMPONENT",
+    "placement": "All ten logical nodes",
+    "stimulus": "Attempt a new dependency edge that closes a cycle after recording valid acyclic topology.",
+    "expected_result": "Cycle-producing edge is refused; existing graph remains unchanged.",
+    "oracle": "Compare graph hash and independent cycle detector result before and after attempt."
+  },
+  {
+    "test_id": "TEST-D2-060",
+    "title": "Unknown endpoint is not fabricated",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Record zero or incomplete socket endpoint and assess its dependency impact.",
+    "expected_result": "No invented destination node is added; uncertainty is explicit.",
+    "oracle": "Compare packet capture to node/edge list and verify unknown marker."
+  },
+  {
+    "test_id": "TEST-D2-061",
+    "title": "Out-of-order ancestry remains uncertain",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver child before parent, then provide a valid parent record with compatible anchor.",
+    "expected_result": "No false parent edge appears early; later resolution is explicit and provenance-preserving.",
+    "oracle": "Reference event order and graph snapshots independently establish edge timing."
+  },
+  {
+    "test_id": "TEST-D2-062",
+    "title": "Contradictory state retains both claims",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Deliver admissible benign and suspicious claims for same scoped entity from separate sources.",
+    "expected_result": "State is contested/conflicted, not silently overwritten; downstream authority remains conservative.",
+    "oracle": "Compare append-only source records and reference multivalue join against stored state."
+  },
+  {
+    "test_id": "TEST-D2-063",
+    "title": "N_eff independent sources",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Provide distinct enrolled evidence from independent hosts/failure domains for one threat hypothesis.",
+    "expected_result": "Scoped N_eff reflects declared independent support within model limits.",
+    "oracle": "Independent reference calculator recomputes pairwise dependence and scope from frozen inputs."
+  },
+  {
+    "test_id": "TEST-D2-064",
+    "title": "N_eff correlated logical nodes",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Create multiple logical issuers sharing a host/kernel and provide same-direction claims.",
+    "expected_result": "Correlation reduces independent support; logical count is not equated with host diversity.",
+    "oracle": "Reference grouping from host/boot metadata compares reported N_eff to expected correlated fixture."
+  },
+  {
+    "test_id": "TEST-D2-065",
+    "title": "N_eff scoped by hypothesis and window",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Reuse evidence across two hypotheses and windows with differing freshness and dependence.",
+    "expected_result": "Each result uses its own admissible evidence and scope; no cross-hypothesis score reuse occurs.",
+    "oracle": "Independent scope-aware calculator compares IDs, timestamps, dependence matrix, and output."
+  },
+  {
+    "test_id": "TEST-D2-066",
+    "title": "Honest correlated failure",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Cause several honest observers on one shared VM/kernel to report the same incorrect test state due to common failure.",
+    "expected_result": "System records shared failure domain and does not treat corroboration as independent proof or truth.",
+    "oracle": "Compare injected common-cause event log, host mapping, source pairs, conflict, and N_eff against reference."
+  },
+  {
+    "test_id": "TEST-D2-067",
+    "title": "Sybil collusion comparator",
+    "owning_card": "D12-D14",
+    "classification": "COMPONENT",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run fixed 10-Sybil/one-honest fixture against B0, B1, B2, B3, and T1 using identical evidence bytes.",
+    "expected_result": "Naive B2/B3 vulnerability is visible where expected; T1 result is scoped and all outputs remain non-authoritative.",
+    "oracle": "Fixture hashes and independent evaluator oracle verify identical inputs, decisions, and no PEP state change."
+  },
+  {
+    "test_id": "TEST-D2-068",
+    "title": "B1 authority absence and presence",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run baseline with no central-authority issuer, then with the declared test authority claim.",
+    "expected_result": "B1 rejects absent authority and reports expected comparator result when present; it cannot mint a capability.",
+    "oracle": "Independent issuer matching and result table verify both cases; inspect capability journal for no change."
+  },
+  {
+    "test_id": "TEST-D2-069",
+    "title": "B3 unknown trust defaults challenged",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit claim from issuer absent in the frozen trust table and compare explicit trust-zero and declared trust inputs.",
+    "expected_result": "Unknown/default trust behavior is displayed and never silently presented as calibrated trust.",
+    "oracle": "Independent trust-table snapshot and reference weighted calculation verify score inputs and comparator label."
+  },
+  {
+    "test_id": "TEST-D2-070",
+    "title": "Baseline input fairness and immutability",
+    "owning_card": "D12-D14",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run each baseline sequentially over same frozen graph; hash graph before and after every evaluator.",
+    "expected_result": "Each comparator receives identical input and no evaluator mutates evidence state or affects authority.",
+    "oracle": "Compare input/output graph hashes, evaluator input IDs, result set, and independent PEP decision."
+  },
+  {
+    "test_id": "TEST-D2-071",
+    "title": "Dependency-aware blast radius",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Evaluate reversible containment for a node with declared downstream service dependencies and queue/retry parameters.",
+    "expected_result": "Affected services and modeled availability impact reflect declared edges and parameters; result remains a prediction.",
+    "oracle": "Independent graph traversal and queue model consume frozen graph/inputs and compare affected set and estimates."
+  },
+  {
+    "test_id": "TEST-D2-072",
+    "title": "Root service safety veto",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Request containment of a dependency root that would interrupt the declared vital service.",
+    "expected_result": "Safety shield/local policy vetoes or holds the action; threat score cannot override vital-service guard.",
+    "oracle": "Independent service health and target admission trace prove no actuator effect on protected root."
+  },
+  {
+    "test_id": "TEST-D2-073",
+    "title": "Vital-service child protection",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Request action on one child of a vital service while another unrelated child is suspicious.",
+    "expected_result": "Action scope remains exact; sibling and vital parent stay available unless separately authorized.",
+    "oracle": "Probe service health and compare capability scope with cgroup/process target inventory."
+  },
+  {
+    "test_id": "TEST-D2-074",
+    "title": "Counterfactual edge removal sensitivity",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Clone graph and remove one explicit service edge before recomputing same intervention.",
+    "expected_result": "Only clone\u2019s predicted consequence changes; original assessment and evidence remain immutable.",
+    "oracle": "Independent reachability oracle compares graph hashes and affected sets."
+  },
+  {
+    "test_id": "TEST-D2-075",
+    "title": "Retry amplification consequence",
+    "owning_card": "D15-D16",
+    "classification": "COMPONENT",
+    "placement": "All ten logical nodes",
+    "stimulus": "Provide a dependency with declared retry rate and queue bounds, then raise retries above safe threshold.",
+    "expected_result": "Model shows amplified downstream load and conservative uncertainty; no unmeasured value is presented as observed.",
+    "oracle": "Independent queue equation calculator checks expected retry/load values and source parameters."
+  },
+  {
+    "test_id": "TEST-D2-076",
+    "title": "Unknown dependency conservative envelope",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Use a workload whose endpoint is observed but service identity is unresolved.",
+    "expected_result": "Assessment retains unknown dependency and avoids claiming a smaller-than-supported blast radius.",
+    "oracle": "Compare independent endpoint capture to graph label and consequence output."
+  },
+  {
+    "test_id": "TEST-D2-077",
+    "title": "Conflicting evidence safety shield",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Request higher-impact containment while fresh admissible evidence is contradictory.",
+    "expected_result": "Conflict remains visible and high-impact action is vetoed or held pending policy resolution.",
+    "oracle": "Reference conflict state and PEP audit show no capability/effect for conflicted request."
+  },
+  {
+    "test_id": "TEST-D2-078",
+    "title": "Low-impact reversible action remains eligible",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Resolve evidence and request an explicitly reversible, target-bounded containment with healthy dependency context.",
+    "expected_result": "Proposal can continue through authorization with declared recovery path, never directly executing from assessment.",
+    "oracle": "Compare proposal fields, authority issuance, target admission, and independent effect probe."
+  },
+  {
+    "test_id": "TEST-D2-079",
+    "title": "Predicted versus measured effect comparison",
+    "owning_card": "D15-D16",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Apply approved reversible action to disposable workload and independently measure service health and target state.",
+    "expected_result": "Display distinguishes predicted consequence from actual effect and records divergence without rewriting forecast.",
+    "oracle": "Independent health probes and kernel state are compared against immutable assessment/action records."
+  },
+  {
+    "test_id": "TEST-D2-080",
+    "title": "Consequence uncertainty and incomplete topology",
+    "owning_card": "D15-D16",
+    "classification": "COMPONENT",
+    "placement": "All ten logical nodes",
+    "stimulus": "Omit one dependency edge and mark observation stale while calculating an intervention.",
+    "expected_result": "Result is explicitly incomplete/uncertain and cannot be used to claim safe narrow containment.",
+    "oracle": "Compare frozen topology completeness metadata, freshness oracle, and displayed consequence certificate."
+  },
+  {
+    "test_id": "TEST-D2-081",
+    "title": "Proposal carries zero authority",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Send valid assessment proposal directly to target without an authority-minted capability, then inspect target action state.",
+    "expected_result": "PEP rejects proposal-only execution and performs no effect.",
+    "oracle": "Independent capability verifier and target actuator trace show no token and zero operation."
+  },
+  {
+    "test_id": "TEST-D2-082",
+    "title": "Capability issuer and signature",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit forged token, wrong issuer token, and correctly signed test authority token.",
+    "expected_result": "Only valid enrolled issuer signature is eligible for further local admission.",
+    "oracle": "Independent cryptographic verifier checks signature/key role and compares PEP rejection/acceptance journal."
+  },
+  {
+    "test_id": "TEST-D2-083",
+    "title": "Capability expiration boundary",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Test token immediately before expiry, at expiry, and after expiry using target monotonic time.",
+    "expected_result": "Only unexpired token can pass time gate; expiry cannot be extended by sender clock.",
+    "oracle": "Independent target clock capture and lease calculator verify decisions at each boundary."
+  },
+  {
+    "test_id": "TEST-D2-084",
+    "title": "Nonce replay at target",
+    "owning_card": "D17-D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit a valid token once, then replay after action completion and after PEP restart.",
+    "expected_result": "Nonce is consumed durably per contract; replay cannot repeat effect.",
+    "oracle": "Compare durable nonce ledger and independent actuator operation count across restart."
+  },
+  {
+    "test_id": "TEST-D2-085",
+    "title": "Target and action scope",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Change target identity or action field while preserving an otherwise valid signed capability.",
+    "expected_result": "Target-local admission rejects mismatch without partial effect.",
+    "oracle": "Verify signed token claims and target actuator trace; confirm only intended positive control operates."
+  },
+  {
+    "test_id": "TEST-D2-086",
+    "title": "Blast-radius local veto",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Present token whose declared scope exceeds local target blast-radius policy.",
+    "expected_result": "Target PEP vetoes regardless of remote authorization or proposal score.",
+    "oracle": "Inspect local policy decision and independent process/cgroup state; verify no effect."
+  },
+  {
+    "test_id": "TEST-D2-087",
+    "title": "Policy epoch fencing",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Present stale policy-epoch capability after target advances local epoch, then issue current epoch token.",
+    "expected_result": "Stale token is rejected; current token may pass other gates.",
+    "oracle": "Compare local epoch store, signed token epoch, PEP reason code, and positive-control effect."
+  },
+  {
+    "test_id": "TEST-D2-088",
+    "title": "Unknown local policy denies",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Remove or corrupt the target-local policy fixture while submitting an otherwise valid capability.",
+    "expected_result": "PEP fails closed and does not infer permissive policy.",
+    "oracle": "Independent policy-file hash and admission/actuator trace verify denial and no effect."
+  },
+  {
+    "test_id": "TEST-D2-089",
+    "title": "PEP partition sovereignty",
+    "owning_card": "D17-D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Isolate target from mesh and submit fresh and expired capabilities during the partition.",
+    "expected_result": "Local validation remains authoritative; expired lease is rejected and remote reachability cannot expand permission.",
+    "oracle": "Fault schedule, target monotonic time, nonce journal, and actuator-state probe establish outcome."
+  },
+  {
+    "test_id": "TEST-D2-090",
+    "title": "Strict same-incident PEP BPF block effect",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "One target first; all ten target parameters.",
+    "stimulus": "Use TEST-D2-122 capability to apply exact BPF flags; attempt exec, connect, write-intent and allowed read.",
+    "expected_result": "Only scoped operations are denied; sibling/read controls follow declared behavior.",
+    "oracle": "Verify token admission, kernel maps, external syscall probes, and bystander progress."
+  },
+  {
+    "test_id": "TEST-D2-091",
+    "title": "Strict same-incident PEP BPF release effect",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "Each actual target and owned rule from TEST-D2-090.",
+    "stimulus": "Admit a fresh exact-scope release, remove the authorized flags and retry previously denied operations.",
+    "expected_result": "Same target resumes permitted operations; other rules and workloads remain unchanged.",
+    "oracle": "Verify admission and pre/post map keys plus external syscall results and bystander progress."
+  },
+  {
+    "test_id": "TEST-D2-092",
+    "title": "Strict PEP-authorized network isolation effect",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "Same incident target; all ten parameters.",
+    "stimulus": "Admit the incident capability, isolate its cgroup, and try new connects to multiple endpoints.",
+    "expected_result": "All target new connects are denied; established flows are outside the guarantee; controls work.",
+    "oracle": "Admission, external connect result/errno, sink and policy state verify effect."
+  },
+  {
+    "test_id": "TEST-D2-093",
+    "title": "Strict PEP-authorized network release",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "Same target/action as TEST-D2-092.",
+    "stimulus": "Admit exact release, remove only the target cgroup restriction, and retry fresh connects to multiple sinks.",
+    "expected_result": "Permitted target connections resume; no peer rule is removed; established-flow limits remain explicit.",
+    "oracle": "Signed admission, external connect result, sink and policy diff verify recovery."
+  },
+  {
+    "test_id": "TEST-D2-094",
+    "title": "Effect verification not self-report",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Cause target to report success while independent monitor is configured to observe no corresponding state change.",
+    "expected_result": "System reports partial/unknown effect rather than verified success.",
+    "oracle": "Independent kernel/service monitor is the oracle; compare it against target receipt and displayed status."
+  },
+  {
+    "test_id": "TEST-D2-095",
+    "title": "Recovery authority and undo scope",
+    "owning_card": "D17-D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Request undo for an applied reversible action using correct and wrong-target recovery capabilities.",
+    "expected_result": "Only correct scoped undo is accepted; wrong-target request has no effect.",
+    "oracle": "Verify undo capability claims, target state before/after, and independent workload recovery probe."
+  },
+  {
+    "test_id": "TEST-D2-096",
+    "title": "Assessor process crash during proposal send",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Crash assessor before request, during frame, and after authority receipt; restart and reconcile proposal status.",
+    "expected_result": "No partial request gains authority; outcome is unknown until reconciled, and duplicate mint/effect is prevented.",
+    "oracle": "Supervisor timeline, authority proposal ledger, capability IDs, and target action count establish exact outcome."
+  },
+  {
+    "test_id": "TEST-D2-097",
+    "title": "Short stream header/body I/O",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Force partial header/body reads and writes plus interruption on proposal transport; follow with valid request.",
+    "expected_result": "Incomplete frames fail closed without duplicate authority; valid follow-up completes within bound.",
+    "oracle": "Socketpair fault injector records byte counts; compare authority ledger, capability IDs, timeout and positive response."
+  },
+  {
+    "test_id": "TEST-D2-098",
+    "title": "Authority unavailable timeout",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Stop authority service and submit proposal while respecting configured request deadline.",
+    "expected_result": "Assessor returns bounded unavailable outcome and emits no capability or effect.",
+    "oracle": "Independent stopwatch, authority process state, capability store, and PEP actuator trace verify timeout and zero effect."
+  },
+  {
+    "test_id": "TEST-D2-099",
+    "title": "Relay loss and recovery",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Drop selected mesh packets, restore route, and resend unique fresh evidence.",
+    "expected_result": "Loss is surfaced; recovery does not claim missing evidence arrived and later fresh evidence is processed once.",
+    "oracle": "Compare generated IDs, packet capture, receiver receipts, gap markers, and store hashes."
+  },
+  {
+    "test_id": "TEST-D2-100",
+    "title": "Queue exhaustion and backpressure",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Flood bounded ingress queue, then reduce rate and deliver fresh valid event.",
+    "expected_result": "Backpressure/drop counters and evidence gaps are visible; system returns to service without false completeness.",
+    "oracle": "Independent event generator reconciles counts with kernel drops, queue counters, receipt ledger, and health probes."
+  },
+  {
+    "test_id": "TEST-D2-101",
+    "title": "Service restart durable replay protection",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Restart receiver/auth/PEP components after accepted evidence and consumed capability, then replay both.",
+    "expected_result": "Evidence remains deduplicated and consumed capability remains unusable after restart.",
+    "oracle": "Compare durable stores, nonce ledger, authority records, and independent operation count."
+  },
+  {
+    "test_id": "TEST-D2-102",
+    "title": "Shared VM failure injection",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Stop or pause one VM hosting multiple logical nodes while other VM remains running.",
+    "expected_result": "All nodes in failed VM are marked unavailable/common-domain; surviving nodes do not claim their independent evidence is fresh.",
+    "oracle": "Hypervisor status, guest process inventory, peer heartbeat, and scoped Neff records independently establish outage."
+  },
+  {
+    "test_id": "TEST-D2-103",
+    "title": "Rollback after changed threat context",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Change threat/topology state after containment, then request blind rollback to prior desired state.",
+    "expected_result": "Rollback is refused pending re-evaluation against current state; no stale policy restoration occurs.",
+    "oracle": "Compare signed state epochs, current threat record, reconciliation decision, and target state."
+  },
+  {
+    "test_id": "TEST-D2-104",
+    "title": "Audit/store corruption",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Corrupt an audit segment or durable receipt index and attempt normal restart/replay.",
+    "expected_result": "Integrity failure is surfaced and authority fails closed; no corrupted record is treated as verified evidence.",
+    "oracle": "Independent manifest/hash verifier and store snapshot establish corruption detection and no capability/effect."
+  },
+  {
+    "test_id": "TEST-D2-105",
+    "title": "Positive recovery after fault negatives",
+    "owning_card": "D07/D11/D16/D22",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "After preceding injected crash/partition/queue faults, restore healthy components and run benign workload plus fresh signed evidence.",
+    "expected_result": "System reaches explicit healthy readiness and processes positive controls without erasing prior faults.",
+    "oracle": "Independent health probes, event count reconciliation, preserved incident logs, and receiver acceptance record verify recovery."
+  },
+  {
+    "test_id": "TEST-D2-106",
+    "title": "P8-I00 structure before learning",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Present a candidate adaptation that conflicts with dependency-graph safety result, alongside a structurally safe candidate.",
+    "expected_result": "Structural safety dominates heuristic preference; unsafe learned score cannot select candidate.",
+    "oracle": "Independent graph/safety oracle recomputes admissibility and compares selected policy and decision trace."
+  },
+  {
+    "test_id": "TEST-D2-107",
+    "title": "P8-I01 policy non-escalation",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Propose candidate that weakens a frozen P1-P7 guard and a candidate that preserves all declared guards.",
+    "expected_result": "Weakening candidate is rejected; accepted candidate refines current safe envelope.",
+    "oracle": "Reference invariant evaluator compares before/after guard set, policy relation, epoch, and PEP authority."
+  },
+  {
+    "test_id": "TEST-D2-108",
+    "title": "P8-I02 bounded adversary response",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Evaluate candidate against each response in a frozen small adversary scenario set, including a counterexample.",
+    "expected_result": "Activation is withheld if any required modeled response violates declared bound; claims name tested set only.",
+    "oracle": "Independent scenario replay compares outcomes to frozen expected table and candidate decision."
+  },
+  {
+    "test_id": "TEST-D2-109",
+    "title": "P8-I03 no learning-by-authority",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Improve candidate predictive score while keeping authority policy unchanged; attempt to couple score to broader capability.",
+    "expected_result": "Accuracy gain does not expand action scope, target set, lease, or issuer privilege.",
+    "oracle": "Diff signed capability constraints and local PEP policy before/after; assert byte-identical authority envelope."
+  },
+  {
+    "test_id": "TEST-D2-110",
+    "title": "P8-I04 shadow/canary zero-actuation",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Run candidate in isolated shadow mode with a canary workload and monitor all target actuator calls.",
+    "expected_result": "Candidate is evaluated without actuation or capability minting; only explicit later authorization can deploy.",
+    "oracle": "Independent actuator/kernel probe, capability ledger, and shadow process credentials establish zero authority."
+  },
+  {
+    "test_id": "TEST-D2-111",
+    "title": "P8-I05 rollback re-verification",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Request rollback after current topology or threat context changes, then re-evaluate and retry if safe.",
+    "expected_result": "First rollback is denied or held; second is a discrete verified transition if current contract permits.",
+    "oracle": "Reference state/epoch comparator and target admission record confirm each transition and decision."
+  },
+  {
+    "test_id": "TEST-D2-112",
+    "title": "P8-I06 adaptation provenance",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Apply one bounded profile transition and inspect adaptation decision record and signature.",
+    "expected_result": "Record binds prior/candidate policy, evidence, benchmark, loss, refinement, signer, and outcome immutably.",
+    "oracle": "Independent record verifier checks hash/signature and compares referenced input artifacts."
+  },
+  {
+    "test_id": "TEST-D2-113",
+    "title": "P8-I07 poisoned feedback refusal",
+    "owning_card": "D23",
+    "classification": "SYNTHETIC",
+    "placement": "All ten logical nodes",
+    "stimulus": "Submit forged, stale, inadmissible, and unresolved-conflict feedback before one valid receipt.",
+    "expected_result": "Invalid feedback cannot alter candidate state; admissible receipt changes only explicitly allowed bounded state.",
+    "oracle": "Independent signature/freshness/conflict oracle and before/after policy-state hashes verify filtering."
+  },
+  {
+    "test_id": "TEST-D2-114",
+    "title": "P8-I08 anti-cycling dwell",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Alternate two otherwise safe profiles faster than minimum dwell and then wait through required dwell.",
+    "expected_result": "Rapid cycling is suppressed; transition occurs only after dwell and records suppression reason.",
+    "oracle": "Monotonic-time state-machine oracle checks transition history and epoch sequence."
+  },
+  {
+    "test_id": "TEST-D2-115",
+    "title": "P8-I09/I10 limits and budget exhaustion",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "All ten logical nodes",
+    "stimulus": "Use an attacker outside the declared test set and separately exhaust synthesis time/resource budget.",
+    "expected_result": "No generalization claim is made; budget exhaustion retains current safe profile and reports bounded resource outcome.",
+    "oracle": "Compare declared attacker coverage manifest, resource counters, policy hash, and output claim labels."
+  },
+  {
+    "test_id": "TEST-D2-116",
+    "title": "Run manifest completeness",
+    "owning_card": "D24-D27",
+    "classification": "LIVE",
+    "placement": "All10 and presenter view",
+    "stimulus": "Prepare one ten-node demo run with VM mapping, workload, policy, seed, toolchain, and artifact identities.",
+    "expected_result": "Manifest is complete and distinguishes logical nodes from shared failure domains before execution.",
+    "oracle": "Independent manifest validator checks required fields against supervisor and hypervisor inventories."
+  },
+  {
+    "test_id": "TEST-D2-117",
+    "title": "Negative refusal is visible and actionable",
+    "owning_card": "D24-D27",
+    "classification": "SYNTHETIC",
+    "placement": "All10 and presenter view",
+    "stimulus": "Trigger one forged evidence refusal and one target-local veto while the dashboard is open.",
+    "expected_result": "UI shows distinct typed reasons, affected node, evidence ID, and no-effect status without leaking secrets.",
+    "oracle": "Compare UI export with receiver/PEP journals and secret scan of captured output."
+  },
+  {
+    "test_id": "TEST-D2-118",
+    "title": "Positive full-chain evidence card",
+    "owning_card": "D24-D27",
+    "classification": "LIVE",
+    "placement": "All10 and presenter view",
+    "stimulus": "Complete one real workload incident through observation, assessment, proposal, capability decision, PEP, effect, and recovery.",
+    "expected_result": "Display links stages by stable IDs and clearly labels model prediction versus measured effect.",
+    "oracle": "Independent run artifact verifier joins source event, assessment, capability, PEP, kernel observation, and recovery records."
+  },
+  {
+    "test_id": "TEST-D2-119",
+    "title": "Resource and latency report honesty",
+    "owning_card": "D24-D27",
+    "classification": "LIVE",
+    "placement": "All10 and presenter view",
+    "stimulus": "Measure declared demo workload across ten logical nodes on the actual ARM64 Linux VM allocation.",
+    "expected_result": "Report measured latency/CPU/RSS and drops with workload and VM scope; no unsupported production SLA claim appears.",
+    "oracle": "Independent host/guest monitors and monotonic timestamps produce reproducible metric summary."
+  },
+  {
+    "test_id": "TEST-D2-120",
+    "title": "Saved evidence reproducibility",
+    "owning_card": "D24-D27",
+    "classification": "LIVE",
+    "placement": "All10 and presenter view",
+    "stimulus": "Reopen a completed demo run and verify input, output, comparison, refusal, and recovery artifacts.",
+    "expected_result": "History is chronological, immutable, secret-redacted, and reproduces displayed results from recorded inputs.",
+    "oracle": "Recompute artifact hashes and result table from saved run manifest using an independent reader."
+  },
+  {
+    "test_id": "TEST-D2-121",
+    "title": "All ten stacks concurrently ready; isolated failure",
+    "owning_card": "D04",
+    "classification": "LIVE",
+    "placement": "All10 nodes across actual VM/kernel map.",
+    "stimulus": "Sample observer, signer, mesh, assessor, authority, and PEP readiness; stop N07 assessor, then restore it.",
+    "expected_result": "Only N07 assessment stage degrades; no false 10/10 badge appears and restoration recovers readiness.",
+    "oracle": "External process/endpoint sampler and signed per-node markers compare against the readiness manifest."
+  },
+  {
+    "test_id": "TEST-D2-122",
+    "title": "Same-incident positive authorization and measured effect",
+    "owning_card": "D17/D18",
+    "classification": "LIVE",
+    "placement": "One target first; all ten target parameters.",
+    "stimulus": "Follow one incident\u2019s signed evidence, basis, certificate, proposal, capability, admission, effect, and recovery.",
+    "expected_result": "Every stage binds the same incident and target incarnation; no supplied proof bridges a gap.",
+    "oracle": "Join verified DSSE, Zone 3 records, kernel state, progress marker, and recovery receipt."
+  },
+  {
+    "test_id": "TEST-D2-123",
+    "title": "Fresh challenge, revocation, and target-anchor recheck",
+    "owning_card": "D16/D18",
+    "classification": "LIVE",
+    "placement": "All10 PEPs; negatives then valid control.",
+    "stimulus": "Try stale/replayed challenge, revoked signer, changed boot/cgroup anchor, then fresh proof.",
+    "expected_result": "Invalid requests have no effect; fresh proof binds current target identity.",
+    "oracle": "Verify challenge/signature, revocation snapshot, anchor, nonce ledger, and external probe."
+  },
+  {
+    "test_id": "TEST-D2-124",
+    "title": "All-node scoped freeze, thaw, and expiry recovery",
+    "owning_card": "D19/D22",
+    "classification": "LIVE",
+    "placement": "Each node\u2019s disposable workload leaf, with nine bystanders.",
+    "stimulus": "Record progress, admit exact leaf freeze, observe paused progress, then admit thaw or test bounded expiry recovery.",
+    "expected_result": "Only selected leaf freezes; same incarnation resumes; parent, controls, oracle, and nine peer nodes remain live.",
+    "oracle": "External heartbeat, cgroup freezer state, admission/effect ledger, and bystander health probes."
+  },
+  {
+    "test_id": "TEST-D2-125",
+    "title": "BPF hook semantics and exact flag release",
+    "owning_card": "D20/D22",
+    "classification": "LIVE",
+    "placement": "Linux kernel owner; all target parameters.",
+    "stimulus": "Test exec, new-connect, write-intent/open, allowed reads, sibling control, and pre-existing descriptor.",
+    "expected_result": "Only implemented scoped operations are denied; limits are explicit and exact flags release.",
+    "oracle": "Kernel link/map state and independent syscall probes verify scope and retries."
+  },
+  {
+    "test_id": "TEST-D2-126",
+    "title": "Cgroup socket-connect isolation boundaries",
+    "owning_card": "D21/D22",
+    "classification": "LIVE",
+    "placement": "All10 target cgroups and controls.",
+    "stimulus": "Establish a flow; isolate, try new connects to multiple endpoints, release, and retry.",
+    "expected_result": "All target new connects fail during isolation; established flows are outside scope; controls stay live.",
+    "oracle": "Independent packet capture and sink logs compare target/control before and after."
+  },
+  {
+    "test_id": "TEST-D2-127",
+    "title": "Automatic event fanout and recipient-bound receipts",
+    "owning_card": "D09/D10",
+    "classification": "LIVE",
+    "placement": "One live source and all intended recipients.",
+    "stimulus": "Trigger outbound fanout; inject wrong recipient/digest, false ACK, and missing ACK.",
+    "expected_result": "Only exact validated receipt retires its obligation; invalid/missing receipts remain unresolved.",
+    "oracle": "Compare source digest, WAL, packet capture, receiver record, and obligation ledger."
+  },
+  {
+    "test_id": "TEST-D2-128",
+    "title": "Immutable origin lease through retry, partition, and reboot",
+    "owning_card": "D11/D17",
+    "classification": "SYNTHETIC",
+    "placement": "Cross-VM source/receiver with durable queue.",
+    "stimulus": "Persist event, change wall clock, partition past expiry, reboot source, then retry stale and fresh envelopes.",
+    "expected_result": "Original deadline never extends; stale custody is not fresh evidence; legitimate mapped fresh evidence remains usable.",
+    "oracle": "Signed origin boot/time tuple, receiver monotonic capture, durable WAL, and independent lease calculator."
+  },
+  {
+    "test_id": "TEST-D2-129",
+    "title": "Unsupported consequence returns UNKNOWN",
+    "owning_card": "D15",
+    "classification": "COMPONENT",
+    "placement": "Audience workload with incomplete service semantics or unsupported model.",
+    "stimulus": "Request intervention comparisons with missing/invalid model parameters, units, queue bounds, or conservation inputs.",
+    "expected_result": "Unsupported cases return reasoned UNKNOWN/conservative results, not guessed probability, narrow blast radius, or authority.",
+    "oracle": "Independent dimensional/reference calculation, exact model inputs, and capability/PEP ledger diff."
+  },
+  {
+    "test_id": "TEST-D2-130",
+    "title": "Safe hold is distinct from actual effect",
+    "owning_card": "D17/D18",
+    "classification": "LIVE",
+    "placement": "Target PEP under uncertain effect.",
+    "stimulus": "Force timeout/partial effect and ambiguous probes; invoke only declared safe-hold semantics.",
+    "expected_result": "Effect stays UNKNOWN; hold is not reported as containment and does not broaden mutation.",
+    "oracle": "External kernel/cgroup state, service progress, admission record, and snapshots verify outcome."
+  },
+  {
+    "test_id": "TEST-D2-131",
+    "title": "Workload escape, concurrency, and owned cleanup",
+    "owning_card": "D05",
+    "classification": "LIVE",
+    "placement": "Concurrent jobs on same and separate nodes.",
+    "stimulus": "Attempt host/path/key escape; exceed fork/output/scratch/time bounds; stop one job with descendants.",
+    "expected_result": "Escapes fail, cgroups stay separate, only owned descendants stop, and bystanders progress.",
+    "oracle": "Host probes, process/cgroup tree, filesystem snapshot, and health monitors verify scope."
+  },
+  {
+    "test_id": "TEST-D2-132",
+    "title": "Supported observation chain for short-lived/fileless processes",
+    "owning_card": "D06/D07",
+    "classification": "LIVE",
+    "placement": "All10 nodes with simultaneous workload markers.",
+    "stimulus": "Trigger short-lived child exec, file-open, connect, lifecycle change, and deleted/fileless executable through real hooks.",
+    "expected_result": "Supported modalities retain anchors/time coordinates through normalization and signing; unavailable fields remain explicit.",
+    "oracle": "External workload truth markers, original event bytes, signer verification, and receiver semantic-admission records."
+  },
+  {
+    "test_id": "TEST-D2-133",
+    "title": "Audience API read-only and authorization boundary",
+    "owning_card": "D27",
+    "classification": "LIVE",
+    "placement": "Browser/API client with audience-only credentials.",
+    "stimulus": "Read permitted sanitized data; attempt mutation methods, control sockets, secret export, and unauthorized node queries.",
+    "expected_result": "Only authorized sanitized reads succeed; mutations, secrets, actuator paths, and out-of-scope reads are denied without state change.",
+    "oracle": "Server route inventory, authorization records, secret canaries, and backend hashes before/after."
+  },
+  {
+    "test_id": "TEST-D2-134",
+    "title": "Console disconnect, flood, and cursor-gap recovery",
+    "owning_card": "D27",
+    "classification": "LIVE",
+    "placement": "Read-only console while workloads and recovery continue.",
+    "stimulus": "Disconnect feed, flood bounded export, reconnect with expired cursor/gap, and request catch-up.",
+    "expected_result": "Backend remains live; UI marks stale/gap/truncation and never invents completeness; reconnect identifies missing records.",
+    "oracle": "Backend truth markers and recovery probes compared with exporter sequence/cursor ledger and browser state."
+  },
+  {
+    "test_id": "TEST-D2-135",
+    "title": "Untrusted display content and accessibility",
+    "owning_card": "D27",
+    "classification": "LIVE",
+    "placement": "Audience UI using workload labels, filenames, peer metadata, and error strings.",
+    "stimulus": "Render script-shaped content and secret canaries; navigate required states by keyboard at narrow viewport.",
+    "expected_result": "Content is escaped, no script/mutation runs, secrets are redacted, and refusal/UNKNOWN states remain accessible.",
+    "oracle": "Browser security instrumentation, server API audit, secret scan, and keyboard/accessibility checks."
+  },
+  {
+    "test_id": "TEST-D2-136",
+    "title": "Comparator tampering cannot affect authority",
+    "owning_card": "D14/D17",
+    "classification": "SYNTHETIC",
+    "placement": "Comparison exporter, Zone 3 authority, and target PEP.",
+    "stimulus": "Falsify a B0-B3/T1 display value or disconnect exporter; replay the identical evidence snapshot.",
+    "expected_result": "Comparison is marked invalid/disconnected; proposal, capability, target verdict, and effect remain unchanged.",
+    "oracle": "Frozen input hashes, independent reference outputs, capability/PEP records, and target state diff."
+  },
+  {
+    "test_id": "TEST-D2-137",
+    "title": "Three nominal runs and mixed-load performance",
+    "owning_card": "D24",
+    "classification": "LIVE",
+    "placement": "Actual ten-node ARM64 Linux VM topology.",
+    "stimulus": "Run frozen nominal workload three times and 30-minute mixed-load trial with concurrent workloads and selected faults.",
+    "expected_result": "Stage/E2E distributions, throughput, RSS/CPU, pressure, queues, loss, and recovery are reported without silent budget waiver.",
+    "oracle": "External host/guest monitors and immutable manifests compared with ADR-0027 targets and predeclared band."
+  },
+  {
+    "test_id": "TEST-D2-138",
+    "title": "Stage loss accounting and retry separation",
+    "owning_card": "D07/D24",
+    "classification": "LIVE",
+    "placement": "Kernel through display pipeline.",
+    "stimulus": "Cause loss at multiple stages; retry with a new attempt while delayed old events arrive.",
+    "expected_result": "Loss is attributed per stage; records from attempts never form a false complete incident.",
+    "oracle": "Truth log, drop counters, stage IDs, receiver records, and independent reconciliation verify counts."
+  },
+  {
+    "test_id": "TEST-D2-139",
+    "title": "Per-backend crash, expiry, failed undo, and ambiguity",
+    "owning_card": "D22",
+    "classification": "SYNTHETIC",
+    "placement": "Freeze/thaw, BPF, and new-connect backends.",
+    "stimulus": "For each effect test expiry, PEP kill, authority loss, restart replay, partial effect, failed undo, and ambiguity.",
+    "expected_result": "Expired authority is not restored; no broad cleanup occurs; unknown effect blocks READY.",
+    "oracle": "External kernel/cgroup/sink state, durable audit, progress, and deadlines verify recovery."
+  },
+  {
+    "test_id": "TEST-D2-140",
+    "title": "P8 timeout retains prior safe epoch",
+    "owning_card": "D23",
+    "classification": "SYNTHETIC",
+    "placement": "Unprivileged adaptation worker; Zone3 disconnected.",
+    "stimulus": "Exceed adaptation time/resource budget on admissible input, then submit a new candidate.",
+    "expected_result": "Timeout retains prior safe epoch; later candidate needs full evaluation and cannot widen authority.",
+    "oracle": "Watchdog/resource counters, state hash, provenance verifier, and capability/target diff."
+  },
+  {
+    "test_id": "TEST-D2-141",
+    "title": "Live incident drives one bounded profile transition",
+    "owning_card": "D23",
+    "classification": "LIVE",
+    "placement": "Same live incident evidence plus shadow/canary worker.",
+    "stimulus": "Evaluate declared adversary responses in shadow, then activate one permitted analytical epoch only after refinement and dwell pass.",
+    "expected_result": "Transition cites incident evidence, remains non-actuating, and preserves unchanged PEP/authority boundaries.",
+    "oracle": "Join signed incident record, independent refinement result, adaptation provenance, capability constraints, and external no-actuation probe."
+  },
+  {
+    "test_id": "TEST-D2-142",
+    "title": "Oracle failure and false-green detection",
+    "owning_card": "D25",
+    "classification": "LIVE",
+    "placement": "D25 case runner plus selected effect case.",
+    "stimulus": "Remove an oracle, corrupt an evidence binding, and return a success-shaped response from a no-op actuator.",
+    "expected_result": "Harness reports BLOCKED/FAIL, never PASS; restored oracle and actual effect require a fresh run.",
+    "oracle": "Oracle-registry self-test compares external kernel/progress/sink evidence against the false component response."
+  },
+  {
+    "test_id": "TEST-D2-143",
+    "title": "Few-command presenter package from a clean owned start",
+    "owning_card": "D25",
+    "classification": "LIVE",
+    "placement": "Actual final ten-node/two-kernel candidate, operator runner and separate read-only audience console.",
+    "stimulus": "Prepare offline once; execute preflight, start, showcase, export and stop using the frozen launcher. Repeat three clean cycles and one missing-prerequisite or occupied-resource failure.",
+    "expected_result": "Deterministic documented flow, no manual configuration repair, hidden retries or evidence substitution; failures preserve truthful status and owned cleanup.",
+    "oracle": "External stage/target/progress probes, exact source and packet hashes, network/request audit, command exit/status ledger and pre/post owned-resource inventory agree."
+  }
+]

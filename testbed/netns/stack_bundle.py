@@ -23,7 +23,8 @@ MAX_FILES = 10000
 SCHEMA = 'kargus.stack-source-bundle.v2'
 ADAPTER = 'docs/project-state/demo-phase-2-2026-11-02/execution/D04-M1/source-s2-1/build_adapter.py'
 SOURCE_TREES = ('crates', 'services/kargus-assess', 'kernel/bpf', 'contracts', 'proto',
-                'tests', 'testbed', 'tools', 'deploy', 'demo/guest', 'demo/native')
+                'tests', 'testbed', 'tools', 'deploy',
+                'Display_unit/backend/guest', 'Display_unit/backend/native')
 REQUIRED_FILES = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', ADAPTER)
 OPTIONAL_INPUTS = ('Makefile', '.cargo/config', '.cargo/config.toml', 'vendor')
 EXCLUDED_DIRS = frozenset(('target', 'build', 'build-demo', '.cache', '__pycache__',

@@ -26,8 +26,8 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 if os.path.join(REPO_ROOT, "testbed/netns") not in sys.path:
     sys.path.insert(0, os.path.join(REPO_ROOT, "testbed/netns"))
-if os.path.join(REPO_ROOT, "demo/guest") not in sys.path:
-    sys.path.insert(0, os.path.join(REPO_ROOT, "demo/guest"))
+if os.path.join(REPO_ROOT, "testbed/phase2/guest") not in sys.path:
+    sys.path.insert(0, os.path.join(REPO_ROOT, "testbed/phase2/guest"))
 
 from e2e.common.assertions import (
     assert_equal,

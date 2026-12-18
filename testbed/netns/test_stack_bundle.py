@@ -33,7 +33,8 @@ class BundleTests(unittest.TestCase):
         self.root = self.base / 'repo'
         self.root.mkdir()
         for name in ('crates', 'services/kargus-assess', 'kernel/bpf', 'contracts', 'proto',
-                     'tests', 'testbed', 'tools', 'deploy', 'demo/guest', 'demo/native'):
+                     'tests', 'testbed', 'tools', 'deploy',
+                     'Display_unit/backend/guest', 'Display_unit/backend/native'):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         self.write('Cargo.toml', '[workspace]\nmembers=["crates/a","testbed/chaos","tools/oracle"]\n')
         self.write('Cargo.lock', 'version = 3\n')
@@ -52,8 +53,8 @@ class BundleTests(unittest.TestCase):
         self.write('kernel/bpf/src/probe.bpf.c', 'int sample;\n')
         self.write('deploy/systemd/sample.service', '[Service]\nUser=unprivileged\n')
         self.write('testbed/netns/sample.py', '# source, not a process\n')
-        self.write('demo/guest/prepare.sh', '# historical build selection only\n')
-        self.write('demo/native/explain.cpp', 'int explain;\n')
+        self.write('Display_unit/backend/guest/prepare.sh', '# historical build selection only\n')
+        self.write('Display_unit/backend/native/explain.cpp', 'int explain;\n')
         self.write('docs/project-state/demo-phase-2-2026-11-02/execution/D04-M1/source-s2-1/build_adapter.py', '# pinned adapter source\n')
 
     def write(self, path, data):

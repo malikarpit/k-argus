@@ -22,8 +22,8 @@ if TESTBED_DIR not in sys.path:
     sys.path.insert(0, TESTBED_DIR)
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
-if os.path.join(REPO_ROOT, "demo/guest") not in sys.path:
-    sys.path.insert(0, os.path.join(REPO_ROOT, "demo/guest"))
+if os.path.join(REPO_ROOT, "testbed/phase2/guest") not in sys.path:
+    sys.path.insert(0, os.path.join(REPO_ROOT, "testbed/phase2/guest"))
 
 from e2e.common.assertions import (
     assert_equal,
@@ -34,7 +34,7 @@ from e2e.common.assertions import (
     assert_true,
 )
 
-from demo.guest.d20_scoped_bpf_block_release import (
+from testbed.phase2.guest.d20_scoped_bpf_block_release import (
     BPFDenyFlags,
     FileOpenMode,
     ScopedBPFBlockReleaseEngine,
@@ -63,7 +63,7 @@ def test_d20_m3_mutation_gate_and_hook_enforcement() -> None:
     cgroup = f"target://{node}/cgroup/disposable_worker_01"
 
     # Verify read open allowed while write-open denied under rule
-    from demo.guest.d17_all_node_authority_mesh import AuthorityProposal
+    from testbed.phase2.guest.d17_all_node_authority_mesh import AuthorityProposal
     chal = engine.pep_admission.issue_challenge(node, cgroup, now_ns=now_ns)
     prop = AuthorityProposal(
         proposal_id="prop-t1-d20",
