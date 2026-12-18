@@ -83,7 +83,7 @@ jobs:
           cmake -S services/kargus-assess -B services/kargus-assess/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           cmake --build services/kargus-assess/build -j
 
-      - name: Run C++20 CTest suite (117 suites)
+      - name: Run C++20 CTest suite (119 suites)
         run: ctest --test-dir services/kargus-assess/build --output-on-failure
 
       - name: Run C++20 daemon integration tests

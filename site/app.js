@@ -1,869 +1,724 @@
-/* K-ARGUS Interactive Architecture Lab — Zero-Dependency Client Logic */
+/* K-ARGUS Source-Accurate Four-Zone Debugger & 640B ABI Explorer
+   All offsets, predicates, and enum codes mirror the repo at main. */
 (function () {
   "use strict";
 
+  const REPO = "https://github.com/malikarpit/k-argus/blob/main";
+
   const ZONES = [
-    { id: "z0", tag: "Zone 0", name: "Linux Kernel", sub: "eBPF LSM / XDP", color: "var(--z0)", obj: "O1" },
-    { id: "z1", tag: "Zone 1", name: "Observation & Mesh", sub: "kargus-obs · mTLS", color: "var(--z1)", obj: "O2" },
-    { id: "z2", tag: "Zone 2", name: "C++20 Assessor", sub: "Causal DAG · Unpriv", color: "var(--z2)", obj: "O4" },
-    { id: "z3a", tag: "Zone 3A", name: "Policy Authority", sub: "kargus-auth · Minter", color: "var(--z3a)", obj: "O5" },
-    { id: "z3e", tag: "Zone 3E", name: "Target PEP", sub: "kargus-pep · cgroup v2", color: "var(--z3e)", obj: "O6" },
+    { id: "z0", tag: "ZONE 0", name: "Linux Kernel", sub: "eBPF LSM · 640B ringbuf", obj: "O1" },
+    { id: "z1", tag: "ZONE 1", name: "Observation", sub: "kargus-obs · BLAKE3/DSSE", obj: "O2" },
+    { id: "z2", tag: "ZONE 2", name: "C++20 Assessor", sub: "proto_decoder · unpriv", obj: "O4" },
+    { id: "z3a", tag: "ZONE 3A", name: "Policy Authority", sub: "kargus-auth · 10s cap", obj: "O5" },
+    { id: "z3e", tag: "ZONE 3E", name: "Target PEP", sub: "kargus-pep · Phi_admit", obj: "O6" },
   ];
 
-  const SCENARIOS = {
-    exec_contain: {
-      finalStatus: "admit",
-      vetoAt: null,
-      stages: [
-        {
-          zone: 0,
-          verdict: "CAPTURING",
-          verdictClass: "verdict-active",
-          zoneState: "CAPTURE O1",
-          title: "eBPF LSM Hook Captures Unauthorized Execution",
-          objectTag: "O1 · Raw Event (640B)",
-          wireTitle: "O1 · struct kargus_event_record",
-          summary:
-            "A compromised worker container attempts to execute /tmp/dropper_x64. Zone 0 bprm_check_security captures a 5-tuple ProcessAnchor (boot UUID, cgroup v2 inode, birth timestamp, host PID, mount namespace) into a 64-byte cache-line aligned ring buffer.",
-          invariant:
-            "INV-ABI-01: Process identity binds <boot_uuid, cgroup_id, pidfd_birth_nsec, host_pid, mnt_ns_id> inside ring-0 so fast PID recycling cannot hijack downstream containment.",
-          privilege: "Ring-0 Read-Only Probe",
-          crypto: "64B Aligned Ringbuf",
-          outcome: "Emitted -> Zone 1",
-          payload: {
-            object: "O1_RAW_OBSERVATION",
-            hook: "lsm/bprm_check_security",
-            record_bytes: 640,
-            anchor: {
-              host_boot_uuid: "9a4f3c1e-7b2d-4e90-b411-50e1f8c30a12",
-              cgroup_v2_inode: 418922,
-              pidfd_birth_nsec: 19488120499122,
-              host_pid: 4821,
-              mnt_ns_id: 4026532418,
-            },
-            payload_path: "/tmp/dropper_x64",
-            ringbuf_drops: 0,
-          },
-        },
-        {
-          zone: 1,
-          verdict: "SIGNING",
-          verdictClass: "verdict-active",
-          zoneState: "DSSE SIGNED",
-          title: "Zone 1 Normalizer Enriches & Signs DSSE Evidence",
-          objectTag: "O2 · Signed DSSE",
-          wireTitle: "O2 · DSSE Ed25519 + BLAKE3 Envelope",
-          summary:
-            "kargus-obs hashes the executable via /proc/<pid>/exe after re-verifying the mount namespace inode, computes a BLAKE3 content digest, and wraps the Protobuf observation inside an Ed25519 DSSE envelope transported over SPIFFE mTLS 1.3.",
-          invariant:
-            "SEC-KERN-03: Binary hashing pins the exact mount namespace inode before opening /proc/<pid>/exe; signed evidence proves origin without conferring actuation authority.",
-          privilege: "Unprivileged Observer",
-          crypto: "Ed25519 DSSE + BLAKE3",
-          outcome: "Verified -> Zone 2",
-          payload: {
-            object: "O2_SIGNED_EVIDENCE",
-            spiffe_id: "spiffe://kargus.mesh/node/node-03/obs",
-            payload_type: "application/vnd.kargus.observation.v1+protobuf",
-            blake3_binary_digest: "b3:8e29f4c1a70091e2f90c3d1142ab88f0...",
-            dsse_signatures: [{ keyid: "obs-k2-2026", alg: "Ed25519", sig: "base64:Q9xK...m8w==" }],
-            sig_count: 1,
-            max_allowed_sigs: 8,
-          },
-        },
-        {
-          zone: 2,
-          verdict: "ASSESSING",
-          verdictClass: "verdict-active",
-          zoneState: "PROPOSAL O4",
-          title: "Unprivileged C++20 Assessor Computes Consequence Certificate",
-          objectTag: "O4 · Action Proposal",
-          wireTitle: "O4 · ActionProposal + ConsequenceCertificate",
-          summary:
-            "services/kargus-assess verifies the DSSE signature across the C ABI (223.35 us, 0 heap allocs), updates the causal DAG and paraconsistent belief state, runs counterfactual blast-radius checks, and emits a zero-authority proposal O4.",
-          invariant:
-            "AXIOM (Assessment != Execution): Zone 2 has zero access to cgroup, LSM, or XDP sockets. Even total compromise of the C++20 engine cannot directly actuate.",
-          privilege: "Unprivileged Sandbox",
-          crypto: "Cross-ABI Ed25519 Check",
-          outcome: "Proposed -> Zone 3A",
-          payload: {
-            object: "O4_ACTION_PROPOSAL",
-            assessor_spiffe: "spiffe://kargus.mesh/assessor/cell-07",
-            recommended_action: "CGROUP_V2_FREEZE",
-            target_cgroup: "/sys/fs/cgroup/workloads/auth-worker-03",
-            consequence_certificate: {
-              affected_nodes: 1,
-              essential_service: false,
-              causal_root_evidence: "b3:8e29f4c1a70091e2...",
-            },
-            execution_authority: "NONE",
-          },
-        },
-        {
-          zone: 3,
-          verdict: "MINTING",
-          verdictClass: "verdict-active",
-          zoneState: "CAPABILITY O5",
-          title: "Zone 3A Policy Authority Independently Mints Scoped Capability",
-          objectTag: "O5 · Capability Token",
-          wireTitle: "O5 · Scoped CapabilityToken (5s Lease)",
-          summary:
-            "kargus-auth independently evaluates policy epochs, blast-radius ceilings, and proposer SPIFFE identity. Only after passing all policy predicates does it mint a short-lived, single-target, nonce-bound capability token O5.",
-          invariant:
-            "INV-AUTH-02: Capabilities are bound to one exact 5-tuple ProcessAnchor, one target cgroup, a monotonic anti-replay nonce, and a strict 5,000 ms lease TTL.",
-          privilege: "Policy Authority (No Kernel Exec)",
-          crypto: "Ed25519 Capability + DPoP",
-          outcome: "Minted -> Zone 3E",
-          payload: {
-            object: "O5_CAPABILITY_TOKEN",
-            issuer: "spiffe://kargus.mesh/authority/cell-07",
-            audience: "spiffe://kargus.mesh/node/node-03/pep",
-            action: "CGROUP_V2_FREEZE",
-            nonce: "00000000-0000-0000-0000-0000000004f2",
-            policy_epoch: 14,
-            lease_ttl_ms: 5000,
-            max_blast_radius: 1,
-          },
-        },
-        {
-          zone: 4,
-          verdict: "ADMITTED & CONTAINED",
-          verdictClass: "verdict-admit",
-          zoneState: "CONTAINED O6",
-          title: "Zone 3E Target PEP Verifies Phi_admit, Freezes Cgroup & Seals Audit",
-          objectTag: "O6 · Sealed Audit",
-          wireTitle: "O6 · BLAKE3 Hash-Chained Audit Receipt",
-          summary:
-            "kargus-pep performs local admission gate Phi_admit (dual DSSE + DPoP verification, sliding-bitmask replay check, live /proc TOCTOU pin), writes 1 to cgroup.freeze, and commits an immutable BLAKE3 hash-chained audit record O6.",
-          invariant:
-            "PHI_ADMIT: Actuation occurs strictly after local target-side verification and durable WAL commit. Lease expiry auto-recovers via watchdog if authority partitions.",
-          privilege: "Scoped Target Actuator",
-          crypto: "Dual Ed25519 + BLAKE3 WAL",
-          outcome: "CONTAINED (Zero Side-Effects Outside Cgroup)",
-          payload: {
-            object: "O6_AUDIT_RECEIPT",
-            admission_gate: "PHI_ADMIT_PASSED",
-            actuator: "cgroup_v2_freeze",
-            target_cgroup: "/sys/fs/cgroup/workloads/auth-worker-03",
-            freeze_state: "FROZEN",
-            prev_audit_hash: "b3:11a9c0f38e...",
-            curr_audit_hash: "b3:7f42e81b4c...",
-            watchdog_recovery_lease_ms: 5000,
-          },
-        },
-      ],
-    },
-
-    compromised_z2: {
-      finalStatus: "veto",
-      vetoAt: 3,
-      stages: [
-        {
-          zone: 0,
-          verdict: "PEACETIME",
-          verdictClass: "verdict-active",
-          zoneState: "NO THREAT",
-          title: "Zone 0 Kernel Observes Normal Peacetime Activity",
-          objectTag: "O1 · Normal Exec",
-          wireTitle: "O1 · Peacetime Baseline",
-          summary:
-            "Healthy workloads are running normally on node-03. No malicious binary execution or anomalous socket event occurred in the kernel.",
-          invariant: "Zone 0 emits immutable factual observations only; it never synthesizes security verdicts.",
-          privilege: "Ring-0 Read-Only Probe",
-          crypto: "64B Aligned Ringbuf",
-          outcome: "Normal Stream -> Zone 1",
-          payload: {
-            object: "O1_RAW_OBSERVATION",
-            hook: "lsm/bprm_check_security",
-            payload_path: "/usr/bin/healthcheck",
-            status: "BENIGN_BASELINE",
-          },
-        },
-        {
-          zone: 1,
-          verdict: "OBSERVED",
-          verdictClass: "verdict-active",
-          zoneState: "SIGNED O2",
-          title: "Zone 1 Delivers Authentic Peacetime Evidence",
-          objectTag: "O2 · Benign DSSE",
-          wireTitle: "O2 · Benign Signed Evidence",
-          summary:
-            "kargus-obs signs the routine healthcheck observation with its node Ed25519 key. No anomaly or threat indicators exist in O2.",
-          invariant: "Evidence signatures are bound to Zone 1 keys; Zone 2 cannot forge a Zone 1 observation signature.",
-          privilege: "Unprivileged Observer",
-          crypto: "Ed25519 DSSE",
-          outcome: "Delivered -> Zone 2",
-          payload: {
-            object: "O2_SIGNED_EVIDENCE",
-            spiffe_id: "spiffe://kargus.mesh/node/node-03/obs",
-            binary: "/usr/bin/healthcheck",
-            blake3_digest: "b3:091c77f0aa...",
-          },
-        },
-        {
-          zone: 2,
-          verdict: "ATTACK INJECTED",
-          verdictClass: "verdict-veto",
-          zoneState: "COMPROMISED!",
-          title: "Compromised Zone 2 Assessor Emits Forged Freeze Proposal",
-          objectTag: "O4 · Forged Proposal",
-          wireTitle: "O4 · Malicious Proposal (No Valid Evidence Proof)",
-          summary:
-            "Assume an attacker gains RCE inside the C++20 assessment service and tries to DoS production by proposing a fleet-wide freeze targeting postgres-primary with a fabricated evidence hash.",
-          invariant: "Threat model assumption: Zone 2 is untrusted for actuation and holds zero kernel or cgroup privileges.",
-          privilege: "Unprivileged (Compromised)",
-          crypto: "Cannot Forge Zone 1 Key",
-          outcome: "Sent -> Zone 3A Authority",
-          payload: {
-            object: "O4_ACTION_PROPOSAL",
-            attacker_action: "CGROUP_V2_FREEZE",
-            target_cgroup: "/sys/fs/cgroup/workloads/postgres-primary",
-            claimed_evidence_digest: "b3:ffffffff_FABRICATED_DIGEST",
-            consequence_certificate: "MISSING_OR_INVALID_SIGNATURE",
-          },
-        },
-        {
-          zone: 3,
-          verdict: "FAIL-CLOSED VETO @ ZONE 3A",
-          verdictClass: "verdict-veto",
-          zoneState: "VETOED",
-          title: "Zone 3A Authority Rejects Forged Proposal — Zero Capability Minted",
-          objectTag: "DENY · No O5 Minted",
-          wireTitle: "Zone 3A Policy Authority Rejection",
-          summary:
-            "kargus-auth refuses to mint a capability token: the referenced O2 evidence digest fails DSSE verification against Zone 1's public key ring, and the proposal violates policy invariants. Zone 3E is never even reached.",
-          invariant:
-            "AXIOM (Evidence != Authority): A compromised analyzer cannot turn fabricated scores into executable capabilities. Zero packets reach the target PEP.",
-          privilege: "Independent Policy Authority",
-          crypto: "DSSE Key-Ring Verification Failed",
-          outcome: "FAIL-CLOSED VETO (0 Workloads Affected)",
-          payload: {
-            decision: "VETO_FAIL_CLOSED",
-            rejected_at: "ZONE_3A_POLICY_AUTHORITY",
-            reason_code: "ERR_UNVERIFIED_EVIDENCE_CHAIN",
-            capability_minted: false,
-            target_pep_notified: false,
-            audit_logged: true,
-          },
-        },
-        {
-          zone: 4,
-          verdict: "UNTOUCHED (BLOCKED)",
-          verdictClass: "verdict-veto",
-          zoneState: "UNREACHED",
-          title: "Zone 3E Target PEP Never Receives a Capability Token",
-          objectTag: "NO ACTUATION",
-          wireTitle: "Target PEP State (Unchanged)",
-          summary:
-            "Because Zone 3A vetoed the forged proposal, Zone 3E never receives an O5 token and postgres-primary continues serving traffic with zero interruption.",
-          invariant: "Even if the attacker bypassed Zone 3A and hit pep.sock directly, Zone 3E rejects any request lacking a valid Authority Ed25519 signature.",
-          privilege: "Scoped Target Actuator",
-          crypto: "Zero Valid Token Present",
-          outcome: "Workload 100% Unaffected",
-          payload: {
-            pep_state: "IDLE_PROTECTED",
-            target_workload: "postgres-primary",
-            cgroup_freeze_state: "THAWED (RUNNING)",
-          },
-        },
-      ],
-    },
-
-    dsse_replay: {
-      finalStatus: "veto",
-      vetoAt: 4,
-      stages: [
-        {
-          zone: 0,
-          verdict: "HISTORICAL",
-          verdictClass: "verdict-active",
-          zoneState: "PRIOR O1",
-          title: "Previously Legitimate Event Captured Earlier in Epoch 12",
-          objectTag: "O1 · Stale Event",
-          wireTitle: "O1 · Historical Observation",
-          summary:
-            "Earlier in the session, a legitimate containment event was captured and already resolved. An on-path adversary records the signed capability envelope to replay it later.",
-          invariant: "Captured envelopes carry monotonic nonces, policy epochs, and strict TTL leases.",
-          privilege: "Ring-0 Read-Only Probe",
-          crypto: "Historical Record",
-          outcome: "Previously Processed",
-          payload: {
-            object: "O1_RAW_OBSERVATION",
-            historical_epoch: 12,
-            original_nonce: "00000000-0000-0000-0000-0000000003a1",
-          },
-        },
-        {
-          zone: 1,
-          verdict: "MULTISIG CHECK",
-          verdictClass: "verdict-active",
-          zoneState: "SIG CEILING <= 8",
-          title: "Adversary Pads Envelope with 12 Bogus Signatures (CPU DoS Attempt)",
-          objectTag: "O2 · Multisig Flood",
-          wireTitle: "Ingress Bounded Signature Guard",
-          summary:
-            "To exhaust verification CPU or sneak a replayed envelope past the mesh, the attacker appends 12 bogus DSSE signatures and replays a previously spent nonce.",
-          invariant:
-            "SEC-CRYPTO-04: Envelopes with >8 DSSE signatures are rejected in O(1) before cryptographic verification to prevent signature-verification CPU exhaustion.",
-          privilege: "Zone 1 / Mesh Ingress",
-          crypto: "O(1) Signature Fan-Out Cap",
-          outcome: "Flagged / Replay Tested at PEP",
-          payload: {
-            attack_vector: "DSSE_MULTISIG_DOS_AND_REPLAY",
-            attached_signatures: 12,
-            max_allowed_signatures: 8,
-            replayed_nonce: "00000000-0000-0000-0000-0000000003a1",
-          },
-        },
-        {
-          zone: 2,
-          verdict: "ISOLATED",
-          verdictClass: "verdict-active",
-          zoneState: "NO RE-PROPOSAL",
-          title: "Zone 2 Deduplication & Stale Epoch Guard Rejects Replay",
-          objectTag: "O4 · None",
-          wireTitle: "Zone 2 Monotonic Epoch Check",
-          summary:
-            "The C++20 receiver drops out-of-window and duplicate sequence envelopes before WAL write. The attacker instead attempts to inject the captured O5 token directly into Zone 3E.",
-          invariant: "Deterministic replay/saturation rejection executes before durable disk writes.",
-          privilege: "Unprivileged Assessor",
-          crypto: "Epoch & Dedup Guard",
-          outcome: "Attacker Tries Direct PEP Replay",
-          payload: {
-            assessor_check: "DROPPED_DUPLICATE_SEQUENCE",
-            next_attacker_step: "DIRECT_REPLAY_TO_PEP_SOCK",
-          },
-        },
-        {
-          zone: 3,
-          verdict: "KEY ROTATED",
-          verdictClass: "verdict-active",
-          zoneState: "EPOCH 14 ACTIVE",
-          title: "Zone 3A Has Already Rotated to Policy Epoch 14",
-          objectTag: "O5 · Replayed Token",
-          wireTitle: "Stale Captured O5 Envelope",
-          summary:
-            "The authority's active policy epoch is now 14 and the old 5-second lease has expired. The attacker replays the stale Epoch 12 O5 token straight at kargus-pep.",
-          invariant: "Zero-downtime key rotation (Theorem 24.1) retires old keys cleanly after grace expiry.",
-          privilege: "Policy Authority",
-          crypto: "Active Key Ring v14",
-          outcome: "Replayed Envelope -> Zone 3E",
-          payload: {
-            replayed_token_epoch: 12,
-            current_min_policy_epoch: 14,
-            lease_expired: true,
-          },
-        },
-        {
-          zone: 4,
-          verdict: "FAIL-CLOSED VETO @ ZONE 3E",
-          verdictClass: "verdict-veto",
-          zoneState: "REPLAY VETOED",
-          title: "Zone 3E Sliding-Bitmask & Epoch Gate Rejects Replayed Token",
-          objectTag: "VETO · Anti-Replay",
-          wireTitle: "Phi_admit Replay & Multisig Rejection",
-          summary:
-            "kargus-pep rejects the replayed envelope on three independent checks: multisig fan-out > 8, policy_epoch < min_policy_epoch, and spent nonce bit set in persistent SlidingBitmaskReplayTracker.",
-          invariant:
-            "INV-PEP-REPLAY: Nonce bitmask state is crash-safe and persisted across restarts; replaying any valid historical token is mathematically impossible.",
-          privilege: "Scoped Target Actuator",
-          crypto: "Persistent SlidingBitmask + Epoch",
-          outcome: "FAIL-CLOSED VETO (0 Actuations)",
-          payload: {
-            decision: "REJECTED_REPLAY_AND_STALE_EPOCH",
-            failed_predicates: [
-              "SIG_FANOUT_EXCEEDED (12 > 8)",
-              "POLICY_EPOCH_STALE (12 < 14)",
-              "NONCE_ALREADY_SPENT",
-            ],
-            actuation_performed: false,
-          },
-        },
-      ],
-    },
-
-    blast_cap: {
-      finalStatus: "veto",
-      vetoAt: 4,
-      stages: [
-        {
-          zone: 0,
-          verdict: "CAPTURING",
-          verdictClass: "verdict-active",
-          zoneState: "CAPTURE O1",
-          title: "Suspicious Socket Connect Detected on Core DNS Daemon",
-          objectTag: "O1 · Connect Event",
-          wireTitle: "O1 · kargus_connect_payload_raw",
-          summary:
-            "An anomalous outbound connection triggers lsm/socket_connect inside a cgroup hosting an essential cluster service (coredns-system).",
-          invariant: "Zone 0 captures socket metadata without blocking essential kernel threads.",
-          privilege: "Ring-0 Read-Only Probe",
-          crypto: "64B Aligned Ringbuf",
-          outcome: "Emitted -> Zone 1",
-          payload: {
-            object: "O1_RAW_OBSERVATION",
-            hook: "lsm/socket_connect",
-            target_service: "coredns-system",
-            dst_ip: "198.51.100.42",
-            dst_port: 4444,
-          },
-        },
-        {
-          zone: 1,
-          verdict: "SIGNING",
-          verdictClass: "verdict-active",
-          zoneState: "DSSE SIGNED",
-          title: "Zone 1 Signs Authentic Observation Envelope",
-          objectTag: "O2 · Signed DSSE",
-          wireTitle: "O2 · Valid DSSE Evidence",
-          summary:
-            "kargus-obs signs the socket observation legitimately and forwards it over SPIFFE mTLS.",
-          invariant: "Authentic evidence still cannot override local target safety boundaries.",
-          privilege: "Unprivileged Observer",
-          crypto: "Ed25519 DSSE",
-          outcome: "Verified -> Zone 2",
-          payload: {
-            object: "O2_SIGNED_EVIDENCE",
-            spiffe_id: "spiffe://kargus.mesh/node/node-07/obs",
-            signature_valid: true,
-          },
-        },
-        {
-          zone: 2,
-          verdict: "ASSESSING",
-          verdictClass: "verdict-active",
-          zoneState: "PROPOSAL O4",
-          title: "Zone 2 Proposes Cgroup Freeze With Stale Topology View",
-          objectTag: "O4 · Action Proposal",
-          wireTitle: "O4 · Freeze Proposal (Outdated Topology)",
-          summary:
-            "Using a slightly stale cluster topology view, Zone 2 classifies the anomaly as high risk and proposes freezing the cgroup.",
-          invariant: "Zone 2 proposals are advisory hypotheses, never imperative commands.",
-          privilege: "Unprivileged Assessor",
-          crypto: "Zero Actuation Privilege",
-          outcome: "Proposed -> Zone 3A",
-          payload: {
-            object: "O4_ACTION_PROPOSAL",
-            recommended_action: "CGROUP_V2_FREEZE",
-            target_cgroup: "/sys/fs/cgroup/system.slice/coredns.service",
-          },
-        },
-        {
-          zone: 3,
-          verdict: "MINTED",
-          verdictClass: "verdict-active",
-          zoneState: "TOKEN O5",
-          title: "Zone 3A Mints Cryptographically Valid Capability Token",
-          objectTag: "O5 · Valid Token",
-          wireTitle: "O5 · Signed Capability (Before Local Target Check)",
-          summary:
-            "Zone 3A mints a cryptographically valid capability token with blast_radius=1 and dispatches it to node-07's PEP.",
-          invariant: "Even a valid Authority token is subject to independent target-local safety vetoes.",
-          privilege: "Policy Authority",
-          crypto: "Valid Ed25519 Signature",
-          outcome: "Dispatched -> Zone 3E",
-          payload: {
-            object: "O5_CAPABILITY_TOKEN",
-            signature_valid: true,
-            action: "CGROUP_V2_FREEZE",
-            lease_ttl_ms: 5000,
-          },
-        },
-        {
-          zone: 4,
-          verdict: "TARGET-LOCAL VETO @ ZONE 3E",
-          verdictClass: "verdict-veto",
-          zoneState: "PEP VETOED",
-          title: "Zone 3E Target PEP Independently Vetoes Essential Service Freeze",
-          objectTag: "VETO · Phi_10 Guard",
-          wireTitle: "O6 · Refusal Receipt (Essential Service Protected)",
-          summary:
-            "kargus-pep checks local host ground truth before actuation: coredns.service is flagged is_essential_service=true and active blast-radius budget is saturated. PEP vetoes the valid token, keeps DNS online, and emits a signed refusal receipt O6.",
-          invariant:
-            "PHI_10 (Target Veto Sovereignty): Local PEP always holds final fail-closed veto power over essential services and blast-radius ceilings, preventing self-inflicted fleet outages.",
-          privilege: "Scoped Target Actuator",
-          crypto: "Signed Refusal Receipt O6",
-          outcome: "VETOED — Service Preserved & Operator Alerted",
-          payload: {
-            object: "O6_AUDIT_RECEIPT",
-            admission_gate: "REJECTED_ESSENTIAL_SERVICE_VETO",
-            token_crypto_valid: true,
-            local_is_essential_service: true,
-            actuation_performed: false,
-            fallback_action: "EMIT_HIGH_PRIORITY_ALERT_ONLY",
-          },
-        },
-      ],
-    },
+  // Exact proto/kargus/v1/audit.proto enum codes
+  const OUTCOMES = {
+    ADMIT: { name: "EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED", code: 1, cls: "is-admit" },
+    DRY_RUN: { name: "EXECUTION_OUTCOME_DRY_RUN_ADMITTED", code: 2, cls: "is-warn" },
+    SIG_INVALID: { name: "EXECUTION_OUTCOME_REJECTED_SIGNATURE_INVALID", code: 3, cls: "is-veto" },
+    PRESENTER: { name: "EXECUTION_OUTCOME_REJECTED_PRESENTER_MISMATCH", code: 4, cls: "is-veto" },
+    TARGET: { name: "EXECUTION_OUTCOME_REJECTED_TARGET_MISMATCH", code: 5, cls: "is-veto" },
+    LEASE: { name: "EXECUTION_OUTCOME_REJECTED_LEASE_EXPIRED", code: 7, cls: "is-veto" },
+    STALE_EPOCH: { name: "EXECUTION_OUTCOME_REJECTED_STALE_POLICY_EPOCH", code: 8, cls: "is-veto" },
+    REPLAY: { name: "EXECUTION_OUTCOME_REJECTED_NONCE_REPLAYED", code: 9, cls: "is-veto" },
+    LOCAL_VETO: { name: "EXECUTION_OUTCOME_REJECTED_LOCAL_INVARIANT_VETO", code: 10, cls: "is-veto" },
+    UNAVAIL: { name: "EXECUTION_OUTCOME_REJECTED_ACTUATOR_UNAVAILABLE", code: 11, cls: "is-veto" },
+    BLAST: { name: "EXECUTION_OUTCOME_REJECTED_BLAST_RADIUS_EXCEEDED", code: 12, cls: "is-veto" },
+    CLOCK: { name: "EXECUTION_OUTCOME_REJECTED_CLOCK_UNCERTAIN", code: 19, cls: "is-veto" },
   };
 
-  /* Cache-line ABI definitions — exact bytes from kernel/bpf/include/kargus_bpf_common.h */
+  // Exact 10 predicates from crates/kargus-pep/src/admission.rs
+  const GATES = [
+    {
+      id: "Φ_1",
+      title: "DSSE Integrity & 20-Field Binding",
+      detail: "Ed25519 PAE + schema version check",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L83-L160`,
+      label: "admission.rs#L83",
+      test: (f) => (f.has("zone2_forge") ? { outcome: OUTCOMES.SIG_INVALID, why: "bad Ed25519 / unverified O2 evidence chain" } : null),
+    },
+    {
+      id: "Φ_2",
+      title: "Presenter DPoP Proof",
+      detail: "BLAKE3(O5) || t_exec · ≤100ms skew",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L165-L196`,
+      label: "admission.rs#L165",
+      test: (f) => (f.has("drop_dpop") ? { outcome: OUTCOMES.PRESENTER, why: "missing/skewed DPoP signature (>100ms)" } : null),
+    },
+    {
+      id: "Φ_3",
+      title: "5-Tuple ProcessAnchor Match",
+      detail: "boot_uuid, cgroup, birth_ns, pid, mnt_ns",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L199-L225`,
+      label: "admission.rs#L199",
+      test: (f) => (f.has("pid_reuse") ? { outcome: OUTCOMES.TARGET, why: "pidfd_birth_nsec drifted (PID recycled)" } : null),
+    },
+    {
+      id: "Φ_4",
+      title: "Action & Resource Scope Bounds",
+      detail: "ADR-0024 kill ban · protected CIDRs",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L228-L372`,
+      label: "admission.rs#L239",
+      test: (f) => {
+        if (f.has("proc_terminate")) return { outcome: OUTCOMES.LOCAL_VETO, why: "PROCESS_TERMINATE banned locally (ADR-0024)" };
+        if (f.has("mgmt_cidr")) return { outcome: OUTCOMES.LOCAL_VETO, why: "10.0.0.0/8 overlaps protected mgmt plane" };
+        return null;
+      },
+    },
+    {
+      id: "Φ_5",
+      title: "Freshness & Lease Ceiling",
+      detail: "MAX_LEASE_DURATION_NS = 10s · adjtimex ≤50ms",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L375-L428`,
+      label: "admission.rs#L401",
+      test: (f) => {
+        if (f.has("clock_uncertain")) return { outcome: OUTCOMES.CLOCK, why: "adjtimex(2) uncertainty > 50,000,000 ns" };
+        if (f.has("lease_expired")) return { outcome: OUTCOMES.LEASE, why: "lease exceeds 10,000 ms ceiling or expired" };
+        return null;
+      },
+    },
+    {
+      id: "Φ_6",
+      title: "Policy / Topology / Incarnation Epoch",
+      detail: "policy_epoch ≥ min · exact topology",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L431-L452`,
+      label: "admission.rs#L444",
+      test: (f) => (f.has("stale_epoch") ? { outcome: OUTCOMES.STALE_EPOCH, why: "token policy_epoch 12 < min_policy_epoch 14" } : null),
+    },
+    {
+      id: "Φ_7",
+      title: "Sliding-Bitmask Replay Filter",
+      detail: "Read-only pre-commit check (1,024-bit)",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L455-L478`,
+      label: "admission.rs#L457",
+      test: (f) => (f.has("nonce_replay") ? { outcome: OUTCOMES.REPLAY, why: "nonce UUID / seq bit already set" } : null),
+    },
+    {
+      id: "Φ_8",
+      title: "Local Essential-Service Veto",
+      detail: "is_essential_service && != SAFE_HOLD",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L481-L486`,
+      label: "admission.rs#L483",
+      test: (f) => (f.has("essential_svc") ? { outcome: OUTCOMES.LOCAL_VETO, why: "coredns marked is_essential_service=true" } : null),
+    },
+    {
+      id: "Φ_9",
+      title: "Actuator & Durable WAL Readiness",
+      detail: "dry_run_mode exempt from WAL bit",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L489-L495`,
+      label: "admission.rs#L493",
+      test: (f) => (!f.has("dry_run") && f.has("wal_offline") ? { outcome: OUTCOMES.UNAVAIL, why: "durable_backend_ready() == false" } : null),
+    },
+    {
+      id: "Φ_10",
+      title: "Blast-Radius Ceiling",
+      detail: "active_affected_nodes + 1 ≤ max",
+      src: `${REPO}/crates/kargus-pep/src/admission.rs#L498-L506`,
+      label: "admission.rs#L500",
+      test: (f) => (f.has("blast_exceeded") ? { outcome: OUTCOMES.BLAST, why: "requested affected nodes (2) > max (1)" } : null),
+    },
+  ];
+
+  // Exact 640-byte kargus_event_record offsets from kernel/bpf/include/kargus_bpf_common.h
   const ABI_LINES = {
     line0: {
       title: "CACHE LINE 0 · OFFSET 0..63 (64 BYTES · EVENT HEADER)",
       assertText: "_Static_assert(offsetof(anchor) == 64)",
       fields: [
-        { name: "magic", off: "0..3", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Fixed magic marker (KARGUS_EVENT_MAGIC) framing every ring buffer record.", sec: "Rejects corrupted or uninitialized ringbuf reads immediately before parsing." },
-        { name: "event_type", off: "4..7", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Discriminator selecting which 512B union modality occupies bytes 128..639 (EXEC, CONNECT, FILE, LIFECYCLE, MMAP).", sec: "Prevents type-confusion across the kernel-to-Rust FFI boundary." },
-        { name: "timestamp_ns", off: "8..15", size: 8, span: 4, type: "unsigned long long", cat: "header", group: "Event Header", desc: "Monotonic boottime nanosecond capture timestamp (t_e) sampled inside the BPF hook.", sec: "Anchors causal ordering against wall-clock tampering and NTP jumps." },
-        { name: "sequence", off: "16..23", size: 8, span: 4, type: "unsigned long long", cat: "header", group: "Event Header", desc: "Per-CPU monotonic event sequence counter.", sec: "Exposes silent event drops or ring buffer overwrites to Zone 1 and Display_unit." },
-        { name: "payload_len", off: "24..27", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Bounded byte length of populated data inside the 512B payload region.", sec: "Eliminates unbounded strlen scans in userspace parsers." },
-        { name: "dropped_counter", off: "28..31", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Kernel snapshot of dropped events due to ring buffer pressure.", sec: "Enforces honest visibility: K-ARGUS never claims all-clear when kernel telemetry dropped." },
-        { name: "ppid", off: "32..35", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Parent process TGID observed at hook execution time.", sec: "Feeds initial parent-child hints corroborated against fork lifecycle anchors." },
-        { name: "uid", off: "36..39", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Process Real User ID captured from task credentials.", sec: "Detects unexpected privilege escalation transitions across exec/cred hooks." },
-        { name: "gid", off: "40..43", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Process Real Group ID captured from task credentials.", sec: "Preserves full POSIX credential context at exact hook invocation time." },
-        { name: "flags", off: "44..47", size: 4, span: 2, type: "unsigned int", cat: "header", group: "Event Header", desc: "Bitfield of KARGUS_EXEC_FLAG_* attributes (e.g., memfd / unlinked / truncated flags).", sec: "Surfaces fileless execution and truncation explicitly rather than silently discarding." },
-        { name: "comm[16]", off: "48..63", size: 16, span: 8, type: "char[16]", cat: "header", group: "Event Header", desc: "Null-terminated 16-byte Linux task->comm short name, completing exact byte 64.", sec: "Exact 16B tail aligns the 5-tuple ProcessAnchor cleanly on Cache Line 1 (byte 64)." },
+        { name: "magic", off: "0..3", start: 0, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Fixed marker KARGUS_EVENT_MAGIC (0x4B415247, ASCII \"KARG\").", sec: "Rejects uninitialized or corrupted ring buffer frames before parsing." },
+        { name: "event_type", off: "4..7", start: 4, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Discriminator selecting union variant at bytes 128..639 (1=EXEC, 2=CONNECT, 3=FILE, 4=LIFECYCLE, 5=MMAP).", sec: "Prevents cross-language type confusion across the C/Rust FFI boundary." },
+        { name: "timestamp_ns", off: "8..15", start: 8, size: 8, span: 4, type: "unsigned long long", cat: "hdr", group: "Event Header", desc: "Monotonic boottime capture timestamp (t_e) sampled in the BPF hook.", sec: "Preserves causal ordering independent of wall-clock NTP jumps." },
+        { name: "sequence", off: "16..23", start: 16, size: 8, span: 4, type: "unsigned long long", cat: "hdr", group: "Event Header", desc: "Monotonic per-CPU ringbuf sequence number.", sec: "Exposes gaps or dropped frames downstream to Zone 1 and Display_unit." },
+        { name: "payload_len", off: "24..27", start: 24, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Bounded byte length of populated payload inside bytes 128..639.", sec: "Eliminates unbounded strlen() scans in userspace decoders." },
+        { name: "dropped_counter", off: "28..31", start: 28, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Kernel snapshot of dropped ringbuf events under burst pressure.", sec: "Enforces honest visibility: never reports all-clear when telemetry dropped." },
+        { name: "ppid", off: "32..35", start: 32, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Parent process TGID captured at hook invocation.", sec: "Provides initial lineage hint corroborated against fork lifecycle records." },
+        { name: "uid", off: "36..39", start: 36, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Real user ID from task credentials.", sec: "Flags unexpected privilege transitions across exec/cred events." },
+        { name: "gid", off: "40..43", start: 40, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "Real group ID from task credentials.", sec: "Completes POSIX credential context at capture time." },
+        { name: "flags", off: "44..47", start: 44, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Event Header", desc: "KARGUS_EXEC_FLAG_* bitfield (FILELESS, PATH_TRUNCATED, INTERPRETER, ATTEMPT, COMMITTED, FAILED).", sec: "Surfaces memfd/fileless execution and truncation explicitly." },
+        { name: "comm[16]", off: "48..63", start: 48, size: 16, span: 8, type: "char[16]", cat: "hdr", group: "Event Header", desc: "Null-terminated 16-byte Linux task->comm short name, closing byte 63.", sec: "Aligns the 5-tuple ProcessAnchor cleanly to Cache Line 1 (offset 64)." },
       ],
     },
     line1: {
       title: "CACHE LINE 1 · OFFSET 64..127 (64 BYTES · 5-TUPLE ANCHOR + t_o)",
       assertText: "_Static_assert(sizeof(anchor) == 56 && offsetof(payload) == 128)",
       fields: [
-        { name: "host_boot_uuid[16]", off: "64..79", size: 16, span: 8, type: "unsigned char[16]", cat: "anchor", group: "5-Tuple Process Anchor", desc: "16-byte host boot UUID sourced from /proc/sys/kernel/random/boot_id.", sec: "Prevents cross-reboot PID and monotonic timestamp collisions in multi-node correlation." },
-        { name: "cgroup_uuid[16]", off: "80..95", size: 16, span: 8, type: "unsigned char[16]", cat: "anchor", group: "5-Tuple Process Anchor", desc: "Native-endian cgroup v2 inode ID stored in the first 8 bytes (16B forward-compatible slot).", sec: "Binds every event to its exact kernel cgroup v2 containment scope." },
-        { name: "pidfd_birth_nsec", off: "96..103", size: 8, span: 4, type: "unsigned long long", cat: "anchor", group: "5-Tuple Process Anchor", desc: "Monotonic task creation timestamp read directly from task->start_boottime.", sec: "Kills PID-reuse TOCTOU attacks: a recycled PID gets a strictly newer birth timestamp." },
-        { name: "host_pid", off: "104..107", size: 4, span: 2, type: "unsigned int", cat: "anchor", group: "5-Tuple Process Anchor", desc: "Host root-namespace process PID (never container-local PID 1).", sec: "Eliminates container PID namespace aliasing across nested workloads." },
-        { name: "reserved0", off: "108..111", size: 4, span: 2, type: "unsigned int", cat: "pad", group: "Explicit ABI Alignment", desc: "Explicit 4-byte zeroed padding so mnt_ns_id sits on an exact 8-byte boundary.", sec: "Guarantees identical Rust, C, and C++ struct layouts with zero compiler-inserted padding drift." },
-        { name: "mnt_ns_id", off: "112..119", size: 8, span: 4, type: "unsigned long long", cat: "anchor", group: "5-Tuple Process Anchor", desc: "Mount namespace inode (task->nsproxy->mnt_ns->ns.inum), supporting Linux 6.11+ PROC_MNT_INIT_INO.", sec: "Pinned before opening /proc/<pid>/exe so chroot or mount-namespace swaps cannot spoof binary hashes." },
-        { name: "observe_time_ns", off: "120..127", size: 8, span: 4, type: "unsigned long long", cat: "pad", group: "Cache-Line 1 Tail (t_o)", desc: "Kernel ringbuf commit timestamp (t_o), closing Cache Line 1 cleanly at byte 128.", sec: "Completes the 5-point temporal causality vector (t_e, t_o, t_r, t_p, t_v) without crossing cache line 2." },
+        { name: "host_boot_uuid[16]", off: "64..79", start: 64, size: 16, span: 8, type: "unsigned char[16]", cat: "anc", group: "5-Tuple Process Anchor", desc: "16-byte host boot ID from /proc/sys/kernel/random/boot_id.", sec: "Prevents cross-reboot PID and monotonic timestamp collisions." },
+        { name: "cgroup_uuid[16]", off: "80..95", start: 80, size: 16, span: 8, type: "unsigned char[16]", cat: "anc", group: "5-Tuple Process Anchor", desc: "First 8 bytes hold native-endian cgroup v2 inode ID (16B forward-compatible slot).", sec: "Scopes every event and capability strictly to one cgroup v2." },
+        { name: "pidfd_birth_nsec", off: "96..103", start: 96, size: 8, span: 4, type: "unsigned long long", cat: "anc", group: "5-Tuple Process Anchor", desc: "Monotonic task creation timestamp read from task->start_boottime.", sec: "Defeats PID-reuse TOCTOU: recycled PIDs always receive a newer birth timestamp (verified in recheck.rs via pidfd + nsfs 0x6e736673)." },
+        { name: "host_pid", off: "104..107", start: 104, size: 4, span: 2, type: "unsigned int", cat: "anc", group: "5-Tuple Process Anchor", desc: "Host root-namespace PID (never container-local PID 1).", sec: "Eliminates PID-namespace aliasing across nested containers." },
+        { name: "reserved0", off: "108..111", start: 108, size: 4, span: 2, type: "unsigned int", cat: "pad", group: "Explicit ABI Alignment", desc: "Explicit 4-byte zeroed padding aligning mnt_ns_id on an 8-byte boundary.", sec: "Locks identical struct layout across C, Rust, and C++20 compilers." },
+        { name: "mnt_ns_id", off: "112..119", start: 112, size: 8, span: 4, type: "unsigned long long", cat: "anc", group: "5-Tuple Process Anchor", desc: "Mount namespace inode (task->nsproxy->mnt_ns->ns.inum).", sec: "Pinned before opening /proc/<pid>/exe so chroot/mount swaps cannot spoof digests." },
+        { name: "observe_time_ns", off: "120..127", start: 120, size: 8, span: 4, type: "unsigned long long", cat: "pad", group: "Cache Line 1 Tail (t_o)", desc: "Kernel ringbuf commit timestamp (t_o), unioned with _reserved_pad[8].", sec: "Completes the temporal causality vector without spilling into Cache Line 2." },
       ],
     },
     line2: {
-      title: "CACHE LINES 2–9 · OFFSET 128..639 (512 BYTES · MODALITY UNION)",
-      assertText: "_Static_assert(sizeof(payload) == 512 && offsetof(payload) == 128)",
+      title: "CACHE LINES 2–9 · OFFSET 128..639 (512 BYTES · 5-MODALITY UNION)",
+      assertText: "_Static_assert(sizeof(*_payload_raw) == 512 && offsetof == 128)",
       unions: {
         exec: [
-          { name: "payload[512]", off: "128..639", size: 512, span: 16, type: "unsigned char[512]", cat: "payload", group: "Exec Modality (bprm_check_security)", desc: "Null-terminated executable path buffer occupying 8 contiguous 64-byte cache lines (bytes 128..639).", sec: "Fixed upper bound satisfies the eBPF verifier stack/ringbuf constraints while avoiding dynamic allocation." },
+          { name: "payload[512]", off: "128..639", start: 128, size: 512, span: 16, type: "unsigned char[512]", cat: "pay", group: "Exec Modality (bprm_check_security)", desc: "Null-terminated executable path buffer filling 8 contiguous 64B cache lines.", sec: "Fixed upper bound satisfies eBPF verifier stack and ringbuf constraints." },
         ],
         connect: [
-          { name: "family / proto / ports", off: "128..143", size: 16, span: 4, type: "u16/u32 header", cat: "header", group: "Connect Modality (socket_connect)", desc: "Address family (AF_INET / AF_INET6), transport protocol, and network-order destination port.", sec: "Supports dual-stack IPv4/IPv6 network containment policies and XDP LPM trie rules." },
-          { name: "addr_v4 / addr_v6[16]", off: "144..175", size: 32, span: 5, type: "u8[16] + metadata", cat: "payload", group: "Connect Modality", desc: "Fixed-width destination IPv4/IPv6 address and socket flags.", sec: "Zero variable-length parsing in ring-0; maps directly to XDP quarantine keys." },
-          { name: "reserved / path[464]", off: "176..639", size: 464, span: 7, type: "char[464]", cat: "pad", group: "Connect Modality Tail", desc: "Unix domain socket path (AF_UNIX) or zeroed alignment tail to exact 512 bytes.", sec: "Captures local IPC socket probes (e.g., rogue attempts to touch pep.sock) inside the same 640B ABI." },
+          { name: "family", off: "128..129", start: 128, size: 2, span: 2, type: "unsigned short", cat: "hdr", group: "Connect Modality", desc: "Address family (AF_INET, AF_INET6, AF_UNIX, etc.).", sec: "Prevents misinterpreting non-IP sockaddr structures." },
+          { name: "dport", off: "130..131", start: 130, size: 2, span: 2, type: "unsigned short", cat: "hdr", group: "Connect Modality", desc: "Destination port in host byte order.", sec: "Canonical host-endian representation across x86_64 and arm64." },
+          { name: "addrlen", off: "132..135", start: 132, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Connect Modality", desc: "Raw sockaddr length passed to connect(2).", sec: "Surfaces truncated sockaddr blind spots explicitly." },
+          { name: "connect_flags", off: "136..139", start: 136, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Connect Modality", desc: "KARGUS_CONNECT_FLAG_* (TRUNCATED, NON_IP, UNSPEC, ZERO_ENDPOINT).", sec: "Marks ambiguous endpoints instead of silently dropping." },
+          { name: "protocol", off: "140..143", start: 140, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Connect Modality", desc: "IP transport protocol (IPPROTO_TCP=6, IPPROTO_UDP=17).", sec: "Enables protocol-scoped XDP containment rules." },
+          { name: "dst_ip[16]", off: "144..159", start: 144, size: 16, span: 6, type: "unsigned char[16]", cat: "pay", group: "Connect Modality", desc: "IPv4 (first 4 bytes) or IPv6 (full 16 bytes) destination address.", sec: "Maps directly into dual-stack XDP LPM trie keys." },
+          { name: "unix_path[108]", off: "160..267", start: 160, size: 108, span: 8, type: "char[108]", cat: "pay", group: "Connect Modality (AF_UNIX)", desc: "UNIX domain socket path when family == AF_UNIX.", sec: "Detects unauthorized probes against local control sockets such as pep.sock." },
+          { name: "_reserved[372]", off: "268..639", start: 268, size: 372, span: 8, type: "unsigned char[372]", cat: "pad", group: "512B Union Padding", desc: "Zeroed tail padding ensuring exact 512-byte union stride.", sec: "Maintains uniform 640B record stride across all modalities." },
+        ],
+        file: [
+          { name: "open_flags", off: "128..131", start: 128, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "File Modality (file_open)", desc: "Kernel file->f_flags passed at open time.", sec: "Distinguishes read-only inspection from write/truncate intent." },
+          { name: "mode", off: "132..135", start: 132, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "File Modality (file_open)", desc: "File mode / permission bits.", sec: "Flags world-writable or setuid-adjacent modifications." },
+          { name: "file_flags", off: "136..139", start: 136, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "File Modality (file_open)", desc: "KARGUS_FILE_FLAG_* (PATH_TRUNCATED, DELETED, ANONYMOUS, DIRECTORY, WRITE_INTENT).", sec: "Surfaces deleted/memfd/write-intent opens cleanly." },
+          { name: "path_len", off: "140..143", start: 140, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "File Modality (file_open)", desc: "Length of null-terminated path string.", sec: "Bounds userspace decoding strictly." },
+          { name: "inode", off: "144..151", start: 144, size: 8, span: 4, type: "unsigned long long", cat: "anc", group: "File Identity", desc: "Target file inode number.", sec: "Prevents path-rename aliasing inside security correlation." },
+          { name: "dev", off: "152..159", start: 152, size: 8, span: 4, type: "unsigned long long", cat: "anc", group: "File Identity", desc: "Target file device ID.", sec: "Pairs with inode for globally unique host file identity." },
+          { name: "_reserved[16]", off: "160..175", start: 160, size: 16, span: 4, type: "unsigned char[16]", cat: "pad", group: "Header Padding", desc: "16-byte padding to align path buffer at byte 48 of union.", sec: "Keeps exact 512B layout parity with mmap_payload." },
+          { name: "path[464]", off: "176..639", start: 176, size: 464, span: 12, type: "char[464]", cat: "pay", group: "Target File Path", desc: "Null-terminated file path string.", sec: "Supports bounded path policy checks without dynamic allocation." },
         ],
         lifecycle: [
-          { name: "subtype / child_pid / exit", off: "128..151", size: 24, span: 4, type: "6 x unsigned int", cat: "header", group: "Lifecycle Modality (Fork/Exit/Cred)", desc: "Lifecycle subtype (FORK=1, EXIT=2, CRED=3), child_pid, exit_code, new_uid, new_gid, and _pad.", sec: "Tracks exact process creation, exit teardown, and credential escalation without polling /proc." },
-          { name: "child_anchor (56B)", off: "152..207", size: 56, span: 6, type: "struct kargus_process_anchor_raw", cat: "anchor", group: "Embedded Child 5-Tuple Anchor", desc: "Full 56-byte canonical ProcessAnchor of the forked child process.", sec: "Links parent and child identities cryptographically inside Zone 2's causal DAG." },
-          { name: "_reserved[432]", off: "208..639", size: 432, span: 6, type: "unsigned char[432]", cat: "pad", group: "512B Union Padding", desc: "Zeroed padding ensuring sizeof(kargus_lifecycle_payload_raw) == 512.", sec: "Enforces uniform 640-byte ringbuf slot stride across all modalities." },
+          { name: "lifecycle_subtype", off: "128..131", start: 128, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Lifecycle Modality", desc: "FORK=1, EXIT=2, or CRED=3.", sec: "Tracks exact task birth, exit, and credential transitions." },
+          { name: "child_pid", off: "132..135", start: 132, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Lifecycle Modality", desc: "Target or child host PID.", sec: "Pairs with embedded child_anchor for race-free lineage." },
+          { name: "exit_code", off: "136..139", start: 136, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Lifecycle Modality", desc: "Process exit code / termination signal.", sec: "Feeds causal DAG process retirement." },
+          { name: "new_uid", off: "140..143", start: 140, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Lifecycle Modality", desc: "New effective UID on CRED transition.", sec: "Detects privilege escalation without polling /proc." },
+          { name: "new_gid", off: "144..147", start: 144, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Lifecycle Modality", desc: "New effective GID on CRED transition.", sec: "Records group privilege changes accurately." },
+          { name: "_pad", off: "148..151", start: 148, size: 4, span: 2, type: "unsigned int", cat: "pad", group: "Alignment Pad", desc: "4-byte alignment pad before child_anchor.", sec: "Places child_anchor on an exact 8-byte boundary." },
+          { name: "child_anchor (56B)", off: "152..207", start: 152, size: 56, span: 6, type: "struct kargus_process_anchor_raw", cat: "anc", group: "Embedded Child 5-Tuple Anchor", desc: "Full 56-byte canonical ProcessAnchor of the forked child.", sec: "Prevents orphan/PID-reuse spoofing in Zone 2's causal DAG." },
+          { name: "_reserved[432]", off: "208..639", start: 208, size: 432, span: 14, type: "unsigned char[432]", cat: "pad", group: "512B Union Padding", desc: "Zeroed tail padding ensuring sizeof == 512.", sec: "Preserves uniform 640B ringbuf slot stride." },
         ],
         mmap: [
-          { name: "prot / flags / mmap_flags", off: "128..143", size: 16, span: 4, type: "4 x unsigned int", cat: "header", group: "Mmap W^X Modality", desc: "Memory protection bits (PROT_READ | PROT_WRITE | PROT_EXEC), MAP_ANONYMOUS/PRIVATE flags, and path_len.", sec: "Detects W^X violations and anonymous executable shellcode mappings in real time." },
-          { name: "addr / len / pgoff / _res", off: "144..175", size: 32, span: 4, type: "3 x u64 + u8[8]", cat: "anchor", group: "Mapping Geometry", desc: "Requested mapping address, length, file page offset, and 8-byte header alignment padding.", sec: "Provides exact virtual memory range context for forensic replay." },
-          { name: "path[464]", off: "176..639", size: 464, span: 8, type: "char[464]", cat: "payload", group: "Backing File Path", desc: "Null-terminated backing file path (empty for anonymous executable regions).", sec: "Separates legitimate shared-library loads from anonymous RWX memory injections." },
+          { name: "prot", off: "128..131", start: 128, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Mmap W^X Modality", desc: "PROT_READ | PROT_WRITE | PROT_EXEC protection bits.", sec: "Detects simultaneous WRITE+EXEC (W^X) violations." },
+          { name: "flags", off: "132..135", start: 132, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Mmap W^X Modality", desc: "MAP_SHARED / MAP_PRIVATE / MAP_ANONYMOUS flags.", sec: "Distinguishes anonymous executable regions from file-backed libraries." },
+          { name: "mmap_flags", off: "136..139", start: 136, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Mmap W^X Modality", desc: "KARGUS_MMAP_FLAG_* (WX_VIOLATION, FILELESS, PATH_TRUNCATED, RANGE_UNAVAILABLE).", sec: "Surfaces ABI gaps and fileless shellcode explicitly." },
+          { name: "path_len", off: "140..143", start: 140, size: 4, span: 2, type: "unsigned int", cat: "hdr", group: "Mmap W^X Modality", desc: "Backing path byte length.", sec: "Bounds userspace decoding." },
+          { name: "addr", off: "144..151", start: 144, size: 8, span: 3, type: "unsigned long long", cat: "anc", group: "Mapping Geometry", desc: "Requested virtual address or hint.", sec: "Captures memory layout context for forensic replay." },
+          { name: "len", off: "152..159", start: 152, size: 8, span: 3, type: "unsigned long long", cat: "anc", group: "Mapping Geometry", desc: "Requested mapping length in bytes.", sec: "Sizes suspicious anonymous allocations." },
+          { name: "pgoff", off: "160..167", start: 160, size: 8, span: 3, type: "unsigned long long", cat: "anc", group: "Mapping Geometry", desc: "File offset in pages.", sec: "Tracks non-zero library offsets." },
+          { name: "_reserved[8]", off: "168..175", start: 168, size: 8, span: 3, type: "unsigned char[8]", cat: "pad", group: "Header Padding", desc: "8-byte pad bringing header to 48 bytes.", sec: "Aligns path[464] consistently across modalities." },
+          { name: "path[464]", off: "176..639", start: 176, size: 464, span: 12, type: "char[464]", cat: "pay", group: "Backing File Path", desc: "Null-terminated backing path (empty for anonymous mmap).", sec: "Separates normal shared libraries from fileless code injection." },
         ],
       },
     },
   };
 
-  const QUICKSTART = {
-    demo: `git clone https://github.com/malikarpit/k-argus.git
-cd k-argus
-make demo`,
-    rust: `# Format check, Clippy (-D warnings), and all 1,151 tests across 16 crates
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace`,
-    cpp: `# Build Zone 2 C++20 assessment core & run all 119 CTest + 6 daemon suites
-cargo build --release -p kargus-crypto
-cmake -S services/kargus-assess -B services/kargus-assess/build -DCMAKE_BUILD_TYPE=Release
-cmake --build services/kargus-assess/build -j
-ctest --test-dir services/kargus-assess/build --output-on-failure`,
-    bpf: `# Verify exact 640B record, 56B anchor, and 64B cache-line offsets
-make test-bpf-layout`,
+  const PRESETS = {
+    clean: { stage: 4, faults: [] },
+    comp_z2: { stage: 3, faults: ["zone2_forge"] },
+    replay_stale: { stage: 4, faults: ["multisig_flood", "stale_epoch", "nonce_replay"] },
+    essential_veto: { stage: 4, faults: ["essential_svc"] },
   };
 
-  /* ---------------- Theme Toggle ---------------- */
-  const htmlEl = document.documentElement;
-  const savedTheme = localStorage.getItem("kargus_theme");
-  if (savedTheme === "light" || savedTheme === "dark") {
-    htmlEl.setAttribute("data-theme", savedTheme);
-  }
-  const themeBtn = document.getElementById("themeToggle");
-  if (themeBtn) {
-    themeBtn.addEventListener("click", () => {
-      const next = htmlEl.getAttribute("data-theme") === "dark" ? "light" : "dark";
-      htmlEl.setAttribute("data-theme", next);
-      localStorage.setItem("kargus_theme", next);
-    });
-  }
-
-  /* ---------------- Simulator State & Renderer ---------------- */
-  let activeScenarioKey = "exec_contain";
-  let activeStageIdx = 0;
+  /* ---------------- State ---------------- */
+  let activeFaults = new Set();
+  let activeStage = 4;
+  let wireFormat = "json";
   let timerId = null;
 
-  const zonesGrid = document.getElementById("zonesGrid");
-  const trackProgress = document.getElementById("trackProgress");
-  const simStageCounter = document.getElementById("simStageCounter");
-  const simVerdictPill = document.getElementById("simVerdictPill");
-  const simPlayBtn = document.getElementById("simPlayBtn");
-  const simPlayLabel = document.getElementById("simPlayLabel");
-  const simSpeed = document.getElementById("simSpeed");
-
-  function stopPlayback() {
-    if (timerId !== null) {
-      clearInterval(timerId);
-      timerId = null;
-    }
-    simPlayLabel.textContent = "Play Simulation";
-  }
-
-  function renderSimulator() {
-    const scenario = SCENARIOS[activeScenarioKey];
-    const stage = scenario.stages[activeStageIdx];
-    const total = scenario.stages.length;
-
-    simStageCounter.textContent = `STAGE ${activeStageIdx + 1} / ${total}`;
-    simVerdictPill.textContent = stage.verdict;
-    simVerdictPill.className = `verdict-pill ${stage.verdictClass}`;
-
-    const progressPct = (activeStageIdx / (total - 1)) * 100;
-    trackProgress.style.width = `${progressPct}%`;
-
-    zonesGrid.innerHTML = "";
-    ZONES.forEach((z, idx) => {
-      const st = scenario.stages[idx];
-      const isVetoedHere = scenario.vetoAt === idx && activeStageIdx >= idx;
-      const isBlockedAfterVeto = scenario.vetoAt !== null && idx > scenario.vetoAt && activeStageIdx >= scenario.vetoAt;
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "zone-node";
-      btn.style.setProperty("--zone-color", z.color);
-      if (idx < activeStageIdx) btn.classList.add("is-visited");
-      if (idx === activeStageIdx) btn.classList.add("is-current");
-      if (isVetoedHere) btn.classList.add("is-vetoed");
-      if (isBlockedAfterVeto) btn.classList.add("is-blocked");
-      btn.setAttribute("aria-pressed", String(idx === activeStageIdx));
-
-      btn.innerHTML = `
-        <div class="zone-top">
-          <span class="zone-tag">${z.tag}</span>
-          <span class="zone-obj">${z.obj}</span>
-        </div>
-        <div class="zone-name">${z.name}</div>
-        <div class="zone-sub">${z.sub}</div>
-        <div class="zone-state">${idx <= activeStageIdx ? st.zoneState : "WAITING"}</div>
-      `;
-
-      btn.addEventListener("click", () => {
-        stopPlayback();
-        activeStageIdx = idx;
-        renderSimulator();
-      });
-      zonesGrid.appendChild(btn);
-    });
-
-    const zInfo = ZONES[stage.zone];
-    document.getElementById("inspZoneLabel").textContent = `${zInfo.tag} · ${zInfo.name}`;
-    document.getElementById("inspTitle").textContent = stage.title;
-    document.getElementById("inspObjectTag").textContent = stage.objectTag;
-    document.getElementById("inspSummary").textContent = stage.summary;
-    document.getElementById("inspInvariant").textContent = stage.invariant;
-    document.getElementById("inspPrivilege").textContent = stage.privilege;
-    document.getElementById("inspCrypto").textContent = stage.crypto;
-    document.getElementById("inspOutcome").textContent = stage.outcome;
-    document.getElementById("inspWireTitle").textContent = stage.wireTitle;
-    document.getElementById("inspPayload").textContent = JSON.stringify(stage.payload, null, 2);
-
-    const invBox = document.getElementById("inspInvariantBox");
-    invBox.classList.toggle("is-veto", stage.verdictClass === "verdict-veto");
-  }
-
-  document.querySelectorAll(".scenario-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      stopPlayback();
-      document.querySelectorAll(".scenario-tab").forEach((t) => {
-        t.classList.remove("is-active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("is-active");
-      tab.setAttribute("aria-selected", "true");
-      activeScenarioKey = tab.dataset.scenario;
-      activeStageIdx = 0;
-      renderSimulator();
-    });
-  });
-
-  simPlayBtn.addEventListener("click", () => {
-    if (timerId !== null) {
-      stopPlayback();
-      return;
-    }
-    const scenario = SCENARIOS[activeScenarioKey];
-    if (activeStageIdx >= scenario.stages.length - 1) {
-      activeStageIdx = 0;
-      renderSimulator();
-    }
-    simPlayLabel.textContent = "Pause";
-    const interval = Number(simSpeed.value) || 1500;
-    timerId = setInterval(() => {
-      const sc = SCENARIOS[activeScenarioKey];
-      if (activeStageIdx < sc.stages.length - 1) {
-        activeStageIdx += 1;
-        renderSimulator();
-      } else {
-        stopPlayback();
-      }
-    }, interval);
-  });
-
-  document.getElementById("simPrevBtn").addEventListener("click", () => {
-    stopPlayback();
-    activeStageIdx = Math.max(0, activeStageIdx - 1);
-    renderSimulator();
-  });
-
-  document.getElementById("simNextBtn").addEventListener("click", () => {
-    stopPlayback();
-    const max = SCENARIOS[activeScenarioKey].stages.length - 1;
-    activeStageIdx = Math.min(max, activeStageIdx + 1);
-    renderSimulator();
-  });
-
-  document.getElementById("simResetBtn").addEventListener("click", () => {
-    stopPlayback();
-    activeStageIdx = 0;
-    renderSimulator();
-  });
-
-  simSpeed.addEventListener("change", () => {
-    if (timerId !== null) {
-      stopPlayback();
-      simPlayBtn.click();
-    }
-  });
-
-  /* ---------------- Kernel ABI Explorer ---------------- */
   let activeAbiLine = "line0";
   let activeUnion = "exec";
   let activeFieldIdx = 0;
 
-  const abiByteGrid = document.getElementById("abiByteGrid");
-  const unionPicker = document.getElementById("unionPicker");
+  // Mini 128-cell slice representing SlidingBitmaskReplayTracker (bitmask: [u64; 16])
+  let baseSeq = 1042;
+  const committedBits = new Set([101, 102, 103, 107, 109]);
+  let lastDryBit = null;
 
-  function getActiveAbiFields() {
+  const $ = (id) => document.getElementById(id);
+
+  function evaluatePipeline() {
+    const z2Drop = activeFaults.has("multisig_flood");
+    const z3aVeto = activeFaults.has("zone2_forge") && !z2Drop;
+    let firstFailIdx = -1;
+    let firstFail = null;
+
+    const gateResults = GATES.map((g, i) => {
+      if (z2Drop || z3aVeto) return { gate: g, status: "skip", info: null };
+      if (firstFailIdx !== -1) return { gate: g, status: "skip", info: null };
+      const res = g.test(activeFaults);
+      if (res) {
+        firstFailIdx = i;
+        firstFail = { gate: g, ...res };
+        return { gate: g, status: "fail", info: res };
+      }
+      if (i === 8 && activeFaults.has("dry_run") && activeFaults.has("wal_offline")) {
+        return { gate: g, status: "warn", info: { why: "bypassed in dry_run_mode (no mutation)" } };
+      }
+      return { gate: g, status: "pass", info: null };
+    });
+
+    let outcome = activeFaults.has("dry_run") ? OUTCOMES.DRY_RUN : OUTCOMES.ADMIT;
+    let failLink = `${REPO}/crates/kargus-pep/src/admission.rs#L72-L530`;
+    let failLabel = "admission.rs#L72 ↗";
+    let upstreamMsg = "";
+
+    if (z2Drop) {
+      outcome = OUTCOMES.SIG_INVALID;
+      failLink = `${REPO}/services/kargus-assess/src/proto_decoder.cpp#L960-L1010`;
+      failLabel = "proto_decoder.cpp#L960 ↗";
+      upstreamMsg = "UPSTREAM DROP @ ZONE 2 (C++20): proto_decoder.cpp:960 rejects envelopes with signatures.size() >= 8 before Ed25519 verification runs. (Note: admission.rs checks .is_empty() only; Zone 3A live_basis.rs:350 enforces == 1.)";
+    } else if (firstFail) {
+      outcome = firstFail.outcome;
+      failLink = firstFail.gate.src;
+      failLabel = `${firstFail.gate.label} ↗`;
+    }
+
+    return { z2Drop, z3aVeto, gateResults, firstFail, outcome, failLink, failLabel, upstreamMsg };
+  }
+
+  function buildWirePayload(evalRes) {
+    const birth = activeFaults.has("pid_reuse") ? 19488991044318 : 19488120499122;
+    const base = {
+      0: {
+        object: "O1_RAW_OBSERVATION",
+        magic: "0x4B415247 (\"KARG\")",
+        record_bytes: 640,
+        hook: activeFaults.has("mgmt_cidr") ? "lsm/socket_connect" : "lsm/bprm_check_security",
+        dropped_counter: 0,
+        anchor_offset: 64,
+        anchor: {
+          host_boot_uuid: "9a4f3c1e-7b2d-4e90-b411-50e1f8c30a12",
+          cgroup_id: 418922,
+          pidfd_birth_nsec: birth,
+          host_pid: 4821,
+          mnt_ns_id: 4026532418,
+        },
+        payload_offset: 128,
+        path: activeFaults.has("essential_svc") ? "/usr/bin/coredns" : "/tmp/dropper_x64",
+      },
+      1: {
+        object: "O2_SIGNED_EVIDENCE",
+        spiffe_id: "spiffe://kargus.mesh/node/node-03/obs",
+        blake3_digest: "b3:8e29f4c1a70091e2f90c3d1142ab88f0",
+        sig_count: activeFaults.has("multisig_flood") ? 12 : 1,
+        zone2_max_sigs: 8,
+        dsse_alg: "Ed25519",
+      },
+      2: {
+        object: evalRes.z2Drop ? "DROPPED_AT_PROTO_DECODER" : "O4_ACTION_PROPOSAL",
+        assessor: "services/kargus-assess (C++20, unprivileged)",
+        execution_authority: "NONE",
+        decision: evalRes.z2Drop ? "REJECT: signatures.size() >= 8 (proto_decoder.cpp:960)" : "FORWARD_TO_ZONE_3A",
+        recommended_action: activeFaults.has("proc_terminate") ? "PROCESS_TERMINATE" : "CGROUP_V2_FREEZE",
+        forged_evidence: activeFaults.has("zone2_forge"),
+      },
+      3: {
+        object: evalRes.z2Drop ? "UNREACHED" : evalRes.z3aVeto ? "VETOED_AT_ZONE_3A" : "O5_CAPABILITY_TOKEN",
+        policy_epoch: activeFaults.has("stale_epoch") ? 12 : 14,
+        min_policy_epoch: 14,
+        lease_ttl_ms: activeFaults.has("lease_expired") ? 14000 : 5000,
+        max_lease_ceiling_ms: 10000,
+        target_resource: activeFaults.has("mgmt_cidr") ? "10.0.0.0/8" : "",
+        nonce_uuid: activeFaults.has("nonce_replay") ? "00000000-0000-0000-0000-000000000439" : `00000000-0000-0000-0000-00000000${baseSeq.toString(16).padStart(4, "0")}`,
+        blast_radius_max_nodes: 1,
+        active_affected_nodes: activeFaults.has("blast_exceeded") ? 1 : 0,
+      },
+      4: {
+        object: "O6_ACTION_AUDIT_RECORD",
+        outcome: evalRes.outcome.name,
+        outcome_code: evalRes.outcome.code,
+        dry_run_mode: activeFaults.has("dry_run"),
+        is_essential_service: activeFaults.has("essential_svc"),
+        durable_wal_ready: !activeFaults.has("wal_offline"),
+        clock_uncertainty_ns: activeFaults.has("clock_uncertain") ? 84000000 : 4200000,
+        dpop_present: !activeFaults.has("drop_dpop"),
+        failing_gate: evalRes.z2Drop ? "ZONE_2_PROTO_DECODER" : evalRes.firstFail ? evalRes.firstFail.gate.id : null,
+        actuation_performed: evalRes.outcome.code === 1,
+      },
+    };
+    return base[activeStage];
+  }
+
+  function buildHexDump() {
+    const birthHex = activeFaults.has("pid_reuse") ? "9e 3c f2 89 bb 11 00 00" : "a2 d6 82 55 bb 11 00 00";
+    return [
+      "0000: 47 52 41 4b 01 00 00 00  88 9a 12 55 bb 11 00 00  |KARG.......U....|  magic=0x4B415247",
+      "0010: 12 04 00 00 00 00 00 00  0e 00 00 00 00 00 00 00  |................|  seq=1042 len=14",
+      "0020: d4 12 00 00 00 00 00 00  00 00 00 00 10 00 00 00  |................|  ppid uid gid flags",
+      "0030: 64 72 6f 70 70 65 72 00  00 00 00 00 00 00 00 00  |dropper.........|  comm[16]",
+      "0040: 9a 4f 3c 1e 7b 2d 4e 90  b4 11 50 e1 f8 c3 0a 12  |.O<.{-N...P.....|  host_boot_uuid[16]",
+      "0050: 5a 64 06 00 00 00 00 00  00 00 00 00 00 00 00 00  |Zd..............|  cgroup_uuid[16]",
+      `0060: ${birthHex}  d5 12 00 00 00 00 00 00  |................|  ${activeFaults.has("pid_reuse") ? "!! PID_BIRTH DRIFT !!" : "pidfd_birth_nsec + pid"}`,
+      "0070: f2 01 00 f0 00 00 00 00  99 a4 12 55 bb 11 00 00  |...........U....|  mnt_ns_id + t_o",
+      "0080: 2f 74 6d 70 2f 64 72 6f  70 70 65 72 5f 78 36 34  |/tmp/dropper_x64|  payload[0..15] (512B)",
+    ].join("\n");
+  }
+
+  function renderBitGrid(evalRes) {
+    const grid = $("bitGrid");
+    grid.innerHTML = "";
+    const replayIdx = 109;
+    const collide = activeFaults.has("nonce_replay");
+    const isDry = activeFaults.has("dry_run");
+    const headIdx = baseSeq % 128;
+
+    for (let i = 0; i < 128; i++) {
+      const cell = document.createElement("div");
+      cell.className = "bit-cell";
+      if (committedBits.has(i)) cell.classList.add("b-set");
+      if (collide && i === replayIdx) cell.className = "bit-cell b-collide";
+      else if (isDry && lastDryBit === i && !committedBits.has(i)) cell.className = "bit-cell b-dry";
+      cell.title = `bit ${i} (seq ${baseSeq - (headIdx - i)})`;
+      grid.appendChild(cell);
+    }
+
+    $("replaySeq").textContent = String(baseSeq);
+    const status = $("replayStatus");
+    if (collide) {
+      status.textContent = "COLLISION: bit 109 already set → REJECTED_NONCE_REPLAYED (9)";
+      status.style.color = "var(--veto)";
+    } else if (isDry) {
+      status.textContent = "dry_run_mode: 0 bitmask mutations (INV-AUTH-05)";
+      status.style.color = "var(--warn)";
+    } else if (evalRes.outcome.code === 1) {
+      status.textContent = "Committed cleanly after Φ_1..Φ_10 passed.";
+      status.style.color = "var(--admit)";
+    } else {
+      status.textContent = "Vetoed prior to commit — replay bitmask unchanged.";
+      status.style.color = "var(--muted)";
+    }
+  }
+
+  function renderAll() {
+    const evalRes = evaluatePipeline();
+
+    // Global outcome pill
+    const outEl = $("globalOutcome");
+    outEl.textContent = `${evalRes.outcome.name} (${evalRes.outcome.code})`;
+    outEl.className = `outcome-code ${evalRes.outcome.cls}`;
+
+    // Fault buttons
+    document.querySelectorAll(".fault-btn").forEach((b) => {
+      b.setAttribute("aria-pressed", String(activeFaults.has(b.dataset.fault)));
+    });
+
+    // Preset highlight matches activeFaults exactly
+    document.querySelectorAll(".preset-btn").forEach((b) => {
+      const p = PRESETS[b.dataset.preset];
+      const exact = p && p.faults.length === activeFaults.size && p.faults.every((f) => activeFaults.has(f));
+      b.classList.toggle("is-active", Boolean(exact));
+    });
+
+    // Stepper
+    $("stageCounter").textContent = `STAGE ${activeStage + 1}/5`;
+    const stepper = $("zoneStepper");
+    stepper.innerHTML = "";
+    ZONES.forEach((z, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "zone-cell";
+
+      let stateText = "PASS";
+      let stateCls = "s-pass";
+      const vetoHere = (evalRes.z2Drop && idx === 2) || (evalRes.z3aVeto && idx === 3) || (!evalRes.z2Drop && !evalRes.z3aVeto && evalRes.firstFail && idx === 4);
+      const blockedAfter = (evalRes.z2Drop && idx > 2) || (evalRes.z3aVeto && idx > 3);
+
+      if (blockedAfter) {
+        stateText = "UNREACHED";
+        stateCls = "s-wait";
+        btn.classList.add("is-blocked");
+      } else if (idx > activeStage) {
+        stateText = "WAIT";
+        stateCls = "s-wait";
+      } else if (vetoHere) {
+        stateText = "VETO";
+        stateCls = "s-veto";
+        btn.classList.add("is-veto");
+      } else if (idx === 4 && activeFaults.has("dry_run") && !evalRes.firstFail) {
+        stateText = "DRY-RUN";
+        stateCls = "s-warn";
+      }
+
+      if (idx === activeStage) btn.classList.add("is-current");
+      btn.innerHTML = `
+        <div class="zc-top"><span>${z.tag}</span><span class="zc-obj">${z.obj}</span></div>
+        <div class="zc-name">${z.name}</div>
+        <div class="zc-state ${stateCls}">${stateText}</div>
+      `;
+      btn.addEventListener("click", () => {
+        stopPlay();
+        activeStage = idx;
+        syncHash();
+        renderAll();
+      });
+      stepper.appendChild(btn);
+    });
+
+    // Upstream notice
+    const notice = $("upstreamNotice");
+    if (evalRes.upstreamMsg) {
+      notice.hidden = false;
+      notice.textContent = evalRes.upstreamMsg;
+    } else {
+      notice.hidden = true;
+    }
+
+    // Failing source link
+    const srcEl = $("failingSourceLink");
+    srcEl.href = evalRes.failLink;
+    srcEl.textContent = evalRes.failLabel;
+
+    // Gate list
+    const list = $("gateList");
+    list.innerHTML = "";
+    evalRes.gateResults.forEach((r) => {
+      const li = document.createElement("li");
+      li.className = `gate-row g-${r.status}`;
+      const statusMap = { pass: "PASS", fail: "VETO", skip: "SKIP", warn: "EXEMPT" };
+      const detailText = r.info && r.info.why ? r.info.why : r.gate.detail;
+      li.innerHTML = `
+        <span class="g-id">${r.gate.id}</span>
+        <span class="g-status">${statusMap[r.status]}</span>
+        <span class="g-desc"><strong>${r.gate.title}</strong><span>${detailText}</span></span>
+        <a class="g-link" href="${r.gate.src}" target="_blank" rel="noopener noreferrer">src ↗</a>
+      `;
+      list.appendChild(li);
+    });
+
+    // Wire inspector
+    const z = ZONES[activeStage];
+    $("wireTitle").textContent = `${z.obj} · ${z.name}`;
+    $("wireSub").textContent = z.sub;
+    $("wirePayload").textContent = wireFormat === "hex" ? buildHexDump() : JSON.stringify(buildWirePayload(evalRes), null, 2);
+
+    // Replay bitmask
+    renderBitGrid(evalRes);
+
+    // Re-sync ABI highlight with active faults
+    renderAbi();
+  }
+
+  /* ---------------- ABI Grid ---------------- */
+  function activeFaultFieldStart() {
+    if (activeFaults.has("pid_reuse")) return 96; // pidfd_birth_nsec
+    return null;
+  }
+
+  function getAbiFields() {
     const cfg = ABI_LINES[activeAbiLine];
     return cfg.unions ? cfg.unions[activeUnion] : cfg.fields;
   }
 
-  function renderAbiDetail(field) {
-    document.getElementById("abiFieldGroup").textContent = field.group;
-    document.getElementById("abiFieldName").textContent = field.name;
-    document.getElementById("abiFieldRange").textContent = `bytes ${field.off}`;
-    document.getElementById("abiFieldSize").textContent = `${field.size} B`;
-    document.getElementById("abiFieldType").textContent = field.type;
-    document.getElementById("abiFieldDesc").textContent = field.desc;
-    document.getElementById("abiFieldSecurity").textContent = field.sec;
-  }
-
   function renderAbi() {
     const cfg = ABI_LINES[activeAbiLine];
-    const fields = getActiveAbiFields();
+    const fields = getAbiFields();
     if (activeFieldIdx >= fields.length) activeFieldIdx = 0;
 
-    document.getElementById("abiLineTitle").textContent = cfg.title;
-    document.getElementById("abiAssertTag").textContent = cfg.assertText;
-    unionPicker.hidden = !cfg.unions;
+    $("abiRulerTitle").textContent = cfg.title;
+    $("abiAssertLabel").textContent = cfg.assertText;
+    $("unionBar").hidden = !cfg.unions;
 
-    abiByteGrid.innerHTML = "";
+    const faultStart = activeFaultFieldStart();
+    const grid = $("byteGrid");
+    grid.innerHTML = "";
     fields.forEach((f, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = `byte-block cat-${f.cat}`;
       if (idx === activeFieldIdx) btn.classList.add("is-selected");
+      if (faultStart !== null && f.start === faultStart) btn.classList.add("is-fault");
       btn.style.gridColumn = `span ${f.span}`;
       btn.setAttribute("role", "listitem");
-      btn.innerHTML = `
-        <span class="bb-off">${f.off}</span>
-        <span class="bb-name">${f.name}</span>
-        <span class="bb-size">${f.size}B</span>
-      `;
+      btn.innerHTML = `<span class="bb-off">${f.off}</span><span class="bb-name">${f.name}</span><span class="bb-size">${f.size}B</span>`;
       btn.addEventListener("click", () => {
         activeFieldIdx = idx;
         renderAbi();
       });
-      abiByteGrid.appendChild(btn);
+      grid.appendChild(btn);
     });
 
-    renderAbiDetail(fields[activeFieldIdx]);
+    const f = fields[activeFieldIdx];
+    $("abiFieldGroup").textContent = f.group;
+    $("abiFieldRange").textContent = `bytes ${f.off}`;
+    $("abiFieldName").textContent = f.name;
+    $("abiFieldSize").textContent = `${f.size} B`;
+    $("abiFieldType").textContent = f.type;
+    $("abiFieldOff").textContent = String(f.start);
+    $("abiFieldDesc").textContent = f.desc;
+    $("abiFieldSec").textContent = f.sec;
   }
+
+  /* ---------------- URL Hash Sync ---------------- */
+  function syncHash() {
+    const parts = [];
+    if (activeFaults.size) parts.push(`fault=${[...activeFaults].join(",")}`);
+    parts.push(`step=${activeStage}`);
+    history.replaceState(null, "", `#${parts.join("&")}`);
+  }
+
+  function loadHash() {
+    const raw = window.location.hash.replace(/^#/, "");
+    if (!raw) return;
+    const params = new URLSearchParams(raw);
+    const f = params.get("fault");
+    if (f) activeFaults = new Set(f.split(",").filter(Boolean));
+    const s = parseInt(params.get("step"), 10);
+    if (!Number.isNaN(s) && s >= 0 && s <= 4) activeStage = s;
+    if (activeFaults.has("pid_reuse")) {
+      activeAbiLine = "line1";
+      activeFieldIdx = 2;
+      syncAbiTabs();
+    }
+  }
+
+  /* ---------------- Playback ---------------- */
+  function stopPlay() {
+    if (timerId !== null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+    const b = $("btnPlay");
+    b.textContent = "PLAY";
+    b.classList.remove("is-playing");
+  }
+
+  function togglePlay() {
+    if (timerId !== null) {
+      stopPlay();
+      return;
+    }
+    if (activeStage >= 4) activeStage = 0;
+    const b = $("btnPlay");
+    b.textContent = "PAUSE";
+    b.classList.add("is-playing");
+    renderAll();
+    timerId = setInterval(() => {
+      if (activeStage < 4) {
+        activeStage += 1;
+        syncHash();
+        renderAll();
+      } else {
+        stopPlay();
+      }
+    }, 1100);
+  }
+
+  function applyPreset(name) {
+    stopPlay();
+    const p = PRESETS[name];
+    if (!p) return;
+    activeFaults = new Set(p.faults);
+    activeStage = p.stage;
+    document.querySelectorAll(".preset-btn").forEach((b) => {
+      b.classList.toggle("is-active", b.dataset.preset === name);
+    });
+    if (activeFaults.has("pid_reuse")) {
+      activeAbiLine = "line1";
+      activeFieldIdx = 2;
+      syncAbiTabs();
+    }
+    syncHash();
+    renderAll();
+  }
+
+  function syncAbiTabs() {
+    document.querySelectorAll(".abi-tab").forEach((t) => {
+      const on = t.dataset.line === activeAbiLine;
+      t.classList.toggle("is-active", on);
+      t.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  /* ---------------- Event Bindings ---------------- */
+  document.querySelectorAll(".preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyPreset(btn.dataset.preset));
+  });
+
+  document.querySelectorAll(".fault-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      stopPlay();
+      const key = btn.dataset.fault;
+      if (activeFaults.has(key)) activeFaults.delete(key);
+      else activeFaults.add(key);
+
+      document.querySelectorAll(".preset-btn").forEach((p) => p.classList.remove("is-active"));
+      if (key === "pid_reuse" && activeFaults.has("pid_reuse")) {
+        activeAbiLine = "line1";
+        activeFieldIdx = 2;
+        syncAbiTabs();
+      }
+      if (key === "multisig_flood" && activeFaults.has("multisig_flood")) activeStage = 2;
+      else activeStage = 4;
+      syncHash();
+      renderAll();
+    });
+  });
+
+  $("btnPrev").addEventListener("click", () => { stopPlay(); activeStage = Math.max(0, activeStage - 1); syncHash(); renderAll(); });
+  $("btnNext").addEventListener("click", () => { stopPlay(); activeStage = Math.min(4, activeStage + 1); syncHash(); renderAll(); });
+  $("btnPlay").addEventListener("click", togglePlay);
+  $("btnReset").addEventListener("click", () => { lastDryBit = null; applyPreset("clean"); });
+
+  document.querySelectorAll(".fmt-btn[data-fmt]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      wireFormat = btn.dataset.fmt;
+      document.querySelectorAll(".fmt-btn[data-fmt]").forEach((b) => b.classList.toggle("is-active", b === btn));
+      renderAll();
+    });
+  });
+
+  $("commitReplayBtn").addEventListener("click", () => {
+    const evalRes = evaluatePipeline();
+    baseSeq += 1;
+    const bit = baseSeq % 128;
+    if (activeFaults.has("dry_run")) {
+      lastDryBit = bit;
+    } else if (evalRes.outcome.code === 1) {
+      committedBits.add(bit);
+    }
+    renderAll();
+  });
 
   document.querySelectorAll(".abi-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
-      document.querySelectorAll(".abi-tab").forEach((t) => {
-        t.classList.remove("is-active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("is-active");
-      tab.setAttribute("aria-selected", "true");
       activeAbiLine = tab.dataset.line;
       activeFieldIdx = 0;
+      syncAbiTabs();
       renderAbi();
     });
   });
 
-  document.querySelectorAll("#unionPicker .chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll("#unionPicker .chip").forEach((c) => c.classList.remove("is-active"));
-      chip.classList.add("is-active");
-      activeUnion = chip.dataset.union;
+  document.querySelectorAll(".union-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeUnion = btn.dataset.union;
       activeFieldIdx = 0;
+      document.querySelectorAll(".union-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
       renderAbi();
     });
   });
 
-  /* ---------------- Console Screenshot Switcher ---------------- */
-  const consoleShot = document.getElementById("consoleShot");
-  document.querySelectorAll(".preview-switcher .chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      document.querySelectorAll(".preview-switcher .chip").forEach((c) => c.classList.remove("is-active"));
-      chip.classList.add("is-active");
-      consoleShot.src = chip.dataset.shot;
-      consoleShot.alt = chip.dataset.alt;
-    });
-  });
-
-  /* ---------------- Quick Start Tabs & Clipboard ---------------- */
-  const qsCode = document.getElementById("qsCode");
-  let activeQs = "demo";
-  function renderQs() {
-    qsCode.textContent = QUICKSTART[activeQs];
-  }
-  document.querySelectorAll(".qs-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      document.querySelectorAll(".qs-tab").forEach((t) => {
-        t.classList.remove("is-active");
-        t.setAttribute("aria-selected", "false");
-      });
-      tab.classList.add("is-active");
-      tab.setAttribute("aria-selected", "true");
-      activeQs = tab.dataset.qs;
-      renderQs();
-    });
-  });
-
-  function bindCopy(btnId, getText) {
-    const btn = document.getElementById(btnId);
-    if (!btn) return;
-    btn.addEventListener("click", async () => {
-      const original = btn.textContent;
+  function bindCopy(id, fn) {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener("click", async () => {
+      const orig = el.textContent;
       try {
-        await navigator.clipboard.writeText(getText());
-        btn.textContent = "Copied!";
+        await navigator.clipboard.writeText(fn());
+        el.textContent = "COPIED";
       } catch {
-        btn.textContent = "Select & Copy";
+        el.textContent = "SELECT";
       }
-      setTimeout(() => {
-        btn.textContent = original;
-      }, 1500);
+      setTimeout(() => { el.textContent = orig; }, 1300);
     });
   }
+  bindCopy("copyWireBtn", () => $("wirePayload").textContent);
+  bindCopy("copyRunBtn", () => $("runBlock").textContent);
 
-  bindCopy("copyWireBtn", () => document.getElementById("inspPayload").textContent);
-  bindCopy("copyQsBtn", () => qsCode.textContent);
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+    if (e.key === "ArrowLeft") { stopPlay(); activeStage = Math.max(0, activeStage - 1); syncHash(); renderAll(); }
+    else if (e.key === "ArrowRight") { stopPlay(); activeStage = Math.min(4, activeStage + 1); syncHash(); renderAll(); }
+    else if (e.key === " ") { e.preventDefault(); togglePlay(); }
+    else if (e.key.toLowerCase() === "r") { lastDryBit = null; applyPreset("clean"); }
+    else if (e.key === "1") applyPreset("clean");
+    else if (e.key === "2") applyPreset("comp_z2");
+    else if (e.key === "3") applyPreset("replay_stale");
+    else if (e.key === "4") applyPreset("essential_veto");
+  });
 
-  /* Initial Render */
-  renderSimulator();
-  renderAbi();
-  renderQs();
+  loadHash();
+  renderAll();
 })();
