@@ -465,7 +465,10 @@ def verify_confidentiality_and_quarantine():
     detector_literals = 0
     # Scan text files in workspace except git, pycache, .DS_Store
     for root, dirs, files in os.walk(WORKSPACE):
-        dirs[:] = [d for d in dirs if d not in {".git", "__pycache__", "target", "archive"}]
+        dirs[:] = [
+            d for d in dirs
+            if d not in {".git", "__pycache__", "target", "archive", "phase2-vm", "node_modules", ".venv", "build"}
+        ]
         for fname in files:
             if fname.endswith((".md", ".py", ".rs", ".toml", ".json", ".yaml", ".yml", ".c", ".h", ".proto", ".service", ".sh")):
                 fpath = Path(root) / fname

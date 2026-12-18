@@ -13,14 +13,41 @@ Produces:
 import os
 import sys
 
-# Auto-fallback: If running under an interpreter without cryptography, re-exec with Homebrew Python if available
+# Auto-fallback: If running under an interpreter without cryptography, re-exec with an interpreter that has it.
 try:
     import cryptography
 except ImportError:
-    for candidate in ["/opt/homebrew/bin/python3", "/usr/local/bin/python3"]:
-        if os.path.exists(candidate) and candidate != sys.executable:
-            os.execv(candidate, [candidate] + sys.argv)
-    sys.stderr.write("Error: Python cryptography module not found and no alternative python3 available.\n")
+    if not os.environ.get("_KARGUS_CERT_REEXEC_GUARD"):
+        cur_real = os.path.realpath(sys.executable)
+        seen = {cur_real}
+        candidates = [
+            "/opt/homebrew/bin/python3.14",
+            "/opt/homebrew/bin/python3.13",
+            "/opt/homebrew/bin/python3.12",
+            "/opt/homebrew/bin/python3.11",
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/usr/bin/python3",
+        ]
+        for candidate in candidates:
+            if not os.path.exists(candidate):
+                continue
+            cand_real = os.path.realpath(candidate)
+            if cand_real in seen:
+                continue
+            seen.add(cand_real)
+            # Only re-exec into a candidate that can actually import cryptography.
+            import subprocess
+            probe = subprocess.run(
+                [candidate, "-c", "import cryptography"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            if probe.returncode == 0:
+                env = os.environ.copy()
+                env["_KARGUS_CERT_REEXEC_GUARD"] = "1"
+                os.execve(candidate, [candidate] + sys.argv, env)
+    sys.stderr.write("Error: Python cryptography module not found and no alternative python3 with cryptography available.\n")
     sys.exit(1)
 
 import argparse
