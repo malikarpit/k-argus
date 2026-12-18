@@ -225,7 +225,12 @@
       burst.setAttribute("opacity", "0");
     }
 
-    // Highlight active/vetoed chambers subtly
+    // Highlight active/vetoed chambers & pause downstream buses on veto
+    for (let b = 0; b < 4; b++) {
+      const busEl = $(`bus-${b}`);
+      if (!busEl) continue;
+      busEl.classList.toggle("is-halted", isVetoed && b >= sc.stopZone);
+    }
     for (let i = 0; i < 5; i++) {
       const rect = document.querySelector(`#chamber-${i} rect`);
       if (!rect) continue;
@@ -582,10 +587,84 @@
     setTimeout(() => { btn.textContent = "Copy"; }, 1400);
   });
 
+  /* Subtle motion & scroll chrome (zero scroll-height mutation!) */
+  const barEl = $("readProgress");
+  let scrollRaf = 0;
+  const updateScrollChrome = () => {
+    scrollRaf = 0;
+    const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    if (barEl) barEl.style.transform = `scaleX(${Math.min(1, Math.max(0, window.scrollY / max)).toFixed(4)})`;
+    // Active nav spy
+    const probe = window.scrollY + 140;
+    const navLinks = document.querySelectorAll(".mast-nav a[href^='#']");
+    let activeId = "";
+    document.querySelectorAll("main section[id]").forEach((sec) => {
+      if (sec.offsetTop <= probe) activeId = sec.id;
+    });
+    navLinks.forEach((a) => a.classList.toggle("is-current", a.getAttribute("href") === `#${activeId}`));
+  };
+  window.addEventListener("scroll", () => {
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(updateScrollChrome);
+  }, { passive: true });
+  window.addEventListener("resize", updateScrollChrome, { passive: true });
+
+  // Smooth JS scrolling only on explicit hash anchor clicks (keeps wheel/trackpad scrolling native)
+  document.querySelectorAll("a[href^='#']").forEach((a) => {
+    a.addEventListener("click", (e) => {
+      const id = a.getAttribute("href").slice(1);
+      const target = id ? document.getElementById(id) : null;
+      if (!target) return;
+      e.preventDefault();
+      target.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+      history.replaceState(null, "", `#${id}`);
+    });
+  });
+
+  // Pointer spotlight tracking on dark proof cells
+  document.querySelectorAll(".proof-cell").forEach((el) => {
+    el.addEventListener("pointermove", (e) => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty("--mx", `${(e.clientX - r.left).toFixed(0)}px`);
+      el.style.setProperty("--my", `${(e.clientY - r.top).toFixed(0)}px`);
+    });
+  });
+
+  // One-shot IntersectionObserver reveals (never hides again on scroll up!)
+  if (!reducedMotion && "IntersectionObserver" in window) {
+    const plates = document.querySelectorAll(".essay-band .plate");
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => {
+        if (!en.isIntersecting) return;
+        en.target.classList.add("is-visible");
+        en.target.classList.remove("reveal-wait");
+        io.unobserve(en.target);
+      });
+    }, { threshold: 0.08 });
+    plates.forEach((p) => {
+      const rect = p.getBoundingClientRect();
+      if (rect.top > window.innerHeight * 0.95) p.classList.add("reveal-wait");
+      io.observe(p);
+    });
+
+    const latBar = $("latencyBar");
+    if (latBar) {
+      const lio = new IntersectionObserver((entries) => {
+        entries.forEach((en) => {
+          if (!en.isIntersecting) return;
+          latBar.classList.remove("pre-grow");
+          lio.unobserve(en.target);
+        });
+      }, { threshold: 0.25 });
+      if (latBar.getBoundingClientRect().top > window.innerHeight) latBar.classList.add("pre-grow");
+      lio.observe(latBar);
+    }
+  }
+
   /* Initial Render */
   applyScenarioUI("clean");
   renderEnvelope();
   renderSlab();
+  updateScrollChrome();
   if (reducedMotion) $("flowPlayBtn").textContent = "Play";
   requestAnimationFrame(tickFlow);
 })();
