@@ -113,7 +113,7 @@ void *bpf_map_lookup_elem(void *map, const void *key) {
     return NULL;
 }
 
-uint64_t bpf_ktime_get_boot_ns(void) {
+__u64 bpf_ktime_get_boot_ns(void) {
     return g_current_boot_ns;
 }
 

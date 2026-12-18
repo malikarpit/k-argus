@@ -488,7 +488,7 @@ void test_target_process_live_pid() {
     assert(info.is_alive);
     assert(info.pid == my_pid);
     assert(info.birth_time_ns > 0);
-    assert(info.mnt_ns_id >= 4026531840ULL);
+    assert(info.mnt_ns_id >= 4026531824ULL); // Linux 6.11+ PROC_MNT_INIT_INO = 0xEFFFFFF8
     (void)info;
     std::cout << "[✓] test_target_process_live_pid passed (pid=" << my_pid
               << ", birth_ns=" << info.birth_time_ns << ")\n";
