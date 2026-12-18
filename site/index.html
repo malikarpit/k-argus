@@ -3,304 +3,607 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>K-ARGUS — Four-Zone eBPF LSM Debugger &amp; ABI Spec</title>
+  <title>K-ARGUS — Four-Zone eBPF LSM Runtime Security Architecture</title>
   <meta
     name="description"
-    content="Matte-carbon interactive kernel/security debugger for K-ARGUS: live O1→O6 zone stepper, composable Phi_1..Phi_10 fault-injection matrix, 640B kargus_event_record ABI byte-grid, and Cell-07 Operator Console."
+    content="An interactive visual engineering essay on K-ARGUS: animated four-zone packet flow and causal DAG, layered DSSE envelope dissection, 640-byte cache-line memory slab, and Ed25519 cross-ABI telemetry."
   />
-  <meta name="color-scheme" content="dark" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230d0d0e'/%3E%3Crect x='1' y='1' width='30' height='30' fill='none' stroke='%23262629' stroke-width='2'/%3E%3Cpath d='M10 8v16M10 16l11-8M14 13l8 11' stroke='%23eae8e3' stroke-width='2.6' stroke-linecap='square' fill='none'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css" />
+  <meta name="color-scheme" content="light" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23faf9f5'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%23111216' stroke-width='2'/%3E%3Cpath d='M10 8v16M10 16l11-8M14 13l8 11' stroke='%231d4ed8' stroke-width='2.6' stroke-linecap='square' fill='none'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css?v=3" />
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to debugger</a>
+  <a class="skip-link" href="#main">Skip to article</a>
 
-  <!-- 48px Sticky Top Bar -->
-  <header class="topbar" role="banner">
-    <div class="shell topbar-inner">
-      <a class="brand" href="#top" aria-label="K-ARGUS Home">
-        <span class="brand-glyph" aria-hidden="true">K</span>
-        <span class="brand-name">K-ARGUS</span>
-        <span class="brand-meta">v0.1.0 · Apache-2.0</span>
+  <!-- Editorial Masthead -->
+  <header class="masthead" role="banner">
+    <div class="wrap masthead-inner">
+      <a class="wordmark" href="#top" aria-label="K-ARGUS Home">
+        <span class="wm-mark" aria-hidden="true">K</span>
+        <span class="wm-text">K-ARGUS</span>
+        <span class="wm-ver mono">v0.1.0 · Apache-2.0</span>
       </a>
 
-      <nav class="topnav" aria-label="Primary sections">
-        <a href="#debugger">Debugger</a>
-        <a href="#abi">640B ABI</a>
-        <a href="#proof">Proof</a>
+      <nav class="mast-nav" aria-label="Article sections">
+        <a href="#flow">01 Signal Flow</a>
+        <a href="#envelope">02 Envelope</a>
+        <a href="#memory">03 Memory Slab</a>
+        <a href="#telemetry">04 Telemetry</a>
         <a href="#console">Console</a>
-        <a href="#run">Run</a>
       </nav>
 
-      <div class="topbar-actions">
-        <a class="tb-link tb-console" href="./console/">Cell-07 Console <span aria-hidden="true">↗</span></a>
-        <a class="tb-link tb-repo" href="https://github.com/malikarpit/k-argus" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+      <div class="mast-actions">
+        <a class="mast-btn mast-console" href="./console/">Cell-07 Console <span aria-hidden="true">↗</span></a>
+        <a class="mast-btn mast-gh" href="https://github.com/malikarpit/k-argus" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
       </div>
     </div>
   </header>
 
   <main id="main">
-    <!-- Compact 2-line title strip + Live Debugger ABOVE THE FOLD -->
-    <section id="top" class="debugger-band">
-      <div class="shell">
-        <div class="title-strip">
-          <div class="title-left">
-            <h1>Four OS trust zones. Zero ambient execution authority.</h1>
-            <p class="axioms mono" aria-label="Separation axioms">
-              <span>Authentication ≠ Trust</span>
-              <span class="ax-sep">·</span>
-              <span>Evidence ≠ Authority</span>
-              <span class="ax-sep">·</span>
-              <span>Assessment ≠ Execution</span>
-            </p>
-          </div>
-          <div class="title-right mono" aria-live="polite">
-            <span class="status-label">OUTCOME</span>
-            <span id="globalOutcome" class="outcome-code is-admit">EXECUTION_OUTCOME_ADMITTED_AND_ENFORCED (1)</span>
-          </div>
+    <!-- Monograph Hero -->
+    <section id="top" class="hero">
+      <div class="wrap">
+        <p class="eyebrow mono">SYSTEMS ARCHITECTURE MONOGRAPH · LINUX eBPF LSM · RUST · C++20</p>
+        <h1 class="hero-title">Four OS trust zones.<br />Zero ambient execution authority.</h1>
+        <p class="hero-lead">
+          Conventional host security agents collapse kernel observation, threat scoring, and process containment
+          inside a single privileged daemon. K-ARGUS splits those duties across four isolated trust boundaries
+          so even a compromised analyzer cannot freeze a single workload without an independently verified, leased capability.
+        </p>
+
+        <div class="axiom-strip mono" role="note" aria-label="Architectural separation axioms">
+          <span>Authentication ≠ Trust</span>
+          <span class="ax-op">∧</span>
+          <span>Evidence ≠ Authority</span>
+          <span class="ax-op">∧</span>
+          <span>Assessment ≠ Execution</span>
         </div>
 
-        <!-- Unified Debugger Frame -->
-        <div id="debugger" class="dbg-frame">
-          <!-- Presets & Transport Bar -->
-          <div class="dbg-rail">
-            <div class="preset-group" role="group" aria-label="Attack presets">
-              <span class="rail-label mono">PRESET</span>
-              <button type="button" class="preset-btn is-active" data-preset="clean"><kbd>1</kbd> Clean Exec</button>
-              <button type="button" class="preset-btn" data-preset="comp_z2"><kbd>2</kbd> Compromised Z2</button>
-              <button type="button" class="preset-btn" data-preset="replay_stale"><kbd>3</kbd> Replay + Stale Epoch</button>
-              <button type="button" class="preset-btn" data-preset="essential_veto"><kbd>4</kbd> Essential Service Veto</button>
-            </div>
-            <div class="transport-group">
-              <button type="button" id="btnPrev" class="ctrl-btn" title="Previous zone (Left Arrow)">←</button>
-              <button type="button" id="btnPlay" class="ctrl-btn ctrl-play" title="Play/pause (Space)">PLAY</button>
-              <button type="button" id="btnNext" class="ctrl-btn" title="Next zone (Right Arrow)">→</button>
-              <button type="button" id="btnReset" class="ctrl-btn" title="Reset faults (R)">RESET</button>
-              <span id="stageCounter" class="stage-counter mono">STAGE 5/5</span>
-            </div>
-          </div>
-
-          <!-- Composable Fault-Injection Matrix -->
-          <div class="fault-rail" role="group" aria-label="Composable tamper and fault injection toggles">
-            <span class="rail-label mono">TAMPER</span>
-            <button type="button" class="fault-btn" data-fault="zone2_forge" aria-pressed="false">Forge Z2 / Bad DSSE</button>
-            <button type="button" class="fault-btn" data-fault="multisig_flood" aria-pressed="false">Pad &gt;8 Sigs (Z2)</button>
-            <button type="button" class="fault-btn" data-fault="drop_dpop" aria-pressed="false">Drop DPoP</button>
-            <button type="button" class="fault-btn" data-fault="pid_reuse" aria-pressed="false">Recycle PID</button>
-            <button type="button" class="fault-btn" data-fault="proc_terminate" aria-pressed="false">PROCESS_TERMINATE</button>
-            <button type="button" class="fault-btn" data-fault="mgmt_cidr" aria-pressed="false">Target 10.0.0.0/8</button>
-            <button type="button" class="fault-btn" data-fault="lease_expired" aria-pressed="false">Expire Lease &gt;10s</button>
-            <button type="button" class="fault-btn" data-fault="clock_uncertain" aria-pressed="false">adjtimex &gt;50ms</button>
-            <button type="button" class="fault-btn" data-fault="stale_epoch" aria-pressed="false">Stale Epoch</button>
-            <button type="button" class="fault-btn" data-fault="nonce_replay" aria-pressed="false">Replay Nonce</button>
-            <button type="button" class="fault-btn" data-fault="essential_svc" aria-pressed="false">Essential Service</button>
-            <button type="button" class="fault-btn" data-fault="wal_offline" aria-pressed="false">WAL Offline</button>
-            <button type="button" class="fault-btn" data-fault="blast_exceeded" aria-pressed="false">Exceed Blast Cap</button>
-            <button type="button" class="fault-btn fault-warn" data-fault="dry_run" aria-pressed="false">dry_run_mode</button>
-          </div>
-
-          <!-- O1 -> O6 Horizontal Zone Stepper -->
-          <div class="stepper" id="zoneStepper" role="group" aria-label="O1 to O6 zone pipeline">
-            <!-- Populated by app.js -->
-          </div>
-
-          <!-- Split Pane: Phi_1..Phi_10 Checklist | Wire Inspector + Replay Bitmask -->
-          <div class="dbg-split">
-            <!-- Left: Live Admission Gate Checklist -->
-            <div class="pane pane-gates">
-              <div class="pane-head">
-                <div>
-                  <span class="pane-title mono">Φ_ADMIT 10-POINT PREDICATE TRACE</span>
-                  <span class="pane-sub mono">crates/kargus-pep/src/admission.rs</span>
-                </div>
-                <a id="failingSourceLink" class="src-link mono" href="https://github.com/malikarpit/k-argus/blob/main/crates/kargus-pep/src/admission.rs#L72-L530" target="_blank" rel="noopener noreferrer">admission.rs#L72 ↗</a>
-              </div>
-              <div id="upstreamNotice" class="upstream-notice" hidden></div>
-              <ol class="gate-list" id="gateList" aria-label="Phi_1 through Phi_10 admission predicate evaluation">
-                <!-- Populated by app.js -->
-              </ol>
-            </div>
-
-            <!-- Right: Wire Inspector + Replay Bitmask -->
-            <div class="pane pane-wire">
-              <div class="pane-head">
-                <div>
-                  <span id="wireTitle" class="pane-title mono">O6 · ActionAuditRecord</span>
-                  <span id="wireSub" class="pane-sub mono">Zone 3E Target PEP</span>
-                </div>
-                <div class="wire-actions">
-                  <button type="button" class="fmt-btn is-active" data-fmt="json">JSON</button>
-                  <button type="button" class="fmt-btn" data-fmt="hex">HEX</button>
-                  <button type="button" id="copyWireBtn" class="fmt-btn">COPY</button>
-                </div>
-              </div>
-              <pre id="wirePayload" class="wire-pre mono" tabindex="0"></pre>
-
-              <!-- Compact 16x8 SlidingBitmaskReplayTracker Visualizer -->
-              <div class="replay-box">
-                <div class="replay-head">
-                  <span class="mono"><strong>SlidingBitmaskReplayTracker</strong> <span class="muted">16×64 = 1,024-bit window · seq <span id="replaySeq">1042</span></span></span>
-                  <button type="button" id="commitReplayBtn" class="ctrl-btn">ISSUE &amp; COMMIT</button>
-                </div>
-                <div class="bit-grid" id="bitGrid" role="img" aria-label="SlidingBitmaskReplayTracker 128-cell slice"></div>
-                <div class="replay-foot mono">
-                  <span id="replayStatus" class="muted">Dry-run off · commits flip bit after Φ_1..Φ_10 pass.</span>
-                  <a href="https://github.com/malikarpit/k-argus/blob/main/crates/kargus-pep/src/replay.rs#L98-L120" target="_blank" rel="noopener noreferrer">replay.rs#L98 ↗</a>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div class="dbg-footer-hint mono">
-            <span>KEYS: <kbd>←</kbd><kbd>→</kbd> step · <kbd>Space</kbd> play · <kbd>R</kbd> reset · <kbd>1–4</kbd> presets</span>
-            <span id="hashHint">Shareable URL state active</span>
-          </div>
-        </div>
-
-        <!-- Horizontal Proof Ledger Strip (Directly Under Interactive Frame) -->
-        <div id="proof" class="proof-ledger mono" role="region" aria-label="Verified proof ledger">
-          <a class="ledger-cell" href="https://github.com/malikarpit/k-argus/actions/runs/50291942099" target="_blank" rel="noopener noreferrer">
-            <strong>1,151</strong>
-            <span>Rust tests · CI ↗</span>
+        <!-- Verified Proof Strip -->
+        <div class="proof-strip" role="region" aria-label="Verified engineering proof strip">
+          <a class="proof-cell" href="https://github.com/malikarpit/k-argus/actions/runs/50374426992" target="_blank" rel="noopener noreferrer">
+            <strong class="mono">1,151</strong>
+            <span>Rust tests · CI green ↗</span>
           </a>
-          <a class="ledger-cell" href="https://github.com/malikarpit/k-argus/tree/main/services/kargus-assess" target="_blank" rel="noopener noreferrer">
-            <strong>119</strong>
-            <span>C++20 suites ↗</span>
+          <a class="proof-cell" href="https://github.com/malikarpit/k-argus/tree/main/services/kargus-assess" target="_blank" rel="noopener noreferrer">
+            <strong class="mono">119</strong>
+            <span>C++20 CTest suites ↗</span>
           </a>
-          <a class="ledger-cell" href="https://github.com/malikarpit/k-argus/blob/main/services/kargus-assess/tests/test_d07_adversarial_stress.cpp" target="_blank" rel="noopener noreferrer">
-            <strong>223.35 µs</strong>
+          <a class="proof-cell" href="https://github.com/malikarpit/k-argus/blob/main/services/kargus-assess/tests/test_d07_adversarial_stress.cpp" target="_blank" rel="noopener noreferrer">
+            <strong class="mono">223.35 µs</strong>
             <span>Ed25519 DSSE verify ↗</span>
           </a>
-          <a class="ledger-cell" href="https://github.com/malikarpit/k-argus/blob/main/kernel/bpf/include/kargus_bpf_common.h#L159-L198" target="_blank" rel="noopener noreferrer">
-            <strong>640 B</strong>
-            <span>ring record (10×64B) ↗</span>
+          <a class="proof-cell" href="https://github.com/malikarpit/k-argus/blob/main/kernel/bpf/include/kargus_bpf_common.h#L159-L198" target="_blank" rel="noopener noreferrer">
+            <strong class="mono">640 B</strong>
+            <span>10×64B kernel record ↗</span>
           </a>
-          <a class="ledger-cell" href="https://github.com/malikarpit/k-argus/blob/main/README.md#measured-benchmarks--verification-results" target="_blank" rel="noopener noreferrer">
-            <strong>0 allocs</strong>
-            <span>0 KB RSS Δ · bench ↗</span>
+          <a class="proof-cell" href="https://github.com/malikarpit/k-argus/blob/main/README.md#measured-benchmarks--verification-results" target="_blank" rel="noopener noreferrer">
+            <strong class="mono">0 KB Δ</strong>
+            <span>0 hot-path allocs ↗</span>
           </a>
         </div>
       </div>
     </section>
 
-    <!-- Below Fold: 640-Byte kargus_event_record ABI Byte-Grid -->
-    <section id="abi" class="band band-border">
-      <div class="shell">
-        <div class="band-head">
-          <div>
-            <span class="kicker mono">SECTION 02 · ZERO-FALSE-SHARING KERNEL ABI</span>
-            <h2>640-byte <code>kargus_event_record</code> &amp; 32-byte <code>kargus_lsm_policy_value</code></h2>
-          </div>
-          <a class="src-link mono" href="https://github.com/malikarpit/k-argus/blob/main/kernel/bpf/include/kargus_bpf_common.h" target="_blank" rel="noopener noreferrer">kernel/bpf/include/kargus_bpf_common.h ↗</a>
-        </div>
-
-        <div class="abi-tabs" role="tablist" aria-label="Cache line selector">
-          <button type="button" class="abi-tab is-active" role="tab" aria-selected="true" data-line="line0">
-            <strong>Line 0</strong> <span class="mono">0..63 · Header (64B)</span>
-          </button>
-          <button type="button" class="abi-tab" role="tab" aria-selected="false" data-line="line1">
-            <strong>Line 1</strong> <span class="mono">64..127 · 5-Tuple Anchor + t_o (64B)</span>
-          </button>
-          <button type="button" class="abi-tab" role="tab" aria-selected="false" data-line="line2">
-            <strong>Lines 2–9</strong> <span class="mono">128..639 · 512B Modality Union</span>
-          </button>
-        </div>
-
-        <div class="abi-union-bar" id="unionBar" hidden role="group" aria-label="512-byte modality union variants">
-          <span class="rail-label mono">MODALITY</span>
-          <button type="button" class="union-btn is-active" data-union="exec">exec (payload[512])</button>
-          <button type="button" class="union-btn" data-union="connect">connect_payload</button>
-          <button type="button" class="union-btn" data-union="file">file_payload</button>
-          <button type="button" class="union-btn" data-union="lifecycle">lifecycle_payload</button>
-          <button type="button" class="union-btn" data-union="mmap">mmap_payload</button>
-        </div>
-
-        <div class="abi-layout">
-          <div class="abi-grid-wrap">
-            <div class="abi-ruler mono">
-              <span id="abiRulerTitle">CACHE LINE 0 · OFFSET 0..63 (64 BYTES)</span>
-              <span id="abiAssertLabel">_Static_assert(offsetof(anchor) == 64)</span>
-            </div>
-            <div class="byte-grid" id="byteGrid" role="list" aria-label="Struct field memory blocks"></div>
-            <div class="abi-legend mono">
-              <span><i class="sw sw-hdr"></i>Header</span>
-              <span><i class="sw sw-anc"></i>5-Tuple Anchor</span>
-              <span><i class="sw sw-pad"></i>Alignment / Stamp</span>
-              <span><i class="sw sw-pay"></i>Payload</span>
-              <span><i class="sw sw-fault"></i>Tampered Field</span>
-            </div>
-          </div>
-
-          <aside class="abi-inspector" aria-live="polite">
-            <div class="ai-top mono">
-              <span id="abiFieldGroup">Event Header</span>
-              <span id="abiFieldRange">bytes 0..3</span>
-            </div>
-            <h3 id="abiFieldName" class="mono">magic</h3>
-            <dl class="ai-meta mono">
-              <div><dt>SIZE</dt><dd id="abiFieldSize">4 B</dd></div>
-              <div><dt>C TYPE</dt><dd id="abiFieldType">unsigned int</dd></div>
-              <div><dt>OFFSET</dt><dd id="abiFieldOff">0</dd></div>
-            </dl>
-            <p id="abiFieldDesc" class="ai-desc"></p>
-            <div class="ai-sec">
-              <span class="mono">SECURITY ROLE</span>
-              <p id="abiFieldSec"></p>
-            </div>
-          </aside>
-        </div>
-
-        <!-- 32-Byte kargus_lsm_policy_value Strip -->
-        <div class="policy-strip">
-          <div class="policy-head mono">
-            <strong>struct kargus_lsm_policy_value</strong>
-            <span>32 B · ABI v2 · independent CLOCK_BOOTTIME denial leases (lines 76–82)</span>
-          </div>
-          <div class="policy-cells mono">
-            <div class="pcell"><span>0..3 (4B)</span><strong>flags</strong><small>DENY_EXEC|SOCKET|FILE|LIFECYCLE</small></div>
-            <div class="pcell"><span>4..7 (4B)</span><strong>reserved</strong><small>8-byte alignment pad</small></div>
-            <div class="pcell"><span>8..15 (8B)</span><strong>exec_lease_expiry_boot_ns</strong><small>bprm_check_security (-EPERM)</small></div>
-            <div class="pcell"><span>16..23 (8B)</span><strong>socket_lease_expiry_boot_ns</strong><small>socket_connect (-EACCES)</small></div>
-            <div class="pcell"><span>24..31 (8B)</span><strong>file_lease_expiry_boot_ns</strong><small>file_open (-EACCES)</small></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Compact Cell-07 Console Strip -->
-    <section id="console" class="band band-border">
-      <div class="shell console-strip">
-        <div class="console-info">
-          <span class="kicker mono">SECTION 03 · READ-ONLY WORKBENCH</span>
-          <h2>Cell-07 Operator Console</h2>
+    <!-- FIGURE 1: Animated 4-Zone Packet Flow + Live Zone 2 Causal DAG -->
+    <section id="flow" class="essay-band">
+      <div class="wrap">
+        <div class="sec-intro">
+          <span class="fig-kicker mono">SECTION 01 · TRUST-BOUNDARY PHYSICS</span>
+          <h2>Follow a signed observation from kernel hook to local veto</h2>
           <p>
-            Zero-dependency browser console rendering a 10-node cryptographic peering topology,
-            6-minute forensic timeline scrubber, and side-by-side <strong>ADMITTED</strong> vs. <strong>PEP VETO</strong> branches.
+            Select an adversarial scenario below and watch each cryptographic object (<code>O1 → O6</code>) traverse
+            the curved trust buses in real time. Compromised payloads halt and deflect at the exact enforcing boundary.
           </p>
-          <div class="console-links">
-            <a class="btn-solid" href="./console/">Open Cell-07 Console ↗</a>
-            <a class="btn-line" href="https://github.com/malikarpit/k-argus/tree/main/Display_unit" target="_blank" rel="noopener noreferrer">Display_unit/ ↗</a>
-          </div>
         </div>
-        <a class="console-thumb" href="./console/" aria-label="Open Cell-07 Operator Console">
-          <img src="./assets/dashboard_dark.png" alt="K-ARGUS Cell-07 Operator Console screenshot" width="1280" height="800" loading="lazy" />
-        </a>
+
+        <figure class="plate">
+          <!-- Control Bar -->
+          <div class="plate-controls">
+            <div class="scenario-bar" role="tablist" aria-label="Adversarial flow scenarios">
+              <button type="button" class="sc-btn is-active" role="tab" aria-selected="true" data-sc="clean">Clean Containment</button>
+              <button type="button" class="sc-btn" role="tab" aria-selected="false" data-sc="comp_z2">Compromised Z2</button>
+              <button type="button" class="sc-btn" role="tab" aria-selected="false" data-sc="multisig">Multisig &gt;8 @ Z2</button>
+              <button type="button" class="sc-btn" role="tab" aria-selected="false" data-sc="pid_reuse">PID Recycle TOCTOU</button>
+              <button type="button" class="sc-btn" role="tab" aria-selected="false" data-sc="essential">Essential Service Φ_8</button>
+              <button type="button" class="sc-btn" role="tab" aria-selected="false" data-sc="replay">Replay / Stale Epoch</button>
+              <button type="button" class="sc-btn sc-amber" role="tab" aria-selected="false" data-sc="dry_run">Dry-Run Mode</button>
+            </div>
+            <div class="flow-transport">
+              <button type="button" id="flowPlayBtn" class="t-btn t-primary">Pause</button>
+              <button type="button" id="flowStepBtn" class="t-btn">Step →</button>
+              <button type="button" id="flowReplayBtn" class="t-btn">Replay</button>
+            </div>
+          </div>
+
+          <!-- Animated SVG Signal-Flow Architecture + Embedded Live Causal DAG -->
+          <div class="svg-stage">
+            <svg id="flowSvg" viewBox="0 0 1120 430" width="1120" height="430" role="img" aria-label="Animated four-zone K-ARGUS packet flow diagram and Zone 2 causal DAG">
+              <defs>
+                <pattern id="paperDots" width="22" height="22" patternUnits="userSpaceOnUse">
+                  <circle cx="1.5" cy="1.5" r="0.9" fill="#d9d4c7" />
+                </pattern>
+                <marker id="arrCobalt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                  <path d="M0 1 L10 5 L0 9 z" fill="#1d4ed8" />
+                </marker>
+                <marker id="arrEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                  <path d="M0 1 L10 5 L0 9 z" fill="#059669" />
+                </marker>
+                <marker id="arrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M0 1 L10 5 L0 9 z" fill="#8b8e96" />
+                </marker>
+                <marker id="arrCrimson" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+                  <path d="M0 1 L10 5 L0 9 z" fill="#dc2626" />
+                </marker>
+              </defs>
+
+              <rect width="1120" height="430" fill="#faf9f5" />
+              <rect width="1120" height="430" fill="url(#paperDots)" />
+
+              <!-- Outer Structural Chambers -->
+              <!-- Zone 0 -->
+              <g id="chamber-0" class="chamber" data-zone="0">
+                <rect x="26" y="42" width="174" height="196" rx="8" fill="#ffffff" stroke="#cbc6b8" stroke-width="1.5" />
+                <rect x="26" y="42" width="174" height="6" rx="3" fill="#4b4e57" />
+                <text x="42" y="68" class="svg-tag">ZONE 0 · RING 0</text>
+                <text x="42" y="90" class="svg-title">Linux Kernel</text>
+                <text x="42" y="109" class="svg-sub">eBPF LSM / XDP</text>
+                <line x1="42" y1="124" x2="184" y2="124" stroke="#e2dfd5" />
+                <text x="42" y="144" class="svg-mono">bprm_check_security</text>
+                <text x="42" y="162" class="svg-mono">socket_connect</text>
+                <text x="42" y="180" class="svg-mono">file_open · mmap</text>
+                <rect x="42" y="196" width="142" height="26" rx="4" fill="#f2f0e8" stroke="#e2dfd5" />
+                <text x="113" y="213" text-anchor="middle" class="svg-chip">640 B Ring Record</text>
+              </g>
+
+              <!-- Zone 1 -->
+              <g id="chamber-1" class="chamber" data-zone="1">
+                <rect x="242" y="42" width="174" height="196" rx="8" fill="#ffffff" stroke="#cbc6b8" stroke-width="1.5" />
+                <rect x="242" y="42" width="174" height="6" rx="3" fill="#1d4ed8" />
+                <text x="258" y="68" class="svg-tag" fill="#1d4ed8">ZONE 1 · OBSERVER</text>
+                <text x="258" y="90" class="svg-title">Obs &amp; Mesh</text>
+                <text x="258" y="109" class="svg-sub">kargus-obs · mTLS</text>
+                <line x1="258" y1="124" x2="400" y2="124" stroke="#e2dfd5" />
+                <text x="258" y="144" class="svg-mono">5-Tuple Anchor pin</text>
+                <text x="258" y="162" class="svg-mono">BLAKE3 exe digest</text>
+                <text x="258" y="180" class="svg-mono">DSSE Ed25519 sign</text>
+                <rect x="258" y="196" width="142" height="26" rx="4" fill="#eff6ff" stroke="#bfdbfe" />
+                <text x="329" y="213" text-anchor="middle" class="svg-chip" fill="#1d4ed8">SPIFFE mTLS 1.3</text>
+              </g>
+
+              <!-- Zone 2 -->
+              <g id="chamber-2" class="chamber" data-zone="2">
+                <rect x="458" y="42" width="204" height="196" rx="8" fill="#ffffff" stroke="#cbc6b8" stroke-width="1.5" />
+                <rect x="458" y="42" width="204" height="6" rx="3" fill="#059669" />
+                <text x="474" y="68" class="svg-tag" fill="#059669">ZONE 2 · UNPRIVILEGED</text>
+                <text x="474" y="90" class="svg-title">C++20 Assessor</text>
+                <text x="474" y="109" class="svg-sub">kargus-assess</text>
+                <line x1="474" y1="124" x2="646" y2="124" stroke="#e2dfd5" />
+                <text x="474" y="144" class="svg-mono">proto_decoder (&lt;=8 sig)</text>
+                <text x="474" y="162" class="svg-mono">223.35 µs Ed25519 ABI</text>
+                <text x="474" y="180" class="svg-mono">Causal DAG · CRDT</text>
+                <rect x="474" y="196" width="172" height="26" rx="4" fill="#ecfdf5" stroke="#a7f3d0" />
+                <text x="560" y="213" text-anchor="middle" class="svg-chip" fill="#047857">ZERO Exec Authority</text>
+              </g>
+
+              <!-- Zone 3A -->
+              <g id="chamber-3" class="chamber" data-zone="3">
+                <rect x="704" y="42" width="174" height="196" rx="8" fill="#ffffff" stroke="#cbc6b8" stroke-width="1.5" />
+                <rect x="704" y="42" width="174" height="6" rx="3" fill="#b45309" />
+                <text x="720" y="68" class="svg-tag" fill="#b45309">ZONE 3A · AUTHORITY</text>
+                <text x="720" y="90" class="svg-title">Policy Minter</text>
+                <text x="720" y="109" class="svg-sub">kargus-auth</text>
+                <line x1="720" y1="124" x2="862" y2="124" stroke="#e2dfd5" />
+                <text x="720" y="144" class="svg-mono">Verify O2 evidence</text>
+                <text x="720" y="162" class="svg-mono">Epoch &amp; blast cap</text>
+                <text x="720" y="180" class="svg-mono">Mint ≤10s lease</text>
+                <rect x="720" y="196" width="142" height="26" rx="4" fill="#fffbeb" stroke="#fde68a" />
+                <text x="791" y="213" text-anchor="middle" class="svg-chip" fill="#b45309">No Kernel Sockets</text>
+              </g>
+
+              <!-- Zone 3E -->
+              <g id="chamber-4" class="chamber" data-zone="4">
+                <rect x="920" y="42" width="174" height="196" rx="8" fill="#ffffff" stroke="#cbc6b8" stroke-width="1.5" />
+                <rect x="920" y="42" width="174" height="6" rx="3" fill="#0f766e" />
+                <text x="936" y="68" class="svg-tag" fill="#0f766e">ZONE 3E · TARGET PEP</text>
+                <text x="936" y="90" class="svg-title">Local Gate</text>
+                <text x="936" y="109" class="svg-sub">kargus-pep</text>
+                <line x1="936" y1="124" x2="1078" y2="124" stroke="#e2dfd5" />
+                <text x="936" y="144" class="svg-mono">Φ_1..Φ_10 admission</text>
+                <text x="936" y="162" class="svg-mono">1,024-bit replay ring</text>
+                <text x="936" y="180" class="svg-mono">cgroup.freeze / XDP</text>
+                <rect x="936" y="196" width="142" height="26" rx="4" fill="#ecfdf5" stroke="#a7f3d0" />
+                <text x="1007" y="213" text-anchor="middle" class="svg-chip" fill="#047857">Target Veto Power</text>
+              </g>
+
+              <!-- Curved Data Buses between chambers -->
+              <path id="bus-0" class="bus" d="M 200 140 C 216 140, 224 140, 242 140" fill="none" stroke="#8b8e96" stroke-width="2.2" marker-end="url(#arrMuted)" />
+              <text x="221" y="128" text-anchor="middle" class="svg-obj">O1</text>
+
+              <path id="bus-1" class="bus" d="M 416 140 C 432 140, 440 140, 458 140" fill="none" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#arrCobalt)" />
+              <text x="437" y="128" text-anchor="middle" class="svg-obj" fill="#1d4ed8">O2</text>
+
+              <path id="bus-2" class="bus" d="M 662 140 C 678 140, 686 140, 704 140" fill="none" stroke="#059669" stroke-width="2.2" marker-end="url(#arrEmerald)" />
+              <text x="683" y="128" text-anchor="middle" class="svg-obj" fill="#059669">O4</text>
+
+              <path id="bus-3" class="bus" d="M 878 140 C 894 140, 902 140, 920 140" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#arrMuted)" />
+              <text x="899" y="128" text-anchor="middle" class="svg-obj" fill="#b45309">O5</text>
+
+              <!-- Return O6 Audit Arc (curved across bottom) -->
+              <path id="bus-audit" d="M 1007 238 C 1007 278, 329 278, 329 238" fill="none" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="5 5" marker-end="url(#arrMuted)" />
+              <rect x="598" y="254" width="144" height="20" rx="10" fill="#faf9f5" stroke="#e2dfd5" />
+              <text x="670" y="268" text-anchor="middle" class="svg-mono" fill="#4b4e57">O6 · BLAKE3 Audit WAL</text>
+
+              <!-- Deflection Shock Ring (shown on veto) -->
+              <g id="vetoBurst" opacity="0">
+                <circle id="vetoRing" cx="560" cy="140" r="18" fill="rgba(220,38,38,0.12)" stroke="#dc2626" stroke-width="2.2" />
+                <text id="vetoLabel" x="560" y="24" text-anchor="middle" class="svg-veto">VETOED</text>
+              </g>
+
+              <!-- Animated Packet Dot (glides along chamber top rail y=45, zero text overlap) -->
+              <line x1="113" y1="45" x2="1007" y2="45" stroke="#e2dfd5" stroke-width="1" stroke-dasharray="3 4" opacity="0.5" />
+              <g id="packetDot" transform="translate(113,45)">
+                <circle r="10" fill="rgba(29,78,216,0.16)" />
+                <circle r="5.5" fill="#1d4ed8" stroke="#ffffff" stroke-width="1.8" />
+                <text id="packetTag" y="-13" text-anchor="middle" class="svg-pkt">O1</text>
+              </g>
+
+              <!-- Embedded Live Zone 2 Causal DAG Panel -->
+              <g id="causalDag" transform="translate(26, 294)">
+                <rect width="1068" height="114" rx="8" fill="#ffffff" stroke="#e2dfd5" stroke-width="1.2" />
+                <text x="20" y="24" class="svg-tag" fill="#059669">LIVE ZONE 2 CAUSAL DAG &amp; COUNTERFACTUAL BLAST-RADIUS SUBGRAPH</text>
+                <text id="dagVerdictText" x="1048" y="24" text-anchor="end" class="svg-mono" fill="#059669">AFFECTED NODES: 1 / MAX 1</text>
+
+                <!-- DAG Edges -->
+                <path id="dag-e1" d="M 192 68 C 234 68, 244 68, 286 68" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrCobalt)" />
+                <path id="dag-e2" d="M 464 68 C 506 68, 516 68, 558 68" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrCobalt)" />
+                <path id="dag-e3" d="M 744 68 C 786 68, 796 68, 838 68" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrCobalt)" />
+
+                <!-- DAG Nodes -->
+                <g class="dag-node" transform="translate(26, 44)">
+                  <rect width="166" height="48" rx="6" fill="#faf9f5" stroke="#cbc6b8" stroke-width="1.2" />
+                  <text x="14" y="20" class="svg-mono" fill="#4b4e57">PID 1 · ROOT</text>
+                  <text x="14" y="37" class="svg-dag-title">systemd</text>
+                </g>
+                <g class="dag-node" id="dag-n2" transform="translate(286, 44)">
+                  <rect width="178" height="48" rx="6" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.4" />
+                  <text x="14" y="20" class="svg-mono" fill="#1d4ed8">CGROUP 418922</text>
+                  <text id="dagNode2Title" x="14" y="37" class="svg-dag-title">auth-worker-03</text>
+                </g>
+                <g class="dag-node" id="dag-n3" transform="translate(558, 44)">
+                  <rect width="186" height="48" rx="6" fill="#faf9f5" stroke="#cbc6b8" stroke-width="1.4" />
+                  <text id="dagNode3Sub" x="14" y="20" class="svg-mono" fill="#4b4e57">lsm/bprm_check</text>
+                  <text id="dagNode3Title" x="14" y="37" class="svg-dag-title">/tmp/dropper_x64</text>
+                </g>
+                <g class="dag-node" id="dag-n4" transform="translate(838, 44)">
+                  <rect width="204" height="48" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.6" />
+                  <text id="dagNode4Sub" x="14" y="20" class="svg-mono" fill="#047857">PROPOSED ACTION</text>
+                  <text id="dagNode4Title" x="14" y="37" class="svg-dag-title">CGROUP_V2_FREEZE</text>
+                </g>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Compact 10-Gate Optical Indicator Bar (NOT a console table!) -->
+          <div class="phi-strip-wrap">
+            <div class="phi-head">
+              <div>
+                <strong class="mono">Φ_1 .. Φ_10</strong>
+                <span id="flowSummaryText" class="flow-summary">All 10 target-side admission predicates pass — capability admitted and audit sealed.</span>
+              </div>
+              <div class="phi-outcome">
+                <span id="flowOutcomeBadge" class="outcome-pill is-admit mono">ADMITTED_AND_ENFORCED (1)</span>
+                <a id="flowSourceLink" class="inline-src mono" href="https://github.com/malikarpit/k-argus/blob/main/crates/kargus-pep/src/admission.rs#L72-L530" target="_blank" rel="noopener noreferrer">admission.rs#L72 ↗</a>
+              </div>
+            </div>
+            <div id="phiOpticalBar" class="phi-bar" role="list" aria-label="Optical indicator for Phi_1 through Phi_10 gates"></div>
+            <div id="phiDetailLine" class="phi-detail mono" aria-live="polite"></div>
+          </div>
+
+          <figcaption class="fig-cap">
+            <strong>Figure 1 — Interactive trust-boundary signal flow.</strong> Every zone runs in a separate OS privilege domain.
+            Zone 2 verifies DSSE signatures across the C++20/Rust C ABI (<code>proto_decoder.cpp:960</code> rejects <code>&gt;8</code> signatures);
+            Zone 3E independently evaluates <code>Φ_1..Φ_10</code> before touching <code>cgroup.freeze</code>.
+          </figcaption>
+        </figure>
       </div>
     </section>
 
-    <!-- 3-Row Run in 60s Terminal Block -->
-    <section id="run" class="band band-border">
-      <div class="shell">
-        <div class="band-head">
-          <div>
-            <span class="kicker mono">SECTION 04 · REPRODUCE LOCALLY</span>
-            <h2>Run in 60s</h2>
-          </div>
-          <span class="muted mono">Linux &amp; macOS · Live eBPF attach requires Linux ≥ 5.15 + BTF</span>
+    <!-- FIGURE 2: Interactive Layered DSSE / Capability Envelope Dissection -->
+    <section id="envelope" class="essay-band band-tint">
+      <div class="wrap">
+        <div class="sec-intro">
+          <span class="fig-kicker mono">SECTION 02 · CRYPTOGRAPHIC ENVELOPE ANATOMY</span>
+          <h2>Peel the five nested verification layers protecting every command</h2>
+          <p>
+            Transport authentication alone is never enough. Click any concentric frame below to inspect its exact wire contract,
+            or tamper with that layer to observe the deterministic fail-closed outcome returned by K-ARGUS.
+          </p>
         </div>
-        <div class="term-box">
-          <button type="button" id="copyRunBtn" class="ctrl-btn term-copy">COPY</button>
-          <pre id="runBlock" class="term-pre mono" tabindex="0">git clone https://github.com/malikarpit/k-argus.git &amp;&amp; cd k-argus
+
+        <figure class="plate plate-split">
+          <div class="envelope-stage">
+            <div class="env-layer" data-layer="0" role="button" tabindex="0" aria-label="Layer 1: SPIFFE mTLS 1.3 Transport">
+              <span class="env-label mono">L1 · SPIFFE mTLS 1.3 Transport</span>
+              <div class="env-layer" data-layer="1" role="button" tabindex="0" aria-label="Layer 2: DSSE PAE v1 Framing">
+                <span class="env-label mono">L2 · DSSE PAE v1 Framing</span>
+                <div class="env-layer" data-layer="2" role="button" tabindex="0" aria-label="Layer 3: Ed25519 Authority Signature">
+                  <span class="env-label mono">L3 · Ed25519 Authority Signature (&lt;=8 @ Z2)</span>
+                  <div class="env-layer" data-layer="3" role="button" tabindex="0" aria-label="Layer 4: Presenter DPoP Proof">
+                    <span class="env-label mono">L4 · Presenter DPoP (BLAKE3(O5) ‖ t_exec)</span>
+                    <div class="env-layer env-core is-selected" data-layer="4" role="button" tabindex="0" aria-label="Layer 5: Protobuf O5 CapabilityToken">
+                      <span class="env-label mono">L5 · Protobuf O5</span>
+                      <strong class="env-core-title">CapabilityToken</strong>
+                      <span class="env-core-sub mono">20-field binding · ≤10s lease · nonce</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="env-inspector" aria-live="polite">
+            <div class="ei-meta mono">
+              <span id="envLayerTag">LAYER 5 / 5</span>
+              <a id="envSrcLink" href="https://github.com/malikarpit/k-argus/blob/main/crates/kargus-pep/src/admission.rs#L132-L154" target="_blank" rel="noopener noreferrer">admission.rs#L132 ↗</a>
+            </div>
+            <h3 id="envTitle">Protobuf O5 CapabilityToken</h3>
+            <p id="envDesc" class="ei-desc"></p>
+            <div class="ei-fields mono" id="envFields"></div>
+            <div class="ei-actions">
+              <button type="button" id="envTamperBtn" class="tamper-btn">Tamper This Layer</button>
+              <button type="button" id="envResetBtn" class="t-btn">Restore Valid</button>
+            </div>
+            <div id="envVerdict" class="env-verdict is-ok mono"></div>
+          </div>
+
+          <figcaption class="fig-cap cap-full">
+            <strong>Figure 2 — Concentric capability envelope dissection.</strong> Note that Zone 2 enforces the <code>&lt;= 8</code>
+            signature fan-out cap in <code>proto_decoder.cpp:960</code>, Zone 3A <code>live_basis.rs:350</code> requires <code>signatures.len() == 1</code>,
+            and Zone 3E re-verifies all 20 bound token fields plus the presenter DPoP signature (<code>admission.rs:132-196</code>).
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- FIGURE 3: Expanded 10-Layer 640B Cache-Line Memory Slab -->
+    <section id="memory" class="essay-band">
+      <div class="wrap">
+        <div class="sec-intro">
+          <span class="fig-kicker mono">SECTION 03 · HARDWARE-ALIGNED KERNEL ABI</span>
+          <h2>640-byte cache-line memory slab &amp; 5-tuple process anchor</h2>
+          <p>
+            Every ring-buffer event emitted by Zone 0 occupies exactly <strong>10 × 64-byte cache lines</strong>, locked by compile-time
+            <code>_Static_assert</code> checks across C, Rust, and C++20. Click any stacked cache line to inspect its byte layout and all five union modalities.
+          </p>
+        </div>
+
+        <figure class="plate">
+          <div class="slab-controls">
+            <div class="slab-toggle-group">
+              <button type="button" id="pidRecycleBtn" class="tamper-btn" aria-pressed="false">Simulate PID Recycle (96..103)</button>
+              <a class="inline-src mono" href="https://github.com/malikarpit/k-argus/blob/main/kernel/bpf/include/kargus_bpf_common.h#L159-L198" target="_blank" rel="noopener noreferrer">kargus_bpf_common.h ↗</a>
+            </div>
+            <div class="union-tabs" id="unionTabs" role="group" aria-label="512-byte union modality selector">
+              <button type="button" class="u-btn is-active" data-union="exec">exec</button>
+              <button type="button" class="u-btn" data-union="connect">connect_payload</button>
+              <button type="button" class="u-btn" data-union="file">file_payload</button>
+              <button type="button" class="u-btn" data-union="lifecycle">lifecycle_payload</button>
+              <button type="button" class="u-btn" data-union="mmap">mmap_payload</button>
+            </div>
+          </div>
+
+          <div class="slab-layout">
+            <!-- Left: Stacked 10-Layer 64B Slab -->
+            <div class="slab-stack" role="tablist" aria-label="10 cache lines of kargus_event_record">
+              <button type="button" class="slab-slice is-active" data-slab="line0" role="tab" aria-selected="true">
+                <span class="mono">L0 · 000–063</span>
+                <strong>Event Header (64 B)</strong>
+                <span class="mono slab-note">0x4B415247 "KARG"</span>
+              </button>
+              <button type="button" class="slab-slice slice-anchor" data-slab="line1" role="tab" aria-selected="false">
+                <span class="mono">L1 · 064–127</span>
+                <strong>5-Tuple Anchor + t_o (64 B)</strong>
+                <span class="mono slab-note">PID-reuse immunity</span>
+              </button>
+              <button type="button" class="slab-slice slice-union" data-slab="line2" role="tab" aria-selected="false">
+                <span class="mono">L2–L9 · 128–639</span>
+                <strong>5-Modality Union (512 B)</strong>
+                <span class="mono slab-note">8 × 64B contiguous lines</span>
+              </button>
+              <div class="slab-ghosts" aria-hidden="true">
+                <span>L3</span><span>L4</span><span>L5</span><span>L6</span><span>L7</span><span>L8</span><span>L9</span>
+              </div>
+              <div class="slab-assert mono">
+                _Static_assert(sizeof == 640)<br />
+                offsetof(anchor) == 64 · payload == 128
+              </div>
+            </div>
+
+            <!-- Right: Proportional Byte Block Grid + Field Card -->
+            <div class="slab-right">
+              <div class="slab-ruler mono">
+                <span id="slabTitle">CACHE LINE 0 · OFFSET 0..63 (64 BYTES)</span>
+                <span id="slabModalityNote">Header Metadata</span>
+              </div>
+              <div id="slabByteGrid" class="slab-byte-grid" role="list"></div>
+              <div class="slab-detail" aria-live="polite">
+                <div class="sd-head">
+                  <strong id="sfName" class="mono">magic</strong>
+                  <span id="sfMeta" class="mono">bytes 0..3 · 4 B · unsigned int</span>
+                </div>
+                <p id="sfDesc"></p>
+                <p id="sfSec" class="sd-sec"></p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 32-Byte Policy Value Strip -->
+          <div class="policy-plate">
+            <div class="pp-head mono">
+              <strong>struct kargus_lsm_policy_value</strong>
+              <span>32 B · ABI v2 · independent CLOCK_BOOTTIME denial leases (lines 76–82)</span>
+            </div>
+            <div class="pp-grid mono">
+              <div class="pp-cell"><span>0..3 (4B)</span><strong>flags</strong><small>EXEC | SOCKET | FILE | LIFECYCLE</small></div>
+              <div class="pp-cell"><span>4..7 (4B)</span><strong>reserved</strong><small>8-byte alignment pad</small></div>
+              <div class="pp-cell"><span>8..15 (8B)</span><strong>exec_lease_expiry_boot_ns</strong><small>bprm_check (-EPERM)</small></div>
+              <div class="pp-cell"><span>16..23 (8B)</span><strong>socket_lease_expiry_boot_ns</strong><small>socket_connect (-EACCES)</small></div>
+              <div class="pp-cell"><span>24..31 (8B)</span><strong>file_lease_expiry_boot_ns</strong><small>file_open (-EACCES)</small></div>
+            </div>
+          </div>
+
+          <figcaption class="fig-cap">
+            <strong>Figure 3 — Stacked 640-byte kernel record layout.</strong> Exact field sizes and offsets mirror
+            <code>kernel/bpf/include/kargus_bpf_common.h</code> (including <code>connect_payload.unix_path[108]</code> and <code>file_payload.inode/dev</code>).
+            Toggling <em>Simulate PID Recycle</em> highlights bytes <code>96..103</code> (<code>pidfd_birth_nsec</code>), re-checked via <code>pidfd</code> and <code>nsfs</code> magic <code>0x6e736673</code> in <code>recheck.rs</code>.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- FIGURE 4: Interactive Ed25519 Latency & 0-KB RSS Telemetry Charts -->
+    <section id="telemetry" class="essay-band band-tint">
+      <div class="wrap">
+        <div class="sec-intro">
+          <span class="fig-kicker mono">SECTION 04 · EMPIRICAL BENCHMARKS</span>
+          <h2>Measured cross-ABI Ed25519 latency &amp; flat memory stability</h2>
+          <p>
+            Every figure is measured from compiled release binaries (<code>kargus_d07_adversarial_stress</code> and <code>kargus_f7_adversarial_stress</code>).
+            Hover across the burst chart to inspect call count and compare against an illustrative leaky-allocator baseline.
+          </p>
+        </div>
+
+        <figure class="plate">
+          <div class="chart-grid">
+            <!-- Chart A: Latency Budget & Throughput -->
+            <div class="chart-card">
+              <div class="cc-head">
+                <div>
+                  <span class="mono cc-kicker">CROSS-ABI VERIFICATION</span>
+                  <h3>223.35 µs / call <span class="cc-unit">avg (2,500 calls)</span></h3>
+                </div>
+                <span class="cc-badge mono">4.48× headroom</span>
+              </div>
+              <svg id="latencyChart" viewBox="0 0 520 220" width="520" height="220" role="img" aria-label="Ed25519 verification latency versus 1000 microsecond budget">
+                <line x1="20" y1="54" x2="500" y2="54" stroke="#e2dfd5" />
+                <line x1="20" y1="116" x2="500" y2="116" stroke="#e2dfd5" />
+                <line x1="20" y1="178" x2="500" y2="178" stroke="#cbc6b8" />
+
+                <!-- Axis ticks -->
+                <text x="20" y="198" class="svg-mono">0 µs</text>
+                <text x="140" y="198" text-anchor="middle" class="svg-mono">250</text>
+                <text x="260" y="198" text-anchor="middle" class="svg-mono">500</text>
+                <text x="380" y="198" text-anchor="middle" class="svg-mono">750</text>
+                <text x="500" y="198" text-anchor="end" class="svg-mono">1,000 µs</text>
+
+                <!-- Budget bar -->
+                <text x="20" y="42" class="svg-chart-lbl">Hot-path release budget</text>
+                <rect x="20" y="60" width="480" height="32" rx="3" fill="#f2f0e8" stroke="#cbc6b8" />
+                <text x="490" y="81" text-anchor="end" class="svg-mono" fill="#4b4e57">1,000.00 µs</text>
+
+                <!-- Measured bar (223.35 / 1000 * 480 = 107.2) -->
+                <text x="20" y="108" class="svg-chart-lbl">Measured: OpenSSL 3.x ↔ ed25519-dalek (558.38 ms total)</text>
+                <rect x="20" y="122" width="107.2" height="34" rx="3" fill="#1d4ed8" />
+                <text x="137" y="144" class="svg-mono" fill="#1d4ed8" font-weight="700">223.35 µs (~4,477/s)</text>
+              </svg>
+              <div class="cc-foot mono">
+                <span><strong>Window pool:</strong> 2,673.8 events/s (374 ms / 1,000)</span>
+                <span><strong>Leaked slots:</strong> 0</span>
+              </div>
+            </div>
+
+            <!-- Chart B: Interactive 2,500-Call RSS Stability -->
+            <div class="chart-card">
+              <div class="cc-head">
+                <div>
+                  <span class="mono cc-kicker">MEMORY STABILITY (RSS)</span>
+                  <h3>14,448 KB → 14,448 KB <span class="cc-unit">(0 KB Δ)</span></h3>
+                </div>
+                <button type="button" id="toggleLeakyBtn" class="t-btn" aria-pressed="false">Show leaky baseline</button>
+              </div>
+              <div class="svg-rss-wrap">
+                <svg id="rssChart" viewBox="0 0 520 220" width="520" height="220" role="img" aria-label="Memory stability across 2500 DSSE Ed25519 verifications">
+                  <line x1="56" y1="36" x2="500" y2="36" stroke="#e2dfd5" stroke-dasharray="3 3" />
+                  <line x1="56" y1="90" x2="500" y2="90" stroke="#e2dfd5" stroke-dasharray="3 3" />
+                  <line x1="56" y1="144" x2="500" y2="144" stroke="#e2dfd5" stroke-dasharray="3 3" />
+                  <line x1="56" y1="178" x2="500" y2="178" stroke="#cbc6b8" />
+
+                  <text x="48" y="40" text-anchor="end" class="svg-mono">14,600</text>
+                  <text x="48" y="94" text-anchor="end" class="svg-mono">14,520</text>
+                  <text x="48" y="148" text-anchor="end" class="svg-mono">14,448</text>
+                  <text x="48" y="180" text-anchor="end" class="svg-mono">KB</text>
+
+                  <text x="56" y="198" class="svg-mono">0</text>
+                  <text x="204" y="198" text-anchor="middle" class="svg-mono">833</text>
+                  <text x="352" y="198" text-anchor="middle" class="svg-mono">1,667</text>
+                  <text x="500" y="198" text-anchor="end" class="svg-mono">2,500 calls</text>
+
+                  <!-- Illustrative leaky comparison curve (hidden by default) -->
+                  <path id="leakyLine" d="M 56 144 C 180 120, 310 82, 500 38" fill="none" stroke="#dc2626" stroke-width="2" stroke-dasharray="6 5" opacity="0" />
+                  <text id="leakyLabel" x="496" y="30" text-anchor="end" class="svg-mono" fill="#dc2626" opacity="0">Illustrative leak (+152 KB)</text>
+
+                  <!-- Flat measured RSS line -->
+                  <line x1="56" y1="144" x2="500" y2="144" stroke="#059669" stroke-width="3" />
+                  <circle cx="56" cy="144" r="4.5" fill="#059669" stroke="#ffffff" stroke-width="1.5" />
+                  <circle cx="500" cy="144" r="4.5" fill="#059669" stroke="#ffffff" stroke-width="1.5" />
+                  <text x="278" y="131" text-anchor="middle" class="svg-mono" fill="#047857" font-weight="700">Measured K-ARGUS: 0 hot-path allocs · 0 KB Δ</text>
+
+                  <!-- Interactive hover crosshair -->
+                  <line id="rssCross" x1="278" y1="30" x2="278" y2="178" stroke="#111216" stroke-width="1" opacity="0" />
+                  <circle id="rssDot" cx="278" cy="144" r="5" fill="#1d4ed8" stroke="#ffffff" stroke-width="1.5" opacity="0" />
+                  <rect id="rssHit" x="56" y="24" width="444" height="160" fill="transparent" />
+                </svg>
+                <div id="rssTooltip" class="rss-tooltip mono">Hover chart to scrub 2,500-call burst</div>
+              </div>
+              <div class="cc-foot mono">
+                <span><strong>Rust workspace:</strong> 1,151 pass</span>
+                <span><strong>BPF layout:</strong> 7/7 pass</span>
+              </div>
+            </div>
+          </div>
+
+          <figcaption class="fig-cap">
+            <strong>Figure 4 — Release-mode verification microbenchmarks.</strong>
+            Source: <code>services/kargus-assess/tests/test_d07_adversarial_stress.cpp</code> and
+            <code>test_f7_adversarial_stress.cpp</code>. Continuous CI run:
+            <a href="https://github.com/malikarpit/k-argus/actions/runs/50374426992" target="_blank" rel="noopener noreferrer">50374426992 (5/5 jobs green) ↗</a>.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Closing Band: Cell-07 Console Gallery + Reproduce Locally -->
+    <section id="console" class="essay-band">
+      <div class="wrap">
+        <div class="gallery-grid">
+          <div class="gallery-copy">
+            <span class="fig-kicker mono">INTERACTIVE WORKBENCH</span>
+            <h2>Cell-07 Operator Console</h2>
+            <p>
+              Inspect the 10-node cryptographic peering topology, scrub the 6-minute forensic timeline,
+              and compare <strong>ADMITTED</strong> vs. <strong>PEP VETO</strong> execution branches in the read-only browser console.
+            </p>
+            <div class="shot-tabs">
+              <button type="button" class="t-btn is-active" data-shot="./assets/dashboard_light.png" data-alt="Cell-07 Operator Console light mode showing cryptographic peering atlas">Peering Atlas</button>
+              <button type="button" class="t-btn" data-shot="./assets/trace_theater_light.png" data-alt="K-ARGUS Trace Theater showing signed evidence relay hops">Trace Theater</button>
+            </div>
+            <div class="gallery-cta">
+              <a class="cta-solid" href="./console/">Open Cell-07 Console ↗</a>
+              <a class="cta-line" href="https://github.com/malikarpit/k-argus/tree/main/Display_unit" target="_blank" rel="noopener noreferrer">Display_unit/ ↗</a>
+            </div>
+          </div>
+          <a class="gallery-frame" href="./console/" aria-label="Open Cell-07 Operator Console">
+            <img id="consoleImg" src="./assets/dashboard_light.png" alt="Cell-07 Operator Console light mode showing cryptographic peering atlas" width="1280" height="800" loading="lazy" />
+          </a>
+        </div>
+
+        <div class="repro-box">
+          <div class="repro-head">
+            <span class="mono"><strong>Reproduce locally in 60 seconds</strong> · Linux &amp; macOS (live eBPF attach requires Linux ≥ 5.15 + BTF)</span>
+            <button type="button" id="copyReproBtn" class="t-btn">Copy</button>
+          </div>
+          <pre id="reproCode" class="repro-pre mono" tabindex="0">git clone https://github.com/malikarpit/k-argus.git &amp;&amp; cd k-argus
 make demo
 make test-bpf-layout &amp;&amp; cargo test --workspace</pre>
         </div>
@@ -308,11 +611,11 @@ make test-bpf-layout &amp;&amp; cargo test --workspace</pre>
     </section>
   </main>
 
-  <footer class="footer" role="contentinfo">
-    <div class="shell footer-inner mono">
-      <span><strong>K-ARGUS</strong> · Four-Zone Linux eBPF LSM Runtime Security Mesh · Apache-2.0</span>
-      <nav class="footer-links" aria-label="Footer links">
-        <a href="https://github.com/malikarpit/k-argus" target="_blank" rel="noopener noreferrer">Repo</a>
+  <footer class="colophon" role="contentinfo">
+    <div class="wrap colophon-inner mono">
+      <span><strong>K-ARGUS</strong> · Engineered by Arpit · Apache License 2.0</span>
+      <nav class="colophon-links" aria-label="Repository links">
+        <a href="https://github.com/malikarpit/k-argus" target="_blank" rel="noopener noreferrer">Repository</a>
         <a href="https://github.com/malikarpit/k-argus/blob/main/docs/README.md" target="_blank" rel="noopener noreferrer">Docs</a>
         <a href="https://github.com/malikarpit/k-argus/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security</a>
         <a href="https://github.com/malikarpit/k-argus/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">v0.1.0</a>
@@ -321,6 +624,6 @@ make test-bpf-layout &amp;&amp; cargo test --workspace</pre>
     </div>
   </footer>
 
-  <script src="./app.js" defer></script>
+  <script src="./app.js?v=3" defer></script>
 </body>
 </html>
