@@ -167,31 +167,31 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
 }
 .ax-op { color: var(--cobalt); font-weight: 700; }
 
-/* Seamless editorial proof strip directly on warm paper — crisp hairlines, zero dark slab */
+/* Crisp light editorial proof box — restores boxed structure without a jarring black slab */
 .proof-strip {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  border-top: 1px solid var(--line-strong);
-  border-bottom: 1px solid var(--line);
-  background: transparent;
+  background: var(--plate);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px -20px rgba(17, 18, 22, 0.14);
 }
 .proof-cell {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 18px 18px 16px 0;
-  margin-right: 18px;
+  padding: 16px 16px;
   border-right: 1px solid var(--line);
   color: var(--ink);
   min-width: 0;
   position: relative;
-  transition: color 160ms ease, background 160ms ease;
+  transition: background 160ms ease, color 160ms ease;
 }
-.proof-cell:not(:first-child) { padding-left: 4px; }
-.proof-cell:last-child { border-right: 0; margin-right: 0; padding-right: 0; }
-.proof-cell:hover { text-decoration: none; }
+.proof-cell:last-child { border-right: 0; }
+.proof-cell:hover { background: #f4f7ff; text-decoration: none; }
 .proof-cell:hover strong { color: var(--cobalt); }
-.proof-cell strong { font-size: 22px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; transition: color 160ms ease; }
+.proof-cell strong { font-size: 21px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; transition: color 160ms ease; }
 .proof-cell span { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Scroll-linked hairline reading progress + nav spy */
@@ -781,7 +781,7 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
   .plate-split, .slab-layout, .chart-grid, .gallery-grid { grid-template-columns: 1fr; }
   .envelope-stage, .slab-stack, .chart-card { border-right: 0; border-bottom: 1px solid var(--line); }
   .proof-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .proof-cell { border-bottom: 1px solid var(--line); margin-right: 0; padding: 14px 12px 14px 0; }
+  .proof-cell { border-bottom: 1px solid var(--line); }
   .proof-cell:nth-child(2n) { border-right: 0; }
   .pp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pp-cell { border-bottom: 1px solid var(--line); }
