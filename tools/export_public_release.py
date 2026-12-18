@@ -25,7 +25,7 @@ import argparse
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[1]
 
 PUBLIC_INCLUSIONS = [
     "Cargo.toml",

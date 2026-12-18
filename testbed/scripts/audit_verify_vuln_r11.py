@@ -11,7 +11,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 PEP_MAIN = WORKSPACE / "crates/kargus-pep/src/main.rs"
 PEP_ADMISSION = WORKSPACE / "crates/kargus-pep/src/admission.rs"
 PEP_SERVICE = WORKSPACE / "deploy/systemd/kargus-pep.service"

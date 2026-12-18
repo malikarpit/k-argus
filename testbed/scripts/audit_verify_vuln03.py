@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 XDP_COMMON_H = WORKSPACE / "kernel/bpf/include/kargus_xdp_common.h"
 XDP_FILTER_C = WORKSPACE / "kernel/bpf/src/kargus_xdp_filter.bpf.c"
 PEP_XDP_RS = WORKSPACE / "crates/kargus-pep/src/actuator/xdp.rs"

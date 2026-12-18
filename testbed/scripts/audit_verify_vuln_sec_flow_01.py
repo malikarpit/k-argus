@@ -117,7 +117,7 @@ def simulate_cross_language_quantization():
 def run_compiled_test_suites():
     run_step(3, "Executing C++ and Rust unit test suites")
 
-    rustup_path = "/Users/arpit/.rustup/toolchains/stable-aarch64-apple-darwin/bin"
+    rustup_path = os.path.expanduser("~/.cargo/bin")
     env = os.environ.copy()
     env["PATH"] = f"{rustup_path}:{env.get('PATH', '')}"
 

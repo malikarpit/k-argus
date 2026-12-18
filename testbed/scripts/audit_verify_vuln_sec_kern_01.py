@@ -25,7 +25,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 MAIN_CPP = WORKSPACE / "services/kargus-assess/src/main.cpp"
 DAG_ENGINE_HPP = WORKSPACE / "services/kargus-assess/include/kargus/assess/dag_engine.hpp"
 PROTO_DECODER_CPP = WORKSPACE / "services/kargus-assess/src/proto_decoder.cpp"

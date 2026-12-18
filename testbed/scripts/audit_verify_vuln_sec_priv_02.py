@@ -33,7 +33,7 @@ import time
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 CGROUP_RS = WORKSPACE / "crates/kargus-pep/src/actuator/cgroup.rs"
 PIPELINE_RS = WORKSPACE / "crates/kargus-pep/src/pipeline.rs"
 TEST_FREEZE_RS = WORKSPACE / "crates/kargus-pep/tests/test_cgroup_freeze.rs"
@@ -169,7 +169,7 @@ def test_empirical_dstate_escalation_simulation():
 def test_cargo_test_execution():
     print("[*] 3. Executing Rust unit and integration test suites...")
     env = os.environ.copy()
-    env["PATH"] = f"/Users/arpit/.rustup/toolchains/stable-aarch64-apple-darwin/bin:{env.get('PATH', '')}"
+    env["PATH"] = f"{os.path.expanduser('~/.cargo/bin')}:{env.get('PATH', '')}"
 
     # 1. Run test_cgroup_freeze
     res = subprocess.run(

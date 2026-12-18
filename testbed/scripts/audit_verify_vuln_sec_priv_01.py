@@ -32,7 +32,7 @@ import tempfile
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 RECONCILER_HPP = WORKSPACE / "services/kargus-assess/include/kargus/assess/reconciler.hpp"
 RECONCILER_CPP = WORKSPACE / "services/kargus-assess/src/reconciler.cpp"
 MAIN_CPP = WORKSPACE / "services/kargus-assess/src/main.cpp"

@@ -210,7 +210,7 @@ class BrokerTerminationStatus(unittest.TestCase):
     def test_requested_interrupt_and_real_failure_are_distinct(self):
         rustc = os.environ.get("RUSTC") or shutil.which("rustc")
         if not rustc:
-            pinned = Path("/Users/arpit/.cargo/bin/rustc")
+            pinned = Path.home() / ".cargo/bin/rustc"
             rustc = str(pinned) if pinned.is_file() else None
         if not rustc:
             self.skipTest("Rust compiler unavailable; broker fragment NOT_RUN")

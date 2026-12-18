@@ -27,7 +27,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 MAIN_CPP = WORKSPACE / "services/kargus-assess/src/main.cpp"
 ASSESS_ENV = WORKSPACE / "deploy/systemd/kargus-assess.env.example"
 

@@ -24,7 +24,7 @@ import time
 import unittest
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 FIXTURE_PATH = WORKSPACE / "contracts" / "fixtures" / "p11_clock_skew_vectors.json"
 
 STA_UNSYNC = 0x0040

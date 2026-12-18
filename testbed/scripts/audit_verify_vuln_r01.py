@@ -12,7 +12,7 @@ import sys
 import re
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 ASSESS_CPP = WORKSPACE / "services/kargus-assess/src/main.cpp"
 AUTH_MAIN = WORKSPACE / "crates/kargus-auth/src/main.rs"
 PEP_MAIN = WORKSPACE / "crates/kargus-pep/src/main.rs"

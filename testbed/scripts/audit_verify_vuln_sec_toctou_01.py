@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 HPP_FILE = WORKSPACE / "services/kargus-assess/include/kargus/assess/reconciler.hpp"
 CPP_FILE = WORKSPACE / "services/kargus-assess/src/reconciler.cpp"
 MAIN_CPP = WORKSPACE / "services/kargus-assess/src/main.cpp"

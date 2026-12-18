@@ -12,7 +12,7 @@ import sys
 import subprocess
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 AUTH_POLICY = WORKSPACE / "crates/kargus-auth/src/policy.rs"
 AUTH_MAIN = WORKSPACE / "crates/kargus-auth/src/main.rs"
 AUTH_SEQUENCES = WORKSPACE / "crates/kargus-auth/src/sequences.rs"

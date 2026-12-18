@@ -12,7 +12,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 OUTBOX_RS = WORKSPACE / "crates/kargus-mesh/src/outbox.rs"
 IPC_SERVER_CPP = WORKSPACE / "services/kargus-assess/src/ipc_server.cpp"
 MESH_BIN_RS = WORKSPACE / "crates/kargus-mesh/src/bin/kargus-mesh.rs"

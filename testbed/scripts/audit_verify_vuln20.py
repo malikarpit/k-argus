@@ -10,7 +10,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 DEAD_PROTOTYPE = WORKSPACE / "crates/kargus-pep/src/admission_gate.rs"
 CANONICAL_GATE = WORKSPACE / "crates/kargus-pep/src/admission.rs"
 PEP_LIB = WORKSPACE / "crates/kargus-pep/src/lib.rs"

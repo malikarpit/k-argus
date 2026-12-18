@@ -16,7 +16,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 PIPELINE_RS = WORKSPACE / "crates/kargus-pep/src/pipeline.rs"
 AUDIT_RS = WORKSPACE / "crates/kargus-pep/src/audit.rs"
 

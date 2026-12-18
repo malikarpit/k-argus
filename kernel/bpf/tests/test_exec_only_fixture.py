@@ -17,7 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "crates/kargus-ebpf/examples/exec_only_fixture.rs"
 CHILD = ROOT / "testbed/fixtures/exec_exit_zero.c"
-RUSTC = Path("/Users/arpit/.cargo/bin/rustc")
+RUSTC = Path(os.environ.get("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc")
 
 FAKES = r'''
 mod kargus_common {

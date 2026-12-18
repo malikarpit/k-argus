@@ -160,7 +160,7 @@ def run_empirical_simulation():
 def run_rust_tests():
     run_step(3, "Executing Rust unit tests for kargus-common and kargus-pep")
 
-    rustup_path = "/Users/arpit/.rustup/toolchains/stable-aarch64-apple-darwin/bin"
+    rustup_path = os.path.expanduser("~/.cargo/bin")
     env = os.environ.copy()
     env["PATH"] = f"{rustup_path}:{env.get('PATH', '')}"
 

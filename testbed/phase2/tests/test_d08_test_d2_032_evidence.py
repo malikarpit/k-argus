@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 CANDIDATE = Path(__file__).resolve().parents[3]
-REPO_ROOT = Path("/Users/arpit/projects/k-mesh")
+REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(CANDIDATE))
 from testbed.phase2.guest import d06_reconcile

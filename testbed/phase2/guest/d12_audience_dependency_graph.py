@@ -31,9 +31,10 @@ import enum
 import hashlib
 import json
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-REPO_ROOT = os_path = "/Users/arpit/projects/k-mesh"
+REPO_ROOT = os_path = str(Path(__file__).resolve().parents[3])
 
 MAX_GRAPH_NODES = 1000
 MAX_TRAVERSAL_DEPTH = 16

@@ -16,7 +16,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 CLI_MAIN = WORKSPACE / "crates/kargus-cli/src/main.rs"
 ASSESS_MAIN = WORKSPACE / "crates/kargus-assess/src/main.rs"
 

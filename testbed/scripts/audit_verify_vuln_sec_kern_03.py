@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 NORM_MOD = WORKSPACE / "crates/kargus-obs/src/normalizer/mod.rs"
 OBS_MAIN = WORKSPACE / "crates/kargus-obs/src/main.rs"
 

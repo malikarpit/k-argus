@@ -14,7 +14,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 BENCHMARK_MAIN = WORKSPACE / "crates/kargus-benchmark/src/main.rs"
 
 def test_elimination_of_synthetic_latencies():

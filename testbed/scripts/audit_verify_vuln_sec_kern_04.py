@@ -32,7 +32,7 @@ import sys
 import time
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 BPF_SRC = WORKSPACE / "kernel/bpf/src/kargus_lsm_exec.bpf.c"
 OBS_MAIN = WORKSPACE / "crates/kargus-obs/src/main.rs"
 

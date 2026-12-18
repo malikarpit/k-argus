@@ -13,7 +13,7 @@ Verifies:
 import sys
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 MAKEFILE = WORKSPACE / "package/Makefile"
 RPM_SPEC = WORKSPACE / "package/rpm/kargus.spec"
 DEB_POSTINST = WORKSPACE / "package/debian/postinst"

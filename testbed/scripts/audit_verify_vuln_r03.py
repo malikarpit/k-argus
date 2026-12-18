@@ -13,7 +13,7 @@ import os
 import re
 from pathlib import Path
 
-WORKSPACE = Path("/Users/arpit/projects/k-mesh")
+WORKSPACE = Path(__file__).resolve().parents[2]
 LOADER_MAIN = WORKSPACE / "crates/kargus-loader/src/main.rs"
 LOADER_MANIFEST = WORKSPACE / "crates/kargus-loader/src/manifest.rs"
 LOADER_SERVICE = WORKSPACE / "deploy/systemd/kargus-loader.service"

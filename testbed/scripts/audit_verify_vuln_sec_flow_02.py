@@ -181,7 +181,7 @@ def execute_rust_unit_tests():
     run_step(4, "Executing Rust unit test suites (kargus-auth, kargus-pep)")
 
     env = os.environ.copy()
-    env["PATH"] = f"/Users/arpit/.rustup/toolchains/stable-aarch64-apple-darwin/bin:{env.get('PATH', '')}"
+    env["PATH"] = f"{os.path.expanduser('~/.cargo/bin')}:{env.get('PATH', '')}"
 
     # kargus-auth test_minter
     cmd_auth = ["cargo", "test", "-p", "kargus-auth", "--test", "test_minter", "--", "test_sec_flow_02"]
