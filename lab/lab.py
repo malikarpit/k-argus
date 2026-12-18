@@ -546,11 +546,11 @@ def main(arguments=None) -> int:
 
 if __name__ == "__main__":
     # Retain allowlisted test helpers; direct CLI use joins the same application.
-    sys.path.insert(0, str(KIT.parent / "demo"))
+    sys.path.insert(0, str(KIT.parent / "Display_unit/backend"))
     if len(sys.argv) > 1 and sys.argv[1] == "show":
         sys.argv[1:2] = ["start", "--view", "lab"]
     elif len(sys.argv) > 1 and sys.argv[1] == "prepare":
         sys.argv[1] = "rehearse"
-    from suite_app import main as unified_main
+    from app import main as unified_main
     raise SystemExit(unified_main())
 

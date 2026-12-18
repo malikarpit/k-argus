@@ -8,7 +8,7 @@ if ! "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)
   echo "Python 3.10+ is required." >&2
   exit 2
 fi
-SUITE="$HERE/../demo/suite_app.py"
+SUITE="$HERE/../Display_unit/backend/app.py"
 ACTION="${1:-start}"
 if [ "$#" -gt 0 ]; then shift; fi
 case "$ACTION" in

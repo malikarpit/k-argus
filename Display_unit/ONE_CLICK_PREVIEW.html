@@ -5776,6 +5776,736 @@ svg.ana-dag {
 .workbench.palette-mono.theme-dark kargus-progress .kg-seg.is-budget-tick {
   border-inline-end: 2px solid var(--ink);
 }
+
+/* Live Demo workspace styles — neutral enterprise, light-mode-first, dark-mode & slate-palette parity. */
+
+.workbench[data-screen="live-demo"] { display: block; height: auto; min-height: 100dvh; }
+.workbench[data-screen="live-demo"] .body-grid { display: block; max-width: 1440px; margin: 0 auto; }
+.workbench[data-screen="live-demo"] .main-view { overflow: visible; margin: 0; border: 0; background: transparent; }
+.workbench[data-screen="live-demo"] .statusbar { position: sticky; top: 0; z-index: 3; }
+
+@media (max-width: 720px) {
+  .workbench[data-screen="live-demo"] .nav-drawer-toggle { display: inline-flex; }
+}
+
+.destination-nav .live-demo-nav-group {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.destination-nav a.live-demo-nav-link {
+  font-weight: 650;
+  border: 1px solid var(--stroke);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.destination-nav a.live-demo-nav-link:hover {
+  background: var(--panel);
+  border-color: var(--ink);
+}
+
+.destination-nav a.live-demo-nav-link[aria-current="page"] {
+  background: var(--accent);
+  color: var(--primary-ink);
+  border-color: var(--accent);
+}
+
+.kg-banner.live-demo {
+  background: var(--panel);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.ld-telemetry-strip {
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--panel-radius, 10px);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.ld-telemetry-top {
+  display: grid;
+  gap: 12px;
+}
+
+.ld-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ld-kpi-card {
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  padding: 10px 12px;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ld-kpi-card strong {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.ld-kpi-card small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.ld-readiness-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ld-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm, 4px);
+  border: 1px solid var(--hairline);
+  background: var(--well);
+  font-size: 12px;
+  font-weight: 580;
+  color: var(--muted);
+}
+
+.ld-pill.is-ready {
+  background: var(--success-bg);
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.ld-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.ld-presenter-bar {
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+
+.ld-presenter-bar summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  cursor: pointer;
+  font-weight: 650;
+  font-size: 13px;
+}
+
+.ld-presenter-progress {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.ld-presenter-steps {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ld-presenter-steps a {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  color: var(--ink);
+  text-decoration: none;
+  height: 100%;
+  align-content: start;
+}
+
+.ld-presenter-steps a:hover {
+  border-color: var(--ink);
+  background: var(--panel);
+}
+
+.ld-presenter-steps li.is-done a {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--hairline));
+}
+
+.ld-presenter-steps strong { font-size: 12.5px; }
+.ld-presenter-steps small { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+
+.ld-subnav {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  gap: 6px;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+.ld-subnav::-webkit-scrollbar { display: none; }
+
+.ld-subnav a {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--control-radius, 6px);
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+  color: var(--secondary-text);
+  font-size: 13px;
+  font-weight: 580;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ld-subnav a:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.ld-subnav a[aria-current="page"] {
+  background: var(--accent);
+  color: var(--primary-ink);
+  border-color: var(--accent);
+  font-weight: 650;
+}
+
+.ld-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--panel-radius, 10px);
+  margin-bottom: 16px;
+}
+
+.ld-field,
+.ld-field-inline {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.ld-field select,
+.ld-field input,
+.ld-field-inline select,
+.ld-field-inline input {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: var(--control-radius, 6px);
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 500;
+  font-size: 13px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ld-tab-body,
+.ld-upload-box {
+  min-width: 0;
+}
+
+.ld-context-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.ld-commit-ref {
+  color: var(--muted);
+}
+
+.ld-notice {
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  border-inline-start: 4px solid var(--stroke);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  margin-bottom: 14px;
+  display: grid;
+  gap: 6px;
+}
+
+.ld-notice p { margin: 0; font-size: 13px; color: var(--secondary-text); }
+.ld-notice-warn { border-inline-start-color: var(--warning); background: var(--warning-bg); }
+.ld-notice-danger { border-inline-start-color: var(--danger-bg); }
+.ld-notice-info { border-inline-start-color: var(--info); }
+
+.ld-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.ld-btn-group,
+.ld-inline-actions,
+.ld-inline-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ld-stage-strip {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.ld-stage-card {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  padding: 10px;
+  min-height: 54px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.ld-stage-card:hover { border-color: var(--ink); background: var(--panel); }
+.ld-stage-card.is-observed { border-inline-start: 3px solid var(--success); }
+.ld-stage-card.is-unknown { border-inline-start: 3px solid var(--warning); }
+.ld-stage-card[aria-pressed="true"] {
+  background: var(--accent-surface);
+  border-color: var(--accent);
+}
+.ld-stage-name { font-size: 12.5px; font-weight: 650; }
+.ld-stage-card small { font-size: 11px; color: var(--muted); }
+
+.ld-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ld-two-col.equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ld-stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ld-section-gap { margin-top: 16px; }
+
+.ld-graph-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.ld-causal-svg {
+  width: 100%;
+  height: auto;
+  min-height: 220px;
+  background: var(--well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  color: var(--ink);
+}
+
+.ld-edge {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.75;
+}
+
+.ld-edge.is-observed { stroke: var(--ink); stroke-width: 2; }
+.ld-edge.is-inferred { stroke-dasharray: 2 4; }
+.ld-edge.is-declared { stroke-dasharray: 7 4; stroke: var(--accent); }
+
+.ld-node { cursor: pointer; }
+.ld-node rect {
+  fill: var(--paper);
+  stroke: var(--stroke);
+  stroke-width: 1.5;
+}
+.ld-node.is-selected rect {
+  fill: var(--accent-surface);
+  stroke: var(--accent);
+  stroke-width: 2.25;
+}
+.ld-node:focus-visible { outline: none; }
+.ld-node:focus-visible rect {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+.ld-node-title { fill: var(--ink); font-size: 12px; font-weight: 650; }
+.ld-node-sub { fill: var(--muted); font-size: 11px; }
+
+.ld-graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ld-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ld-line-observed,
+.ld-line-inferred,
+.ld-line-declared {
+  display: inline-block;
+  width: 22px;
+  height: 0;
+  border-top: 2px solid var(--ink);
+}
+
+.ld-line-inferred { border-top-style: dotted; border-top-color: var(--muted); }
+.ld-line-declared { border-top-style: dashed; border-top-color: var(--accent); }
+
+.ld-timeline-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ld-event-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.ld-event-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.ld-event-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.ld-event-time { font-size: 11.5px; color: var(--muted); }
+.ld-event-msg { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+
+.ld-anchor-tuple,
+.ld-corr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: var(--secondary-text);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm, 4px);
+  padding: 5px 8px;
+}
+
+.ld-log-line {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.ld-raw-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary-text);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.ld-raw-details pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm, 4px);
+  overflow-x: auto;
+  font-size: 11.5px;
+  max-height: 260px;
+}
+
+.ld-recipe-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.ld-recipe-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  cursor: pointer;
+}
+
+.ld-recipe-option.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-surface);
+}
+
+.ld-recipe-option span { display: grid; gap: 2px; }
+.ld-recipe-option strong { font-size: 13px; }
+.ld-recipe-option small { font-size: 12px; color: var(--muted); }
+
+.ld-upload-box {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.ld-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.ld-row-selected {
+  background: var(--accent-surface);
+}
+
+.ld-table-wrap .dest-table {
+  width: 100%;
+  table-layout: auto;
+}
+
+.ld-table-wrap .dest-table :is(th, td) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ld-table-wrap .dest-table thead th,
+.ld-table-wrap .dest-table :is(th, td).num {
+  white-space: nowrap;
+}
+
+.ld-table-wrap .dest-table :is(.badge, .status-tag, .dest-link) {
+  white-space: nowrap;
+}
+
+.ld-proc-cell {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 160px;
+}
+
+.ld-proc-cell .dest-link {
+  min-height: 26px;
+  padding: 0;
+}
+
+.ld-proc-cell small {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ld-consequence-list {
+  display: grid;
+  gap: 12px;
+}
+
+.ld-consequence-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.ld-consequence-card.is-vetoed {
+  border-inline-start: 3px solid var(--warning);
+}
+
+.ld-consequence-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.ld-bars-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.ld-metric-bar {
+  display: grid;
+  gap: 3px;
+}
+
+.ld-metric-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.ld-bar-svg {
+  width: 100%;
+  height: 12px;
+  display: block;
+}
+
+.ld-bar-track { fill: var(--panel); stroke: var(--hairline); stroke-width: 0.5; }
+.ld-bar-fill { fill: var(--accent); }
+.ld-bar-tick { stroke: var(--warning); stroke-width: 1.5; }
+.ld-bar-tick.is-hard { stroke: var(--ink); stroke-dasharray: 2 1; }
+
+.ld-oracle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ld-oracle-cell {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--well);
+  font-size: 12.5px;
+}
+
+.ld-latency-box {
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  display: grid;
+  gap: 6px;
+}
+
+.ld-latency-scale {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ld-cap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.ld-cap-list li {
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.ld-cap-list li:last-child { border-bottom: 0; padding-bottom: 0; }
+
+.ld-cap-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.ld-empty {
+  padding: 18px;
+  border: 1px dashed var(--stroke);
+  border-radius: var(--radius-md, 8px);
+  background: var(--well);
+  display: grid;
+  gap: 6px;
+}
+
+.ld-empty h3 { margin: 0; font-size: 15px; }
+.ld-empty p { margin: 0; font-size: 13px; color: var(--muted); }
+
+@media (max-width: 1099px) {
+  .ld-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ld-presenter-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ld-stage-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .ld-two-col, .ld-two-col.equal { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .ld-kpi-row { grid-template-columns: minmax(0, 1fr); }
+  .ld-presenter-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ld-stage-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ld-oracle-grid { grid-template-columns: minmax(0, 1fr); }
+  .ld-context-badges { margin-left: 0; }
+}
+
+@media (max-width: 375px) {
+  .ld-presenter-steps { grid-template-columns: minmax(0, 1fr); }
+}
 </style></head><body><div id="app"></div><script>const offlineModules = {};
 offlineModules['fixtures'] = (()=>{
 /** Synthetic UI fixtures. None of these records are observed in a live K-ARGUS system. */
@@ -14622,6 +15352,14 @@ function workspaceGroups(state) {
       ['#/lineage','Lineage & blast','Bounded-hop process & dependency traversal (R-10/P3-03 · O0-O6)','R-10 P3-03 O0 O1 O2 O3 O4 O5 O6 O0-O6'],
       ['#/mesh-cost','Mesh cost','Directional per-hop mesh forwarding cost (P3-04/P3-05 · D07/M3)','P3-04 P3-05 D07/M3 D12/M2'],
       ['#/handoff','Handoff & export','Sanitized packet verifier & formula-safe CSV export (P2-04/R-04)','P2-04 R-04 SHA-256 CSV'],
+      ['#/live-demo','Live demo · Presentation','Isolated kargus-demo VM incident walkthrough, BPF LSM & causal graph','kargus-demo VM BPF DSSE incident'],
+      ['#/live-demo/workloads','Live demo · Workloads','6 built-in recipes & confined workload upload (<=10 MiB)','kargus-demo recipes upload ELF'],
+      ['#/live-demo/investigation','Live demo · Investigation','5-tuple ProcessAnchor inspector & observation/assessor correlation','kargus-demo ProcessAnchor VERIFIED_INGEST'],
+      ['#/live-demo/consequences','Live demo · Consequences','C++ CounterfactualEvaluator scores & Safety Gates 1-2','kargus-demo CounterfactualEvaluator veto'],
+      ['#/live-demo/authority','Live demo · Authority & Effect','kargus-auth refusal vs scoped freeze/thaw & 5 physical oracles','kargus-demo freeze thaw lease crash'],
+      ['#/live-demo/lab','Live demo · Challenge Lab','15 component proofs across 4 pillars & bounded guest faults','kargus-demo challenge lab pillar fault'],
+      ['#/live-demo/runs','Live demo · Runs & Evidence','Run history, staleness guard, capability register & P13 .zip export','kargus-demo P13 zip export'],
+      ['#/live-demo/environment','Live demo · Environment','kargus-demo guest lifecycle, MemoryCurrent & systemd PIDs','kargus-demo systemd MemoryCurrent'],
     ]],
     ['Recorded evidence', [
       ['#/recorded','Recorded evidence library','Verified Linux captures · D06/M3 · D07/M3 · D17/M1 · D26/M1','D06/M3 D07/M3 D17/M1 D26/M1'],
@@ -14778,6 +15516,16 @@ const { RECORDED_EVIDENCE, FLEET_CAPTURE, EVIDENCE_PATH_CAPTURE } = offlineModul
 
 const replayScreens = ['cell','node','console','trace','fleet','region','operations'];
 const replayLenses = ['peering','evidence','workload','authority'];
+const liveDemoTabs = [
+  'presentation',
+  'workloads',
+  'investigation',
+  'consequences',
+  'authority',
+  'lab',
+  'runs',
+  'environment',
+];
 const backlogDestinations = [
   ['compare', 'Scope comparison'],
   ['drift', 'Quality & drift'],
@@ -14787,6 +15535,25 @@ const backlogDestinations = [
 ];
 const backlogScopes = new Set(['all', 'd07', 'd12', 'd17', 'd25', 'd26', 'arm64', 'contradiction', 'replay']);
 const backlogRuns = new Set(['nominal', 'burst']);
+
+function parseLiveDemoQuery(query) {
+  if (!query || query.includes('?')) return null;
+  const params = new URLSearchParams(query);
+  const allowed = {};
+  for (const [key, val] of params.entries()) {
+    if (key in allowed) return null;
+    if (key === 'run') {
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(val)) return null;
+      allowed.run = val;
+    } else if (key === 'pid') {
+      if (!/^\d{1,12}$/.test(val)) return null;
+      allowed.pid = val;
+    } else {
+      return null;
+    }
+  }
+  return allowed;
+}
 
 function parseBacklogQuery(query) {
   if (!query || query.includes('?')) return null;
@@ -14874,6 +15641,15 @@ function readReplayInspection(parts, query = '', hasQuery = false) {
 }
 
 function operatorRoute(state) {
+  if (state.screen === 'live-demo') {
+    const tab = liveDemoTabs.includes(state.liveDemoTab) ? state.liveDemoTab : 'presentation';
+    const q = new URLSearchParams();
+    if (state.liveDemoRun) q.set('run', String(state.liveDemoRun));
+    if (state.liveDemoPid) q.set('pid', String(state.liveDemoPid));
+    const qs = q.toString();
+    const base = tab === 'presentation' && !qs ? '#/live-demo' : `#/live-demo/${tab}`;
+    return `${base}${qs ? '?' + qs : ''}`;
+  }
   if (state.screen === 'live') {
     const name = state.destination ?? 'overview';
     if (state.demo) return `#/demo/${name}${state.demoSelection ? '/' + state.demoSelection : ''}`;
@@ -14915,7 +15691,23 @@ function readOperatorRoute(hash) {
   const parts = pathOnly.split('/');
   const [page, item, detail] = parts;
   const backlogPage = backlogDestinations.some(([id]) => id === page);
-  if (hasQuery && !(page === 'replay' && item === 'inspect') && !backlogPage) return null;
+  if (hasQuery && !(page === 'replay' && item === 'inspect') && !backlogPage && page !== 'live-demo') return null;
+  if (page === 'live-demo') {
+    if (parts.length > 2) return null;
+    const tab = parts.length === 1 ? 'presentation' : item;
+    if (!liveDemoTabs.includes(tab)) return null;
+    let parsed = {};
+    if (hasQuery) {
+      parsed = parseLiveDemoQuery(query);
+      if (!parsed) return null;
+    }
+    return {
+      screen: 'live-demo',
+      liveDemoTab: tab,
+      ...(parsed.run ? { liveDemoRun: parsed.run } : {}),
+      ...(parsed.pid ? { liveDemoPid: parsed.pid } : {}),
+    };
+  }
   if (backlogPage) {
     if (parts.length !== 1) return null;
     let parsed = {};
@@ -14987,7 +15779,7 @@ function readOperatorRoute(hash) {
   return page === 'replay' && parts.length === 1 ? {screen:'cell'} : null;
 }
 
-return { backlogDestinations, replayInspectionRoute, replayWorkspaceRoute, operatorRoute, readOperatorRoute };
+return { liveDemoTabs, backlogDestinations, replayInspectionRoute, replayWorkspaceRoute, operatorRoute, readOperatorRoute };
 })();
 offlineModules['compare-destination'] = (()=>{
 const { copyHashMarkup, html, specRefsDetails } = offlineModules['helpers'];
@@ -18710,6 +19502,10 @@ function liveView(state) {
 
   return `<section class="live-page operator-page">
     <nav class="destination-nav${navOpen ? ' open' : ''}" id="operator-sidebar" data-open="${navOpen}" aria-label="Operator destinations">
+      ${!state.demo ? `<div class="nav-group live-demo-nav-group" role="group" aria-label="Interactive VM">
+        <span class="nav-section-label">Interactive VM</span>
+        <a class="live-demo-nav-link" href="#/live-demo">Live demo</a>
+      </div>` : ''}
       ${destinationGroups.map(group => `<div class="nav-group" role="group" aria-label="${html(group.label)}">
         <span class="nav-section-label">${html(group.label)}</span>
         ${group.items.map(key => {
@@ -18735,7 +19531,7 @@ function liveView(state) {
     <div class="inspection-sheet">
     ${liveBreadcrumbs(state, id, title)}
     <div class="dashboard-title live-title">
-      <div><h1 class="route-focus-target" tabindex="-1">${html(title)}</h1><p>${state.demo ? 'Read-only demo workspace' : html(subtitle)}</p></div><div class="ana-title-actions">${state.demo ? `<a class="ana-entry" href="#/${id === 'analytics' ? 'analytics/live' : id}">Exit demo</a>` : id === 'overview' && !overviewExample ? '<a class="dest-link" href="#/analytics/live">Local telemetry</a><a class="ana-entry" href="#/demo/overview">Open demo</a>' : ''}${id === 'handoff' && !state.demo && state.survey?.reason !== 'standalone' ? '<button class="outline-button live-refresh" data-action="LIVE_REFRESH">Refresh</button>' : ''}${state.demo || isBacklogView || overview || id === 'decisions' || recordedWorkloads || workspaceExample || coverageExample || example || overviewExample || evidenceExample || decisionsExample || authorizationTrace ? '' : sampleControls(state)}</div>
+      <div><h1 class="route-focus-target" tabindex="-1">${html(title)}</h1><p>${state.demo ? 'Read-only demo workspace' : html(subtitle)}</p></div><div class="ana-title-actions">${state.demo ? `<a class="ana-entry" href="#/${id === 'analytics' ? 'analytics/live' : id}">Exit demo</a>` : id === 'overview' && !overviewExample ? '<a class="dest-link" href="#/analytics/live">Local telemetry</a><a class="ana-entry" href="#/live-demo">Live demo</a><a class="ana-entry" href="#/demo/overview">Open demo</a>' : ''}${id === 'handoff' && !state.demo && state.survey?.reason !== 'standalone' ? '<button class="outline-button live-refresh" data-action="LIVE_REFRESH">Refresh</button>' : ''}${state.demo || isBacklogView || overview || id === 'decisions' || recordedWorkloads || workspaceExample || coverageExample || example || overviewExample || evidenceExample || decisionsExample || authorizationTrace ? '' : sampleControls(state)}</div>
     </div>
     <p class="live-announcement" role="status" aria-live="polite"></p>
     <p id="inspection-coverage-announcement" class="sr-only" role="status" aria-live="polite"></p>
@@ -19054,6 +19850,1384 @@ function placeTimeline(root, time, scale = 'sequence') {
 
 return { timeline, placeTimeline };
 })();
+offlineModules['live-demo-api'] = (()=>{
+/**
+ * In-memory client for the K-ARGUS Live Demo bridge (/api/v1/demo/*).
+ * Never persists session tokens or API payloads to Web Storage.
+ */
+
+let sessionToken = null;
+
+function canUseLiveDemoApi() {
+  return typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
+}
+
+function clearLiveDemoSession() {
+  sessionToken = null;
+}
+
+function generateDemoRequestId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const part = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  return `${part()}-${part().slice(0, 4)}-4${part().slice(1, 4)}-8${part().slice(1, 4)}-${part()}${part().slice(0, 4)}`;
+}
+
+function demoRunExportHref(runId) {
+  return `/api/v1/demo/runs/${encodeURIComponent(String(runId || ''))}/export`;
+}
+
+async function readJsonSafe(response) {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { error: text.slice(0, 200) };
+  }
+}
+
+const fetchDemoState = async (signal) => {
+  if (!canUseLiveDemoApi()) {
+    return { offline: true, reason: 'standalone' };
+  }
+  const response = await fetch('/api/v1/demo/state', {
+    mode: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) {
+    const body = await readJsonSafe(response);
+    throw new Error(body.error || `Demo controller HTTP ${response.status}`);
+  }
+  const data = await response.json();
+  if (typeof data.session === 'string' && data.session) {
+    sessionToken = data.session;
+  }
+  const { session: _omit, ...snapshot } = data;
+  return snapshot;
+};
+
+const fetchDemoRun = async (runId, signal) => {
+  if (!canUseLiveDemoApi() || !runId) return null;
+  const response = await fetch(`/api/v1/demo/runs/${encodeURIComponent(String(runId))}`, {
+    mode: 'same-origin',
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) {
+    const body = await readJsonSafe(response);
+    throw new Error(body.error || `Run lookup failed (HTTP ${response.status})`);
+  }
+  return response.json();
+};
+
+async function postDemoEndpoint(endpoint, bodyPayload, signal) {
+  if (!canUseLiveDemoApi()) {
+    throw new Error('Live demo commands require the local server.');
+  }
+  if (!sessionToken) {
+    await fetchDemoState(signal);
+  }
+  const attempt = async () => fetch(endpoint, {
+    method: 'POST',
+    mode: 'same-origin',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Kargus-Session': sessionToken || '',
+    },
+    body: JSON.stringify(bodyPayload),
+    signal,
+  });
+
+  let response = await attempt();
+  if (response.status === 403) {
+    sessionToken = null;
+    await fetchDemoState(signal);
+    response = await attempt();
+  }
+  const data = await readJsonSafe(response);
+  if (!response.ok) {
+    throw new Error(data.error || `Demo command failed (HTTP ${response.status})`);
+  }
+  return data;
+}
+
+const sendDemoCommand = async (command, payload = {}, requestId = generateDemoRequestId(), signal) => {
+  return postDemoEndpoint('/api/v1/demo/commands', {
+    command,
+    payload,
+    request_id: requestId,
+  }, signal);
+};
+
+const uploadDemoWorkload = async (name, base64Content, requestId = generateDemoRequestId(), signal) => {
+  return postDemoEndpoint('/api/v1/demo/uploads', {
+    command: 'upload',
+    payload: { name, content: base64Content },
+    request_id: requestId,
+  }, signal);
+};
+
+function createDemoEventStream({ onEvent, onGap, onStatus } = {}) {
+  if (!canUseLiveDemoApi() || typeof fetch !== 'function') {
+    return { abort() {} };
+  }
+  let closed = false;
+  let activeController = null;
+  let reconnectTimer = null;
+  let lastEventId = '';
+
+  const pump = async () => {
+    if (closed) return;
+    activeController = new AbortController();
+    try {
+      const headers = { Accept: 'text/event-stream' };
+      if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+      const response = await fetch('/api/v1/demo/events', {
+        mode: 'same-origin',
+        cache: 'no-store',
+        headers,
+        signal: activeController.signal,
+      });
+      const ctype = response.headers.get('content-type') || '';
+      if (!response.ok || !ctype.includes('text/event-stream') || !response.body?.getReader) {
+        await response.body?.cancel?.().catch(() => {});
+        if (!closed) {
+          onStatus?.(false);
+          reconnectTimer = setTimeout(pump, 2500);
+        }
+        return;
+      }
+      onStatus?.(true);
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (closed || done) break;
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+        let sep;
+        let lastEvent = null;
+        let lastEventIdInChunk = '';
+        let chunkCount = 0;
+        let sawGap = null;
+        while ((sep = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          let eventType = 'message';
+          let eventId = '';
+          const dataLines = [];
+          for (const line of block.split('\n')) {
+            if (!line || line.startsWith(':')) continue;
+            if (line.startsWith('event:')) eventType = line.slice(6).trim();
+            else if (line.startsWith('id:')) eventId = line.slice(3).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+          }
+          if (eventId) lastEventId = eventId;
+          if (!dataLines.length) continue;
+          const raw = dataLines.join('\n');
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = { raw };
+          }
+          if (eventType === 'gap') sawGap = parsed;
+          else {
+            lastEvent = parsed;
+            lastEventIdInChunk = eventId;
+            chunkCount += 1;
+          }
+        }
+        if (sawGap) onGap?.(sawGap);
+        if (chunkCount > 0) onEvent?.(lastEvent, lastEventIdInChunk, chunkCount);
+      }
+      if (!closed) {
+        reconnectTimer = setTimeout(pump, 500);
+      }
+    } catch {
+      if (!closed) {
+        onStatus?.(false);
+        reconnectTimer = setTimeout(pump, 2500);
+      }
+    }
+  };
+
+  pump();
+
+  return {
+    abort() {
+      closed = true;
+      clearTimeout(reconnectTimer);
+      activeController?.abort();
+    },
+  };
+}
+
+return { canUseLiveDemoApi, clearLiveDemoSession, generateDemoRequestId, demoRunExportHref, fetchDemoState, fetchDemoRun, sendDemoCommand, uploadDemoWorkload, createDemoEventStream };
+})();
+offlineModules['live-demo'] = (()=>{
+const { html, copyHashMarkup } = offlineModules['helpers'];
+const { destinations, destinationGroups } = offlineModules['destinations'];
+const { backlogDestinations, liveDemoTabs } = offlineModules['routes'];
+const { canUseLiveDemoApi, demoRunExportHref } = offlineModules['live-demo-api'];
+
+const TAB_META = {
+  presentation: {
+    label: 'Presentation',
+    title: 'Live incident walkthrough',
+    subtitle: 'Observe real eBPF LSM events, DSSE ingress, C++ counterfactuals, and scoped cgroup containment on kargus-demo.',
+  },
+  workloads: {
+    label: 'Workloads',
+    title: 'Guest workloads & uploads',
+    subtitle: 'Run the 6 allowlisted workload recipes or execute a confined script/ELF64 sample inside network-isolated kargus-demo.',
+  },
+  investigation: {
+    label: 'Investigation',
+    title: 'Process & anchor investigation',
+    subtitle: 'Inspect 5-tuple ProcessAnchors, parent relationships, and correlated kargus-obs / kargus-assess / kargus-auth records.',
+  },
+  consequences: {
+    label: 'Consequences',
+    title: 'Counterfactual consequence analysis',
+    subtitle: 'Evaluate security benefit, availability impact, reversibility, and Safety Gates 1–2 from C++ kargus_demo_explain.',
+  },
+  authority: {
+    label: 'Authority & Effect',
+    title: 'Authority refusal & scoped proof',
+    subtitle: 'Keep kargus-auth refusals separate from the scoped proof PEP, then verify all 5 physical containment and recovery oracles.',
+  },
+  lab: {
+    label: 'Challenge Lab',
+    title: 'Architecture challenge lab',
+    subtitle: 'Run the 15 component proofs across 4 security pillars and inject bounded guest service faults.',
+  },
+  runs: {
+    label: 'Runs & Evidence',
+    title: 'Runs, P13 packets & capabilities',
+    subtitle: 'Review run history, staleness checks, the 10-capability register, and export sealed P13 evidence packets.',
+  },
+  environment: {
+    label: 'Environment',
+    title: 'Guest environment & resources',
+    subtitle: 'Manage the isolated kargus-demo Lima VM and inspect systemd MemoryCurrent, PIDs, and kernel BPF attachment state.',
+  },
+};
+
+const STAGES = [
+  ['workload', 'Workload'],
+  ['observation', 'Observation'],
+  ['evidence', 'Evidence'],
+  ['assessment', 'Assessment'],
+  ['authority', 'Authority'],
+  ['admission', 'Admission'],
+  ['effect', 'Effect'],
+  ['recovery', 'Recovery'],
+];
+
+const READINESS_LABELS = [
+  ['vm', 'Linux guest'],
+  ['bpf', 'BPF hook'],
+  ['signed_ingress', 'Signed ingress'],
+  ['authority', 'Authority'],
+  ['proof_pep', 'Proof PEP'],
+  ['normal_pep', 'Normal PEP'],
+  ['workloads', 'Workloads'],
+];
+
+const FALLBACK_SCENARIOS = [
+  { id: 'benign', name: 'Benign baseline', description: 'Measure the disposable application before an incident.' },
+  { id: 'incident', name: 'Service compromise', description: 'A service spawns a shell, executes from /tmp, contacts a guest-only sink and attempts a protected-file open.' },
+  { id: 'temp_exec', name: 'Temporary payload', description: 'A harmless long-running executable exercises the temporary-directory detection rule.' },
+  { id: 'connect', name: 'Outbound attempt', description: 'Connect to the isolated guest sink. A connection alone may not match a threat rule.' },
+  { id: 'file_access', name: 'Credential access attempt', description: 'Attempt to open /etc/shadow without reading its contents; show the actual result.' },
+  { id: 'fileless', name: 'Fileless execution', description: 'Execute a harmless memfd sample; inspect actual kernel coverage.' },
+];
+
+const DEFAULT_PILLARS = [
+  {
+    id: 'provenance',
+    name: 'Provenance & Evidence',
+    attack: 'Spoofed, truncated, or tampered telemetry bytes injected between kernel observation and broker ingestion.',
+    invariant: 'Ed25519 DSSE envelopes verify exact received bytes and reject tampered evidence before Zone 2 admission.',
+    challenges: ['evidence', 'tampering'],
+  },
+  {
+    id: 'mesh',
+    name: 'Authenticated Mesh',
+    attack: 'Rogue peer impersonation, revoked peer keys, mutated relay frames, or expired telemetry replay across nodes.',
+    invariant: 'mTLS peers enforce identity, key revocation, immutable relay bytes, and expiry gates with zero remote execution authority.',
+    challenges: ['mesh', 'rogue_peer', 'key_revocation', 'immutable_relay', 'expiry_gate'],
+  },
+  {
+    id: 'assessment',
+    name: 'Assessment & Consequences',
+    attack: 'Correlated single-source flooding, missing process ancestry, unsafe containment tradeoffs, or malformed action certificates.',
+    invariant: 'Effective-support calculus, counterfactual safety gates, and strict certificate parsing bound assessment without granting actuation.',
+    challenges: ['support', 'consequences', 'certificate', 'missing_ancestry'],
+  },
+  {
+    id: 'enforcement',
+    name: 'Authorization & Target PEP',
+    attack: 'Out-of-scope capability tokens, delivery ACK spoofing, or replayed containment authorizations at the target PEP.',
+    invariant: 'Target PEP independently validates signature, scope, nonce freshness, and target veto before any kernel actuation.',
+    challenges: ['veto', 'wrong_scope', 'ack_vs_effect', 'replay'],
+  },
+];
+
+const CHALLENGE_NAMES = {
+  evidence: 'Exact DSSE received-byte verification',
+  tampering: 'Adversarial evidence tampering matrix',
+  missing_ancestry: 'Missing ancestry fail-closed test',
+  mesh: 'Two-node mTLS zero action authority',
+  rogue_peer: 'Spoofed peer rejected without admission',
+  key_revocation: 'Peer key rotation and revocation',
+  immutable_relay: 'Immutable relay A -> B -> C',
+  expiry_gate: 'Relay drops expired evidence',
+  support: 'Effective support N_eff calculus',
+  consequences: 'Counterfactual evaluator bounds',
+  veto: 'Target veto dry-run suite',
+  wrong_scope: 'Negative gate: wrong scope',
+  ack_vs_effect: 'Delivery ack is not admission',
+  certificate: 'Consequence certificate binding',
+  replay: 'PEP negative matrix & replay guard',
+};
+
+function fmtTime(iso) {
+  if (!iso) return 'Unavailable';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toISOString().slice(11, 19) + ' UTC';
+}
+
+function fmtBytesMiB(val) {
+  if (val === null || val === undefined || !/^\d+$/.test(String(val))) return 'Unavailable';
+  return (Number(val) / 1048576).toFixed(1) + ' MiB';
+}
+
+function toneClass(kind) {
+  const s = String(kind || '').toUpperCase();
+  if (['READY', 'PASSED', 'COMPLETED', 'LIVE', 'PERMITTED', 'ACTIVE', 'OBSERVED', 'GOOD'].includes(s)) return 'status-good';
+  if (['FAILED', 'BLOCKED', 'VETOED', 'ERROR', 'STOPPED'].includes(s)) return 'status-danger';
+  if (['DEGRADED', 'PARTIAL', 'STALE', 'UNKNOWN', 'BRIDGED', 'STARTING', 'RUNNING', 'WARNING'].includes(s)) return 'status-warn';
+  return 'status-info';
+}
+
+function badge(label, toneSource = label) {
+  return `<span class="status-tag ${toneClass(toneSource)}">${html(label)}</span>`;
+}
+
+function svgMeterBar(value, max = 1, { threshold = null, threshold2 = null, label = '' } = {}) {
+  const safeMax = max > 0 ? max : 1;
+  const num = Number(value);
+  const clamped = Number.isFinite(num) ? Math.max(0, Math.min(safeMax, num)) : 0;
+  const pct = ((clamped / safeMax) * 100).toFixed(1);
+  const t1 = threshold !== null ? ((Math.min(safeMax, threshold) / safeMax) * 100).toFixed(1) : null;
+  const t2 = threshold2 !== null ? ((Math.min(safeMax, threshold2) / safeMax) * 100).toFixed(1) : null;
+  return `<svg class="ld-bar-svg" viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label="${html(label)}">
+    <rect class="ld-bar-track" x="0" y="1" width="100" height="8" rx="2"/>
+    <rect class="ld-bar-fill" x="0" y="1" width="${pct}" height="8" rx="2"/>
+    ${t1 !== null ? `<line class="ld-bar-tick" x1="${t1}" y1="0" x2="${t1}" y2="10"/>` : ''}
+    ${t2 !== null ? `<line class="ld-bar-tick is-hard" x1="${t2}" y1="0" x2="${t2}" y2="10"/>` : ''}
+  </svg>`;
+}
+
+function getDemoState(state) {
+  return state.liveDemo ?? {};
+}
+
+function getSnapshot(state) {
+  return getDemoState(state).snapshot ?? {
+    version: 'kargus.demo.v1',
+    commit: '',
+    source_fingerprint: '',
+    environment: { status: canUseLiveDemoApi() ? 'NOT_CHECKED' : 'OFFLINE', readiness: {} },
+    jobs: [],
+    runs: [],
+    scenarios: FALLBACK_SCENARIOS,
+    challenges: Object.entries(CHALLENGE_NAMES).map(([id, name]) => ({ id, name, kind: 'COMPONENT' })),
+    pillars: DEFAULT_PILLARS,
+    capabilities: [],
+    display_resources: null,
+  };
+}
+
+function isBusy(snap) {
+  const status = snap.environment?.status;
+  return Boolean(snap.active_job) || status === 'STARTING' || status === 'NOT_CHECKED';
+}
+
+function isNativeReady(snap) {
+  const r = snap.environment?.readiness || {};
+  return Boolean(r.bpf && r.workloads);
+}
+
+function isProofReady(snap) {
+  const r = snap.environment?.readiness || {};
+  return Boolean(r.proof_pep && r.workloads);
+}
+
+function getProcessList(state) {
+  const demo = getDemoState(state);
+  const snap = getSnapshot(state);
+  if (demo.run?.processes?.length) return demo.run.processes;
+  return snap.environment?.processes || [];
+}
+
+function getSelectedProcess(state) {
+  const ps = getProcessList(state);
+  const pid = state.liveDemoPid ? String(state.liveDemoPid) : '';
+  return ps.find(p => String(p.pid) === pid) || ps.find(p => p.label === 'worker') || ps[0] || null;
+}
+
+function getMergedRows(state) {
+  const demo = getDemoState(state);
+  const interval = demo.interval || 'all';
+  const sourceMode = demo.sourceMode || 'all';
+  const stageFilter = demo.stageFilter || 'all';
+  const run = demo.run;
+  const incident = demo.incident;
+  const all = [...(incident?.events || []), ...(run?.events || [])];
+  const endMs = Date.parse(run?.finished || run?.created || '') || Date.now();
+  return all.filter(ev => {
+    if (sourceMode !== 'all' && ev.kind !== sourceMode) return false;
+    if (stageFilter !== 'all' && ev.stage !== stageFilter) return false;
+    if (interval !== 'all') {
+      const t = Date.parse(ev.at || '');
+      if (Number.isFinite(t) && t < endMs - Number(interval) * 1000) return false;
+    }
+    return true;
+  });
+}
+
+function renderSidebar(state) {
+  const navOpen = Boolean(state.mobileNavOpen);
+  const destMap = new Map(destinations);
+  return `<nav class="destination-nav${navOpen ? ' open' : ''}" id="operator-sidebar" data-open="${navOpen}" aria-label="Operator destinations">
+    <div class="nav-group live-demo-nav-group" role="group" aria-label="Interactive VM">
+      <span class="nav-section-label">Interactive VM</span>
+      <a class="live-demo-nav-link" href="#/live-demo" aria-current="page">Live demo</a>
+    </div>
+    ${destinationGroups.map(group => `<div class="nav-group" role="group" aria-label="${html(group.label)}">
+      <span class="nav-section-label">${html(group.label)}</span>
+      ${group.items.map(key => `<button type="button" data-action="DESTINATION" data-value="${key}">${html(destMap.get(key) ?? key)}</button>`).join('')}
+    </div>`).join('')}
+    <div class="nav-group">
+      <span class="nav-section-label">Investigate</span>
+      <nav class="backlog-nav" aria-label="Investigations">
+        ${backlogDestinations.map(([key, label]) => `<a href="#/${key}">${html(label)}</a>`).join('')}
+      </nav>
+    </div>
+    <label class="destination-switch">Workspace <select data-action="DESTINATION_PICK">
+      <option value="live-demo" selected>Live demo</option>
+      ${destinationGroups.map(group => `<optgroup label="${html(group.label)}">${group.items.map(key =>
+        `<option value="${key}">${html(destMap.get(key) ?? key)}</option>`).join('')}</optgroup>`).join('')}
+      <optgroup label="Investigate">${backlogDestinations.map(([key, label]) =>
+        `<option value="${key}">${html(label)}</option>`).join('')}</optgroup>
+    </select></label>
+  </nav>
+  <div class="nav-drawer-backdrop" data-action="CLOSE_NAV_DRAWER" ${navOpen ? '' : 'hidden'}></div>`;
+}
+
+function renderTelemetryHeader(state, snap, demo) {
+  const env = snap.environment || {};
+  const readiness = env.readiness || {};
+  const readyCount = READINESS_LABELS.filter(([k]) => Boolean(readiness[k])).length;
+  const bpf = env.bpf_link || {};
+  const probes = env.live_probes || {};
+  const runs = snap.runs || [];
+
+  const freezeBadge = probes.cgroup_frozen === true
+    ? badge('1 Frozen', 'WARNING')
+    : probes.cgroup_frozen === false
+      ? badge('0 Running', 'GOOD')
+      : badge('Unknown', 'UNKNOWN');
+
+  const apiHealth = probes.api_bystander_ok === true
+    ? `Healthy · HTTP ${probes.api_status_code ?? 200}${probes.api_latency_ms != null ? ` (${Number(probes.api_latency_ms).toFixed(1)} ms)` : ''}`
+    : probes.api_bystander_ok === false
+      ? 'Unreachable'
+      : 'Unavailable';
+
+  const hasBaseline = runs.some(r => r.scenario === 'benign' && !r.stale);
+  const hasIncident = runs.some(r => r.scenario === 'incident' && !r.stale);
+  const hasProcess = Boolean(getSelectedProcess(state));
+  const hasModel = Boolean(demo.run?.decisions?.length);
+  const hasProof = Boolean(demo.run?.effect?.passed) || runs.some(r => r.scenario === 'proof' && r.status === 'PASSED');
+  const hasChallengeOrPacket = Boolean(demo.run?.packet?.record_sha256) || runs.some(r => r.kind === 'COMPONENT' && r.status === 'PASSED');
+
+  const presenterSteps = [
+    ['1. Baseline', '#/live-demo/presentation', hasBaseline, 'Run benign baseline'],
+    ['2. Incident', '#/live-demo/presentation', hasIncident, 'Trigger live incident'],
+    ['3. Investigation', '#/live-demo/investigation', hasProcess, 'Inspect 5-tuple ProcessAnchor'],
+    ['4. Consequences', '#/live-demo/consequences', hasModel, 'Run C++ counterfactuals'],
+    ['5. Authority & Proof', '#/live-demo/authority', hasProof, 'Verify refusal vs scoped thaw'],
+    ['6. Challenge & Export', '#/live-demo/runs', hasChallengeOrPacket, 'Run lab & export P13 packet'],
+  ];
+
+  return `<section class="ld-telemetry-strip" aria-label="Live guest telemetry and readiness">
+    <div class="ld-telemetry-top">
+      <div class="ld-kpi-row">
+        <div class="ld-kpi-card">
+          <span class="meta-kicker">Guest readiness</span>
+          <strong>${readyCount} / 7 <small>observed</small></strong>
+        </div>
+        <div class="ld-kpi-card">
+          <span class="meta-kicker">Kernel BPF LSM</span>
+          <strong>${bpf.prog_id ? `prog_id ${html(bpf.prog_id)} · link_id ${html(bpf.link_id ?? '—')}` : 'Link unavailable'}</strong>
+        </div>
+        <div class="ld-kpi-card">
+          <span class="meta-kicker">Worker heartbeat &amp; cgroup.freeze</span>
+          <strong>${probes.worker_heartbeat != null ? `#${html(probes.worker_heartbeat)}` : 'Unavailable'} ${freezeBadge}</strong>
+        </div>
+        <div class="ld-kpi-card">
+          <span class="meta-kicker">API bystander</span>
+          <strong>${html(apiHealth)}</strong>
+        </div>
+      </div>
+      <div class="ld-readiness-pills" role="list" aria-label="Readiness checks">
+        ${READINESS_LABELS.map(([key, label]) => {
+          const ok = Boolean(readiness[key]);
+          return `<span role="listitem" class="ld-pill ${ok ? 'is-ready' : 'is-unready'}"><span class="ld-pill-dot" aria-hidden="true"></span>${html(label)}</span>`;
+        }).join('')}
+      </div>
+    </div>
+    <details class="ld-presenter-bar" data-disclosure="ld-presenter-bar">
+      <summary>
+        <span>Guided presenter path (6 steps)</span>
+        <span class="ld-presenter-progress">${presenterSteps.filter(([, , done]) => done).length}/6 observed</span>
+      </summary>
+      <ol class="ld-presenter-steps">
+        ${presenterSteps.map(([label, href, done, hint]) => `<li class="${done ? 'is-done' : ''}">
+          <a href="${html(href)}">
+            <strong>${html(label)}</strong>
+            <small>${html(hint)}</small>
+            ${badge(done ? 'Observed' : 'Pending', done ? 'GOOD' : 'UNKNOWN')}
+          </a>
+        </li>`).join('')}
+      </ol>
+    </details>
+  </section>`;
+}
+
+function renderSubnav(activeTab, state) {
+  const q = new URLSearchParams();
+  if (state.liveDemoRun) q.set('run', String(state.liveDemoRun));
+  if (state.liveDemoPid) q.set('pid', String(state.liveDemoPid));
+  const suffix = q.size ? '?' + q.toString() : '';
+  return `<nav class="ld-subnav" aria-label="Live demo views">
+    ${liveDemoTabs.map(tab => {
+      const meta = TAB_META[tab];
+      const href = tab === 'presentation' && !suffix ? '#/live-demo' : `#/live-demo/${tab}${suffix}`;
+      return `<a href="${html(href)}" ${tab === activeTab ? 'aria-current="page"' : ''}>${html(meta.label)}</a>`;
+    }).join('')}
+  </nav>`;
+}
+
+function renderContextBar(state, snap, demo) {
+  const runs = snap.runs || [];
+  const run = demo.run;
+  const offline = !canUseLiveDemoApi() || demo.offline;
+  const envStatus = snap.environment?.status || 'NOT_CHECKED';
+  const busy = isBusy(snap);
+
+  const offlineBanner = !canUseLiveDemoApi()
+    ? `<div class="ld-notice ld-notice-warn" role="status">
+        <strong>Offline preview (ONE_CLICK_PREVIEW.html)</strong>
+        <p>Live VM execution, SSE streaming, and guest commands require the local server (<code>node Display_unit/app/scripts/serve.mjs</code>). Explore <a href="#/recorded">Recorded evidence</a>, <a href="#/demo/overview">Demo data</a>, or <a href="#/replay">Synthetic replay</a> offline.</p>
+      </div>`
+    : demo.offline
+      ? `<div class="ld-notice ld-notice-warn" role="status">
+          <strong>Demo controller unavailable</strong>
+          <p>${html(demo.error || 'Cannot reach /api/v1/demo/state. Displayed records are retained from the previous sample.')}</p>
+        </div>`
+      : ['STOPPED', 'NOT_STARTED', 'BLOCKED', 'DEGRADED'].includes(envStatus)
+        ? `<div class="ld-notice ${envStatus === 'BLOCKED' ? 'ld-notice-danger' : 'ld-notice-warn'}" role="status">
+            <strong>Guest status: ${html(envStatus)}</strong>
+            <p>${html(snap.environment?.reason || 'Start the isolated Linux guest in Environment or via Start VM to run live workloads.')}</p>
+            <div class="ld-inline-actions">
+              ${['STOPPED', 'NOT_STARTED', 'BLOCKED'].includes(envStatus) ? `<button type="button" class="primary-button" data-action="LIVE_DEMO_CMD" data-command="boot_vm" ${busy ? 'disabled' : ''}>Start VM</button>` : ''}
+              <a class="outline-button" href="#/live-demo/environment">Open Environment</a>
+            </div>
+          </div>`
+        : '';
+
+  const jobBanner = snap.active_job
+    ? `<div class="ld-notice ld-notice-info" role="status" aria-live="polite">
+        <strong>Operation running: ${html((snap.jobs || []).find(j => j.id === snap.active_job)?.command || 'command')}</strong>
+        <p>Live events stream into the active run as each stage completes.</p>
+      </div>`
+    : '';
+
+  const staleBanner = run?.stale
+    ? `<div class="ld-notice ld-notice-warn" role="alert">
+        <strong>Stale run inputs</strong>
+        <p>Run <code>${html(run.id.slice(0, 8))}</code> was captured against an earlier source fingerprint and cannot count as a current pass.</p>
+      </div>`
+    : '';
+
+  return `${offlineBanner}${jobBanner}${staleBanner}
+  <div class="ld-context-bar" role="region" aria-label="Run and stream filters">
+    <label class="ld-field-inline">Run
+      <select id="ld-run-select" data-action="LIVE_DEMO_RUN_PICK">
+        <option value="">Latest session run</option>
+        ${runs.map(r => `<option value="${html(r.id)}" ${r.id === (state.liveDemoRun || run?.id || '') ? 'selected' : ''}>${html(r.scenario)} · ${html(fmtTime(r.created))}${r.stale ? ' · stale' : ''}</option>`).join('')}
+      </select>
+    </label>
+    <label class="ld-field-inline">Window
+      <select id="ld-interval-select" data-action="LIVE_DEMO_INTERVAL">
+        <option value="all" ${(demo.interval || 'all') === 'all' ? 'selected' : ''}>All captured time</option>
+        <option value="30" ${demo.interval === '30' ? 'selected' : ''}>Last 30 s</option>
+        <option value="300" ${demo.interval === '300' ? 'selected' : ''}>Last 5 min</option>
+      </select>
+    </label>
+    <label class="ld-field-inline">Provenance
+      <select id="ld-source-select" data-action="LIVE_DEMO_SOURCE">
+        ${['all', 'LIVE', 'BRIDGED', 'COMPONENT'].map(v => `<option value="${v}" ${(demo.sourceMode || 'all') === v ? 'selected' : ''}>${v === 'all' ? 'All capture classes' : v}</option>`).join('')}
+      </select>
+    </label>
+    <div class="ld-context-badges">
+      ${run ? badge(run.kind || 'LIVE', run.kind) : badge('No run selected', 'UNKNOWN')}
+      ${run ? badge(run.stale ? 'Stale' : (run.status || 'RECORDED'), run.stale ? 'STALE' : run.status) : ''}
+      ${offline ? badge('Offline', 'UNKNOWN') : ''}
+      <span class="mono ld-commit-ref">${snap.commit ? `Commit ${html(snap.commit.slice(0, 8))}` : ''}</span>
+    </div>
+  </div>`;
+}
+
+function renderPipelineStrip(rows, activeStage) {
+  return `<div class="ld-stage-strip" role="group" aria-label="8-stage security pipeline">
+    ${STAGES.map(([id, label]) => {
+      const items = rows.filter(e => e.stage === id);
+      const unknownCount = items.filter(e => e.outcome === 'UNKNOWN').length;
+      const confirmed = items.length - unknownCount;
+      const statusText = confirmed > 0 ? `${confirmed} record${confirmed === 1 ? '' : 's'}` : unknownCount > 0 ? 'Unknown' : 'Not observed';
+      const tone = confirmed > 0 ? 'is-observed' : unknownCount > 0 ? 'is-unknown' : 'is-empty';
+      const pressed = activeStage === id;
+      return `<button type="button" class="ld-stage-card ${tone}" data-action="LIVE_DEMO_STAGE" data-value="${id}" aria-pressed="${pressed}">
+        <span class="ld-stage-name">${html(label)}</span>
+        <small>${html(statusText)}</small>
+      </button>`;
+    }).join('')}
+  </div>`;
+}
+
+function renderCausalGraph(state) {
+  const demo = getDemoState(state);
+  const ps = getProcessList(state).slice(0, 12);
+  const selected = getSelectedProcess(state);
+  const edges = demo.run?.edges || [];
+  if (!ps.length) {
+    return `<div class="ld-empty">
+      <h3>Awaiting guest process anchors</h3>
+      <p>Start the Linux guest and run <strong>Benign baseline</strong> or <strong>Run live incident</strong> to populate real 5-tuple process identities.</p>
+    </div>`;
+  }
+  const cols = ps.length <= 3 ? ps.length : 4;
+  const positions = new Map(ps.map((p, i) => {
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const x = cols === 1 ? 340 : cols === 2 ? 190 + col * 300 : cols === 3 ? 120 + col * 220 : 95 + col * 165;
+    const y = ps.length <= 3 ? (i === 1 ? 95 : 210) : 70 + row * 105;
+    return [p.id, { x, y }];
+  }));
+  const height = ps.length > 8 ? 380 : ps.length > 4 ? 280 : 280;
+
+  return `<div class="ld-graph-wrap">
+    <svg class="ld-causal-svg" viewBox="0 0 680 ${height}" role="img" aria-label="Causal process and declared dependency graph">
+      <defs>
+        <marker id="ld-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+        </marker>
+      </defs>
+      ${edges.map(edge => {
+        const a = positions.get(edge.from);
+        const b = positions.get(edge.to);
+        if (!a || !b) return '';
+        const cls = edge.kind === 'BRIDGED' ? 'is-declared' : edge.relationship === 'INFERRED' ? 'is-inferred' : 'is-observed';
+        const title = edge.type || edge.relationship || 'edge';
+        return `<path class="ld-edge ${cls}" d="M${a.x},${a.y} L${b.x},${b.y}" marker-end="url(#ld-arrow)"><title>${html(title)}</title></path>`;
+      }).join('')}
+      ${ps.map(p => {
+        const pos = positions.get(p.id);
+        const isSel = selected && String(selected.pid) === String(p.pid);
+        return `<g class="ld-node ${isSel ? 'is-selected' : ''}" tabindex="0" role="button" aria-label="Inspect ${html(p.label)} PID ${html(p.pid)}" data-action="LIVE_DEMO_SELECT_PID" data-pid="${html(p.pid)}">
+          <rect x="${pos.x - 66}" y="${pos.y - 28}" width="132" height="56" rx="7"/>
+          <text class="ld-node-title" x="${pos.x}" y="${pos.y - 4}" text-anchor="middle">${html(String(p.label || 'unknown').slice(0, 16))}</text>
+          <text class="ld-node-sub" x="${pos.x}" y="${pos.y + 15}" text-anchor="middle">PID ${html(p.pid)}</text>
+        </g>`;
+      }).join('')}
+    </svg>
+    <div class="ld-graph-legend" aria-label="Graph edge legend">
+      <span class="ld-legend-item"><i class="ld-line-observed" aria-hidden="true"></i>Observed Anchor (5-tuple match)</span>
+      <span class="ld-legend-item"><i class="ld-line-inferred" aria-hidden="true"></i>Inferred PID (identity incomplete)</span>
+      <span class="ld-legend-item"><i class="ld-line-declared" aria-hidden="true"></i>Declared dependency (api -&gt; worker)</span>
+    </div>
+  </div>`;
+}
+
+function extractAnchor(ev) {
+  const details = ev.details;
+  if (!details || typeof details !== 'object') return null;
+  if (details.anchor && typeof details.anchor === 'object') return details.anchor;
+  const payloads = details.payload;
+  if (payloads && typeof payloads === 'object') {
+    for (const val of Object.values(payloads)) {
+      if (val && typeof val === 'object' && val.anchor) return val.anchor;
+    }
+  }
+  return null;
+}
+
+function classifyAttemptBadge(ev) {
+  const out = String(ev.outcome || ev.details?.outcome || '').toUpperCase();
+  if (!out) return '';
+  if (['EACCES', 'EPERM', 'DENIED', 'BLOCKED', 'REJECTED', 'FAILED', 'VETOED'].some(k => out.includes(k))) {
+    return badge(`Blocked · ${out}`, 'FAILED');
+  }
+  if (['OK', 'PERMITTED', 'PASSED', 'COMPLETED', 'ADMITTED'].some(k => out.includes(k))) {
+    return badge(`Permitted · ${out}`, 'GOOD');
+  }
+  if (out === 'UNKNOWN') return badge('Unknown', 'UNKNOWN');
+  return badge(`Attempted · ${out}`, 'INFO');
+}
+
+function formatAnchorSummary(anchor) {
+  if (!anchor) return '';
+  const boot = anchor.host_boot_uuid ? String(anchor.host_boot_uuid).slice(0, 8) + '…' : 'absent';
+  const cg = anchor.cgroup_uuid ?? 'absent';
+  const birth = anchor.pidfd_birth_nsec ?? 'absent';
+  const pid = anchor.host_pid ?? 'absent';
+  const mnt = anchor.mnt_ns_id ?? 'absent';
+  return `<div class="ld-anchor-tuple mono" aria-label="5-tuple ProcessAnchor">
+    <span>boot=${html(boot)}</span>
+    <span>cgroup=${html(cg)}</span>
+    <span>birth=${html(birth)}</span>
+    <span>pid=${html(pid)}</span>
+    <span>mnt_ns=${html(mnt)}</span>
+  </div>`;
+}
+
+function renderStructuredTimeline(rows, { limit = 25, query = '' } = {}) {
+  const needle = query.trim().toLowerCase();
+  const matching = needle
+    ? rows.filter(ev => JSON.stringify(ev).toLowerCase().includes(needle))
+    : rows;
+
+  if (!matching.length) {
+    return `<div class="ld-empty">
+      <h3>No source records in this filter</h3>
+      <p>Run a workload scenario or clear filters. Missing telemetry is never rendered as healthy zero.</p>
+    </div>`;
+  }
+
+  const slice = matching.slice(-limit).reverse();
+  return `<div class="ld-timeline-list">
+    ${slice.map(ev => {
+      const anchor = extractAnchor(ev);
+      const verifiedIngest = ev.verified_ingest || (typeof ev.output === 'string' && ev.output.includes('[VERIFIED_INGEST]'));
+      const corr = ev.correlation || {};
+      const evId = corr.event_id || ev.details?.event_id || null;
+      const propId = corr.proposal_id || null;
+      const payloadType = ev.details?.payload ? Object.keys(ev.details.payload)[0] : null;
+      const key = `ld-ev-${ev.id || `${ev.stage}-${ev.at}`}`;
+      return `<article class="ld-event-card">
+        <header class="ld-event-head">
+          <div class="ld-event-badges">
+            ${badge(ev.stage || 'event', 'INFO')}
+            ${badge(ev.kind || 'LIVE', ev.kind)}
+            ${classifyAttemptBadge(ev)}
+            ${verifiedIngest ? badge('[VERIFIED_INGEST]', 'GOOD') : ''}
+            ${payloadType ? `<span class="small-tag mono">${html(payloadType)}</span>` : ''}
+          </div>
+          <time class="mono ld-event-time" datetime="${html(ev.at || '')}">${html(fmtTime(ev.at))}</time>
+        </header>
+        <p class="ld-event-msg"><strong>${html(ev.message || ev.stage)}</strong> <span class="muted">· ${html(ev.source || 'source')}</span></p>
+        ${anchor ? formatAnchorSummary(anchor) : ''}
+        ${evId || propId ? `<div class="ld-corr-chips mono">
+          ${evId ? `<span>event_id: ${html(evId)}</span>` : ''}
+          ${propId ? `<span>proposal_id: ${html(propId)}</span>` : ''}
+        </div>` : ''}
+        ${ev.output ? `<p class="ld-log-line mono">${html(ev.output.slice(0, 240))}</p>` : ''}
+        <details class="ld-raw-details" data-disclosure="${html(key)}">
+          <summary>Raw source record</summary>
+          <pre class="mono">${html(JSON.stringify(ev, null, 2))}</pre>
+        </details>
+      </article>`;
+    }).join('')}
+  </div>
+  <p class="fine-print">Showing ${slice.length} of ${matching.length} matching records.</p>`;
+}
+
+function renderPresentationTab(state, snap, demo) {
+  const rows = getMergedRows(state);
+  const busy = isBusy(snap);
+  const ready = isNativeReady(snap);
+  const canStart = canUseLiveDemoApi() && !demo.offline && !busy && ['STOPPED', 'NOT_STARTED', 'BLOCKED'].includes(snap.environment?.status);
+  const canCmd = canUseLiveDemoApi() && !demo.offline && !busy;
+
+  return `<div class="ld-action-bar">
+    <div class="ld-btn-group">
+      ${canStart ? `<button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="boot_vm">Start VM</button>` : ''}
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="reset" ${!canCmd ? 'disabled' : ''}>Reset VM services</button>
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="scenario" data-value="benign" ${!canCmd || !ready ? 'disabled' : ''}>Benign baseline</button>
+      <button type="button" class="primary-button" data-action="LIVE_DEMO_CMD" data-command="scenario" data-value="incident" ${!canCmd || !ready ? 'disabled' : ''}>Run live incident</button>
+    </div>
+    <span class="fine-print">Controlled incident captures up to 5 attempts; every attempt is recorded.</span>
+  </div>
+  ${renderPipelineStrip(rows, demo.stageFilter || 'all')}
+  <div class="ld-two-col">
+    <section class="frame-panel" aria-labelledby="ld-graph-heading">
+      <div class="panel-top">
+        <h2 id="ld-graph-heading">Causal process &amp; dependency graph</h2>
+        <a class="dest-link" href="#/live-demo/investigation">Full process table</a>
+      </div>
+      ${renderCausalGraph(state)}
+    </section>
+    <section class="frame-panel" aria-labelledby="ld-summary-heading">
+      <div class="panel-top">
+        <h2 id="ld-summary-heading">Live incident posture</h2>
+        <a class="dest-link" href="#/live-demo/authority">Authority &amp; proof</a>
+      </div>
+      <dl class="perspective-facts">
+        <div><dt>Observed records</dt><dd>${rows.length}</dd></div>
+        <div><dt>Authority daemon</dt><dd>${rows.some(e => e.stage === 'authority' && e.source === 'kargus-auth') ? 'Response captured' : rows.some(e => e.stage === 'authority' && e.outcome === 'UNKNOWN') ? 'Unresolved' : 'Not observed'}</dd></div>
+        <div><dt>Scoped effect proof</dt><dd>${demo.run?.effect?.passed ? 'Passed (5/5 oracles)' : 'Not run'}</dd></div>
+        <div><dt>C++ counterfactuals</dt><dd>${demo.run?.decisions?.length ? `${demo.run.decisions.length} actions evaluated` : 'Not evaluated'}</dd></div>
+      </dl>
+      <div class="truth-note">
+        <strong>Doctrine boundary:</strong> Authentication != Trust · Evidence != Authority · Assessment != Execution. A refused live authority path stays visible; scoped proof uses an isolated scenario basis.
+      </div>
+    </section>
+  </div>
+  <section class="frame-panel ld-section-gap" aria-labelledby="ld-timeline-heading">
+    <div class="panel-top">
+      <h2 id="ld-timeline-heading">Syscall &amp; DSSE event timeline</h2>
+      <a class="dest-link" href="#/live-demo/runs">All run records</a>
+    </div>
+    ${renderStructuredTimeline(rows, { limit: 15 })}
+  </section>`;
+}
+
+function renderWorkloadsTab(state, snap, demo) {
+  const scenarios = snap.scenarios?.length ? snap.scenarios : FALLBACK_SCENARIOS;
+  const chosen = demo.scenarioChoice || 'incident';
+  const busy = isBusy(snap);
+  const ready = isNativeReady(snap);
+  const canCmd = canUseLiveDemoApi() && !demo.offline && !busy && ready;
+  const rows = getMergedRows(state).filter(e => e.stage === 'workload');
+
+  return `<div class="ld-two-col equal">
+    <section class="frame-panel" aria-labelledby="ld-recipes-heading">
+      <h2 id="ld-recipes-heading">Built-in guest recipes (6)</h2>
+      <p class="fine-print">Executed inside netns <code>kargus-demo</code> with no external route. Recipe names never dictate detector verdicts.</p>
+      <div class="ld-recipe-list" role="radiogroup" aria-label="Built-in workload recipes">
+        ${scenarios.map(s => `<label class="ld-recipe-option ${s.id === chosen ? 'is-selected' : ''}">
+          <input type="radio" name="ld-scenario" value="${html(s.id)}" data-action="LIVE_DEMO_SCENARIO_PICK" ${s.id === chosen ? 'checked' : ''}>
+          <span><strong>${html(s.name)}</strong><small>${html(s.description)}</small></span>
+        </label>`).join('')}
+      </div>
+      <div class="ld-btn-group ld-section-gap">
+        <button type="button" class="primary-button" data-action="LIVE_DEMO_RUN_SCENARIO" ${!canCmd ? 'disabled' : ''}>Run selected scenario</button>
+      </div>
+    </section>
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-upload-heading">
+        <h2 id="ld-upload-heading">Confined custom workload upload</h2>
+        <p class="fine-print">Single <code>.sh</code>, <code>.py</code>, or matching Linux ELF64 executable (&lt;= 10 MiB, 30 s timeout, 128 MiB MemoryMax, 64 TasksMax, no external network).</p>
+        <div class="ld-upload-box">
+          <label class="ld-field">Select workload file
+            <input type="file" id="ld-workload-file" accept=".sh,.py,application/x-executable,application/octet-stream">
+          </label>
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_UPLOAD" ${!canCmd ? 'disabled' : ''}>Upload &amp; execute in guest</button>
+        </div>
+        ${demo.uploadStatus ? `<p class="fine-print" role="status">${html(demo.uploadStatus)}</p>` : ''}
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-workload-events-heading">
+        <h2 id="ld-workload-events-heading">Recent workload execution records</h2>
+        ${renderStructuredTimeline(rows, { limit: 8 })}
+      </section>
+    </div>
+  </div>`;
+}
+
+function renderStructuredObservationsTable(obsList, filter = '') {
+  if (!Array.isArray(obsList) || !obsList.length) return '';
+  const needle = filter.trim().toLowerCase();
+  const filtered = needle
+    ? obsList.filter(o => JSON.stringify(o).toLowerCase().includes(needle))
+    : obsList;
+  if (!filtered.length) return '';
+  return `<section class="frame-panel ld-section-gap" aria-labelledby="ld-struct-obs-heading">
+    <div class="panel-top">
+      <h2 id="ld-struct-obs-heading">Structured kernel observations &amp; [VERIFIED_INGEST] correlation</h2>
+      <span class="fine-print">${filtered.length} of ${obsList.length} bounded observations</span>
+    </div>
+    <div class="dest-table-scroll ld-table-wrap">
+      <table class="dest-table">
+        <thead><tr><th scope="col" class="num">Seq</th><th scope="col">Modality</th><th scope="col" class="num">PID</th><th scope="col">Target / Path</th><th scope="col">Assess ingest</th><th scope="col">event_id</th></tr></thead>
+        <tbody>
+          ${filtered.slice(-60).reverse().map(o => `<tr>
+            <td class="num mono">${html(o.kernel_sequence ?? '—')}</td>
+            <td>${badge(o.kind || 'Obs', 'INFO')}</td>
+            <td class="num mono">${html(o.pid ?? '—')}${o.parent_pid != null ? ` <small>(ppid ${html(o.parent_pid)})</small>` : ''}</td>
+            <td class="mono">${html(o.binary_path || o.target_path || o.remote_addr || '—')}</td>
+            <td>${o.verified_ingest === true ? badge('[VERIFIED_INGEST]', 'GOOD') : o.verified_ingest === false ? badge('Unmatched', 'WARN') : badge('Unknown', 'UNKNOWN')}</td>
+            <td class="mono">${html(o.event_id ?? 'Not emitted')}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+  </section>`;
+}
+
+function renderInvestigationTab(state, _snap, demo) {
+  const ps = getProcessList(state);
+  const selected = getSelectedProcess(state);
+  const rows = getMergedRows(state);
+  const filter = demo.filter || '';
+  const structObs = demo.run?.structured_observations || demo.incident?.structured_observations || [];
+
+  return `<div class="ld-two-col">
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-inv-graph-heading">
+        <h2 id="ld-inv-graph-heading">Process neighborhood</h2>
+        ${renderCausalGraph(state)}
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-proc-table-heading">
+        <h2 id="ld-proc-table-heading">Captured process identities</h2>
+        ${ps.length ? `<div class="dest-table-scroll ld-table-wrap"><table class="dest-table">
+          <thead><tr><th scope="col">Process</th><th scope="col" class="num">PID</th><th scope="col" class="num">Parent</th><th scope="col">Source</th></tr></thead>
+          <tbody>${ps.map(p => {
+            const isSel = selected && String(selected.pid) === String(p.pid);
+            return `<tr class="${isSel ? 'ld-row-selected' : ''}">
+              <th scope="row"><div class="ld-proc-cell"><button type="button" class="dest-link" data-action="LIVE_DEMO_SELECT_PID" data-pid="${html(p.pid)}" aria-pressed="${isSel}">${html(p.label)}</button><small class="mono">${html(p.cgroup || p.cgroup_id || 'No cgroup sample')}</small></div></th>
+              <td class="num">${html(p.pid)}</td>
+              <td class="num">${html(p.parent_pid ?? '—')}</td>
+              <td>${badge(p.kind || 'LIVE', p.kind || 'LIVE')}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>` : `<div class="ld-empty"><h3>No process sample</h3><p>Run a guest scenario to capture process anchors.</p></div>`}
+      </section>
+    </div>
+    <section class="frame-panel" aria-labelledby="ld-anchor-heading">
+      <h2 id="ld-anchor-heading">5-tuple ProcessAnchor inspector</h2>
+      ${selected ? `<dl class="perspective-facts">
+        <div><dt>Process</dt><dd>${html(selected.label)}</dd></div>
+        <div><dt>host_pid</dt><dd class="mono">${html(selected.pid)}</dd></div>
+        <div><dt>parent_pid</dt><dd class="mono">${html(selected.parent_pid ?? 'Unavailable')}</dd></div>
+        <div><dt>host_boot_uuid</dt><dd class="mono">${html(selected.boot_id || 'Unavailable')}</dd></div>
+        <div><dt>cgroup_uuid</dt><dd class="mono">${html(selected.cgroup_id ?? 'Unavailable')}</dd></div>
+        <div><dt>pidfd_birth_nsec</dt><dd class="mono">${html(selected.birth_ns ?? 'Unavailable')}</dd></div>
+        <div><dt>mnt_ns_id</dt><dd class="mono">${html(selected.mount_namespace ?? 'Unavailable')}</dd></div>
+        <div><dt>event_id</dt><dd class="mono">${html(selected.event_id ?? 'Not emitted')}</dd></div>
+      </dl>
+      <div class="ld-inline-actions">
+        <a class="primary-button" href="#/live-demo/consequences?pid=${html(selected.pid)}${state.liveDemoRun ? `&run=${html(state.liveDemoRun)}` : ''}">Evaluate consequences</a>
+      </div>
+      <details class="ld-raw-details" data-disclosure="ld-proc-raw">
+        <summary>Raw process anchor JSON</summary>
+        <pre class="mono">${html(JSON.stringify(selected, null, 2))}</pre>
+      </details>` : `<p class="muted">Select any process from the graph or table to inspect its 5-tuple ProcessAnchor.</p>`}
+    </section>
+  </div>
+  <section class="frame-panel ld-section-gap" aria-labelledby="ld-corr-heading">
+    <div class="panel-top">
+      <h2 id="ld-corr-heading">Observation &amp; assessor correlation</h2>
+      <div class="ld-search-row">
+        <label class="ld-field-inline">Search records
+          <input type="search" id="ld-record-filter" data-action="LIVE_DEMO_FILTER" value="${html(filter)}" maxlength="120" placeholder="PID, event_id, proposal_id, VERIFIED_INGEST…">
+        </label>
+        ${demo.stageFilter && demo.stageFilter !== 'all' ? `<button type="button" class="outline-button" data-action="LIVE_DEMO_STAGE" data-value="all">Clear stage (${html(demo.stageFilter)})</button>` : ''}
+      </div>
+    </div>
+    ${renderStructuredTimeline(rows, { limit: 100, query: filter })}
+  </section>
+  ${renderStructuredObservationsTable(structObs, filter)}`;
+}
+
+function renderConsequencesTab(state, snap, demo) {
+  const ps = getProcessList(state);
+  const selected = getSelectedProcess(state);
+  const workerProc = ps.find(p => p.label === 'worker') || null;
+  const actions = demo.run?.decisions || [];
+  const assessmentNotice = (demo.run?.events || []).find(e => e.stage === 'assessment' && e.message)?.message || '';
+  const model = demo.run?.model || null;
+  const critical = Boolean(demo.criticalCompare);
+  const busy = isBusy(snap);
+  const canCmd = canUseLiveDemoApi() && !demo.offline && !busy && Boolean(selected);
+
+  return `<div class="ld-action-bar">
+    <div class="ld-btn-group">
+      <button type="button" class="primary-button" data-action="LIVE_DEMO_COMPARE" data-critical="false" ${!canCmd ? 'disabled' : ''}>Evaluate selected process</button>
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_COMPARE" data-critical="${critical ? 'false' : 'true'}" aria-pressed="${critical}" ${!canCmd ? 'disabled' : ''}>Compare essential-service veto</button>
+      ${workerProc && selected && String(selected.pid) !== String(workerProc.pid) ? `<button type="button" class="outline-button" data-action="LIVE_DEMO_SELECT_PID" data-pid="${html(workerProc.pid)}">Select worker (PID ${html(workerProc.pid)})</button>` : ''}
+    </div>
+    <div class="ld-inline-badges">
+      ${badge('Assessment != Execution', 'INFO')}
+      ${selected ? `<span class="small-tag">Target: ${html(selected.label)} (PID ${html(selected.pid)})</span>` : `<span class="small-tag">No process selected</span>`}
+    </div>
+  </div>
+  <div class="ld-notice ld-notice-info">
+    <strong>Declared model boundary</strong>
+    <p>C++ <code>kargus_demo_explain</code> (<code>CounterfactualEvaluator</code>) evaluates a declared <code>worker -&gt; api</code> dependency model at threat-confidence 0.95. Unrelated processes return unknown; heuristic scores are model predictions, not calibrated probabilities.</p>
+  </div>
+  <div class="ld-two-col">
+    <section class="frame-panel" aria-labelledby="ld-actions-heading">
+      <h2 id="ld-actions-heading">Candidate actions &amp; Safety Gates 1–2</h2>
+      ${actions.length ? `<div class="ld-consequence-list">
+        ${actions.map(a => {
+          const gatesOk = Boolean(a.gate1 && a.gate2);
+          return `<article class="ld-consequence-card ${gatesOk ? '' : 'is-vetoed'}">
+            <header class="ld-consequence-head">
+              <strong>${html(a.action)}</strong>
+              <div class="ld-inline-badges">
+                ${badge(`Gate 1: ${a.gate1 ? 'Passed' : 'Vetoed'}`, a.gate1 ? 'GOOD' : 'FAILED')}
+                ${badge(`Gate 2: ${a.gate2 ? 'Passed' : 'Vetoed'}`, a.gate2 ? 'GOOD' : 'FAILED')}
+                ${a.pareto ? badge('Pareto', 'INFO') : ''}
+                ${a.proved ? badge('Proved', 'GOOD') : ''}
+              </div>
+            </header>
+            <div class="ld-bars-grid">
+              <div class="ld-metric-bar">
+                <div class="ld-metric-labels"><span>Security Benefit</span><strong class="mono">${Number(a.security_benefit).toFixed(3)}</strong></div>
+                ${svgMeterBar(a.security_benefit, 1, { label: `${a.action} security benefit ${Number(a.security_benefit).toFixed(3)}` })}
+              </div>
+              <div class="ld-metric-bar">
+                <div class="ld-metric-labels"><span>Availability Impact</span><strong class="mono">${Number(a.availability_impact).toFixed(3)}</strong></div>
+                ${svgMeterBar(a.availability_impact, 1, { label: `${a.action} availability impact ${Number(a.availability_impact).toFixed(3)}` })}
+              </div>
+              <div class="ld-metric-bar">
+                <div class="ld-metric-labels"><span>Reversibility</span><strong class="mono">${Number(a.reversibility).toFixed(2)}</strong></div>
+                ${svgMeterBar(a.reversibility, 1, { label: `${a.action} reversibility ${Number(a.reversibility).toFixed(2)}` })}
+              </div>
+            </div>
+            <p class="fine-print">${html(a.gate1_reason || a.gate2_reason || 'Safety Gates 1 and 2 passed under declared model.')}</p>
+          </article>`;
+        }).join('')}
+      </div>` : `<div class="ld-empty"><h3>${assessmentNotice ? 'No candidate actions for selected process' : 'Select worker process and evaluate'}</h3><p>${assessmentNotice ? html(assessmentNotice) : 'Click <strong>Evaluate selected process</strong> or <strong>Compare essential-service veto</strong> to invoke C++ <code>kargus_demo_explain</code>.'}</p></div>`}
+    </section>
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-model-heading">
+        <h2 id="ld-model-heading">Model rationale &amp; dependency bindings</h2>
+        ${model ? `<dl class="perspective-facts">
+          <div><dt>Model ID</dt><dd class="mono">${html(model.model || 'demo-service-dependencies-v1')}</dd></div>
+          <div><dt>Declared dependency</dt><dd>${html(model.declared_dependency || 'worker -> api')}</dd></div>
+          <div><dt>Human override required</dt><dd>${model.human_required ? 'Yes' : 'No'}</dd></div>
+        </dl>
+        <p>${html(model.rationale || model.assurance || '')}</p>
+        <details class="ld-raw-details" data-disclosure="ld-model-bindings">
+          <summary>Declared bindings &amp; model JSON</summary>
+          <pre class="mono">${html(JSON.stringify(model, null, 2))}</pre>
+        </details>` : `<p class="muted">No counterfactual model evaluated for this run yet.</p>`}
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-why-freeze-heading">
+        <h2 id="ld-why-freeze-heading">Why Freeze instead of Terminate?</h2>
+        <p>Termination destroys volatile forensic state and is irreversible (reversibility 0.00). <code>cgroup.freeze</code> pauses all threads while preserving the exact process incarnation, enabling supervised lease-bounded thaw and recovery.</p>
+      </section>
+    </div>
+  </div>`;
+}
+
+function renderAuthorityTab(state, snap, demo) {
+  const rows = getMergedRows(state).filter(e => ['authority', 'admission', 'effect', 'recovery', 'basis'].includes(e.stage));
+  const effect = demo.run?.effect || null;
+  const busy = isBusy(snap);
+  const ready = isProofReady(snap);
+  const canProof = canUseLiveDemoApi() && !demo.offline && !busy && ready;
+
+  const latencyNs = effect?.minting?.latency_ns;
+  const latencyMs = typeof latencyNs === 'number' && Number.isFinite(latencyNs) ? latencyNs / 1_000_000 : null;
+
+  const oracles = effect ? [
+    ['Kernel frozen state', effect.frozen_observed],
+    ['Heartbeat stopped', effect.heartbeat_stopped],
+    ['Kernel thawed state', effect.thawed_observed],
+    ['Heartbeat resumed', effect.heartbeat_resumed],
+    ['Same incarnation', effect.same_incarnation],
+  ] : [];
+
+  return `<div class="ld-two-col equal">
+    <section class="frame-panel" aria-labelledby="ld-refusal-heading">
+      <div class="panel-top">
+        <h2 id="ld-refusal-heading">kargus-auth refusal (Live Path)</h2>
+        ${badge('Evidence != Authority', 'WARN')}
+      </div>
+      <p class="fine-print">The production-shape authority daemon enforces strict evidence, target, and certificate store validation. Refusals remain authoritative and are never bypassed.</p>
+      ${rows.length ? renderStructuredTimeline(rows, { limit: 30 }) : `<div class="ld-empty"><h3>No authority response captured</h3><p>Run <strong>Live incident</strong> on Presentation to capture the live <code>kargus-auth</code> response.</p></div>`}
+    </section>
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-proof-heading">
+        <div class="panel-top">
+          <h2 id="ld-proof-heading">Scoped containment &amp; recovery proof</h2>
+          ${badge('Isolated scenario basis', 'INFO')}
+        </div>
+        <p class="fine-print">Exercises real Ed25519 capability minting, DPoP possession proof, and target-side <code>Phi_admit</code> against the delegated <code>kargus-demo-worker</code> cgroup.</p>
+        <div class="ld-btn-group">
+          <button type="button" class="primary-button" data-action="LIVE_DEMO_PROOF" data-mode="normal" ${!canProof ? 'disabled' : ''}>Scoped Freeze &amp; Thaw</button>
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_PROOF" data-mode="expiry" ${!canProof ? 'disabled' : ''}>Verify Lease Expiry</button>
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_PROOF" data-mode="crash" ${!canProof ? 'disabled' : ''}>Verify PEP Crash Recovery</button>
+        </div>
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-oracles-heading">
+        <div class="panel-top">
+          <h2 id="ld-oracles-heading">5 Physical oracle checks &amp; actuation latency</h2>
+          ${effect ? badge(effect.passed ? '5/5 Passed' : 'Failed', effect.passed ? 'GOOD' : 'FAILED') : badge('Not run', 'UNKNOWN')}
+        </div>
+        ${effect ? `<div class="ld-oracle-grid">
+          ${oracles.map(([name, ok]) => `<div class="ld-oracle-cell ${ok ? 'is-ok' : 'is-fail'}">
+            <span>${html(name)}</span>
+            ${badge(ok ? 'Observed' : 'Not established', ok ? 'GOOD' : 'FAILED')}
+          </div>`).join('')}
+        </div>
+        <div class="ld-latency-box">
+          <div class="ld-metric-labels">
+            <span>Target PEP actuation latency (L_act)</span>
+            <strong class="mono">${latencyMs !== null ? `${latencyMs.toFixed(3)} ms` : 'Unavailable'}</strong>
+          </div>
+          ${svgMeterBar(latencyMs ?? 0, 12, { threshold: 2, threshold2: 10, label: 'Actuation latency vs 2.0 ms PEP budget and 10.0 ms E2E budget' })}
+          <div class="ld-latency-scale mono">
+            <span>0 ms</span>
+            <span>2.0 ms PEP budget (ENG-10)</span>
+            <span>10.0 ms E2E budget (O0-O6)</span>
+          </div>
+        </div>
+        <dl class="perspective-facts ld-section-gap">
+          <div><dt>Target PID</dt><dd class="mono">${html(effect.pid)}</dd></div>
+          <div><dt>Proof mode</dt><dd class="mono">${html(effect.mode)}</dd></div>
+          <div><dt>Recovery method</dt><dd>${html(effect.recovery_method || 'Native lease expiry')}</dd></div>
+          <div><dt>Minting outcome</dt><dd class="mono">${html(effect.minting?.outcome || 'Unknown')}</dd></div>
+        </dl>` : `<div class="ld-empty"><h3>Run a scoped proof</h3><p>Trigger <strong>Scoped Freeze &amp; Thaw</strong>, <strong>Verify Lease Expiry</strong>, or <strong>Verify PEP Crash Recovery</strong> to measure physical cgroup and heartbeat oracles.</p></div>`}
+      </section>
+    </div>
+  </div>`;
+}
+
+function renderLabTab(state, snap, demo) {
+  const pillars = snap.pillars?.length ? snap.pillars : DEFAULT_PILLARS;
+  const runs = snap.runs || [];
+  const busy = isBusy(snap);
+  const canCmd = canUseLiveDemoApi() && !demo.offline && !busy;
+  const faultComp = demo.faultComponent || 'obs';
+  const rows = getMergedRows(state).filter(e => e.stage === 'component' || e.stage === 'recovery');
+
+  return `<div class="ld-two-col">
+    <div class="ld-stack ld-lab-pillars">
+      ${pillars.map(pillar => `<section class="frame-panel" aria-labelledby="ld-pillar-${html(pillar.id)}">
+        <div class="panel-top">
+          <div>
+            <h2 id="ld-pillar-${html(pillar.id)}">${html(pillar.name)}</h2>
+            <p class="fine-print"><strong>Attack:</strong> ${html(pillar.attack)} · <strong>Invariant:</strong> ${html(pillar.invariant)}</p>
+          </div>
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="challenge_pillar" data-value="${html(pillar.id)}" ${!canCmd ? 'disabled' : ''}>Run Pillar</button>
+        </div>
+        <div class="dest-table-scroll ld-table-wrap">
+          <table class="dest-table">
+            <thead><tr><th scope="col">Challenge test</th><th scope="col">Scope</th><th scope="col">Latest</th><th scope="col" class="num">Action</th></tr></thead>
+            <tbody>
+              ${(pillar.challenges || pillar.tests || []).map(id => {
+                const match = runs.find(r => r.scenario === id);
+                const name = snap.challenges?.find(c => c.id === id)?.name || CHALLENGE_NAMES[id] || id;
+                return `<tr>
+                  <th scope="row">${html(name)} <small class="mono">${html(id)}</small></th>
+                  <td>${badge('COMPONENT', 'INFO')}</td>
+                  <td>${match ? badge(match.stale ? 'Stale' : match.status, match.stale ? 'STALE' : match.status) : badge('Not run', 'UNKNOWN')}</td>
+                  <td class="num"><button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="challenge" data-value="${html(id)}" ${!canCmd ? 'disabled' : ''}>Run</button></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </section>`).join('')}
+    </div>
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-fault-heading">
+        <h2 id="ld-fault-heading">Bounded guest service faults</h2>
+        <p class="fine-print">Stop or restart a named guest daemon to test fail-closed visibility and recovery. Never grants execution authority.</p>
+        <label class="ld-field">Target guest service
+          <select id="ld-fault-component" data-action="LIVE_DEMO_FAULT_PICK">
+            ${['obs', 'assess', 'auth', 'pep', 'proof-pep'].map(c => `<option value="${c}" ${c === faultComp ? 'selected' : ''}>kargus-demo-${c}.service</option>`).join('')}
+          </select>
+        </label>
+        <div class="ld-btn-group ld-section-gap">
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_FAULT" data-op="stop" ${!canCmd ? 'disabled' : ''}>Stop service</button>
+          <button type="button" class="outline-button" data-action="LIVE_DEMO_FAULT" data-op="restart" ${!canCmd ? 'disabled' : ''}>Restart service</button>
+        </div>
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-challenge-output-heading">
+        <h2 id="ld-challenge-output-heading">Challenge &amp; fault output</h2>
+        ${renderStructuredTimeline(rows, { limit: 20 })}
+      </section>
+    </div>
+  </div>`;
+}
+
+function renderRunsTab(state, snap, demo) {
+  const runs = snap.runs || [];
+  const run = demo.run;
+  const caps = snap.capabilities || [];
+  const rows = getMergedRows(state);
+
+  return `<div class="ld-action-bar">
+    <div class="ld-btn-group">
+      ${run && canUseLiveDemoApi() ? `<a class="primary-button" href="${html(demoRunExportHref(run.id))}" download>Export Sealed P13 Packet (.zip)</a>` : ''}
+    </div>
+    ${run?.packet ? `<div class="ld-inline-badges">${badge(`P13 ${run.packet.validity || 'PENDING'}`, 'INFO')} ${copyHashMarkup(run.packet.record_sha256, { label: 'P13 record SHA-256' })}</div>` : ''}
+  </div>
+  <div class="ld-two-col">
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-runs-heading">
+        <h2 id="ld-runs-heading">Run history (${runs.length})</h2>
+        ${runs.length ? `<div class="dest-table-scroll ld-table-wrap"><table class="dest-table">
+          <thead><tr><th scope="col">Scenario / op</th><th scope="col">Kind</th><th scope="col">Outcome</th><th scope="col" class="num">Captured</th></tr></thead>
+          <tbody>
+            ${runs.slice(0, 60).map(r => {
+              const sel = r.id === (state.liveDemoRun || run?.id);
+              return `<tr class="${sel ? 'ld-row-selected' : ''}">
+                <th scope="row"><button type="button" class="dest-link" data-action="LIVE_DEMO_SELECT_RUN" data-value="${html(r.id)}">${html(r.scenario)}</button><small class="mono">${html(r.id.slice(0, 8))}</small></th>
+                <td>${badge(r.kind || 'LIVE', r.kind)}</td>
+                <td>${badge(r.stale ? 'Stale' : r.status, r.stale ? 'STALE' : r.status)}</td>
+                <td class="num mono">${html(fmtTime(r.created))}</td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+        </table></div>` : `<div class="ld-empty"><h3>No runs captured yet</h3><p>Run a scenario, comparison, proof, or challenge to record sealed evidence.</p></div>`}
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-run-records-heading">
+        <h2 id="ld-run-records-heading">Selected run events</h2>
+        ${renderStructuredTimeline(rows, { limit: 150 })}
+      </section>
+    </div>
+    <section class="frame-panel" aria-labelledby="ld-caps-heading">
+      <h2 id="ld-caps-heading">Capability register (${caps.length})</h2>
+      ${caps.length ? `<ul class="ld-cap-list">
+        ${caps.map(c => `<li>
+          <div class="ld-cap-head">
+            <strong>${html(c.name)}</strong>
+            <div class="ld-inline-badges">
+              ${c.fresh_component_evidence ? badge(`Comp: ${c.fresh_component_evidence.status}`, c.fresh_component_evidence.status) : ''}
+              ${c.fresh_native_evidence ? badge(`Native: ${c.fresh_native_evidence.status}`, c.fresh_native_evidence.status) : ''}
+            </div>
+          </div>
+          <p class="fine-print">${html(c.implementation || (Array.isArray(c.source) ? c.source.join(', ') : ''))}</p>
+          <p class="fine-print muted">${html(c.boundary || c.integration_gap || '')}</p>
+        </li>`).join('')}
+      </ul>` : `<p class="muted">Capability register loads when the local controller connects.</p>`}
+    </section>
+  </div>`;
+}
+
+function renderEnvironmentTab(_state, snap, demo) {
+  const env = snap.environment || {};
+  const services = Object.entries(env.services || {});
+  const res = snap.display_resources;
+  const busy = isBusy(snap);
+  const canCmd = canUseLiveDemoApi() && !demo.offline && !busy;
+  const canBoot = canCmd && ['STOPPED', 'NOT_STARTED', 'BLOCKED'].includes(env.status);
+
+  return `<div class="ld-action-bar">
+    <div class="ld-btn-group">
+      ${canBoot ? `<button type="button" class="primary-button" data-action="LIVE_DEMO_CMD" data-command="boot_vm">Start VM</button>` : ''}
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="refresh" ${!canCmd ? 'disabled' : ''}>Refresh guest state</button>
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="reset" ${!canCmd ? 'disabled' : ''}>Reset disposable services</button>
+      <button type="button" class="outline-button" data-action="LIVE_DEMO_CMD" data-command="stop_vm" ${!canCmd || env.status === 'STOPPED' ? 'disabled' : ''}>Stop VM</button>
+    </div>
+  </div>
+  <div class="ld-two-col equal">
+    <div class="ld-stack">
+      <section class="frame-panel" aria-labelledby="ld-guest-id-heading">
+        <h2 id="ld-guest-id-heading">Linux guest identity &amp; isolation</h2>
+        <dl class="perspective-facts">
+          <div><dt>VM name</dt><dd class="mono">kargus-demo</dd></div>
+          <div><dt>Status</dt><dd>${badge(env.status || 'UNKNOWN', env.status)}</dd></div>
+          <div><dt>Architecture</dt><dd class="mono">${html(env.architecture || 'Unknown')}</dd></div>
+          <div><dt>Kernel</dt><dd class="mono">${html(env.kernel || 'Not sampled')}</dd></div>
+          <div><dt>Host mounts</dt><dd>${Array.isArray(env.host_mounts) && !env.host_mounts.length ? 'None verified' : 'Not verified'}</dd></div>
+          <div><dt>Network</dt><dd>${html(env.network || 'Loopback-only netns; no external route')}</dd></div>
+          <div><dt>Last sample</dt><dd class="mono">${env.sampled_at ? html(fmtTime(env.sampled_at * 1000)) : 'Unavailable'}</dd></div>
+        </dl>
+      </section>
+      <section class="frame-panel" aria-labelledby="ld-ctrl-res-heading">
+        <h2 id="ld-ctrl-res-heading">Controller overhead</h2>
+        ${res ? `<dl class="perspective-facts">
+          <div><dt>Controller peak RSS</dt><dd class="mono">${(res.process_rss_bytes / 1048576).toFixed(1)} MiB</dd></div>
+          <div><dt>Controller CPU since start</dt><dd class="mono">${Number(res.process_cpu_percent_since_start).toFixed(2)}%</dd></div>
+        </dl>
+        <p class="fine-print">${html(res.scope || 'Controller process only; excludes VM, browser, and component tests.')}</p>` : `<p class="muted">Controller metrics unavailable.</p>`}
+      </section>
+    </div>
+    <section class="frame-panel" aria-labelledby="ld-systemd-heading">
+      <h2 id="ld-systemd-heading">Guest systemd units</h2>
+      ${services.length ? `<div class="dest-table-scroll ld-table-wrap"><table class="dest-table">
+        <thead><tr><th scope="col">Service</th><th scope="col">State</th><th scope="col" class="num">PID</th><th scope="col" class="num">MemoryCurrent</th></tr></thead>
+        <tbody>
+          ${services.map(([name, props]) => `<tr>
+            <th scope="row" class="mono">kargus-demo-${html(name)}</th>
+            <td>${badge(props.ActiveState || 'unknown', props.ActiveState === 'active' ? 'ACTIVE' : 'FAILED')}</td>
+            <td class="num mono">${html(props.MainPID ?? '—')}</td>
+            <td class="num mono">${html(fmtBytesMiB(props.MemoryCurrent))}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>
+      <p class="fine-print ld-section-gap"><code>MemoryCurrent</code> includes cgroup kernel/page-cache charges and is distinct from nominal P12 workload RSS.</p>` : `<div class="ld-empty"><h3>No service sample</h3><p>Boot the guest VM and click <strong>Refresh guest state</strong> to read systemd units.</p></div>`}
+    </section>
+  </div>`;
+}
+
+function liveDemoView(state) {
+  const activeTab = liveDemoTabs.includes(state.liveDemoTab) ? state.liveDemoTab : 'presentation';
+  const meta = TAB_META[activeTab];
+  const snap = getSnapshot(state);
+  const demo = getDemoState(state);
+
+  const tabContent = {
+    presentation: renderPresentationTab,
+    workloads: renderWorkloadsTab,
+    investigation: renderInvestigationTab,
+    consequences: renderConsequencesTab,
+    authority: renderAuthorityTab,
+    lab: renderLabTab,
+    runs: renderRunsTab,
+    environment: renderEnvironmentTab,
+  }[activeTab](state, snap, demo);
+
+  return `<section class="live-page operator-page live-demo-page" data-live-demo-tab="${html(activeTab)}">
+    ${renderSidebar(state)}
+    <div class="inspection-sheet">
+      <nav class="display-breadcrumb" aria-label="Breadcrumbs">
+        <ol>
+          <li><a href="#/overview">Console</a></li>
+          <li><a href="#/live-demo">Live demo</a></li>
+          <li><a href="#/live-demo/${html(activeTab)}" aria-current="page">${html(meta.label)}</a></li>
+        </ol>
+      </nav>
+      <div class="dashboard-title live-title">
+        <div>
+          <h1 class="route-focus-target" tabindex="-1">${html(meta.title)}</h1>
+          <p>${html(meta.subtitle)}</p>
+        </div>
+        <div class="ana-title-actions">
+          <a class="dest-link" href="#/overview">Console overview</a>
+          ${canUseLiveDemoApi() ? `<button type="button" class="outline-button" data-action="LIVE_DEMO_REFRESH" ${demo.loading ? 'aria-busy="true"' : ''}>Refresh</button>` : ''}
+        </div>
+      </div>
+      <p class="live-announcement" id="ld-status-announcement" role="status" aria-live="polite">${html(demo.notice || '')}</p>
+      ${renderTelemetryHeader(state, snap, demo)}
+      ${renderSubnav(activeTab, state)}
+      ${renderContextBar(state, snap, demo)}
+      <div class="ld-tab-body">
+        ${tabContent}
+      </div>
+    </div>
+  </section>`;
+}
+
+return { liveDemoView };
+})();
 offlineModules['views'] = (()=>{
 const { FIXTURE, NODES, TRACE, nodeDetail } = offlineModules['fixtures'];
 const { clock, html } = offlineModules['helpers'];
@@ -19071,6 +21245,7 @@ const { ACTUATION_CAPTURE, EVIDENCE_PATH_CAPTURE, FLEET_CAPTURE, RECORDED_EVIDEN
 const { isCoverageExample } = offlineModules['coverage-destination'];
 const { finderDialog } = offlineModules['workspace-finder'];
 const { replayInspectionRoute } = offlineModules['routes'];
+const { liveDemoView } = offlineModules['live-demo'];
 
 const FORENSIC_MILESTONES = TRACE.map((event, index) => ({
   step: index + 1,
@@ -19134,7 +21309,7 @@ function header(state) {
     ['recorded','Recorded evidence','','Verified Linux captures and custody records'],
     ['cell','Synthetic replay','kg-mode-forensic','Modeled INC-2048 replay fixture'],
   ];
-  const active = ['live','recorded'].includes(state.screen) ? state.screen : 'cell';
+  const active = ['live', 'live-demo'].includes(state.screen) ? 'live' : state.screen === 'recorded' ? 'recorded' : 'cell';
   const resolved = resolveTheme(state.theme);
   const appearanceValue = themeModeValue(state);
   const appearanceOptions = [
@@ -19147,7 +21322,7 @@ function header(state) {
   const themeLabel = resolved==='dark'?'Light mode':'Dark mode';
   return `<header class="app-header">
     <div class="header-left">
-      <button type="button" class="outline-button nav-drawer-toggle" data-action="TOGGLE_NAV_DRAWER" aria-expanded="${Boolean(state.mobileNavOpen)}" aria-controls="operator-sidebar" aria-label="Navigation menu" title="Navigation menu"${state.screen !== 'live' ? ' hidden' : ''}>${menuDrawerIcon()}</button>
+      <button type="button" class="outline-button nav-drawer-toggle" data-action="TOGGLE_NAV_DRAWER" aria-expanded="${Boolean(state.mobileNavOpen)}" aria-controls="operator-sidebar" aria-label="Navigation menu" title="Navigation menu"${state.screen !== 'live' && state.screen !== 'live-demo' ? ' hidden' : ''}>${menuDrawerIcon()}</button>
       <button class="brand" data-action="SCREEN" data-value="live"><span class="brand-mark" aria-hidden="true">K</span><strong>K—ARGUS</strong></button>
       <nav class="workbench-nav" aria-label="Main navigation">
         ${destinations.map(([id,label,controlId,hint])=>`<button${controlId ? ` id="${controlId}"` : ''} data-action="SCREEN" data-value="${id}" data-mode-kind="${id}" title="${hint}" ${active===id?'aria-current="page"':''}>${label}</button>`).join('')}
@@ -19175,6 +21350,23 @@ function dualTemporalBanner(state) {
       </div>
       <div class="kg-banner-right">
         <a class="kg-btn-xs primary" href="#/${html(exitTarget)}">Exit demo</a>
+      </div>
+    </div>`;
+  }
+  if (state.screen === 'live-demo') {
+    const demo = state.liveDemo ?? {};
+    const env = demo.snapshot?.environment ?? {};
+    const envStatus = demo.offline ? 'Controller offline' : (env.status || 'Checking controller');
+    const isOffline = Boolean(demo.offline);
+    return `<div class="kg-banner live-demo${isOffline ? ' is-unavailable' : ''}" id="kg-mode-banner" role="region" aria-label="Live demonstration mode">
+      <div class="kg-banner-left">
+        ${env.status === 'READY' && !isOffline ? '<span class="kg-live-dot" aria-hidden="true"></span>' : ''}
+        <span class="kg-badge status-info">Live demonstration</span>
+        <strong>kargus-demo · ${html(envStatus)}</strong>
+        <span class="collector-readonly">Scoped guest controller · separate from production</span>
+      </div>
+      <div class="kg-banner-right">
+        <a class="kg-btn-xs" href="#/overview">Console overview</a>
       </div>
     </div>`;
   }
@@ -19301,6 +21493,24 @@ function sourceStatusBar(state) {
     return retained('Recorded native evidence',record.runId,record.eventLoss==='UNKNOWN'?'Event loss unknown':`Reported event loss ${record.eventLoss}`,
       formatUtcWindow(RECORDED_EVIDENCE.windowUtc,RECORDED_EVIDENCE.receiptUtc));
   }
+  if (screen === 'live-demo') {
+    const demo = state.liveDemo ?? {};
+    const snap = demo.snapshot;
+    const env = snap?.environment;
+    const readiness = env?.readiness || {};
+    const readyCount = ['vm', 'bpf', 'signed_ingress', 'authority', 'proof_pep', 'normal_pep', 'workloads'].filter(k => Boolean(readiness[k])).length;
+    const isStandalone = typeof location !== 'undefined' && location.protocol === 'file:';
+    const generated = snap?.generated ? snap.generated.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC') : 'Awaiting sample';
+    const scope = demo.run?.scenario ? `kargus-demo · ${demo.run.scenario}` : 'kargus-demo · isolated guest';
+    const coverage = isStandalone ? 'Offline preview · no guest execution'
+      : demo.offline ? 'Guest controller unavailable'
+      : `${readyCount}/7 guest stages ready`;
+    const connection = isStandalone ? 'Standalone preview · offline'
+      : demo.offline ? 'Controller disconnected'
+      : demo.sseConnected ? 'Live SSE + guest controller'
+      : 'Guest controller connected';
+    return bar(isStandalone ? 'Offline preview' : 'Live demonstration', scope, generated, coverage, connection);
+  }
   if(screen!=='live'){
     const reporting=NODES.filter(node=>node.status==='fresh').length;
     return bar('Synthetic replay',`${FIXTURE.id} · ${state.path} branch · ${state.selectedNode}`,
@@ -19386,7 +21596,7 @@ function replayNavigation(state){
 }
 
 function center(state,health) {
-  const views={cell:meshView,node:nodeView,trace:traceView,fleet:fleetView,region:regionView,operations:operationsView,console:operationsConsole,recorded:recordedView,live:liveView};
+  const views={cell:meshView,node:nodeView,trace:traceView,fleet:fleetView,region:regionView,operations:operationsView,console:operationsConsole,recorded:recordedView,live:liveView,'live-demo':liveDemoView};
   const modes=['cell','node'].includes(state.screen)?nodeModes(state):'';
   return `<main class="main-view" id="main-content" tabindex="-1">${health?replayNavigation(state):''}${views[state.screen](state,health,modes)}</main>`;
 }
@@ -19403,11 +21613,11 @@ function render(state) {
       </main>${finderDialog()}
     </div>`;
   }
-  const sourceView=state.screen==='recorded'||state.screen==='live';
+  const sourceView=state.screen==='recorded'||state.screen==='live'||state.screen==='live-demo';
   const health=sourceView?null:cellHealth();
   const detail=sourceView?null:nodeDetail(state.selectedNode);
-  const stripMode = state.screen === 'live' && state.demo ? ' is-demo-banner' : state.screen === 'live' && isLiveMode(state) ? ' is-unified-live' : '';
-  const topStatus = state.screen === 'live'
+  const stripMode = state.screen === 'live' && state.demo ? ' is-demo-banner' : (state.screen === 'live' && isLiveMode(state)) || state.screen === 'live-demo' ? ' is-unified-live' : '';
+  const topStatus = state.screen === 'live' || state.screen === 'live-demo'
     ? `<div class="top-status-strip${stripMode}">${dualTemporalBanner(state)}${sourceStatusBar(state)}</div>`
     : `${dualTemporalBanner(state)}${sourceStatusBar(state)}`;
   return `<div class="workbench theme-${resolvedTheme} palette-${palette} ${state.focus?'focus-mode':''}" data-theme-mode="${html(state.theme)}" data-palette="${palette}" data-screen="${state.screen}" data-selection="${html(detail?.id)}">
@@ -19439,14 +21649,15 @@ const { operatorRoute, readOperatorRoute, replayWorkspaceRoute } = offlineModule
 const { placeTimeline } = offlineModules['timeline'];
 const { consoleResults, consoleSelectionVisible } = offlineModules['console'];
 const { registerKargusComponents } = offlineModules['helpers'];
+const { canUseLiveDemoApi, createDemoEventStream, fetchDemoRun, fetchDemoState, sendDemoCommand, uploadDemoWorkload } = offlineModules['live-demo-api'];
 
 registerKargusComponents();
 
 const root=document.querySelector('#app');
 const problems=validateFixture();
 if(problems.length) throw new Error(`Fixture truth-contract errors: ${problems.join('; ')}`);
-const scrollRegions=['.main-view','.left-rail','.inspector','.timeline-events','.trace-step-row','.pipeline','.flow-table-wrap'];
-const controlRegions=['.app-header','.kg-scrubber-slider-row','.kg-scrubber-track','.kg-milestone-buttons','.replay-nav','.console-tabs','.trace-detail-tabs','.policy-matrix-filters','.policy-matrix-scroll','.policy-sim-tabs','.enforce-funnel-toggle','.enforce-timeline-tracks','.collect-core-buttons','.collect-filter-bar','.dest-table','.dest-metrics','.component-flows','.flow-table','.node-checkpoints','.main-view','.left-rail','.inspector','.timeline-tracks','.timeline-events'];
+const scrollRegions=['.main-view','.left-rail','.inspector','.timeline-events','.trace-step-row','.pipeline','.flow-table-wrap','.ld-table-wrap'];
+const controlRegions=['.app-header','.kg-scrubber-slider-row','.kg-scrubber-track','.kg-milestone-buttons','.replay-nav','.console-tabs','.trace-detail-tabs','.policy-matrix-filters','.policy-matrix-scroll','.policy-sim-tabs','.enforce-funnel-toggle','.enforce-timeline-tracks','.collect-core-buttons','.collect-filter-bar','.dest-table','.dest-metrics','.component-flows','.flow-table','.node-checkpoints','.ld-subnav','.ld-telemetry-strip','.ld-presenter-bar','.ld-stage-strip','.ld-graph-wrap','.ld-table-wrap','.ld-lab-pillars','.ld-action-bar','.ld-context-bar','.main-view','.left-rail','.inspector','.timeline-tracks','.timeline-events'];
 const desktopConsole=window.matchMedia('(min-width: 1100px)');
 const canInspect=location.protocol==='http:'||location.protocol==='https:';
 const THEME_STORAGE_KEY='kargus.theme';
@@ -19488,6 +21699,10 @@ function syncDocumentTheme(theme,palette='mono'){
 const storedAppearance=readStoredAppearance();
 let state={...initialState(),...storedAppearance,screen:'live',...readOperatorRoute(location.hash),survey:{
   status:canInspect?'checking':'unavailable',reason:canInspect?'checking':'standalone'
+},liveDemo:{
+  snapshot:null,run:null,incident:null,interval:'all',sourceMode:'all',stageFilter:'all',
+  filter:'',scenarioChoice:'incident',faultComponent:'obs',criticalCompare:false,
+  offline:!canUseLiveDemoApi(),sseConnected:false,loading:false,notice:'',uploadStatus:'',error:''
 }};
 let inspectionRequest=null;
 let inspectionTimer=null;
@@ -19495,6 +21710,12 @@ let expiryTimer=null;
 let displayEventSource=null;
 let displayRequest=null;
 let displayQueue=[];
+let liveDemoStream=null;
+let liveDemoTimer=null;
+let liveDemoDebounceTimer=null;
+let liveDemoRequest=null;
+let liveDemoPending=false;
+let liveDemoSignature='';
 let playback=null;
 let inspectorOpener=null;
 let traceReturnView=null;
@@ -19648,8 +21869,14 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
     else openDisclosures.delete(disclosure.dataset.disclosure);
   }
   syncDocumentTheme(state.theme,state.palette);
+  const chosenUploadFile=sameScreen&&state.screen==='live-demo'?root.querySelector('#ld-workload-file'):null;
+  const pageScrollY=sameScreen&&state.screen==='live-demo'?window.scrollY:null;
   const offsets=scrollRegions.map(region=>[region,root.querySelector(region)?.scrollTop||0,root.querySelector(region)?.scrollLeft||0]);
   root.innerHTML=render(state);
+  if(chosenUploadFile?.files?.length){
+    const freshUpload=root.querySelector('#ld-workload-file');
+    if(freshUpload)freshUpload.replaceWith(chosenUploadFile);
+  }
   if(refreshing)showInspectionRefresh(true);
   else if(lastLiveRefreshStatus && state.screen==='live' && root.querySelector('[data-action=LIVE_REFRESH]')){
     const el=root.querySelector('#live-refresh-status, .live-refresh-status');
@@ -19670,7 +21897,7 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
   syncInspectorMode();
   if(root.querySelector('.timeline'))placeTimeline(root,state.time,state.timelineScale);
   for(const bar of root.querySelectorAll('[data-coverage]'))bar.style.width=bar.dataset.coverage+'%';
-  const title=state.screen==='live'?root.querySelector('.live-title h1').textContent:state.screen==='recorded'?'Recorded evidence':`${state.screen.toUpperCase()} · Synthetic`;
+  const title=['live','live-demo'].includes(state.screen)?root.querySelector('.live-title h1').textContent:state.screen==='recorded'?'Recorded evidence':`${state.screen.toUpperCase()} · Synthetic`;
   document.title='K-ARGUS · '+(state.demo ? 'Demo · ' : '')+title;
   for(const [region,top,left] of offsets){
     const element=root.querySelector(region);
@@ -19678,6 +21905,7 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
     element.scrollTop=top;
     element.scrollLeft=left;
   }
+  if(pageScrollY!==null)window.scrollTo(0,pageScrollY);
   if(sameScreen&&active){
     const atStageBoundary=['TRACE_NEXT','TRACE_PREV'].includes(active.action) &&
       root.querySelector(active.scope==='.kg-scrubber-slider-row'?'#kg-scrubber-slider':'.step-chip[aria-current="step"]');
@@ -19827,7 +22055,235 @@ function stopInspection(){
   displayRequest?.abort();
   displayRequest=null;
   stopDisplayEventStream();
+  stopLiveDemoSync();
   showInspectionRefresh(false);
+}
+
+function stopLiveDemoSync(){
+  clearTimeout(liveDemoTimer);
+  liveDemoTimer=null;
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=null;
+  liveDemoPending=false;
+  liveDemoRequest?.abort();
+  liveDemoRequest=null;
+  if(liveDemoStream){
+    liveDemoStream.abort();
+    liveDemoStream=null;
+  }
+}
+
+function scheduleLiveDemoRefresh(delayMs=100){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden)return;
+  if(liveDemoRequest){
+    liveDemoPending=true;
+    return;
+  }
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=setTimeout(()=>{
+    liveDemoDebounceTimer=null;
+    refreshLiveDemo(false);
+  },delayMs);
+}
+
+function liveDemoStateSig(demo){
+  const snap=demo?.snapshot;
+  const run=demo?.run;
+  const inc=demo?.incident;
+  return JSON.stringify([
+    demo?.offline,
+    demo?.sseConnected,
+    demo?.loading,
+    demo?.notice,
+    demo?.uploadStatus,
+    demo?.error,
+    demo?.interval,
+    demo?.sourceMode,
+    demo?.stageFilter,
+    demo?.filter,
+    demo?.scenarioChoice,
+    demo?.faultComponent,
+    demo?.criticalCompare,
+    snap?.environment?.status,
+    snap?.environment?.readiness,
+    snap?.environment?.live_probes,
+    snap?.environment?.bpf_link,
+    snap?.environment?.services,
+    snap?.active_job,
+    snap?.jobs?.length,
+    snap?.runs?.length,
+    run?.id,
+    run?.status,
+    run?.events?.length,
+    run?.events?.at(-1)?.id,
+    run?.structured_observations?.length,
+    run?.decisions?.length,
+    run?.effect?.passed,
+    run?.packet?.record_sha256,
+    inc?.id,
+    inc?.events?.length,
+    state.liveDemoRun,
+    state.liveDemoPid,
+    state.liveDemoTab,
+  ]);
+}
+
+async function refreshLiveDemo(manual=false){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden)return;
+  if(liveDemoRequest){
+    liveDemoPending=true;
+    return;
+  }
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=null;
+  const req=new AbortController();
+  liveDemoRequest=req;
+  if(manual){
+    state={...state,liveDemo:{...state.liveDemo,loading:true}};
+    paint({sameScreen:true});
+  }
+  try{
+    const snapshot=await fetchDemoState(req.signal);
+    if(liveDemoRequest!==req)return;
+    const selectedRunId=state.liveDemoRun||(snapshot.runs?.[0]?.id||'');
+    let run=null;
+    let incident=null;
+    if(selectedRunId){
+      try{
+        run=await fetchDemoRun(selectedRunId,req.signal);
+        if(run?.parent_run_id){
+          incident=await fetchDemoRun(run.parent_run_id,req.signal);
+        }
+      }catch{
+        run=state.liveDemo?.run??null;
+      }
+    }
+    if(liveDemoRequest!==req)return;
+    const nextDemo={
+      ...state.liveDemo,
+      snapshot,
+      run,
+      incident,
+      offline:false,
+      loading:false,
+      error:'',
+    };
+    const nextSig=liveDemoStateSig(nextDemo);
+    state={...state,liveDemo:nextDemo,...(!state.liveDemoRun&&selectedRunId?{liveDemoRun:selectedRunId}:{})};
+    if(nextSig!==liveDemoSignature||manual){
+      liveDemoSignature=nextSig;
+      if(!['SELECT'].includes(document.activeElement?.tagName)){
+        paint({sameScreen:true});
+      }
+    }
+  }catch(err){
+    if(liveDemoRequest!==req||err?.name==='AbortError')return;
+    const nextDemo={
+      ...state.liveDemo,
+      offline:true,
+      loading:false,
+      error:err?.message||'Local demo controller unavailable',
+    };
+    state={...state,liveDemo:nextDemo};
+    const nextSig=liveDemoStateSig(nextDemo);
+    if(nextSig!==liveDemoSignature||manual){
+      liveDemoSignature=nextSig;
+      paint({sameScreen:true});
+    }
+  }finally{
+    if(liveDemoRequest===req){
+      liveDemoRequest=null;
+      clearTimeout(liveDemoTimer);
+      if(state.screen==='live-demo'&&canUseLiveDemoApi()&&!document.hidden){
+        if(liveDemoPending){
+          liveDemoPending=false;
+          liveDemoTimer=setTimeout(()=>refreshLiveDemo(false),25);
+        }else{
+          liveDemoTimer=setTimeout(()=>refreshLiveDemo(false),3000);
+        }
+      }else{
+        liveDemoPending=false;
+      }
+    }
+  }
+}
+
+function syncLiveDemoView(){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden){
+    stopLiveDemoSync();
+    return;
+  }
+  if(!liveDemoStream){
+    liveDemoStream=createDemoEventStream({
+      onEvent:()=>{scheduleLiveDemoRefresh(100);},
+      onGap:()=>{
+        state={...state,liveDemo:{...state.liveDemo,notice:'Event cursor refreshed; syncing latest snapshot.'}};
+        scheduleLiveDemoRefresh(0);
+      },
+      onStatus:(connected)=>{
+        if(state.liveDemo?.sseConnected!==connected){
+          state={...state,liveDemo:{...state.liveDemo,sseConnected:connected}};
+          if(state.screen==='live-demo')paint({sameScreen:true});
+        }
+      },
+    });
+  }
+  refreshLiveDemo(false);
+}
+
+async function runLiveDemoCommand(command,payload={}){
+  if(!canUseLiveDemoApi())return;
+  const runPayload=['compare','proof'].includes(command)&&state.liveDemoRun&&!payload.parent_run_id
+    ? {...payload,parent_run_id:state.liveDemoRun}
+    : payload;
+  try{
+    state={...state,liveDemo:{...state.liveDemo,loading:true,notice:`Submitting ${command}…`}};
+    paint({sameScreen:true});
+    const job=await sendDemoCommand(command,runPayload);
+    if(job?.run_id){
+      state={...state,liveDemoRun:job.run_id};
+      syncRoute(true);
+    }
+    state={...state,liveDemo:{...state.liveDemo,loading:false,notice:`Started ${command}. Streaming updates…`}};
+    await refreshLiveDemo(true);
+  }catch(err){
+    state={...state,liveDemo:{...state.liveDemo,loading:false,notice:err?.message||`Command ${command} failed`}};
+    paint({sameScreen:true});
+  }
+}
+
+async function handleLiveDemoUpload(){
+  const input=root.querySelector('#ld-workload-file');
+  const file=input?.files?.[0];
+  if(!file){
+    state={...state,liveDemo:{...state.liveDemo,uploadStatus:'Choose a .sh, .py, or Linux ELF64 file first.'}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(file.size>10*1024*1024){
+    state={...state,liveDemo:{...state.liveDemo,uploadStatus:'Workload exceeds the 10 MiB size limit.'}};
+    paint({sameScreen:true});
+    return;
+  }
+  try{
+    state={...state,liveDemo:{...state.liveDemo,loading:true,uploadStatus:`Uploading ${file.name} (${file.size} bytes)…`}};
+    paint({sameScreen:true});
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let text='';
+    for(let i=0;i<bytes.length;i+=32768){
+      text+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    }
+    const job=await uploadDemoWorkload(file.name,btoa(text));
+    if(job?.run_id){
+      state={...state,liveDemoRun:job.run_id};
+      syncRoute(true);
+    }
+    state={...state,liveDemo:{...state.liveDemo,loading:false,uploadStatus:`Uploaded ${file.name}; execution started.`,notice:`Uploaded ${file.name}.`}};
+    await refreshLiveDemo(true);
+  }catch(err){
+    state={...state,liveDemo:{...state.liveDemo,loading:false,uploadStatus:err?.message||'Upload failed'}};
+    paint({sameScreen:true});
+  }
 }
 
 function stopDisplayEventStream(){
@@ -20011,6 +22467,7 @@ function expireInspection(){
 }
 
 function syncInspectionView(){
+  syncLiveDemoView();
   if(canInspect && !state.demo && !document.hidden && (state.screen==='live'||state.screen==='cell'||state.screen==='node'||Boolean(state.actionScenario))){
     syncDisplayReadModel();
     if(state.screen==='live')startDisplayEventStream();
@@ -20070,7 +22527,7 @@ async function refreshInspection(manual=false){
     if(inspectionRequest===request){
       inspectionRequest=null;
       showInspectionRefresh(false);
-      inspectionTimer=setTimeout(refreshInspection,10_000);
+      inspectionTimer=setTimeout(refreshInspection,4_000);
     }
   }
 }
@@ -20257,6 +22714,63 @@ function openFinder(){
 function dispatch(action,origin){
   if(action.type==='OPEN_FINDER'){openFinder();return;}
   if(action.type==='CLOSE_FINDER'){root.querySelector('#workspace-finder').close();return;}
+  if(action.type==='LIVE_DEMO_REFRESH'){refreshLiveDemo(true);return;}
+  if(action.type==='LIVE_DEMO_CMD'){
+    const cmd=origin?.dataset.command;
+    if(!cmd)return;
+    const val=action.value??origin?.dataset.value;
+    const payload=cmd==='scenario'?{scenario:val}:cmd==='challenge'?{challenge:val}:cmd==='challenge_pillar'?{pillar:val}:{};
+    runLiveDemoCommand(cmd,payload);
+    return;
+  }
+  if(action.type==='LIVE_DEMO_RUN_SCENARIO'){
+    runLiveDemoCommand('scenario',{scenario:state.liveDemo?.scenarioChoice||'incident'});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_UPLOAD'){handleLiveDemoUpload();return;}
+  if(action.type==='LIVE_DEMO_SELECT_PID'){
+    const pid=origin?.dataset.pid??action.id??action.value;
+    if(!pid)return;
+    state={...state,liveDemoPid:String(pid)};
+    syncRoute(true);
+    paint({sameScreen:true});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_STAGE'){
+    const stage=action.value??origin?.dataset.value??'all';
+    const nextStage=state.liveDemo?.stageFilter===stage?'all':stage;
+    state={...state,liveDemo:{...state.liveDemo,stageFilter:nextStage}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_COMPARE'){
+    const critical=origin?.dataset.critical==='true';
+    const ps=state.liveDemo?.run?.processes?.length?state.liveDemo.run.processes:(state.liveDemo?.snapshot?.environment?.processes||[]);
+    const pid=state.liveDemoPid||ps.find(p=>p.label==='worker')?.pid||ps[0]?.pid;
+    if(!pid)return;
+    state={...state,liveDemo:{...state.liveDemo,criticalCompare:critical}};
+    runLiveDemoCommand('compare',{pid:Number(pid),critical});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_PROOF'){
+    const mode=origin?.dataset.mode||'normal';
+    runLiveDemoCommand('proof',{mode});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_FAULT'){
+    const op=origin?.dataset.op;
+    const component=root.querySelector('#ld-fault-component')?.value||state.liveDemo?.faultComponent||'obs';
+    if(op)runLiveDemoCommand('fault',{component,operation:op});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_SELECT_RUN'){
+    const rid=action.value??origin?.dataset.value;
+    if(!rid)return;
+    state={...state,liveDemoRun:rid,liveDemo:{...state.liveDemo,run:null}};
+    syncRoute(true);
+    refreshLiveDemo(true);
+    return;
+  }
   if(action.type==='FINDER_QUICK'){
     const query=root.querySelector('#finder-query');
     if(!query)return;
@@ -20531,11 +23045,12 @@ function dispatch(action,origin){
     return;
   }
   if(action.type==='DESTINATION'||action.type==='DESTINATION_RUN'){
-    if(state.screen!=='live')return;
+    if(state.screen!=='live'&&state.screen!=='live-demo')return;
+    const leavingDemo=state.screen==='live-demo';
     if(action.type==='DESTINATION'){
       const validBacklog=['compare','drift','lineage','mesh-cost','handoff'].includes(action.value);
       if(!destinations.some(([id])=>id===action.value) && !validBacklog)return;
-      state={...state,demoSelection:null,destination:action.value,...(action.value==='analytics'?{analyticsLens:'live'}:{}),
+      state={...state,screen:'live',demoSelection:null,destination:action.value,...(action.value==='analytics'?{analyticsLens:'live'}:{}),
         ...(action.value==='coverage'?{workspace:'services'}:{}),...(action.value==='workloads'?{workloadsMode:'observed'}:{}),...(action.value==='overview'?{overviewMode:'observed'}:{}),...(action.value==='evidence'?{evidenceMode:'observed'}:{}),
         ...(action.value==='decisions'?{decisionsMode:'observed'}:{}),
         destinationQuery:queriesByDestination.get(action.value) ?? ''};
@@ -20548,7 +23063,7 @@ function dispatch(action,origin){
       if(milestonePicker)milestonePicker.open=false;
       openDisclosures.delete('forensic-checkpoints');
     }
-    paint({sameScreen:action.type==='DESTINATION_RUN'});
+    paint({sameScreen:!leavingDemo&&action.type==='DESTINATION_RUN'});
     if(action.type==='DESTINATION'){
       resetMainScroll();
       focusPageHeading();
@@ -20677,6 +23192,7 @@ function dispatch(action,origin){
   if(action.type==='RESET'){
     queriesByDestination.clear();
     syncStoredAppearance(state.theme,state.palette,true);
+    state={...state,liveDemo:{...(state.liveDemo??{}),interval:'all',sourceMode:'all',stageFilter:'all',filter:'',notice:'',uploadStatus:''}};
   }
   if(origin?.classList.contains('native-return') && nativePosition && history.state?.operatorFrom===nativePosition.route){
     history.back();
@@ -20870,7 +23386,35 @@ root.addEventListener('change',event=>{
   const element=event.target;
   if(element.id==='ana-node-filter')dispatch({type:'ANALYTICS_NODE',id:element.value},element);
   if(element.id==='ana-milestone')dispatch({type:'ANALYTICS_EVENT',index:element.value},element);
-  if(element.dataset.action==='DESTINATION_PICK')dispatch({type:'DESTINATION',value:element.value},element);
+  if(element.dataset.action==='DESTINATION_PICK'){
+    if(element.value==='live-demo')location.hash='#/live-demo';
+    else dispatch({type:'DESTINATION',value:element.value},element);
+  }
+  if(element.dataset.action==='LIVE_DEMO_RUN_PICK'){
+    state={...state,liveDemoRun:element.value,liveDemo:{...state.liveDemo,run:null}};
+    syncRoute(true);
+    refreshLiveDemo(true);
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_INTERVAL'){
+    state={...state,liveDemo:{...state.liveDemo,interval:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_SOURCE'){
+    state={...state,liveDemo:{...state.liveDemo,sourceMode:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_SCENARIO_PICK'){
+    state={...state,liveDemo:{...state.liveDemo,scenarioChoice:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_FAULT_PICK'){
+    state={...state,liveDemo:{...state.liveDemo,faultComponent:element.value}};
+    return;
+  }
   if(element.dataset.action==='SAMPLE_PICK')dispatch({type:'SAMPLE_PICK',value:element.value},element);
   if(element.dataset.action==='FORENSIC_PICK')dispatch({type:'TRACE_JUMP',index:Number(element.value)-1},element);
   if(element.dataset.action==='TIME_PICK')dispatch({type:'TRACE_JUMP',index:Number(element.value)},element);
@@ -20922,6 +23466,11 @@ root.addEventListener('input',event=>{
   if(event.target.dataset.action==='LIVE_QUERY'){
     state={...state,liveQuery:event.target.value.slice(0,128)};
     paintServiceResults();
+    return;
+  }
+  if(event.target.dataset.action==='LIVE_DEMO_FILTER'){
+    state={...state,liveDemo:{...state.liveDemo,filter:event.target.value.slice(0,120)}};
+    paint({sameScreen:true});
     return;
   }
   if(event.target.dataset.action!=='CONSOLE_QUERY')return;
@@ -20991,6 +23540,7 @@ else if(state.inspectorOpen)root.querySelector('.inspector-dismiss')?.focus();
 refreshInspection();
 syncDisplayReadModel();
 startDisplayEventStream();
+syncLiveDemoView();
 
 return {  };
 })();</script></body></html>

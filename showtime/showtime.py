@@ -86,16 +86,16 @@ SLIDES = [
 
 
 def discover(kit_dir: Path) -> dict:
-    """Locate Set 1 (demo) and Set 2 (lab) supporting both short and legacy directory names."""
+    """Locate Set 1 (Display_unit) and Set 2 (lab)."""
     root = kit_dir.resolve().parent
-    first_candidates = [root / "demo", root / "K_ARGUS_DEMO"]
+    first_candidates = [root / "Display_unit/backend", root / "K_ARGUS_DEMO"]
     second_candidates = [root / "lab", root / "K_ARGUS_FAULT_LAB"]
 
     visual = next(
         (
             c
             for c in first_candidates
-            if all((c / name).is_file() for name in ("demo.py", "index.html"))
+            if (c / "app.py").is_file()
         ),
         None,
     )
@@ -120,7 +120,7 @@ def rehearsal_commands(packs: dict) -> list[tuple[str, list[str]]]:
     result = []
     if packs["visual"]:
         result.append(
-            ("visual", [sys.executable, str(packs["visual"] / "demo.py"), "prepare"])
+            ("visual", [sys.executable, str(packs["visual"] / "app.py"), "rehearse"])
         )
     if packs["challenge"]:
         result.append(
@@ -415,7 +415,7 @@ def main(argv=None):
 
 if __name__ == "__main__":
     # The old director is retained as source history; launch the shared origin.
-    sys.path.insert(0, str(ROOT / "demo"))
-    from suite_app import main as unified_main
+    sys.path.insert(0, str(ROOT / "Display_unit/backend"))
+    from app import main as unified_main
     raise SystemExit(unified_main())
 

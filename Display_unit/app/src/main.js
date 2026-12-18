@@ -14,14 +14,15 @@ import { operatorRoute, readOperatorRoute, replayWorkspaceRoute } from './routes
 import { placeTimeline } from './timeline.js';
 import { consoleResults, consoleSelectionVisible } from './console.js';
 import { registerKargusComponents } from './helpers.js';
+import { canUseLiveDemoApi, createDemoEventStream, fetchDemoRun, fetchDemoState, sendDemoCommand, uploadDemoWorkload } from './live-demo-api.js';
 
 registerKargusComponents();
 
 const root=document.querySelector('#app');
 const problems=validateFixture();
 if(problems.length) throw new Error(`Fixture truth-contract errors: ${problems.join('; ')}`);
-const scrollRegions=['.main-view','.left-rail','.inspector','.timeline-events','.trace-step-row','.pipeline','.flow-table-wrap'];
-const controlRegions=['.app-header','.kg-scrubber-slider-row','.kg-scrubber-track','.kg-milestone-buttons','.replay-nav','.console-tabs','.trace-detail-tabs','.policy-matrix-filters','.policy-matrix-scroll','.policy-sim-tabs','.enforce-funnel-toggle','.enforce-timeline-tracks','.collect-core-buttons','.collect-filter-bar','.dest-table','.dest-metrics','.component-flows','.flow-table','.node-checkpoints','.main-view','.left-rail','.inspector','.timeline-tracks','.timeline-events'];
+const scrollRegions=['.main-view','.left-rail','.inspector','.timeline-events','.trace-step-row','.pipeline','.flow-table-wrap','.ld-table-wrap'];
+const controlRegions=['.app-header','.kg-scrubber-slider-row','.kg-scrubber-track','.kg-milestone-buttons','.replay-nav','.console-tabs','.trace-detail-tabs','.policy-matrix-filters','.policy-matrix-scroll','.policy-sim-tabs','.enforce-funnel-toggle','.enforce-timeline-tracks','.collect-core-buttons','.collect-filter-bar','.dest-table','.dest-metrics','.component-flows','.flow-table','.node-checkpoints','.ld-subnav','.ld-telemetry-strip','.ld-presenter-bar','.ld-stage-strip','.ld-graph-wrap','.ld-table-wrap','.ld-lab-pillars','.ld-action-bar','.ld-context-bar','.main-view','.left-rail','.inspector','.timeline-tracks','.timeline-events'];
 const desktopConsole=window.matchMedia('(min-width: 1100px)');
 const canInspect=location.protocol==='http:'||location.protocol==='https:';
 const THEME_STORAGE_KEY='kargus.theme';
@@ -63,6 +64,10 @@ function syncDocumentTheme(theme,palette='mono'){
 const storedAppearance=readStoredAppearance();
 let state={...initialState(),...storedAppearance,screen:'live',...readOperatorRoute(location.hash),survey:{
   status:canInspect?'checking':'unavailable',reason:canInspect?'checking':'standalone'
+},liveDemo:{
+  snapshot:null,run:null,incident:null,interval:'all',sourceMode:'all',stageFilter:'all',
+  filter:'',scenarioChoice:'incident',faultComponent:'obs',criticalCompare:false,
+  offline:!canUseLiveDemoApi(),sseConnected:false,loading:false,notice:'',uploadStatus:'',error:''
 }};
 let inspectionRequest=null;
 let inspectionTimer=null;
@@ -70,6 +75,12 @@ let expiryTimer=null;
 let displayEventSource=null;
 let displayRequest=null;
 let displayQueue=[];
+let liveDemoStream=null;
+let liveDemoTimer=null;
+let liveDemoDebounceTimer=null;
+let liveDemoRequest=null;
+let liveDemoPending=false;
+let liveDemoSignature='';
 let playback=null;
 let inspectorOpener=null;
 let traceReturnView=null;
@@ -223,8 +234,14 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
     else openDisclosures.delete(disclosure.dataset.disclosure);
   }
   syncDocumentTheme(state.theme,state.palette);
+  const chosenUploadFile=sameScreen&&state.screen==='live-demo'?root.querySelector('#ld-workload-file'):null;
+  const pageScrollY=sameScreen&&state.screen==='live-demo'?window.scrollY:null;
   const offsets=scrollRegions.map(region=>[region,root.querySelector(region)?.scrollTop||0,root.querySelector(region)?.scrollLeft||0]);
   root.innerHTML=render(state);
+  if(chosenUploadFile?.files?.length){
+    const freshUpload=root.querySelector('#ld-workload-file');
+    if(freshUpload)freshUpload.replaceWith(chosenUploadFile);
+  }
   if(refreshing)showInspectionRefresh(true);
   else if(lastLiveRefreshStatus && state.screen==='live' && root.querySelector('[data-action=LIVE_REFRESH]')){
     const el=root.querySelector('#live-refresh-status, .live-refresh-status');
@@ -245,7 +262,7 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
   syncInspectorMode();
   if(root.querySelector('.timeline'))placeTimeline(root,state.time,state.timelineScale);
   for(const bar of root.querySelectorAll('[data-coverage]'))bar.style.width=bar.dataset.coverage+'%';
-  const title=state.screen==='live'?root.querySelector('.live-title h1').textContent:state.screen==='recorded'?'Recorded evidence':`${state.screen.toUpperCase()} · Synthetic`;
+  const title=['live','live-demo'].includes(state.screen)?root.querySelector('.live-title h1').textContent:state.screen==='recorded'?'Recorded evidence':`${state.screen.toUpperCase()} · Synthetic`;
   document.title='K-ARGUS · '+(state.demo ? 'Demo · ' : '')+title;
   for(const [region,top,left] of offsets){
     const element=root.querySelector(region);
@@ -253,6 +270,7 @@ function paint({sameScreen=true,resetInspector=false,resetDisclosures=false}={})
     element.scrollTop=top;
     element.scrollLeft=left;
   }
+  if(pageScrollY!==null)window.scrollTo(0,pageScrollY);
   if(sameScreen&&active){
     const atStageBoundary=['TRACE_NEXT','TRACE_PREV'].includes(active.action) &&
       root.querySelector(active.scope==='.kg-scrubber-slider-row'?'#kg-scrubber-slider':'.step-chip[aria-current="step"]');
@@ -402,7 +420,235 @@ function stopInspection(){
   displayRequest?.abort();
   displayRequest=null;
   stopDisplayEventStream();
+  stopLiveDemoSync();
   showInspectionRefresh(false);
+}
+
+function stopLiveDemoSync(){
+  clearTimeout(liveDemoTimer);
+  liveDemoTimer=null;
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=null;
+  liveDemoPending=false;
+  liveDemoRequest?.abort();
+  liveDemoRequest=null;
+  if(liveDemoStream){
+    liveDemoStream.abort();
+    liveDemoStream=null;
+  }
+}
+
+function scheduleLiveDemoRefresh(delayMs=100){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden)return;
+  if(liveDemoRequest){
+    liveDemoPending=true;
+    return;
+  }
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=setTimeout(()=>{
+    liveDemoDebounceTimer=null;
+    refreshLiveDemo(false);
+  },delayMs);
+}
+
+function liveDemoStateSig(demo){
+  const snap=demo?.snapshot;
+  const run=demo?.run;
+  const inc=demo?.incident;
+  return JSON.stringify([
+    demo?.offline,
+    demo?.sseConnected,
+    demo?.loading,
+    demo?.notice,
+    demo?.uploadStatus,
+    demo?.error,
+    demo?.interval,
+    demo?.sourceMode,
+    demo?.stageFilter,
+    demo?.filter,
+    demo?.scenarioChoice,
+    demo?.faultComponent,
+    demo?.criticalCompare,
+    snap?.environment?.status,
+    snap?.environment?.readiness,
+    snap?.environment?.live_probes,
+    snap?.environment?.bpf_link,
+    snap?.environment?.services,
+    snap?.active_job,
+    snap?.jobs?.length,
+    snap?.runs?.length,
+    run?.id,
+    run?.status,
+    run?.events?.length,
+    run?.events?.at(-1)?.id,
+    run?.structured_observations?.length,
+    run?.decisions?.length,
+    run?.effect?.passed,
+    run?.packet?.record_sha256,
+    inc?.id,
+    inc?.events?.length,
+    state.liveDemoRun,
+    state.liveDemoPid,
+    state.liveDemoTab,
+  ]);
+}
+
+async function refreshLiveDemo(manual=false){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden)return;
+  if(liveDemoRequest){
+    liveDemoPending=true;
+    return;
+  }
+  clearTimeout(liveDemoDebounceTimer);
+  liveDemoDebounceTimer=null;
+  const req=new AbortController();
+  liveDemoRequest=req;
+  if(manual){
+    state={...state,liveDemo:{...state.liveDemo,loading:true}};
+    paint({sameScreen:true});
+  }
+  try{
+    const snapshot=await fetchDemoState(req.signal);
+    if(liveDemoRequest!==req)return;
+    const selectedRunId=state.liveDemoRun||(snapshot.runs?.[0]?.id||'');
+    let run=null;
+    let incident=null;
+    if(selectedRunId){
+      try{
+        run=await fetchDemoRun(selectedRunId,req.signal);
+        if(run?.parent_run_id){
+          incident=await fetchDemoRun(run.parent_run_id,req.signal);
+        }
+      }catch{
+        run=state.liveDemo?.run??null;
+      }
+    }
+    if(liveDemoRequest!==req)return;
+    const nextDemo={
+      ...state.liveDemo,
+      snapshot,
+      run,
+      incident,
+      offline:false,
+      loading:false,
+      error:'',
+    };
+    const nextSig=liveDemoStateSig(nextDemo);
+    state={...state,liveDemo:nextDemo,...(!state.liveDemoRun&&selectedRunId?{liveDemoRun:selectedRunId}:{})};
+    if(nextSig!==liveDemoSignature||manual){
+      liveDemoSignature=nextSig;
+      if(!['SELECT'].includes(document.activeElement?.tagName)){
+        paint({sameScreen:true});
+      }
+    }
+  }catch(err){
+    if(liveDemoRequest!==req||err?.name==='AbortError')return;
+    const nextDemo={
+      ...state.liveDemo,
+      offline:true,
+      loading:false,
+      error:err?.message||'Local demo controller unavailable',
+    };
+    state={...state,liveDemo:nextDemo};
+    const nextSig=liveDemoStateSig(nextDemo);
+    if(nextSig!==liveDemoSignature||manual){
+      liveDemoSignature=nextSig;
+      paint({sameScreen:true});
+    }
+  }finally{
+    if(liveDemoRequest===req){
+      liveDemoRequest=null;
+      clearTimeout(liveDemoTimer);
+      if(state.screen==='live-demo'&&canUseLiveDemoApi()&&!document.hidden){
+        if(liveDemoPending){
+          liveDemoPending=false;
+          liveDemoTimer=setTimeout(()=>refreshLiveDemo(false),25);
+        }else{
+          liveDemoTimer=setTimeout(()=>refreshLiveDemo(false),3000);
+        }
+      }else{
+        liveDemoPending=false;
+      }
+    }
+  }
+}
+
+function syncLiveDemoView(){
+  if(state.screen!=='live-demo'||!canUseLiveDemoApi()||document.hidden){
+    stopLiveDemoSync();
+    return;
+  }
+  if(!liveDemoStream){
+    liveDemoStream=createDemoEventStream({
+      onEvent:()=>{scheduleLiveDemoRefresh(100);},
+      onGap:()=>{
+        state={...state,liveDemo:{...state.liveDemo,notice:'Event cursor refreshed; syncing latest snapshot.'}};
+        scheduleLiveDemoRefresh(0);
+      },
+      onStatus:(connected)=>{
+        if(state.liveDemo?.sseConnected!==connected){
+          state={...state,liveDemo:{...state.liveDemo,sseConnected:connected}};
+          if(state.screen==='live-demo')paint({sameScreen:true});
+        }
+      },
+    });
+  }
+  refreshLiveDemo(false);
+}
+
+async function runLiveDemoCommand(command,payload={}){
+  if(!canUseLiveDemoApi())return;
+  const runPayload=['compare','proof'].includes(command)&&state.liveDemoRun&&!payload.parent_run_id
+    ? {...payload,parent_run_id:state.liveDemoRun}
+    : payload;
+  try{
+    state={...state,liveDemo:{...state.liveDemo,loading:true,notice:`Submitting ${command}…`}};
+    paint({sameScreen:true});
+    const job=await sendDemoCommand(command,runPayload);
+    if(job?.run_id){
+      state={...state,liveDemoRun:job.run_id};
+      syncRoute(true);
+    }
+    state={...state,liveDemo:{...state.liveDemo,loading:false,notice:`Started ${command}. Streaming updates…`}};
+    await refreshLiveDemo(true);
+  }catch(err){
+    state={...state,liveDemo:{...state.liveDemo,loading:false,notice:err?.message||`Command ${command} failed`}};
+    paint({sameScreen:true});
+  }
+}
+
+async function handleLiveDemoUpload(){
+  const input=root.querySelector('#ld-workload-file');
+  const file=input?.files?.[0];
+  if(!file){
+    state={...state,liveDemo:{...state.liveDemo,uploadStatus:'Choose a .sh, .py, or Linux ELF64 file first.'}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(file.size>10*1024*1024){
+    state={...state,liveDemo:{...state.liveDemo,uploadStatus:'Workload exceeds the 10 MiB size limit.'}};
+    paint({sameScreen:true});
+    return;
+  }
+  try{
+    state={...state,liveDemo:{...state.liveDemo,loading:true,uploadStatus:`Uploading ${file.name} (${file.size} bytes)…`}};
+    paint({sameScreen:true});
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let text='';
+    for(let i=0;i<bytes.length;i+=32768){
+      text+=String.fromCharCode(...bytes.subarray(i,i+32768));
+    }
+    const job=await uploadDemoWorkload(file.name,btoa(text));
+    if(job?.run_id){
+      state={...state,liveDemoRun:job.run_id};
+      syncRoute(true);
+    }
+    state={...state,liveDemo:{...state.liveDemo,loading:false,uploadStatus:`Uploaded ${file.name}; execution started.`,notice:`Uploaded ${file.name}.`}};
+    await refreshLiveDemo(true);
+  }catch(err){
+    state={...state,liveDemo:{...state.liveDemo,loading:false,uploadStatus:err?.message||'Upload failed'}};
+    paint({sameScreen:true});
+  }
 }
 
 function stopDisplayEventStream(){
@@ -586,6 +832,7 @@ function expireInspection(){
 }
 
 function syncInspectionView(){
+  syncLiveDemoView();
   if(canInspect && !state.demo && !document.hidden && (state.screen==='live'||state.screen==='cell'||state.screen==='node'||Boolean(state.actionScenario))){
     syncDisplayReadModel();
     if(state.screen==='live')startDisplayEventStream();
@@ -645,7 +892,7 @@ async function refreshInspection(manual=false){
     if(inspectionRequest===request){
       inspectionRequest=null;
       showInspectionRefresh(false);
-      inspectionTimer=setTimeout(refreshInspection,10_000);
+      inspectionTimer=setTimeout(refreshInspection,4_000);
     }
   }
 }
@@ -832,6 +1079,63 @@ function openFinder(){
 function dispatch(action,origin){
   if(action.type==='OPEN_FINDER'){openFinder();return;}
   if(action.type==='CLOSE_FINDER'){root.querySelector('#workspace-finder').close();return;}
+  if(action.type==='LIVE_DEMO_REFRESH'){refreshLiveDemo(true);return;}
+  if(action.type==='LIVE_DEMO_CMD'){
+    const cmd=origin?.dataset.command;
+    if(!cmd)return;
+    const val=action.value??origin?.dataset.value;
+    const payload=cmd==='scenario'?{scenario:val}:cmd==='challenge'?{challenge:val}:cmd==='challenge_pillar'?{pillar:val}:{};
+    runLiveDemoCommand(cmd,payload);
+    return;
+  }
+  if(action.type==='LIVE_DEMO_RUN_SCENARIO'){
+    runLiveDemoCommand('scenario',{scenario:state.liveDemo?.scenarioChoice||'incident'});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_UPLOAD'){handleLiveDemoUpload();return;}
+  if(action.type==='LIVE_DEMO_SELECT_PID'){
+    const pid=origin?.dataset.pid??action.id??action.value;
+    if(!pid)return;
+    state={...state,liveDemoPid:String(pid)};
+    syncRoute(true);
+    paint({sameScreen:true});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_STAGE'){
+    const stage=action.value??origin?.dataset.value??'all';
+    const nextStage=state.liveDemo?.stageFilter===stage?'all':stage;
+    state={...state,liveDemo:{...state.liveDemo,stageFilter:nextStage}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_COMPARE'){
+    const critical=origin?.dataset.critical==='true';
+    const ps=state.liveDemo?.run?.processes?.length?state.liveDemo.run.processes:(state.liveDemo?.snapshot?.environment?.processes||[]);
+    const pid=state.liveDemoPid||ps.find(p=>p.label==='worker')?.pid||ps[0]?.pid;
+    if(!pid)return;
+    state={...state,liveDemo:{...state.liveDemo,criticalCompare:critical}};
+    runLiveDemoCommand('compare',{pid:Number(pid),critical});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_PROOF'){
+    const mode=origin?.dataset.mode||'normal';
+    runLiveDemoCommand('proof',{mode});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_FAULT'){
+    const op=origin?.dataset.op;
+    const component=root.querySelector('#ld-fault-component')?.value||state.liveDemo?.faultComponent||'obs';
+    if(op)runLiveDemoCommand('fault',{component,operation:op});
+    return;
+  }
+  if(action.type==='LIVE_DEMO_SELECT_RUN'){
+    const rid=action.value??origin?.dataset.value;
+    if(!rid)return;
+    state={...state,liveDemoRun:rid,liveDemo:{...state.liveDemo,run:null}};
+    syncRoute(true);
+    refreshLiveDemo(true);
+    return;
+  }
   if(action.type==='FINDER_QUICK'){
     const query=root.querySelector('#finder-query');
     if(!query)return;
@@ -1106,11 +1410,12 @@ function dispatch(action,origin){
     return;
   }
   if(action.type==='DESTINATION'||action.type==='DESTINATION_RUN'){
-    if(state.screen!=='live')return;
+    if(state.screen!=='live'&&state.screen!=='live-demo')return;
+    const leavingDemo=state.screen==='live-demo';
     if(action.type==='DESTINATION'){
       const validBacklog=['compare','drift','lineage','mesh-cost','handoff'].includes(action.value);
       if(!destinations.some(([id])=>id===action.value) && !validBacklog)return;
-      state={...state,demoSelection:null,destination:action.value,...(action.value==='analytics'?{analyticsLens:'live'}:{}),
+      state={...state,screen:'live',demoSelection:null,destination:action.value,...(action.value==='analytics'?{analyticsLens:'live'}:{}),
         ...(action.value==='coverage'?{workspace:'services'}:{}),...(action.value==='workloads'?{workloadsMode:'observed'}:{}),...(action.value==='overview'?{overviewMode:'observed'}:{}),...(action.value==='evidence'?{evidenceMode:'observed'}:{}),
         ...(action.value==='decisions'?{decisionsMode:'observed'}:{}),
         destinationQuery:queriesByDestination.get(action.value) ?? ''};
@@ -1123,7 +1428,7 @@ function dispatch(action,origin){
       if(milestonePicker)milestonePicker.open=false;
       openDisclosures.delete('forensic-checkpoints');
     }
-    paint({sameScreen:action.type==='DESTINATION_RUN'});
+    paint({sameScreen:!leavingDemo&&action.type==='DESTINATION_RUN'});
     if(action.type==='DESTINATION'){
       resetMainScroll();
       focusPageHeading();
@@ -1252,6 +1557,7 @@ function dispatch(action,origin){
   if(action.type==='RESET'){
     queriesByDestination.clear();
     syncStoredAppearance(state.theme,state.palette,true);
+    state={...state,liveDemo:{...(state.liveDemo??{}),interval:'all',sourceMode:'all',stageFilter:'all',filter:'',notice:'',uploadStatus:''}};
   }
   if(origin?.classList.contains('native-return') && nativePosition && history.state?.operatorFrom===nativePosition.route){
     history.back();
@@ -1445,7 +1751,35 @@ root.addEventListener('change',event=>{
   const element=event.target;
   if(element.id==='ana-node-filter')dispatch({type:'ANALYTICS_NODE',id:element.value},element);
   if(element.id==='ana-milestone')dispatch({type:'ANALYTICS_EVENT',index:element.value},element);
-  if(element.dataset.action==='DESTINATION_PICK')dispatch({type:'DESTINATION',value:element.value},element);
+  if(element.dataset.action==='DESTINATION_PICK'){
+    if(element.value==='live-demo')location.hash='#/live-demo';
+    else dispatch({type:'DESTINATION',value:element.value},element);
+  }
+  if(element.dataset.action==='LIVE_DEMO_RUN_PICK'){
+    state={...state,liveDemoRun:element.value,liveDemo:{...state.liveDemo,run:null}};
+    syncRoute(true);
+    refreshLiveDemo(true);
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_INTERVAL'){
+    state={...state,liveDemo:{...state.liveDemo,interval:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_SOURCE'){
+    state={...state,liveDemo:{...state.liveDemo,sourceMode:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_SCENARIO_PICK'){
+    state={...state,liveDemo:{...state.liveDemo,scenarioChoice:element.value}};
+    paint({sameScreen:true});
+    return;
+  }
+  if(element.dataset.action==='LIVE_DEMO_FAULT_PICK'){
+    state={...state,liveDemo:{...state.liveDemo,faultComponent:element.value}};
+    return;
+  }
   if(element.dataset.action==='SAMPLE_PICK')dispatch({type:'SAMPLE_PICK',value:element.value},element);
   if(element.dataset.action==='FORENSIC_PICK')dispatch({type:'TRACE_JUMP',index:Number(element.value)-1},element);
   if(element.dataset.action==='TIME_PICK')dispatch({type:'TRACE_JUMP',index:Number(element.value)},element);
@@ -1497,6 +1831,11 @@ root.addEventListener('input',event=>{
   if(event.target.dataset.action==='LIVE_QUERY'){
     state={...state,liveQuery:event.target.value.slice(0,128)};
     paintServiceResults();
+    return;
+  }
+  if(event.target.dataset.action==='LIVE_DEMO_FILTER'){
+    state={...state,liveDemo:{...state.liveDemo,filter:event.target.value.slice(0,120)}};
+    paint({sameScreen:true});
     return;
   }
   if(event.target.dataset.action!=='CONSOLE_QUERY')return;
@@ -1566,3 +1905,4 @@ else if(state.inspectorOpen)root.querySelector('.inspector-dismiss')?.focus();
 refreshInspection();
 syncDisplayReadModel();
 startDisplayEventStream();
+syncLiveDemoView();

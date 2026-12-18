@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
-from demo.guest import d06_reconcile  # noqa: E402
+from testbed.phase2.guest import d06_reconcile  # noqa: E402
 
 
 MAX_FRAME = 64 * 1024
@@ -445,7 +445,7 @@ class LocalV1DaemonRegression:
                 ROOT / "services/kargus-assess/src/main.cpp"),
             "test_source_sha256": _sha256_file(Path(__file__).resolve()),
             "local_protocol_helper_sha256": _sha256_file(
-                ROOT / "demo/guest/d06_reconcile.py"),
+                ROOT / "testbed/phase2/guest/d06_reconcile.py"),
             "d2_031_pair_payload_type": PAYLOAD_TYPE,
             "d2_031_declared_support_window_ns": LOCAL_T1_SUPPORT_WINDOW_NS,
             "host_platform": sys.platform,

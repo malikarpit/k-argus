@@ -1,0 +1,16 @@
+{
+  "schema_version": "kargus.demo.capabilities.v1",
+  "scope": "Source coverage and demo evidence; no release promotion",
+  "capabilities": [
+    {"name":"Kernel observation","source":["kernel/bpf/kargus_lsm_exec.bpf.c","crates/kargus-obs"],"component":"evidence","native":"incident","integration_gap":"Display journal is bounded; attempted operations are not successful effects","presentation":"Investigation"},
+    {"name":"Normalization and signing","source":["crates/kargus-obs/src/main.rs"],"component":"evidence","native":"incident","integration_gap":"Signed receiver acceptance is distinct from the broker display copy","presentation":"Authority"},
+    {"name":"Mesh","source":["crates/kargus-mesh"],"component":"mesh","native":null,"integration_gap":"Local peer mTLS/relay component challenges; no downstream enforcement claim","presentation":"Challenge lab"},
+    {"name":"Process DAG","source":["services/kargus-assess/src/main.cpp"],"component":"support","native":"incident","integration_gap":"Ancestry can be incomplete; service dependencies are declared model inputs","presentation":"Investigation"},
+    {"name":"Independence","source":["services/kargus-assess/tests/test_c07_b02_support_calculus.cpp"],"component":"support","native":null,"integration_gap":"No calibrated live independent-host support claim","presentation":"Challenge lab"},
+    {"name":"Consequences","source":["services/kargus-assess/src/counterfactual_evaluator.cpp","Display_unit/backend/native/explain.cpp"],"component":"consequences","native":"compare","integration_gap":"Versioned two-node scenario model, fixed heuristics, only current worker has mapped dependencies","presentation":"Consequences"},
+    {"name":"Authority","source":["crates/kargus-auth/src/main.rs"],"component":"veto","native":"incident","integration_gap":"Strict daemon stores are incomplete. The captured refusal remains authoritative","presentation":"Authority"},
+    {"name":"Target PEP","source":["crates/kargus-pep","crates/kargus-auth/examples/demo_presenter.rs"],"component":"veto","native":"proof","integration_gap":"Separate guest-only scenario-basis issuer; never authorizes the refused incident","presentation":"Authority"},
+    {"name":"Recovery","source":["crates/kargus-pep/src/actuator/recovery.rs"],"component":"ack_vs_effect","native":"proof","integration_gap":"Freeze/recovery requires independent cgroup and progress measurements; termination is comparison only","presentation":"Authority"},
+    {"name":"Research recording","source":["tools/p13_recorder"],"component":null,"native":null,"integration_gap":"Packets are sealed with P13, validity remains PENDING; demonstration is not a research or release campaign","presentation":"Runs and evidence"}
+  ]
+}

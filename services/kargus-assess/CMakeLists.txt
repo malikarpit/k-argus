@@ -262,7 +262,7 @@ target_link_libraries(kargus_counterfactual_tests PRIVATE
 )
 
 # Explicit local demonstration adapter; excluded from production/default builds.
-add_executable(kargus_demo_explain EXCLUDE_FROM_ALL ../../demo/native/explain.cpp)
+add_executable(kargus_demo_explain EXCLUDE_FROM_ALL ../../Display_unit/backend/native/explain.cpp)
 target_link_libraries(kargus_demo_explain PRIVATE kargus_assess_core)
 
 # Batch C04-B03: Graph View Separation & Bounded State Tests

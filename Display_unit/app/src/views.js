@@ -14,6 +14,7 @@ import { ACTUATION_CAPTURE, EVIDENCE_PATH_CAPTURE, FLEET_CAPTURE, RECORDED_EVIDE
 import { isCoverageExample } from './coverage-destination.js';
 import { finderDialog } from './workspace-finder.js';
 import { replayInspectionRoute } from './routes.js';
+import { liveDemoView } from './live-demo.js';
 
 export const FORENSIC_MILESTONES = TRACE.map((event, index) => ({
   step: index + 1,
@@ -77,7 +78,7 @@ function header(state) {
     ['recorded','Recorded evidence','','Verified Linux captures and custody records'],
     ['cell','Synthetic replay','kg-mode-forensic','Modeled INC-2048 replay fixture'],
   ];
-  const active = ['live','recorded'].includes(state.screen) ? state.screen : 'cell';
+  const active = ['live', 'live-demo'].includes(state.screen) ? 'live' : state.screen === 'recorded' ? 'recorded' : 'cell';
   const resolved = resolveTheme(state.theme);
   const appearanceValue = themeModeValue(state);
   const appearanceOptions = [
@@ -90,7 +91,7 @@ function header(state) {
   const themeLabel = resolved==='dark'?'Light mode':'Dark mode';
   return `<header class="app-header">
     <div class="header-left">
-      <button type="button" class="outline-button nav-drawer-toggle" data-action="TOGGLE_NAV_DRAWER" aria-expanded="${Boolean(state.mobileNavOpen)}" aria-controls="operator-sidebar" aria-label="Navigation menu" title="Navigation menu"${state.screen !== 'live' ? ' hidden' : ''}>${menuDrawerIcon()}</button>
+      <button type="button" class="outline-button nav-drawer-toggle" data-action="TOGGLE_NAV_DRAWER" aria-expanded="${Boolean(state.mobileNavOpen)}" aria-controls="operator-sidebar" aria-label="Navigation menu" title="Navigation menu"${state.screen !== 'live' && state.screen !== 'live-demo' ? ' hidden' : ''}>${menuDrawerIcon()}</button>
       <button class="brand" data-action="SCREEN" data-value="live"><span class="brand-mark" aria-hidden="true">K</span><strong>K—ARGUS</strong></button>
       <nav class="workbench-nav" aria-label="Main navigation">
         ${destinations.map(([id,label,controlId,hint])=>`<button${controlId ? ` id="${controlId}"` : ''} data-action="SCREEN" data-value="${id}" data-mode-kind="${id}" title="${hint}" ${active===id?'aria-current="page"':''}>${label}</button>`).join('')}
@@ -118,6 +119,23 @@ export function dualTemporalBanner(state) {
       </div>
       <div class="kg-banner-right">
         <a class="kg-btn-xs primary" href="#/${html(exitTarget)}">Exit demo</a>
+      </div>
+    </div>`;
+  }
+  if (state.screen === 'live-demo') {
+    const demo = state.liveDemo ?? {};
+    const env = demo.snapshot?.environment ?? {};
+    const envStatus = demo.offline ? 'Controller offline' : (env.status || 'Checking controller');
+    const isOffline = Boolean(demo.offline);
+    return `<div class="kg-banner live-demo${isOffline ? ' is-unavailable' : ''}" id="kg-mode-banner" role="region" aria-label="Live demonstration mode">
+      <div class="kg-banner-left">
+        ${env.status === 'READY' && !isOffline ? '<span class="kg-live-dot" aria-hidden="true"></span>' : ''}
+        <span class="kg-badge status-info">Live demonstration</span>
+        <strong>kargus-demo · ${html(envStatus)}</strong>
+        <span class="collector-readonly">Scoped guest controller · separate from production</span>
+      </div>
+      <div class="kg-banner-right">
+        <a class="kg-btn-xs" href="#/overview">Console overview</a>
       </div>
     </div>`;
   }
@@ -244,6 +262,24 @@ export function sourceStatusBar(state) {
     return retained('Recorded native evidence',record.runId,record.eventLoss==='UNKNOWN'?'Event loss unknown':`Reported event loss ${record.eventLoss}`,
       formatUtcWindow(RECORDED_EVIDENCE.windowUtc,RECORDED_EVIDENCE.receiptUtc));
   }
+  if (screen === 'live-demo') {
+    const demo = state.liveDemo ?? {};
+    const snap = demo.snapshot;
+    const env = snap?.environment;
+    const readiness = env?.readiness || {};
+    const readyCount = ['vm', 'bpf', 'signed_ingress', 'authority', 'proof_pep', 'normal_pep', 'workloads'].filter(k => Boolean(readiness[k])).length;
+    const isStandalone = typeof location !== 'undefined' && location.protocol === 'file:';
+    const generated = snap?.generated ? snap.generated.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC') : 'Awaiting sample';
+    const scope = demo.run?.scenario ? `kargus-demo · ${demo.run.scenario}` : 'kargus-demo · isolated guest';
+    const coverage = isStandalone ? 'Offline preview · no guest execution'
+      : demo.offline ? 'Guest controller unavailable'
+      : `${readyCount}/7 guest stages ready`;
+    const connection = isStandalone ? 'Standalone preview · offline'
+      : demo.offline ? 'Controller disconnected'
+      : demo.sseConnected ? 'Live SSE + guest controller'
+      : 'Guest controller connected';
+    return bar(isStandalone ? 'Offline preview' : 'Live demonstration', scope, generated, coverage, connection);
+  }
   if(screen!=='live'){
     const reporting=NODES.filter(node=>node.status==='fresh').length;
     return bar('Synthetic replay',`${FIXTURE.id} · ${state.path} branch · ${state.selectedNode}`,
@@ -329,7 +365,7 @@ function replayNavigation(state){
 }
 
 function center(state,health) {
-  const views={cell:meshView,node:nodeView,trace:traceView,fleet:fleetView,region:regionView,operations:operationsView,console:operationsConsole,recorded:recordedView,live:liveView};
+  const views={cell:meshView,node:nodeView,trace:traceView,fleet:fleetView,region:regionView,operations:operationsView,console:operationsConsole,recorded:recordedView,live:liveView,'live-demo':liveDemoView};
   const modes=['cell','node'].includes(state.screen)?nodeModes(state):'';
   return `<main class="main-view" id="main-content" tabindex="-1">${health?replayNavigation(state):''}${views[state.screen](state,health,modes)}</main>`;
 }
@@ -346,11 +382,11 @@ export function render(state) {
       </main>${finderDialog()}
     </div>`;
   }
-  const sourceView=state.screen==='recorded'||state.screen==='live';
+  const sourceView=state.screen==='recorded'||state.screen==='live'||state.screen==='live-demo';
   const health=sourceView?null:cellHealth();
   const detail=sourceView?null:nodeDetail(state.selectedNode);
-  const stripMode = state.screen === 'live' && state.demo ? ' is-demo-banner' : state.screen === 'live' && isLiveMode(state) ? ' is-unified-live' : '';
-  const topStatus = state.screen === 'live'
+  const stripMode = state.screen === 'live' && state.demo ? ' is-demo-banner' : (state.screen === 'live' && isLiveMode(state)) || state.screen === 'live-demo' ? ' is-unified-live' : '';
+  const topStatus = state.screen === 'live' || state.screen === 'live-demo'
     ? `<div class="top-status-strip${stripMode}">${dualTemporalBanner(state)}${sourceStatusBar(state)}</div>`
     : `${dualTemporalBanner(state)}${sourceStatusBar(state)}`;
   return `<div class="workbench theme-${resolvedTheme} palette-${palette} ${state.focus?'focus-mode':''}" data-theme-mode="${html(state.theme)}" data-palette="${palette}" data-screen="${state.screen}" data-selection="${html(detail?.id)}">

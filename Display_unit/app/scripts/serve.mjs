@@ -3,31 +3,15 @@ import { readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve, extname } from 'node:path';
 import { encodeInspectionResponse, inspectionReader } from './inspection.mjs';
+import { createDemoBridge, redactFields } from './demo-bridge.mjs';
 
 const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' };
 const host = '127.0.0.1';
 const port = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 4173;
 const readInspection = inspectionReader();
+const demoBridge = createDemoBridge();
 const sseClients = new Set();
-
-// /display/v1/* local read-model with RBAC field redaction
-const FORBIDDEN_FIELDS = ['raw_manifest_sha256', 'boot_sha256', 'target_anchor_sha256', 'workload_ack_sha256', 'signing_key', 'bearer_token', 'session_nonce'];
-const REDACTED_SENTINEL = '[redacted]';
-
-function redactFields(obj, role = 'viewer') {
-  if (!obj || typeof obj !== 'object') return obj;
-  if (Array.isArray(obj)) return obj.map(item => redactFields(item, role));
-  const out = {};
-  for (const [k, v] of Object.entries(obj)) {
-    if (FORBIDDEN_FIELDS.includes(k)) {
-      out[k] = REDACTED_SENTINEL;
-    } else {
-      out[k] = redactFields(v, role);
-    }
-  }
-  return out;
-}
 
 function sanitizeUrlParam(s) {
   // Reject XSS vectors and path traversal: <, >, .., script, javascript:, data:, etc.
@@ -58,16 +42,26 @@ const server = createServer(async (req, res) => {
   try {
     const origin = `http://${host}:${server.address().port}`;
     if (req.headers.host !== new URL(origin).host) { res.writeHead(403, headers); res.end(); return; }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const urlObj = new URL(req.url || '/', origin);
+    if (urlObj.origin !== origin) { res.writeHead(403, headers); res.end(); return; }
+    const pathname = urlObj.pathname;
+    const isDemoApi = pathname.startsWith('/api/v1/demo/');
+    if (isDemoApi) {
+      if (!['GET', 'HEAD', 'POST'].includes(req.method)) {
+        res.writeHead(405, { ...headers, Allow: 'GET, HEAD, POST' }); res.end(); return;
+      }
+    } else if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { ...headers, Allow: 'GET, HEAD' }); res.end(); return;
     }
-    const urlObj = new URL(req.url || '/', origin);
-    const pathname = urlObj.pathname;
-    if (pathname === '/api/v1/inspection' || pathname.startsWith('/display/v1/')) {
+    if (pathname === '/api/v1/inspection' || pathname.startsWith('/display/v1/') || isDemoApi) {
       if ((req.headers.origin && req.headers.origin !== origin) ||
           (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site']))) {
         res.writeHead(403, headers); res.end(); return;
       }
+    }
+    if (isDemoApi) {
+      await demoBridge.handleRequest(req, res, urlObj, headers);
+      return;
     }
     if (pathname === '/api/v1/inspection') {
       const body = req.method === 'GET' ? encodeInspectionResponse(await readInspection()) : undefined;
@@ -209,14 +203,22 @@ const server = createServer(async (req, res) => {
     res.end();
   }
 });
+server.on('close', () => {
+  demoBridge.stop().catch(() => {});
+});
 server.listen(port, host, () => {
   console.log(`K-ARGUS live inspection: http://${host}:${server.address().port}`);
 });
+let shuttingDown = false;
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
+  process.on(sig, async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     for (const client of sseClients) {
       try { client.end(); } catch {}
     }
+    await demoBridge.stop();
     server.close(() => process.exit(0));
+    server.closeAllConnections?.();
   });
 }

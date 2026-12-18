@@ -7,6 +7,16 @@ import { RECORDED_EVIDENCE, FLEET_CAPTURE, EVIDENCE_PATH_CAPTURE } from './recor
 
 const replayScreens = ['cell','node','console','trace','fleet','region','operations'];
 const replayLenses = ['peering','evidence','workload','authority'];
+export const liveDemoTabs = [
+  'presentation',
+  'workloads',
+  'investigation',
+  'consequences',
+  'authority',
+  'lab',
+  'runs',
+  'environment',
+];
 export const backlogDestinations = [
   ['compare', 'Scope comparison'],
   ['drift', 'Quality & drift'],
@@ -16,6 +26,25 @@ export const backlogDestinations = [
 ];
 const backlogScopes = new Set(['all', 'd07', 'd12', 'd17', 'd25', 'd26', 'arm64', 'contradiction', 'replay']);
 const backlogRuns = new Set(['nominal', 'burst']);
+
+function parseLiveDemoQuery(query) {
+  if (!query || query.includes('?')) return null;
+  const params = new URLSearchParams(query);
+  const allowed = {};
+  for (const [key, val] of params.entries()) {
+    if (key in allowed) return null;
+    if (key === 'run') {
+      if (!/^[A-Za-z0-9-]{1,80}$/.test(val)) return null;
+      allowed.run = val;
+    } else if (key === 'pid') {
+      if (!/^\d{1,12}$/.test(val)) return null;
+      allowed.pid = val;
+    } else {
+      return null;
+    }
+  }
+  return allowed;
+}
 
 function parseBacklogQuery(query) {
   if (!query || query.includes('?')) return null;
@@ -103,6 +132,15 @@ function readReplayInspection(parts, query = '', hasQuery = false) {
 }
 
 export function operatorRoute(state) {
+  if (state.screen === 'live-demo') {
+    const tab = liveDemoTabs.includes(state.liveDemoTab) ? state.liveDemoTab : 'presentation';
+    const q = new URLSearchParams();
+    if (state.liveDemoRun) q.set('run', String(state.liveDemoRun));
+    if (state.liveDemoPid) q.set('pid', String(state.liveDemoPid));
+    const qs = q.toString();
+    const base = tab === 'presentation' && !qs ? '#/live-demo' : `#/live-demo/${tab}`;
+    return `${base}${qs ? '?' + qs : ''}`;
+  }
   if (state.screen === 'live') {
     const name = state.destination ?? 'overview';
     if (state.demo) return `#/demo/${name}${state.demoSelection ? '/' + state.demoSelection : ''}`;
@@ -144,7 +182,23 @@ export function readOperatorRoute(hash) {
   const parts = pathOnly.split('/');
   const [page, item, detail] = parts;
   const backlogPage = backlogDestinations.some(([id]) => id === page);
-  if (hasQuery && !(page === 'replay' && item === 'inspect') && !backlogPage) return null;
+  if (hasQuery && !(page === 'replay' && item === 'inspect') && !backlogPage && page !== 'live-demo') return null;
+  if (page === 'live-demo') {
+    if (parts.length > 2) return null;
+    const tab = parts.length === 1 ? 'presentation' : item;
+    if (!liveDemoTabs.includes(tab)) return null;
+    let parsed = {};
+    if (hasQuery) {
+      parsed = parseLiveDemoQuery(query);
+      if (!parsed) return null;
+    }
+    return {
+      screen: 'live-demo',
+      liveDemoTab: tab,
+      ...(parsed.run ? { liveDemoRun: parsed.run } : {}),
+      ...(parsed.pid ? { liveDemoPid: parsed.pid } : {}),
+    };
+  }
   if (backlogPage) {
     if (parts.length !== 1) return null;
     let parsed = {};

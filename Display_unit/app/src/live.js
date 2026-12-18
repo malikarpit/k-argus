@@ -453,6 +453,10 @@ export function liveView(state) {
 
   return `<section class="live-page operator-page">
     <nav class="destination-nav${navOpen ? ' open' : ''}" id="operator-sidebar" data-open="${navOpen}" aria-label="Operator destinations">
+      ${!state.demo ? `<div class="nav-group live-demo-nav-group" role="group" aria-label="Interactive VM">
+        <span class="nav-section-label">Interactive VM</span>
+        <a class="live-demo-nav-link" href="#/live-demo">Live demo</a>
+      </div>` : ''}
       ${destinationGroups.map(group => `<div class="nav-group" role="group" aria-label="${html(group.label)}">
         <span class="nav-section-label">${html(group.label)}</span>
         ${group.items.map(key => {
@@ -478,7 +482,7 @@ export function liveView(state) {
     <div class="inspection-sheet">
     ${liveBreadcrumbs(state, id, title)}
     <div class="dashboard-title live-title">
-      <div><h1 class="route-focus-target" tabindex="-1">${html(title)}</h1><p>${state.demo ? 'Read-only demo workspace' : html(subtitle)}</p></div><div class="ana-title-actions">${state.demo ? `<a class="ana-entry" href="#/${id === 'analytics' ? 'analytics/live' : id}">Exit demo</a>` : id === 'overview' && !overviewExample ? '<a class="dest-link" href="#/analytics/live">Local telemetry</a><a class="ana-entry" href="#/demo/overview">Open demo</a>' : ''}${id === 'handoff' && !state.demo && state.survey?.reason !== 'standalone' ? '<button class="outline-button live-refresh" data-action="LIVE_REFRESH">Refresh</button>' : ''}${state.demo || isBacklogView || overview || id === 'decisions' || recordedWorkloads || workspaceExample || coverageExample || example || overviewExample || evidenceExample || decisionsExample || authorizationTrace ? '' : sampleControls(state)}</div>
+      <div><h1 class="route-focus-target" tabindex="-1">${html(title)}</h1><p>${state.demo ? 'Read-only demo workspace' : html(subtitle)}</p></div><div class="ana-title-actions">${state.demo ? `<a class="ana-entry" href="#/${id === 'analytics' ? 'analytics/live' : id}">Exit demo</a>` : id === 'overview' && !overviewExample ? '<a class="dest-link" href="#/analytics/live">Local telemetry</a><a class="ana-entry" href="#/live-demo">Live demo</a><a class="ana-entry" href="#/demo/overview">Open demo</a>' : ''}${id === 'handoff' && !state.demo && state.survey?.reason !== 'standalone' ? '<button class="outline-button live-refresh" data-action="LIVE_REFRESH">Refresh</button>' : ''}${state.demo || isBacklogView || overview || id === 'decisions' || recordedWorkloads || workspaceExample || coverageExample || example || overviewExample || evidenceExample || decisionsExample || authorizationTrace ? '' : sampleControls(state)}</div>
     </div>
     <p class="live-announcement" role="status" aria-live="polite"></p>
     <p id="inspection-coverage-announcement" class="sr-only" role="status" aria-live="polite"></p>
