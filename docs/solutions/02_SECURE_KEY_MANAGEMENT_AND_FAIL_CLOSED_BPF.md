@@ -1,7 +1,7 @@
 # Solution Document: Secure Key Management & Fail-Closed BPF Invariant
 
 **Problem Statement:**  
-In [`crates/kargus-obs/src/main.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-obs/src/main.rs), two critical security gaps were identified:
+In [`crates/kargus-obs/src/main.rs`](../../crates/kargus-obs/src/main.rs), two critical security gaps were identified:
 1. **Hardcoded Ed25519 Signing Seed:** The node key is hardcoded to `[0x42u8; 32]`. Any attacker who inspects the source or binary can forge DSSE evidence envelopes.
 2. **Silent Mock Fallback Violating Fail-Closed Invariant:** When `BpfObserver::load_and_attach()` fails, the daemon prints a warning and silently falls back to `BpfObserver::new_mock()`. If run without privileges or if the probe fails to attach, the system reports mock canary events instead of failing closed.
 
@@ -62,7 +62,7 @@ match BpfObserver::load_and_attach(&config.bpf_obj_path) {
 ---
 
 ## 3. Implementation Plan & Verification Target
-1. Modify [`crates/kargus-obs/src/main.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-obs/src/main.rs) with secure key resolution and fail-closed termination.
+1. Modify [`crates/kargus-obs/src/main.rs`](../../crates/kargus-obs/src/main.rs) with secure key resolution and fail-closed termination.
 2. Verify native execution in `kargus-vm` via `make vm-oracle`.
 3. Verify unprivileged native execution fails closed with exit code 1.
 4. Run `cargo test -p kargus-obs` to confirm all 35 tests pass.

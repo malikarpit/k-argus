@@ -5,11 +5,11 @@
 **Status:** Authoritative Research Ledger for Phase `ENG-15` (Empirical Research Capstone — Day 15)  
 **Principal Architect & Engineering Lead:** **Arpit**  
 **Governing Architecture Decision Records (ADRs):**  
-- [ADR-0005](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0005) — Cryptographic Algorithms (Ed25519 DSSE Signing, BLAKE3 Digests)  
-- [ADR-0012](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0012) — Raw Research Data Storage & Artifact Lineage  
-- [ADR-0015](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0015) — In-Kernel eBPF LSM Interception (Cilium/Tetragon-Grade Inline Interception)  
-- [ADR-0016](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016) — Confidentiality & Air-Gapped Policy (Zero External Telemetry Beacons)  
-- [ADR-0018](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0018) — Scoped Independence & Anti-Collusion Bounds ($N_{\text{eff}}$ Model T1)  
+- [ADR-0005](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0005) — Cryptographic Algorithms (Ed25519 DSSE Signing, BLAKE3 Digests)  
+- [ADR-0012](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0012) — Raw Research Data Storage & Artifact Lineage  
+- [ADR-0015](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0015) — In-Kernel eBPF LSM Interception (Cilium/Tetragon-Grade Inline Interception)  
+- [ADR-0016](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016) — Confidentiality & Air-Gapped Policy (Zero External Telemetry Beacons)  
+- [ADR-0018](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0018) — Scoped Independence & Anti-Collusion Bounds ($N_{\text{eff}}$ Model T1)  
 **Governing Invariants:** `INV-P13-08` (Prior-Art Scope Closure), `INV-P13-09` (Threat Model Boundary Demarcation)  
 
 ---

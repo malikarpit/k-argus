@@ -208,7 +208,7 @@ The test suite in `contracts/fixtures/modality_compatibility_catalog.json` cover
 
 ## 6. Verification Oracle & Gate C05 Mapping
 
-The test harness [`testbed/scripts/test_c05_b01_modality_contracts.py`](file:///Users/arpit/projects/k-mesh/testbed/scripts/test_c05_b01_modality_contracts.py) independently evaluates:
+The test harness [`testbed/scripts/test_c05_b01_modality_contracts.py`](../../testbed/scripts/test_c05_b01_modality_contracts.py) independently evaluates:
 1. Exact struct size and field offset parity across C and Rust ABIs.
 2. All 14 fixture catalog scenarios with expected outcomes.
 3. Old-reader backward compatibility (zero crashes under novel modality injection).

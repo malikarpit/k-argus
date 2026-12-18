@@ -4,7 +4,7 @@
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
 **Status:** Canonical Repository Architecture Decision Register  
 **Purpose:** Prevent expensive architecture ambiguity from being resolved accidentally in code. This document records the complete historical context, rationale, exact decision, timeline, and resulting changes for every architectural, cryptographic, trust, systems, and research decision taken across the K-ARGUS repository.  
-**Related Documents:** [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md), [`02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md), [`specs/core-problems/README.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/README.md), [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md)
+**Related Documents:** [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md), [`02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md), [`AGENTS.md`](../../AGENTS.md), [`specs/core-problems/README.md`](../core-problems/README.md), [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](../archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md)
 
 ---
 
@@ -73,8 +73,8 @@ An Architecture Decision Record (ADR) is mandatory for any modification affectin
 - **Date Taken:** 2026-08-26 (Initial in DOC-00), consolidated 2026-10-09
 - **Decision Owners:** Repository Architect & Lead Maintainer
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-REPRO-001`
-- **Related Documents:** [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md)
-- **Target Files Affected:** `/Users/arpit/projects/k-mesh/`, [`README.md`](file:///Users/arpit/projects/k-mesh/README.md), [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile), [`tools/verify_project.py`](file:///Users/arpit/projects/k-mesh/tools/verify_project.py)
+- **Related Documents:** [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](../foundation/00_Project_Ownership_Provenance_and_Authorship.md), [`AGENTS.md`](../../AGENTS.md)
+- **Target Files Affected:** `/Users/arpit/projects/k-mesh/`, [`README.md`](../../README.md), [`Makefile`](../../Makefile), [`tools/verify_project.py`](../../tools/verify_project.py)
 
 #### Context & Problem Statement
 The codebase originated under exploratory codenames (`PROJECT-CODENAME`, `k-mesh`, `k-meshshield`) distributed across disparate archives (`specs/archaeology/era-1-kmeshshield/`). This caused duplicate documentation trees, ambiguous provenance levels (P0–P5), and confusion over the canonical workspace path and project licensing.
@@ -89,12 +89,12 @@ The codebase originated under exploratory codenames (`PROJECT-CODENAME`, `k-mesh
 2. *Monorepo under `/Users/arpit/projects/k-mesh`:* Single canonical repository containing foundation docs, blueprint, core mathematical specs, wire contracts, kernel code, and daemons. (Accepted).
 
 #### Explicit Decision Taken
-The repository is formally consolidated under `/Users/arpit/projects/k-mesh` with the canonical project name **K-ARGUS** (Knowledge-Centric Autonomous Resilient Governance & Unified Security). All code and documentation adhere to the centralized operating contract in [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md). The license is maintained as proprietary and confidential pending formal release.
+The repository is formally consolidated under `/Users/arpit/projects/k-mesh` with the canonical project name **K-ARGUS** (Knowledge-Centric Autonomous Resilient Governance & Unified Security). All code and documentation adhere to the centralized operating contract in [`AGENTS.md`](../../AGENTS.md). The license is maintained as proprietary and confidential pending formal release.
 
 #### Effects & Changes Produced
 - Consolidated all specifications into `Docs/` and `specs/core-problems/`.
-- Created top-level [`README.md`](file:///Users/arpit/projects/k-mesh/README.md) and [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile).
-- Established the automated verification suite [`tools/verify_project.py`](file:///Users/arpit/projects/k-mesh/tools/verify_project.py).
+- Created top-level [`README.md`](../../README.md) and [`Makefile`](../../Makefile).
+- Established the automated verification suite [`tools/verify_project.py`](../../tools/verify_project.py).
 
 ---
 
@@ -104,7 +104,7 @@ The repository is formally consolidated under `/Users/arpit/projects/k-mesh` wit
 - **Date Taken:** 2026-08-26 (Identified in DOC-02), formalized 2026-10-09 in Decision Register
 - **Decision Owners:** Systems Architect, Security Lead
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-ASSESS-001`
-- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md), `specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md`
+- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](../foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/03_DECISION_REGISTER.md`](03_DECISION_REGISTER.md), `specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md`
 - **Target Files Affected:** `contracts/protobuf/kargus/v1/`, `services/kargus-assess/`, `deploy/seccomp/kargus-assess.json`
 
 #### Context & Problem Statement
@@ -147,7 +147,7 @@ Implementation consequences:
 - **Date Taken:** 2026-08-26 (DOC-02), locked 2026-10-09 (Blueprint)
 - **Decision Owners:** Kernel Systems Lead
 - **Related Requirements:** `REQ-BPF-001`, `REQ-BPF-002`
-- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md)
+- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](../foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md)
 - **Target Files Affected:** `kernel/bpf/include/kargus_bpf_common.h`, `kernel/bpf/src/kargus_lsm_exec.bpf.c`, `kernel/bpf/Makefile`
 
 #### Context & Problem Statement
@@ -178,7 +178,7 @@ The minimum supported platform is **Linux x86_64 >= 5.15 LTS** compiled with `CO
 - **Date Taken:** 2026-08-26 (DOC-06), finalized 2026-10-09
 - **Decision Owners:** Protocol Engineer
 - **Related Requirements:** `REQ-PROTO-001`, `REQ-PROTO-002`, `INV-E03`
-- **Related Documents:** [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/06_Evidence_Event_and_Protocol_Specification.md), [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md)
+- **Related Documents:** [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](../foundation/06_Evidence_Event_and_Protocol_Specification.md), [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](../core-problems/01_Problem_1_Evidence_Object_Semantics.md)
 - **Target Files Affected:** `contracts/protobuf/kargus/v1/*.proto`, `contracts/fixtures/*.json`
 
 #### Context & Problem Statement
@@ -221,7 +221,7 @@ V2 verifier, so authority and PEP upgrades must be coordinated.
 - **Date Taken:** 2026-08-26 (DOC-06), locked 2026-10-09
 - **Decision Owners:** Cryptographic Security Officer
 - **Related Requirements:** `REQ-ID-001`, `REQ-EVID-003`, `INV-E01`, `INV-E04`, `INV-AUTH-04`
-- **Related Documents:** [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/06_Evidence_Event_and_Protocol_Specification.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md)
+- **Related Documents:** [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](../foundation/06_Evidence_Event_and_Protocol_Specification.md), [`AGENTS.md`](../../AGENTS.md)
 - **Target Files Affected:** `crates/kargus-crypto`, `contracts/protobuf/kargus/v1/evidence.proto`, `SECURITY.md`
 
 #### Context & Problem Statement
@@ -256,7 +256,7 @@ Using weak, outdated, or custom cryptographic primitives introduces catastrophic
 - **Date Taken:** 2026-08-26 (DOC-02/06), updated 2026-10-09 in Repository Architecture
 - **Decision Owners:** Systems & Network Architect
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-PROTO-001`
-- **Related Documents:** [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md)
+- **Related Documents:** [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md)
 - **Target Files Affected:** `services/kargus-{obs,assess,auth,pep}`, `deploy/systemd/`
 
 #### Context & Problem Statement
@@ -293,7 +293,7 @@ Kernel-to-userspace uses `BPF_MAP_TYPE_RINGBUF`. Cross-node transport uses mutua
 - **Date Taken:** 2026-08-26 (DOC-02), operationalized 2026-10-09
 - **Decision Owners:** Security Architect
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-AUTH-001`
-- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md)
+- **Related Documents:** [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](../foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md), [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md)
 - **Target Files Affected:** `deploy/systemd/*.service`, `deploy/seccomp/kargus-assess.json`
 
 #### Context & Problem Statement
@@ -328,7 +328,7 @@ The runtime is partitioned across four OS processes:
 - **Date Taken:** 2026-08-26 (DOC-02/04), formalized 2026-10-09
 - **Decision Owners:** Storage & Database Engineer
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-PERF-001`
-- **Related Documents:** [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md)
+- **Related Documents:** [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md)
 - **Target Files Affected:** `services/kargus-pep/`, circular audit logs
 
 #### Context & Problem Statement
@@ -359,7 +359,7 @@ No external database is introduced for MVP-0, MVP-1, or MVP-2. Audit records ($O
 - **Date Taken:** 2026-08-26 (DOC-04/06), updated 2026-10-09
 - **Decision Owners:** Policy & Governance Lead
 - **Related Requirements:** `REQ-AUTH-001`, `REQ-FAIL-001`
-- **Related Documents:** [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md), [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
+- **Related Documents:** [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](../foundation/04_Security_Trust_Threat_and_Containment_Model.md), [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](../core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
 - **Target Files Affected:** `config/defaults/kargus-node.toml`, `crates/kargus-dag`
 
 #### Context & Problem Statement
@@ -390,7 +390,7 @@ All configuration and containment policies are defined declaratively in versione
 - **Date Taken:** 2026-10-09
 - **Decision Owners:** Systems Architecture Lead
 - **Related Requirements:** `REQ-BPF-001`, `REQ-REPRO-001`
-- **Related Documents:** [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md)
+- **Related Documents:** [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md)
 - **Target Files Affected:** `rust-toolchain.toml`, `testbed/linux-vm/`
 
 #### Context & Problem Statement
@@ -419,7 +419,7 @@ The initial supported hardware architecture is **Linux x86_64**. ARM64 (Graviton
 - **Date Taken:** 2026-10-09
 - **Decision Owners:** Quality & CI Lead
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-REPRO-001`
-- **Related Documents:** [`specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md)
+- **Related Documents:** [`specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md`](04_QUALITY_TESTING_DEBUGGING.md)
 - **Target Files Affected:** `testbed/netns/*.sh`, `tools/verify_project.py`
 
 #### Context & Problem Statement
@@ -453,7 +453,7 @@ Implemented a 3-tier testing model matching test layers L0 through L9:
 - **Date Taken:** 2026-10-08 (Problem 13), codified 2026-10-09
 - **Decision Owners:** Lead Research Scientist
 - **Related Requirements:** `REQ-REPRO-001`, `REQ-REPRO-002`
-- **Related Documents:** [`specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md), `tools/p13_recorder/`
+- **Related Documents:** [`specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md`](../core-problems/13_Problem_13_Empirical_Research_Evaluation.md), `tools/p13_recorder/`
 - **Target Files Affected:** `tools/p13_recorder/p13_recorder.py`, `.gitignore`
 
 #### Context & Problem Statement
@@ -470,7 +470,7 @@ Empirical research campaigns (P10 adversarial trials, P11 network partitions, P1
 3. *Immutable local artifact quarantine with BLAKE3 manifests and sealed records:* (Accepted).
 
 #### Explicit Decision Taken
-Raw research artifacts are quarantined in local immutable directories (`artifacts/raw/`) outside Git tracking. Every trial is sealed via [`tools/p13_recorder/`](file:///Users/arpit/projects/k-mesh/tools/p13_recorder/) which computes BLAKE3 hashes over all inputs, configurations, and outputs, generating a signed DSSE execution record committed to `research/claims/`.
+Raw research artifacts are quarantined in local immutable directories (`artifacts/raw/`) outside Git tracking. Every trial is sealed via [`tools/p13_recorder/`](../../tools/p13_recorder) which computes BLAKE3 hashes over all inputs, configurations, and outputs, generating a signed DSSE execution record committed to `research/claims/`.
 
 #### Effects & Changes Produced
 - Added `artifacts/` to `.gitignore`.
@@ -485,7 +485,7 @@ Raw research artifacts are quarantined in local immutable directories (`artifact
 - **Date Taken:** 2026-08-26 (DOC-00), finalized 2026-10-09
 - **Decision Owners:** Supply Chain Security Lead
 - **Related Requirements:** `REQ-REPRO-001`, `REQ-OPS-001`
-- **Related Documents:** [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md), [`SECURITY.md`](file:///Users/arpit/projects/k-mesh/SECURITY.md)
+- **Related Documents:** [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](../foundation/00_Project_Ownership_Provenance_and_Authorship.md), [`SECURITY.md`](../../SECURITY.md)
 - **Target Files Affected:** `Cargo.lock`, `Makefile`, `SECURITY.md`, `.editorconfig`
 
 #### Context & Problem Statement
@@ -505,7 +505,7 @@ All Cargo dependencies are strictly locked in `Cargo.lock`. Third-party licenses
 
 #### Effects & Changes Produced
 - Created `Cargo.lock` and `.editorconfig`.
-- Added `vendor` target to [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile).
+- Added `vendor` target to [`Makefile`](../../Makefile).
 - Added `SECURITY.md` defining supply chain disclosure policies.
 
 ---
@@ -516,7 +516,7 @@ All Cargo dependencies are strictly locked in `Cargo.lock`. Third-party licenses
 - **Date Taken:** 2026-10-09
 - **Decision Owners:** Principal Systems Architect
 - **Related Requirements:** `REQ-ARCH-001`, `REQ-ARCH-002`
-- **Related Documents:** [`specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
+- **Related Documents:** [`specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](../core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
 - **Target Files Affected:** `crates/kargus-dag/`, `services/kargus-drift/`, `02_REPOSITORY_ARCHITECTURE.md`
 
 #### Context & Problem Statement
@@ -552,7 +552,7 @@ K-ARGUS adopts a Declarative Security State Model:
 - **Date Taken:** 2026-10-09
 - **Decision Owners:** In-Kernel Datapath Architect
 - **Related Requirements:** `REQ-BPF-001`, `REQ-PERF-001`
-- **Related Documents:** [`specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md)
+- **Related Documents:** [`specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md)
 - **Target Files Affected:** `kernel/bpf/src/kargus_lsm_exec.bpf.c`, `kernel/bpf/include/kargus_bpf_common.h`
 
 #### Context & Problem Statement
@@ -584,7 +584,7 @@ Adopted a sidecar-free node daemon architecture (`kargus-node`) with direct Linu
 - **Date Taken:** 2026-10-09
 - **Decision Owners:** Security Officer & Repository Architect
 - **Related Requirements:** `REQ-OPS-001`, `REQ-REPRO-001`
-- **Related Documents:** [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md), [`SECURITY.md`](file:///Users/arpit/projects/k-mesh/SECURITY.md)
+- **Related Documents:** [`AGENTS.md`](../../AGENTS.md), [`SECURITY.md`](../../SECURITY.md)
 - **Target Files Affected:** `tools/verify_project.py`, `SECURITY.md`, `AGENTS.md`
 
 #### Context & Problem Statement
@@ -605,9 +605,9 @@ Commercial developer tools and CI actions frequently embed third-party analytics
 3. **Automated Verification:** The automated verification suite (`tools/verify_project.py`) scans all repository files for forbidden patterns and fails if any beacon or private credential is found.
 
 #### Effects & Changes Produced
-- Integrated `verify_confidentiality_and_quarantine()` into [`tools/verify_project.py`](file:///Users/arpit/projects/k-mesh/tools/verify_project.py).
-- Created [`SECURITY.md`](file:///Users/arpit/projects/k-mesh/SECURITY.md) detailing confidentiality policy.
-- Added Section 0.1 to [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md).
+- Integrated `verify_confidentiality_and_quarantine()` into [`tools/verify_project.py`](../../tools/verify_project.py).
+- Created [`SECURITY.md`](../../SECURITY.md) detailing confidentiality policy.
+- Added Section 0.1 to [`AGENTS.md`](../../AGENTS.md).
 
 ---
 
@@ -617,7 +617,7 @@ Commercial developer tools and CI actions frequently embed third-party analytics
 - **Date Taken:** 2026-10-08 (Process Linking Report), codified 2026-10-09
 - **Decision Owners:** Kernel Systems Lead
 - **Related Requirements:** `REQ-BPF-001`, `REQ-EVID-001`
-- **Related Documents:** [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md), [`kernel/bpf/include/kargus_process_anchor.h`](file:///Users/arpit/projects/k-mesh/kernel/bpf/include/kargus_process_anchor.h)
+- **Related Documents:** [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](../foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md), [`kernel/bpf/include/kargus_process_anchor.h`](../../kernel/bpf/include/kargus_process_anchor.h)
 - **Target Files Affected:** `kernel/bpf/include/kargus_process_anchor.h`, `contracts/protobuf/kargus/v1/common.proto`
 
 #### Context & Problem Statement
@@ -649,7 +649,7 @@ Kernel hooks extract these fields directly from `task_struct`. The tuple is hash
 - **Date Taken:** 2026-10-08 (Problem 2 v2.1 Freeze; Amended 2026-10-28)
 - **Decision Owners:** Mathematical Modeling Lead
 - **Related Requirements:** `REQ-ASSESS-001`, `INV-IND-01` through `INV-IND-11`
-- **Related Documents:** [`specs/core-problems/02_Problem_2_Independence_Definition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/05_Evidence_Independence_Formal_Model.md)
+- **Related Documents:** [`specs/core-problems/02_Problem_2_Independence_Definition.md`](../core-problems/02_Problem_2_Independence_Definition.md), [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](../foundation/05_Evidence_Independence_Formal_Model.md)
 - **Target Files Affected:** `specs/core-problems/02_Problem_2...`, `services/kargus-assess`, `specs/engineering-blueprint/03_DECISION_REGISTER.md`
 
 #### Context & Problem Statement
@@ -698,7 +698,7 @@ Adopted the Authoritative Scoped Semantic Redundancy Model. Independence is eval
 - **Date Taken:** 2026-10-08 (Problem 6 v1.0 Freeze)
 - **Decision Owners:** Distributed Systems Architect
 - **Related Requirements:** `REQ-FAIL-001`, `REQ-ARCH-002`
-- **Related Documents:** [`specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md)
+- **Related Documents:** [`specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md`](../core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md)
 - **Target Files Affected:** `specs/core-problems/06_Problem_6...`, CRDT state lattices
 
 #### Context & Problem Statement
@@ -730,7 +730,7 @@ State reconstruction uses a paraconsistent lattice join operator $\sqcup$. Contr
 - **Date Taken:** 2026-08-26 (DOC-02), formalized 2026-10-08 in Problem 7 Master Spec
 - **Decision Owners:** Security Governance Officer
 - **Related Requirements:** `REQ-ENF-001`, `REQ-ENF-002`, `INV-AUTH-05`
-- **Related Documents:** [`specs/core-problems/07_Problem_7_Master_Specification.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_Master_Specification.md), [`specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md)
+- **Related Documents:** [`specs/core-problems/07_Problem_7_Master_Specification.md`](../core-problems/07_Problem_7_Master_Specification.md), [`specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md`](../core-problems/05_Problem_5_Capability_Bounded_Authorization.md)
 - **Target Files Affected:** `contracts/protobuf/kargus/v1/audit.proto`, `deploy/systemd/kargus-pep.service`
 
 #### Context & Problem Statement
@@ -763,7 +763,7 @@ The target PEP independently revalidates: (1) cryptographic signature, (2) lease
 - **Date Taken:** 2026-08-26 (Transition from Era 1 v1 to Era 2 v2)
 - **Decision Owners:** Core Architecture & Formal Review Board
 - **Related Requirements:** `REQ-ASSESS-001`, `REQ-FAIL-001`, Threat Class `T3`, `T6`
-- **Related Documents:** [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md), [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md), Validation Reviews `VAL-01` to `VAL-06`
+- **Related Documents:** [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](../archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md), [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](../archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md), Validation Reviews `VAL-01` to `VAL-06`
 - **Target Files Affected:** `Docs/01_Project_Foundation...`, `Docs/05_Evidence...`, `specs/core-problems/02_Problem_2...`
 
 #### Context & Problem Statement
@@ -794,7 +794,7 @@ Majority quorum voting is permanently rejected and banned as an assessment or co
 - **Date Taken:** 2026-08-26 / 2026-10-08 (Era 3 ARGUS Paradigm Shift)
 - **Decision Owners:** Principal Intelligence Architect
 - **Related Requirements:** `REQ-ARCH-002`, `REQ-ASSESS-001`
-- **Related Documents:** [`specs/archaeology/era-3-argus-vision/01_ARGUS_Foundational_System_Specification.md`](file:///Users/arpit/projects/k-mesh/v3%20doc/01_ARGUS_Foundational_System_Specification.md), [`specs/archaeology/era-3-argus-vision/02_ARGUS_Generalized_System_Intelligence.md`](file:///Users/arpit/projects/k-mesh/v3%20doc/02_ARGUS_Generalized_System_Intelligence.md), [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md)
+- **Related Documents:** [`specs/archaeology/era-3-argus-vision/01_ARGUS_Foundational_System_Specification.md`](../../v3%20doc/01_ARGUS_Foundational_System_Specification.md), [`specs/archaeology/era-3-argus-vision/02_ARGUS_Generalized_System_Intelligence.md`](../../v3%20doc/02_ARGUS_Generalized_System_Intelligence.md), [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](../archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md)
 - **Target Files Affected:** `specs/archaeology/era-3-argus-vision/*`, `crates/kargus-dag/`, `specs/archaeology/synthesis-dossiers/HYPOTHETICAL_UNIFIED_PROJECT_BLUEPRINT.md`
 
 #### Context & Problem Statement
@@ -825,7 +825,7 @@ K-ARGUS is designed around system state and relationships, not around security a
 - **Date Taken:** 2026-10-08 (Problem 4 and SPEC-OP-01 Operational Freeze)
 - **Decision Owners:** Mathematical Modeling & Control Lead
 - **Related Requirements:** `REQ-ASSESS-001`, `REQ-ENF-001`, `P4-S01` through `P4-D11`
-- **Related Documents:** [`specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md), [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md)
+- **Related Documents:** [`specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md`](../core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md), [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](../foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md)
 - **Target Files Affected:** `specs/core-problems/04_Problem_4...`, `contracts/protobuf/kargus/v1/proposal.proto`
 
 #### Context & Problem Statement
@@ -858,7 +858,7 @@ Only actions that satisfy the multi-objective Pareto constraint (sufficient risk
 - **Date Taken:** 2026-08-26 (DOC-04 E0–E5 Tiers), operationalized 2026-10-08 in SPEC-OP-01
 - **Decision Owners:** Kernel & Containment Architect
 - **Related Requirements:** `REQ-ENF-001`, `REQ-FAIL-001`, `INV-AUTH-05`
-- **Related Documents:** [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md), [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md)
+- **Related Documents:** [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](../foundation/04_Security_Trust_Threat_and_Containment_Model.md), [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](../foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md)
 - **Target Files Affected:** `deploy/systemd/kargus-pep.service`, `contracts/protobuf/kargus/v1/capability.proto`
 
 #### Context & Problem Statement
@@ -889,7 +889,7 @@ Autonomous containment actions default strictly to **Tier E1: Reversible Kernel 
 - **Date Taken:** 2026-10-08 (SPEC-OP-01 Process Linking Architecture)
 - **Decision Owners:** In-Kernel Security Datapath Lead
 - **Related Requirements:** `REQ-BPF-001`, `REQ-BPF-002`
-- **Related Documents:** [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md), [`kernel/bpf/src/kargus_lsm_exec.bpf.c`](file:///Users/arpit/projects/k-mesh/kernel/bpf/src/kargus_lsm_exec.bpf.c)
+- **Related Documents:** [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](../foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md), [`kernel/bpf/src/kargus_lsm_exec.bpf.c`](../../kernel/bpf/src/kargus_lsm_exec.bpf.c)
 - **Target Files Affected:** `kernel/bpf/src/kargus_lsm_exec.bpf.c`, `kernel/bpf/include/kargus_process_anchor.h`
 
 #### Context & Problem Statement
@@ -923,7 +923,7 @@ Detection is transition-centric, not binary-centric. The eBPF hook inspects the 
 - **Date Taken:** 2026-10-08 (Problem 8 Mathematical Specification Freeze)
 - **Decision Owners:** Game Theory & Adaptive Control Lead
 - **Related Requirements:** `REQ-AUTH-001`, `REQ-FAIL-001`, `P8-I00` to `P8-I10`
-- **Related Documents:** [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
+- **Related Documents:** [`specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](../core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md)
 - **Target Files Affected:** `specs/core-problems/08_Problem_8...`, `crates/kargus-dag/`
 
 #### Context & Problem Statement
@@ -958,7 +958,7 @@ Dynamic policy adaptation is governed by the formal Stackelberg game model:
 - **Date Taken:** 2026-10-31
 - **Decision Owners:** System Architecture & Performance Owners
 - **Related Requirements:** P12 (B0–B4), `G-PERF`, ADR-0007, ADR-0008
-- **Related Documents:** [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md), [`specs/core-problems/12_Problem_12_Performance_and_Scalability.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/12_Problem_12_Performance_and_Scalability.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md)
+- **Related Documents:** [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md), [`specs/core-problems/12_Problem_12_Performance_and_Scalability.md`](../core-problems/12_Problem_12_Performance_and_Scalability.md), [`AGENTS.md`](../../AGENTS.md)
 - **Target Files Affected:** Performance and resource-budget documentation; systemd resource settings are recorded as inspected and are not changed by this decision.
 
 #### Context & Problem Statement
@@ -1010,58 +1010,58 @@ This matrix provides complete traceability across every major directory and file
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`README.md`](file:///Users/arpit/projects/k-mesh/README.md) | ADR-0001, ADR-0007, ADR-0015 | 2026-10-09 | Provide clean entry point, architectural diagrams, build steps, and boundary explanations. | Consolidate K-ARGUS architecture, 4-zone topology, quick start commands. | Eliminates onboarding ambiguity; links directly to blueprints. |
-| [`Makefile`](file:///Users/arpit/projects/k-mesh/Makefile) | ADR-0001, ADR-0011, ADR-0016 | 2026-10-09 | Provide single unprivileged developer command facade across macOS and Linux. | Targets: `verify`, `test`, `bpf`, `lint`, `clean`, `vendor`. | Standardizes test and verification workflows across developer machines. |
-| [`rust-toolchain.toml`](file:///Users/arpit/projects/k-mesh/rust-toolchain.toml) | ADR-0003, ADR-0010 | 2026-10-09 | Pin exact Rust compiler and target architecture to prevent toolchain drift. | Channel pinned to `1.78.0`, target `x86_64-unknown-linux-gnu`, clippy & rustfmt enabled. | Guarantees bit-for-bit reproducible builds in CI and VM testbeds. |
-| [`.editorconfig`](file:///Users/arpit/projects/k-mesh/.editorconfig) | ADR-0004, ADR-0013 | 2026-10-09 | Prevent git whitespace diffs, carriage return contamination, and encoding drift. | Enforce 4-space indentation, LF line endings, UTF-8 charset across all text files. | Prevents serialization byte mismatches caused by line ending drift. |
-| [`CONTRIBUTING.md`](file:///Users/arpit/projects/k-mesh/CONTRIBUTING.md) | ADR-0001, ADR-0016 | 2026-10-09 | Enforce developer and AI agent operating contract across all contributions. | Mandatory start-of-task verification, invariant non-regression rule, zero telemetry. | Prevents unverified commits and unauthorized external dependencies. |
-| [`SECURITY.md`](file:///Users/arpit/projects/k-mesh/SECURITY.md) | ADR-0005, ADR-0016 | 2026-10-09 | Establish zero-telemetry disclosure policy, key custody, and vulnerability reporting. | Private disclosure email, zero phone-home policy, secret quarantine standards. | Establishes formal security posture and responsible disclosure channel. |
+| [`README.md`](../../README.md) | ADR-0001, ADR-0007, ADR-0015 | 2026-10-09 | Provide clean entry point, architectural diagrams, build steps, and boundary explanations. | Consolidate K-ARGUS architecture, 4-zone topology, quick start commands. | Eliminates onboarding ambiguity; links directly to blueprints. |
+| [`Makefile`](../../Makefile) | ADR-0001, ADR-0011, ADR-0016 | 2026-10-09 | Provide single unprivileged developer command facade across macOS and Linux. | Targets: `verify`, `test`, `bpf`, `lint`, `clean`, `vendor`. | Standardizes test and verification workflows across developer machines. |
+| [`rust-toolchain.toml`](../../rust-toolchain.toml) | ADR-0003, ADR-0010 | 2026-10-09 | Pin exact Rust compiler and target architecture to prevent toolchain drift. | Channel pinned to `1.78.0`, target `x86_64-unknown-linux-gnu`, clippy & rustfmt enabled. | Guarantees bit-for-bit reproducible builds in CI and VM testbeds. |
+| [`.editorconfig`](../../.editorconfig) | ADR-0004, ADR-0013 | 2026-10-09 | Prevent git whitespace diffs, carriage return contamination, and encoding drift. | Enforce 4-space indentation, LF line endings, UTF-8 charset across all text files. | Prevents serialization byte mismatches caused by line ending drift. |
+| [`CONTRIBUTING.md`](../../CONTRIBUTING.md) | ADR-0001, ADR-0016 | 2026-10-09 | Enforce developer and AI agent operating contract across all contributions. | Mandatory start-of-task verification, invariant non-regression rule, zero telemetry. | Prevents unverified commits and unauthorized external dependencies. |
+| [`SECURITY.md`](../../SECURITY.md) | ADR-0005, ADR-0016 | 2026-10-09 | Establish zero-telemetry disclosure policy, key custody, and vulnerability reporting. | Private disclosure email, zero phone-home policy, secret quarantine standards. | Establishes formal security posture and responsible disclosure channel. |
 
 ### 4.2 Foundational Document Suite (`Docs/`)
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md) | ADR-0001, ADR-0013 | 2026-08-26 | Establish IP provenance levels (P0–P5), authorship integrity, and source contracts. | Provenance tracking, component identifiers, licensing restrictions. | Provides legal and technical basis for project ownership and attribution. |
-| [`specs/foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md) | ADR-0001, ADR-0021 | 2026-08-26 | Define the core problem: automated containment under untrusted evidence without self-inflicted downtime. | 8-stage pipeline, compromise tiers C0–C6, research questions RQ-01..15, hypotheses H1..8. | Locks scope to V2+V3 synthesis; establishes the foundational problem statement. |
-| [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md) | ADR-0002, ADR-0007, ADR-0020 | 2026-08-26 | Prevent single-component compromise from granting actuation authority. | 4-Zone trust boundaries (Zones 0–3), process isolation, target PEP revalidation $\Phi_{\text{admit}}$. | Mandates non-transitive failure domains and target-side admission checking. |
-| [`specs/foundation/03_Implementation_Roadmap_Validation_Research_and_Enhancements_v2.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/03_Implementation_Roadmap_Validation_Research_and_Enhancements_v2.md) | ADR-0003, ADR-0011 | 2026-08-26 | Bridge theoretical specifications with vertical-slice engineering and attack validation. | Phases P0–P14, 16 attack scenarios (ATK-01..16), baselines B0–B3 vs T1. | Governs execution ordering and empirical validation progression. |
-| [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md) | ADR-0009, ADR-0024 | 2026-08-26 | Define the adversarial threat model and prevent destructive containment overreach. | Threat classes T1–T11, security properties P1–P14, containment tiers E0–E5. | Formalizes containment hierarchy and fail-closed security properties. |
-| [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/05_Evidence_Independence_Formal_Model.md) | ADR-0018, ADR-0021 | 2026-08-26 | Solve Sybil alert flooding and correlated sensor defect manipulation. | Pairwise dependence $d(E_i,E_j)$, graph clustering, Kish sample size $N_{\text{eff}}$, fusion. | Replaces quorum voting with mathematical independence algebra. |
-| [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/06_Evidence_Event_and_Protocol_Specification.md) | ADR-0004, ADR-0005 | 2026-08-26 | Prevent wire format malleability, parser desync, and replay attacks. | Typed object contracts, DSSE envelope schemas, monotonic freshness nonces. | Governs all wire formats and cryptographic signing protocols. |
-| [`specs/foundation/DOCS_INDEX.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/DOCS_INDEX.md) | ADR-0001 | 2026-08-26 | Maintain master documentation index and provenance crosswalk. | Document hierarchy, active vs superseded status mapping, invariant ledger. | Guarantees clear precedence across documentation versions. |
-| [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md) | ADR-0017, ADR-0024, ADR-0025 | 2026-10-08 | Eliminate PID rollover TOCTOU races, LOLBins evasions, and cascade containment faults. | 5-tuple process anchor, Formulas M-01 to M-13, fluid queues, fault post-mortems. | Canonical specification for in-kernel process binding and operational reliability. |
+| [`specs/foundation/00_Project_Ownership_Provenance_and_Authorship.md`](../foundation/00_Project_Ownership_Provenance_and_Authorship.md) | ADR-0001, ADR-0013 | 2026-08-26 | Establish IP provenance levels (P0–P5), authorship integrity, and source contracts. | Provenance tracking, component identifiers, licensing restrictions. | Provides legal and technical basis for project ownership and attribution. |
+| [`specs/foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md`](../foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md) | ADR-0001, ADR-0021 | 2026-08-26 | Define the core problem: automated containment under untrusted evidence without self-inflicted downtime. | 8-stage pipeline, compromise tiers C0–C6, research questions RQ-01..15, hypotheses H1..8. | Locks scope to V2+V3 synthesis; establishes the foundational problem statement. |
+| [`specs/foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md`](../foundation/02_System_Architecture_Trust_Model_and_Technical_Design_v2.md) | ADR-0002, ADR-0007, ADR-0020 | 2026-08-26 | Prevent single-component compromise from granting actuation authority. | 4-Zone trust boundaries (Zones 0–3), process isolation, target PEP revalidation $\Phi_{\text{admit}}$. | Mandates non-transitive failure domains and target-side admission checking. |
+| [`specs/foundation/03_Implementation_Roadmap_Validation_Research_and_Enhancements_v2.md`](../foundation/03_Implementation_Roadmap_Validation_Research_and_Enhancements_v2.md) | ADR-0003, ADR-0011 | 2026-08-26 | Bridge theoretical specifications with vertical-slice engineering and attack validation. | Phases P0–P14, 16 attack scenarios (ATK-01..16), baselines B0–B3 vs T1. | Governs execution ordering and empirical validation progression. |
+| [`specs/foundation/04_Security_Trust_Threat_and_Containment_Model.md`](../foundation/04_Security_Trust_Threat_and_Containment_Model.md) | ADR-0009, ADR-0024 | 2026-08-26 | Define the adversarial threat model and prevent destructive containment overreach. | Threat classes T1–T11, security properties P1–P14, containment tiers E0–E5. | Formalizes containment hierarchy and fail-closed security properties. |
+| [`specs/foundation/05_Evidence_Independence_Formal_Model.md`](../foundation/05_Evidence_Independence_Formal_Model.md) | ADR-0018, ADR-0021 | 2026-08-26 | Solve Sybil alert flooding and correlated sensor defect manipulation. | Pairwise dependence $d(E_i,E_j)$, graph clustering, Kish sample size $N_{\text{eff}}$, fusion. | Replaces quorum voting with mathematical independence algebra. |
+| [`specs/foundation/06_Evidence_Event_and_Protocol_Specification.md`](../foundation/06_Evidence_Event_and_Protocol_Specification.md) | ADR-0004, ADR-0005 | 2026-08-26 | Prevent wire format malleability, parser desync, and replay attacks. | Typed object contracts, DSSE envelope schemas, monotonic freshness nonces. | Governs all wire formats and cryptographic signing protocols. |
+| [`specs/foundation/DOCS_INDEX.md`](../foundation/DOCS_INDEX.md) | ADR-0001 | 2026-08-26 | Maintain master documentation index and provenance crosswalk. | Document hierarchy, active vs superseded status mapping, invariant ledger. | Guarantees clear precedence across documentation versions. |
+| [`specs/foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md`](../foundation/PROCESS_LINKING_PREDICTION_PIPELINE_AND_OPERATIONAL_FAULT_REPORT.md) | ADR-0017, ADR-0024, ADR-0025 | 2026-10-08 | Eliminate PID rollover TOCTOU races, LOLBins evasions, and cascade containment faults. | 5-tuple process anchor, Formulas M-01 to M-13, fluid queues, fault post-mortems. | Canonical specification for in-kernel process binding and operational reliability. |
 
 ### 4.3 Engineering Blueprint Specifications (`specs/engineering-blueprint/`)
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) | ADR-0001, ADR-0003, ADR-0010 | 2026-10-09 | Structure engineering execution into disciplined increments without skipping steps. | 4 maturity increments, 18 phases (ENG-00..17), 97 batches, 10 exit gates. | Prevents premature implementation of downstream distributed algorithms. |
-| [`02_REPOSITORY_ARCHITECTURE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md) | ADR-0006, ADR-0007, ADR-0015 | 2026-10-09 | Define production filesystem tree, crate boundaries, and OS sandboxing. | 12 workspace crates, 4-zone OS isolation, dropped Linux capabilities, seccomp. | Enforces zero heap allocation on hot datapaths and inward crate dependencies. |
-| [`03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md) | All ADRs (0001–0027) | 2026-10-31 | Prevent architecture ambiguity from being settled accidentally in code. | 27 ADRs, lifecycle states, change-control policy, file-by-file traceability matrix. | Authoritative repository decision ledger and historical rationale anchor. |
-| [`04_QUALITY_TESTING_DEBUGGING.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md) | ADR-0011 | 2026-10-09 | Establish tiered testing, fault injection harnesses, and debugging workflows. | Test layers L0–L9, evidence levels E1–E5, negative matrix, structured logging. | Mandates positive and negative test coverage before promoting phases. |
-| [`05_TRACEABILITY_AND_DONE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/05_TRACEABILITY_AND_DONE.md) | ADR-0001, ADR-0012 | 2026-10-09 | Enforce Definition of Done and map requirements to formal research claims. | Requirements matrix `REQ-*`, research claim ledger $CL-P10/11/12/13$, audit rules. | Ensures claims are strictly backed by empirical execution artifacts. |
-| [`06_INITIAL_BACKLOG.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/06_INITIAL_BACKLOG.md) | ADR-0001, ADR-0003 | 2026-10-09 | Define concrete batch tasks from first git commit to first live kernel event. | Concrete batch breakdowns for Phase ENG-00 and ENG-01. | Guides developer execution on immediate foundation deliverables. |
-| [`07_CANONICAL_DOCUMENT_MAPPING.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/07_CANONICAL_DOCUMENT_MAPPING.md) | ADR-0002, ADR-0014, ADR-0015 | 2026-10-09 | Reconcile historical document conflicts without rewriting underlying intent. | Precedence rules, reconciliation items R-01 to R-08 (C++ vs Rust, DAG, LSM). | Keeps documentation consistent across developmental eras. |
-| [`08_REPO_WORKFLOW_AND_RELEASE.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/08_REPO_WORKFLOW_AND_RELEASE.md) | ADR-0011, ADR-0013 | 2026-10-09 | Establish CI/CD pipelines, branch protection, and release governance. | Branching strategy, automated PR gates, semantic versioning, SBOM generation. | Automates continuous quality control and prevents regression merges. |
-| [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md) | ADR-0014, ADR-0015 | 2026-10-09 | Incorporate world-class benchmarks (Terraform, Cilium, SPIFFE) into architecture. | Declarative DAG engine ($G_\pi, G_I, G_A$), eBPF LSM fast paths, drift detection. | Lifts system architecture to enterprise and research standard. |
+| [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md) | ADR-0001, ADR-0003, ADR-0010 | 2026-10-09 | Structure engineering execution into disciplined increments without skipping steps. | 4 maturity increments, 18 phases (ENG-00..17), 97 batches, 10 exit gates. | Prevents premature implementation of downstream distributed algorithms. |
+| [`02_REPOSITORY_ARCHITECTURE.md`](02_REPOSITORY_ARCHITECTURE.md) | ADR-0006, ADR-0007, ADR-0015 | 2026-10-09 | Define production filesystem tree, crate boundaries, and OS sandboxing. | 12 workspace crates, 4-zone OS isolation, dropped Linux capabilities, seccomp. | Enforces zero heap allocation on hot datapaths and inward crate dependencies. |
+| [`03_DECISION_REGISTER.md`](03_DECISION_REGISTER.md) | All ADRs (0001–0027) | 2026-10-31 | Prevent architecture ambiguity from being settled accidentally in code. | 27 ADRs, lifecycle states, change-control policy, file-by-file traceability matrix. | Authoritative repository decision ledger and historical rationale anchor. |
+| [`04_QUALITY_TESTING_DEBUGGING.md`](04_QUALITY_TESTING_DEBUGGING.md) | ADR-0011 | 2026-10-09 | Establish tiered testing, fault injection harnesses, and debugging workflows. | Test layers L0–L9, evidence levels E1–E5, negative matrix, structured logging. | Mandates positive and negative test coverage before promoting phases. |
+| [`05_TRACEABILITY_AND_DONE.md`](05_TRACEABILITY_AND_DONE.md) | ADR-0001, ADR-0012 | 2026-10-09 | Enforce Definition of Done and map requirements to formal research claims. | Requirements matrix `REQ-*`, research claim ledger $CL-P10/11/12/13$, audit rules. | Ensures claims are strictly backed by empirical execution artifacts. |
+| [`06_INITIAL_BACKLOG.md`](06_INITIAL_BACKLOG.md) | ADR-0001, ADR-0003 | 2026-10-09 | Define concrete batch tasks from first git commit to first live kernel event. | Concrete batch breakdowns for Phase ENG-00 and ENG-01. | Guides developer execution on immediate foundation deliverables. |
+| [`07_CANONICAL_DOCUMENT_MAPPING.md`](07_CANONICAL_DOCUMENT_MAPPING.md) | ADR-0002, ADR-0014, ADR-0015 | 2026-10-09 | Reconcile historical document conflicts without rewriting underlying intent. | Precedence rules, reconciliation items R-01 to R-08 (C++ vs Rust, DAG, LSM). | Keeps documentation consistent across developmental eras. |
+| [`08_REPO_WORKFLOW_AND_RELEASE.md`](08_REPO_WORKFLOW_AND_RELEASE.md) | ADR-0011, ADR-0013 | 2026-10-09 | Establish CI/CD pipelines, branch protection, and release governance. | Branching strategy, automated PR gates, semantic versioning, SBOM generation. | Automates continuous quality control and prevents regression merges. |
+| [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md) | ADR-0014, ADR-0015 | 2026-10-09 | Incorporate world-class benchmarks (Terraform, Cilium, SPIFFE) into architecture. | Declarative DAG engine ($G_\pi, G_I, G_A$), eBPF LSM fast paths, drift detection. | Lifts system architecture to enterprise and research standard. |
 
 ### 4.4 Mathematical Invariant Specifications (`specs/core-problems/`)
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`01_Problem_1_Evidence_Object_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md) | ADR-0004, ADR-0005 | 2026-10-08 | Prevent evidence tampering, parser desync, and identity ambiguity. | 7-stage lifecycle ($O_0 \to O_6$), DSSE envelopes, deterministic bytes. | Invariants `INV-E01` to `INV-E07` verified. |
-| [`02_Problem_2_Independence_Definition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md) | ADR-0018, ADR-0021 | 2026-10-08 | Prevent Sybil alert flooding and non-PSD correlation distortions. | Authoritative Hybrid Model, Noisy-OR coupling, Higham rejection. | Invariants `INV-IND-01` to `INV-IND-11` verified. |
-| [`03_Problem_3_Dependency_Metric_Projection.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md) | ADR-0018 | 2026-10-08 | Prevent metric distortion during evidence space dimension reduction. | Metric projection, Frobenius norm bounds, anti-collusion distance. | Invariants `INV-PROJ-01` to `INV-PROJ-18` verified. |
-| [`04_Problem_4_Counterfactual_Action_Evaluation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md) | ADR-0023 | 2026-10-08 | Prevent self-inflicted cascading outages during automated containment. | Pearl's $do(A)$ graph surgery, Consequence Certificates ($CC_A$), Pareto bounds. | 187 formal invariants (`P4-S01`..`P4-D11`, `P4.1-I01`..`P4.4-I20`) verified. |
-| [`05_Problem_5_Capability_Bounded_Authorization.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md) | ADR-0020, ADR-0024 | 2026-10-08 | Eliminate ambient authority and prevent unauthorized high-impact actuation. | Cryptographic capabilities ($O_5$), lease times ($\le 10\text{s}$), monotonic nonces. | 139 formal invariants (`INV-AUTH-01..25`, `P5.1-A`..`P5.8-P`) verified. |
-| [`06_Problem_6_Distributed_Security_State_Reconstruction.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) | ADR-0019 | 2026-10-08 | Eliminate Last-Write-Wins alert erasure and model conflicting evidence. | Paraconsistent join ($\sqcup$), conflict mass, 4-plane state ontology. | 158 formal invariants (`P6.1-01`..`P6.9-18`) verified. |
-| [`07_Problem_7_End_to_End_Safety_Composition.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_End_to_End_Safety_Composition.md) & [Master Spec](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_Master_Specification.md) | ADR-0020 | 2026-10-08 | Prove whole-system safety under single-component adversarial compromise. | Grand Safety Composition Lemma 7.2-A, absolute target sovereignty $\Phi_{\text{admit}}$. | 170 + 18 master invariants verified. |
-| [`08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md) | ADR-0026 | 2026-10-08 | Prevent strategic adversaries from forcing defensive policy flapping and DoS. | Stackelberg game model, switching budget, minimum dwell time $\tau_{\text{dwell}}$. | 177 formal invariants (`P8-I00`..`P8-I10`, `P8.2-I01`..`P8.9-I25`) verified. |
-| [`09_Problem_9_Cross_Problem_Global_Security_Semantics.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/09_Problem_9_Cross_Problem_Global_Security_Semantics.md) | All ADRs | 2026-10-08 | Guarantee unified mathematical closure across all core problem specifications. | 20 Global Cross-Problem Invariants (`P9-I01` to `P9-I20`), Grand Invariant $\mathcal{G}_{\text{safety}}$. | 174 formal invariants verified. |
-| [`10_Problem_10_Adversarial_Component_Testing.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md) | ADR-0011 | 2026-10-08 | Validate system resilience under active attacks across threat classes T1–T11. | 63 adversarial test modules, 20 formal invariants (`INV-P10-01..15`, `INV-ADP-01..05`). | Comprehensive adversarial attack validation harness. |
-| [`11_Problem_11_Failure_and_Partition_Testing.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md) | ADR-0009, ADR-0019 | 2026-10-08 | Validate fail-closed safety and partition resilience during network splits. | 44 chaos failure modules, 12 invariants (`INV-P11-01..12`), `SAFE_HOLD` ($E_0$). | Guarantees zero destructive actions executed during network partitions. |
-| [`12_Problem_12_Performance_and_Scalability.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/12_Problem_12_Performance_and_Scalability.md) | ADR-0003, ADR-0015 | 2026-10-08 | Validate that security invariants are maintained within strict latency/RAM budgets. | 32 performance benchmark modules, baseline ladder B0–B4, $\le 10\text{ms}$ latency budget. | Guarantees $\le 32\text{ MB}$ memory footprint and sub-microsecond kernel hook datapath. |
-| [`13_Problem_13_Empirical_Research_Evaluation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md) | ADR-0012, ADR-0016 | 2026-10-08 | Enforce scientific publication rigor and artifact evaluation standards. | 42 research modules, Gates 1–5, USENIX reproducibility checklist, $Evidence \subseteq Claim$. | Authoritative research validation protocol and claim ledger. |
+| [`01_Problem_1_Evidence_Object_Semantics.md`](../core-problems/01_Problem_1_Evidence_Object_Semantics.md) | ADR-0004, ADR-0005 | 2026-10-08 | Prevent evidence tampering, parser desync, and identity ambiguity. | 7-stage lifecycle ($O_0 \to O_6$), DSSE envelopes, deterministic bytes. | Invariants `INV-E01` to `INV-E07` verified. |
+| [`02_Problem_2_Independence_Definition.md`](../core-problems/02_Problem_2_Independence_Definition.md) | ADR-0018, ADR-0021 | 2026-10-08 | Prevent Sybil alert flooding and non-PSD correlation distortions. | Authoritative Hybrid Model, Noisy-OR coupling, Higham rejection. | Invariants `INV-IND-01` to `INV-IND-11` verified. |
+| [`03_Problem_3_Dependency_Metric_Projection.md`](../core-problems/03_Problem_3_Dependency_Metric_Projection.md) | ADR-0018 | 2026-10-08 | Prevent metric distortion during evidence space dimension reduction. | Metric projection, Frobenius norm bounds, anti-collusion distance. | Invariants `INV-PROJ-01` to `INV-PROJ-18` verified. |
+| [`04_Problem_4_Counterfactual_Action_Evaluation.md`](../core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md) | ADR-0023 | 2026-10-08 | Prevent self-inflicted cascading outages during automated containment. | Pearl's $do(A)$ graph surgery, Consequence Certificates ($CC_A$), Pareto bounds. | 187 formal invariants (`P4-S01`..`P4-D11`, `P4.1-I01`..`P4.4-I20`) verified. |
+| [`05_Problem_5_Capability_Bounded_Authorization.md`](../core-problems/05_Problem_5_Capability_Bounded_Authorization.md) | ADR-0020, ADR-0024 | 2026-10-08 | Eliminate ambient authority and prevent unauthorized high-impact actuation. | Cryptographic capabilities ($O_5$), lease times ($\le 10\text{s}$), monotonic nonces. | 139 formal invariants (`INV-AUTH-01..25`, `P5.1-A`..`P5.8-P`) verified. |
+| [`06_Problem_6_Distributed_Security_State_Reconstruction.md`](../core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) | ADR-0019 | 2026-10-08 | Eliminate Last-Write-Wins alert erasure and model conflicting evidence. | Paraconsistent join ($\sqcup$), conflict mass, 4-plane state ontology. | 158 formal invariants (`P6.1-01`..`P6.9-18`) verified. |
+| [`07_Problem_7_End_to_End_Safety_Composition.md`](../core-problems/07_Problem_7_End_to_End_Safety_Composition.md) & [Master Spec](../core-problems/07_Problem_7_Master_Specification.md) | ADR-0020 | 2026-10-08 | Prove whole-system safety under single-component adversarial compromise. | Grand Safety Composition Lemma 7.2-A, absolute target sovereignty $\Phi_{\text{admit}}$. | 170 + 18 master invariants verified. |
+| [`08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`](../core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md) | ADR-0026 | 2026-10-08 | Prevent strategic adversaries from forcing defensive policy flapping and DoS. | Stackelberg game model, switching budget, minimum dwell time $\tau_{\text{dwell}}$. | 177 formal invariants (`P8-I00`..`P8-I10`, `P8.2-I01`..`P8.9-I25`) verified. |
+| [`09_Problem_9_Cross_Problem_Global_Security_Semantics.md`](../core-problems/09_Problem_9_Cross_Problem_Global_Security_Semantics.md) | All ADRs | 2026-10-08 | Guarantee unified mathematical closure across all core problem specifications. | 20 Global Cross-Problem Invariants (`P9-I01` to `P9-I20`), Grand Invariant $\mathcal{G}_{\text{safety}}$. | 174 formal invariants verified. |
+| [`10_Problem_10_Adversarial_Component_Testing.md`](../core-problems/10_Problem_10_Adversarial_Component_Testing.md) | ADR-0011 | 2026-10-08 | Validate system resilience under active attacks across threat classes T1–T11. | 63 adversarial test modules, 20 formal invariants (`INV-P10-01..15`, `INV-ADP-01..05`). | Comprehensive adversarial attack validation harness. |
+| [`11_Problem_11_Failure_and_Partition_Testing.md`](../core-problems/11_Problem_11_Failure_and_Partition_Testing.md) | ADR-0009, ADR-0019 | 2026-10-08 | Validate fail-closed safety and partition resilience during network splits. | 44 chaos failure modules, 12 invariants (`INV-P11-01..12`), `SAFE_HOLD` ($E_0$). | Guarantees zero destructive actions executed during network partitions. |
+| [`12_Problem_12_Performance_and_Scalability.md`](../core-problems/12_Problem_12_Performance_and_Scalability.md) | ADR-0003, ADR-0015 | 2026-10-08 | Validate that security invariants are maintained within strict latency/RAM budgets. | 32 performance benchmark modules, baseline ladder B0–B4, $\le 10\text{ms}$ latency budget. | Guarantees $\le 32\text{ MB}$ memory footprint and sub-microsecond kernel hook datapath. |
+| [`13_Problem_13_Empirical_Research_Evaluation.md`](../core-problems/13_Problem_13_Empirical_Research_Evaluation.md) | ADR-0012, ADR-0016 | 2026-10-08 | Enforce scientific publication rigor and artifact evaluation standards. | 42 research modules, Gates 1–5, USENIX reproducibility checklist, $Evidence \subseteq Claim$. | Authoritative research validation protocol and claim ledger. |
 
 ### 4.5 Protocol Buffers Wire Contracts & Fixtures (`contracts/`)
 
@@ -1107,7 +1107,7 @@ This matrix provides complete traceability across every major directory and file
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`tools/verify_project.py`](file:///Users/arpit/projects/k-mesh/tools/verify_project.py) | ADR-0001, ADR-0016 | 2026-10-09 | Provide single-command automated verification across all specifications and code. | 8 verification stages: blueprints, foundation docs, ADRs, invariants, tests, telemetry scan. | Enforces strict continuous validation across all project development stages. |
+| [`tools/verify_project.py`](../../tools/verify_project.py) | ADR-0001, ADR-0016 | 2026-10-09 | Provide single-command automated verification across all specifications and code. | 8 verification stages: blueprints, foundation docs, ADRs, invariants, tests, telemetry scan. | Enforces strict continuous validation across all project development stages. |
 | `tools/p13_recorder/p13_recorder.py` | ADR-0012, ADR-0016 | 2026-10-09 | Seal empirical research trials into tamper-evident cryptographic execution records. | BLAKE3 hashing of inputs/configs/traces, DSSE execution envelopes, gate verification. | Guarantees USENIX-grade scientific reproducibility ($Evidence \to Claim$). |
 | `tools/p13_recorder/test_p13_recorder.py` | ADR-0012 | 2026-10-09 | Automate unit tests for research recorder execution sealing and verification. | 6 test cases: trial recording, hash manifests, tamper detection, gate checks. | Ensures research recorder integrity prior to running empirical campaigns. |
 
@@ -1115,9 +1115,9 @@ This matrix provides complete traceability across every major directory and file
 
 | File Path | Governing ADR | Date Taken | Rationale & Problem Solved | Specific Decisions Codified | Observable Effects & Invariants Produced |
 |---|---|---|---|---|---|
-| [`specs/archaeology/synthesis-dossiers/HYPOTHETICAL_UNIFIED_PROJECT_BLUEPRINT.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/HYPOTHETICAL_UNIFIED_PROJECT_BLUEPRINT.md) | ADR-0001, ADR-0021, ADR-0022 | 2026-08-26 / 2026-10-08 | Synthesize the best attributes of Era 1 (v1), Era 2 (v2), and Era 3 (v3). | 6 Progressive Completion Levels (Levels 0–5), architectural fusion diagrams. | Guides incremental development from student demo to research-grade engine. |
-| [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md) | All ADRs | 2026-10-08 | Deep archaeological excavation and steel-manned counterarguments for decisions. | Reconstructs 3-era trajectory, steel-manned counterarguments, core algorithms. | Provides exhaustive historical and intellectual context for all major decisions. |
-| [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md) | ADR-0021, ADR-0022 | 2026-10-08 | Detail explicit architectural deltas and paradigm shifts across project versions. | Comparative matrices: v1 vs v2 vs v3 across paradigm, trust, and autonomy. | Documents exact rationale behind abandoning alert-based voting models. |
+| [`specs/archaeology/synthesis-dossiers/HYPOTHETICAL_UNIFIED_PROJECT_BLUEPRINT.md`](../archaeology/synthesis-dossiers/HYPOTHETICAL_UNIFIED_PROJECT_BLUEPRINT.md) | ADR-0001, ADR-0021, ADR-0022 | 2026-08-26 / 2026-10-08 | Synthesize the best attributes of Era 1 (v1), Era 2 (v2), and Era 3 (v3). | 6 Progressive Completion Levels (Levels 0–5), architectural fusion diagrams. | Guides incremental development from student demo to research-grade engine. |
+| [`specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md`](../archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md) | All ADRs | 2026-10-08 | Deep archaeological excavation and steel-manned counterarguments for decisions. | Reconstructs 3-era trajectory, steel-manned counterarguments, core algorithms. | Provides exhaustive historical and intellectual context for all major decisions. |
+| [`specs/archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md`](../archaeology/synthesis-dossiers/PROJECT_EVOLUTION_AND_COMPARISON_ANALYSIS.md) | ADR-0021, ADR-0022 | 2026-10-08 | Detail explicit architectural deltas and paradigm shifts across project versions. | Comparative matrices: v1 vs v2 vs v3 across paradigm, trust, and autonomy. | Documents exact rationale behind abandoning alert-based voting models. |
 | `specs/archaeology/era-3-argus-vision/01_ARGUS_Foundational_System_Specification.md` | ADR-0022 | 2026-08-26 / 2026-10-08 | Establish state-first philosophy: "ARGUS is designed around system state, not alerts." | Reasoning chain: Observation -> Identity -> Context -> Relationship -> State. | Anchors the conceptual shift from SIEM detection to distributed intelligence. |
 | `specs/archaeology/era-3-argus-vision/02_ARGUS_Generalized_System_Intelligence.md` | ADR-0022, ADR-0023 | 2026-08-26 / 2026-10-08 | Generalize security mechanisms to reliability, performance, and operational control. | Unified Disturbance Theory: attacks, failures, and bottlenecks as state changes. | Lays theoretical foundation for multi-objective counterfactual control. |
 | `specs/archaeology/era-3-argus-vision/03_ARGUS_Grand_Research_Vision.md` | ADR-0012, ADR-0022 | 2026-08-26 / 2026-10-08 | Formulate the long-term grand research vision for self-adaptive distributed systems. | Closed-loop autonomy, digital twin state models, cross-domain resilience. | Sets 5-year academic and systems research trajectory for K-ARGUS. |
@@ -1134,7 +1134,7 @@ This section records architectural proposals and multi-sensor design exploration
 - **Date Registered:** 2026-10-09
 - **Target Phase:** Post-MVP Phase ENG-17 (Extensions by Evidence, Not Excitement)
 - **Related Requirements:** `REQ-EVID-001`, `REQ-EVID-004`, `REQ-IND-001`, `INV-E01`, `INV-E06`, `INV-IND-01`
-- **Related Documents:** [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](01_Problem_1_Evidence_Object_Semantics.md), [`specs/core-problems/02_Problem_2_Independence_Definition.md`](02_Problem_2_Independence_Definition.md), [`specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md`](../audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md)
+- **Related Documents:** [`specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`](../core-problems/01_Problem_1_Evidence_Object_Semantics.md), [`specs/core-problems/02_Problem_2_Independence_Definition.md`](../core-problems/02_Problem_2_Independence_Definition.md), [`specs/audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md`](../audits/02_Security_and_Adversarial_Audits/AUDIT-04_Kernel_Observation_TOCTOU_and_eBPF_Alternatives.md)
 
 #### Context & Problem Statement
 Treating eBPF as the sole observation mechanism risks creating a single failure domain if an attacker gains kernel privileges or deploys offensive eBPF rootkits. Furthermore, treating distinct eBPF hooks on the same host as "independent evidence" creates the **"Dangling Failure Coupling"** bypass, where a single compromised host manufactures synthetic corroboration.

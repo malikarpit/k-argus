@@ -4,7 +4,7 @@
 **Classification:** PROPRIETARY & CONFIDENTIAL — Architectural Oversight & Production Specification  
 **Document ID:** `DOC-REP-SLICE-DIST-2026-10`  
 **Target Systems:** K-ARGUS Kernel Probes (`kernel/bpf`), Ingestion Broker (`kargus-obs`), Analytical Core (`services/kargus-assess`), Authority Minter (`kargus-auth`), Target PEP (`kargus-pep`), Distributed Mesh Gateway (`kargus-mesh`), Drift Reconciler (`kargus-drift`)  
-**Baseline Git Commit:** [`3ec0cce`](file:///Users/arpit/projects/k-mesh/crates/kargus-mesh/src/transport.rs) on branch `main`  
+**Baseline Git Commit:** [`3ec0cce`](../../crates/kargus-mesh/src/transport.rs) on branch `main`  
 **Governing Invariants:** `INV-E01..07`, `INV-IND-01..11`, `INV-PROJ-01..18`, `P4-S01..D11`, `P4.1-I01..P4.4-I20`, `INV-AUTH-01..25`, `P5.1-A..P5.8-P`, `P6.1-01..P6.9-18`, `P7.1-01..P7.7-16`, `P7-I01..18`, `P8-I00..10`, `P8.2-I01..P8.9-I25`, `P9-I01..20`, `P9.2-I01..P9.9-20`, ADR-0002, ADR-0004, ADR-0006, ADR-0014, ADR-0015, ADR-0017, ADR-0018, ADR-0019, ADR-0020, ADR-0021, ADR-0022, ADR-0023, ADR-0024, ADR-0025, ADR-0026  
 
 ---
@@ -37,10 +37,10 @@ Following the successful hardening of cross-host clock uncertainty (`adjtimex`),
 
 ### 1.1 The Integration Gap: Current Repository State vs Production Reality
 An inspection of the active repository tree reveals a critical integration gap across the Zone 2 analytical boundary:
-1. **Dummy Dispatch Callback in Zone 2 Daemon:** In [`services/kargus-assess/src/main.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/main.cpp) (lines 98–100), the active UDS event listener invokes a no-op lambda `listener.poll_and_dispatch(100, [&](const uint8_t* /*data*/, size_t /*len*/) { /* Frame processed via DAG engine */ });`. Real Protobuf frames arriving over Unix Domain Sockets are received at the transport layer but completely discarded by the application callback.
+1. **Dummy Dispatch Callback in Zone 2 Daemon:** In [`services/kargus-assess/src/main.cpp`](../../services/kargus-assess/src/main.cpp) (lines 98–100), the active UDS event listener invokes a no-op lambda `listener.poll_and_dispatch(100, [&](const uint8_t* /*data*/, size_t /*len*/) { /* Frame processed via DAG engine */ });`. Real Protobuf frames arriving over Unix Domain Sockets are received at the transport layer but completely discarded by the application callback.
 2. **Hardcoded Demo Execution on No-Argument Path:** When invoked without flags, `kargus-assess` executes an ephemeral mock evaluation (lines 135–140) creating synthetic nodes (`"node-ingress"`, `"node-normalizer"`, `"node-threat"`, `"node-worker"`), rather than constructing state from live observations.
-3. **Non-Cryptographic XOR Digest Simulation:** In [`services/kargus-assess/src/query_window.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/query_window.cpp) (lines 36–40), tombstone verification computes a 32-byte simulated digest by repeatedly XORing payload bytes (`tombstone.payload_digest[i % 32] ^= claim_value[i]`). This non-cryptographic simulation fails collision resistance and provides zero preimage resistance.
-4. **Fixture Fallback & Fixed Key in Mesh Sender:** In [`crates/kargus-mesh/src/bin/kargus-mesh-send.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-mesh/src/bin/kargus-mesh-send.rs) (lines 168–175), the client falls back to reading a static fixture JSON string if the path is missing and signs envelopes using a hardcoded private key (`SigningKey::from_bytes(&[42u8; 32])`).
+3. **Non-Cryptographic XOR Digest Simulation:** In [`services/kargus-assess/src/query_window.cpp`](../../services/kargus-assess/src/query_window.cpp) (lines 36–40), tombstone verification computes a 32-byte simulated digest by repeatedly XORing payload bytes (`tombstone.payload_digest[i % 32] ^= claim_value[i]`). This non-cryptographic simulation fails collision resistance and provides zero preimage resistance.
+4. **Fixture Fallback & Fixed Key in Mesh Sender:** In [`crates/kargus-mesh/src/bin/kargus-mesh-send.rs`](../../crates/kargus-mesh/src/bin/kargus-mesh-send.rs) (lines 168–175), the client falls back to reading a static fixture JSON string if the path is missing and signs envelopes using a hardcoded private key (`SigningKey::from_bytes(&[42u8; 32])`).
 
 ### 1.2 Core Architectural Doctrines
 $$\boxed{ \text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution} }$$
@@ -57,8 +57,8 @@ $$\boxed{ \text{Prediction } do(A) \ne \text{Observation} \quad\land\quad \text{
 
 ### 2.1 The Specification Contradiction
 A contradiction currently exists across repository documentation regarding **Architecture Decision Record 0002 (ADR-0002: Zone 2 Analytical Core Language)**:
-- In [`specs/engineering-blueprint/03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md) (lines 37, 102) and [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md) (line 67), ADR-0002 is formally designated as an **OPEN GATE**.
-- Conversely, in [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) (line 1537), a roadmap summary table lists ADR-0002 as **ACCEPTED**.
+- In [`specs/engineering-blueprint/03_DECISION_REGISTER.md`](../../specs/engineering-blueprint/03_DECISION_REGISTER.md) (lines 37, 102) and [`AGENTS.md`](../../AGENTS.md) (line 67), ADR-0002 is formally designated as an **OPEN GATE**.
+- Conversely, in [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](../../specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) (line 1537), a roadmap summary table lists ADR-0002 as **ACCEPTED**.
 
 ### 2.2 Formal Resolution: Affirmation of the Open Gate Protocol
 To preserve scientific integrity, supply chain provenance, and empirical comparability (Problem 10 / Problem 13), the contradiction is formally closed under the following doctrine:
@@ -70,7 +70,7 @@ $$\boxed{ \textbf{ADR-0002 is Confirmed as an OPEN GATE pending formal owner sig
    - **Adversarial Research Comparability (P10):** Memory corruption attack surfaces (spatial and temporal memory safety) in C++20 differ fundamentally from the borrow-checker guarantees of Pure Rust. Generalizing empirical vulnerability results from a C++ implementation to a Rust implementation violates the scientific rigor mandated in DOC-05 and P10.
    - **Defense-in-Depth Isolation (DOC-02):** Isolating the complex graph analysis algorithms and SCM matrix solvers in an unprivileged C++ daemon sandboxed via seccomp and UID `nobody` proves that even an arbitrary RCE in the analytical engine cannot escalate privileges or forge capability tokens.
 3. **Mandates for Engineering Agents:**
-   - **Language-Neutral Wire Schemas:** All contracts must remain strictly defined in Protocol Buffers v3 ([`contracts/protobuf/kargus/v1/`](file:///Users/arpit/projects/k-mesh/contracts/protobuf/kargus/v1/)).
+   - **Language-Neutral Wire Schemas:** All contracts must remain strictly defined in Protocol Buffers v3 ([`contracts/protobuf/kargus/v1/`](../../contracts/protobuf/kargus/v1)).
    - **IPC Transport Neutrality:** Inter-zone communication must utilize standard Unix Domain Sockets (`SOCK_STREAM` or `SOCK_SEQPACKET`, ADR-0006) with explicit 4-byte big-endian length prefixing.
    - **No Silent Language Lock-in:** Neither C++20 nor Pure Rust may be declared the exclusive canonical engine language until formal benchmark review and owner sign-off. Both implementations must adhere to the exact same Protobuf wire contracts.
 
@@ -198,9 +198,9 @@ The single-node vertical slice implements a complete, untampered loop from kerne
 
 ### 4.2 Removing Mocks, Fixtures & Simulated Digests
 To ensure that production components process real inputs or fail visibly:
-1. **Closing Zone 2 Ingestion Callback:** In [`services/kargus-assess/src/main.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/main.cpp), the dispatch callback must deserialize the incoming byte buffer into a `kargus::v1::EvidenceObject` via `google::protobuf::MessageLite::ParseFromArray`.
-2. **Replacing XOR Digest Simulation:** In [`services/kargus-assess/src/query_window.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/query_window.cpp), replace the XOR loop with a standard 32-byte BLAKE3 cryptographic hash.
-3. **Eliminating Fixture Fallbacks in Mesh Sender:** In [`crates/kargus-mesh/src/bin/kargus-mesh-send.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-mesh/src/bin/kargus-mesh-send.rs), remove the hardcoded fallback payload and fixed key `[42u8; 32]`. If `--fixture` is specified, the file must exist; otherwise, the binary must read live signed evidence from stdin or fail with a nonzero exit code.
+1. **Closing Zone 2 Ingestion Callback:** In [`services/kargus-assess/src/main.cpp`](../../services/kargus-assess/src/main.cpp), the dispatch callback must deserialize the incoming byte buffer into a `kargus::v1::EvidenceObject` via `google::protobuf::MessageLite::ParseFromArray`.
+2. **Replacing XOR Digest Simulation:** In [`services/kargus-assess/src/query_window.cpp`](../../services/kargus-assess/src/query_window.cpp), replace the XOR loop with a standard 32-byte BLAKE3 cryptographic hash.
+3. **Eliminating Fixture Fallbacks in Mesh Sender:** In [`crates/kargus-mesh/src/bin/kargus-mesh-send.rs`](../../crates/kargus-mesh/src/bin/kargus-mesh-send.rs), remove the hardcoded fallback payload and fixed key `[42u8; 32]`. If `--fixture` is specified, the file must exist; otherwise, the binary must read live signed evidence from stdin or fail with a nonzero exit code.
 
 ### 4.3 Counterfactual $do(A)$ Modeling: Predictions with Bounded Uncertainty
 Under Problem 4, the analytical engine must predict the collateral impact of an intervention before proposing an action:
@@ -485,7 +485,7 @@ void BoundedQueryWindow::record_tombstone(
 ```
 
 ### 6.4 Rust Actuator: Asynchronous `cgroup.events` Completion Poller
-In [`crates/kargus-pep/src/actuator/cgroup.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-pep/src/actuator/cgroup.rs), verifying the asynchronous `"frozen 1"` state machine:
+In [`crates/kargus-pep/src/actuator/cgroup.rs`](../../crates/kargus-pep/src/actuator/cgroup.rs), verifying the asynchronous `"frozen 1"` state machine:
 
 ```rust
 use std::fs::File;

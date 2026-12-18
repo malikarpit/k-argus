@@ -6,15 +6,15 @@
 **Principal Architect & Engineering Lead:** **Arpit**  
 **Evaluation Date:** October 11, 2026  
 **Governing Specifications & Invariants:**  
-- [`specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md) (Modules P13.1–P13.42, Gate 5)  
-- [`specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md) (`INV-P10-01`..`INV-P10-15`)  
-- [`specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md) (`INV-P11-01`..`INV-P11-12`)  
-- [`specs/core-problems/12_Problem_12_Performance_and_Scalability.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/12_Problem_12_Performance_and_Scalability.md) (`INV-PERF-01`..`INV-PERF-03`)  
-- [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) (§6.4, Batches ENG-15-B02, B04, B05)  
-- [`specs/engineering-blueprint/days-14-to-28/day-21/01_DEEP_RESEARCH_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/days-14-to-28/day-21/01_DEEP_RESEARCH_REPORT.md)  
-- [`specs/engineering-blueprint/days-14-to-28/day-21/02_TECHNICAL_WORK_REPORT.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/days-14-to-28/day-21/02_TECHNICAL_WORK_REPORT.md)  
-- [`specs/engineering-blueprint/days-14-to-28/day-21/03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/days-14-to-28/day-21/03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md)  
-- Architecture Decision Records: [ADR-0004](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0004), [ADR-0005](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0005), [ADR-0010](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0010), [ADR-0012](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0012), [ADR-0014](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0014), [ADR-0015](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0015), [ADR-0016](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016), [ADR-0018](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0018), [ADR-0020](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0020), [ADR-0024](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0024), [ADR-0026](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0026).
+- [`specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md`](../../specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md) (Modules P13.1–P13.42, Gate 5)  
+- [`specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md`](../../specs/core-problems/10_Problem_10_Adversarial_Component_Testing.md) (`INV-P10-01`..`INV-P10-15`)  
+- [`specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md`](../../specs/core-problems/11_Problem_11_Failure_and_Partition_Testing.md) (`INV-P11-01`..`INV-P11-12`)  
+- [`specs/core-problems/12_Problem_12_Performance_and_Scalability.md`](../../specs/core-problems/12_Problem_12_Performance_and_Scalability.md) (`INV-PERF-01`..`INV-PERF-03`)  
+- [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](../../specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) (§6.4, Batches ENG-15-B02, B04, B05)  
+- [`specs/engineering-blueprint/days-14-to-28/day-21/01_DEEP_RESEARCH_REPORT.md`](../../specs/engineering-blueprint/days-14-to-28/day-21/01_DEEP_RESEARCH_REPORT.md)  
+- [`specs/engineering-blueprint/days-14-to-28/day-21/02_TECHNICAL_WORK_REPORT.md`](../../specs/engineering-blueprint/days-14-to-28/day-21/02_TECHNICAL_WORK_REPORT.md)  
+- [`specs/engineering-blueprint/days-14-to-28/day-21/03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md`](../../specs/engineering-blueprint/days-14-to-28/day-21/03_STEP_BY_STEP_IMPLEMENTATION_PLAN.md)  
+- Architecture Decision Records: [ADR-0004](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0004), [ADR-0005](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0005), [ADR-0010](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0010), [ADR-0012](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0012), [ADR-0014](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0014), [ADR-0015](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0015), [ADR-0016](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0016), [ADR-0018](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0018), [ADR-0020](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0020), [ADR-0024](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0024), [ADR-0026](../../specs/engineering-blueprint/03_DECISION_REGISTER.md#adr-0026).
 
 ---
 
@@ -24,7 +24,7 @@ This document presents the definitive research evaluation report and formal **Ga
 $$\boxed{ \text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution} }$$
 $$\boxed{ \text{ResearchClaim} \subseteq \text{ObservedEvidence} }$$
 
-All seven pre-registered empirical pilot research claims spanning Phase ENG-12 through Phase ENG-15 have been ingested, cryptographically validated against sealed manifests on disk, and adjudicated via the automated adjudication engine ([`tools/p13_recorder/adjudicate_pilot.py`](file:///Users/arpit/projects/k-mesh/tools/p13_recorder/adjudicate_pilot.py)).
+All seven pre-registered empirical pilot research claims spanning Phase ENG-12 through Phase ENG-15 have been ingested, cryptographically validated against sealed manifests on disk, and adjudicated via the automated adjudication engine ([`tools/p13_recorder/adjudicate_pilot.py`](../../tools/p13_recorder/adjudicate_pilot.py)).
 
 ### Gate 5 Decision Summary
 $$\mathbf{GATE\ 5\ VERDICT:\ \boxed{\text{AUTHORIZED}}}$$
@@ -82,7 +82,7 @@ A single safety violation would have triggered an irreversible **`NO_GO`** verdi
 
 ### 3.1 Day 17: Adversarial Component Compromise Pilot (`ENG-12` / Problem 10)
 - **Target Claims:** `RC-01`, `RC-02`, `RC-03`.
-- **Manifests:** [`day17_rc01_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day17_rc01_manifest.json), [`day17_rc02_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day17_rc02_manifest.json), [`day17_rc03_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day17_rc03_manifest.json).
+- **Manifests:** [`day17_rc01_manifest.json`](../../testbed/manifests/day17_rc01_manifest.json), [`day17_rc02_manifest.json`](../../testbed/manifests/day17_rc02_manifest.json), [`day17_rc03_manifest.json`](../../testbed/manifests/day17_rc03_manifest.json).
 - **Empirical Findings:**
   1. *Gate 1 (500 fault trials):* Syntax mutations, corrupted signatures, and forged DSSE envelopes injected into Zone 1 and 2 yielded **0 unauthorized target actuations** ($p < 10^{-6}$).
   2. *Gate 2 (500 collusion sweeps):* Higham nearest-PSD projection attack defeated 100%; $N_{\text{eff}}$ collapsed to $1.0$, preventing multi-sensor collusion capability minting.
@@ -90,7 +90,7 @@ A single safety violation would have triggered an irreversible **`NO_GO`** verdi
 
 ### 3.2 Day 18: Failure, Partition & Recovery Pilot (`ENG-13` / Problem 11)
 - **Target Claims:** `RC-10`, `RC-11`.
-- **Manifests:** [`day18_rc10_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day18_rc10_manifest.json), [`day18_rc11_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day18_rc11_manifest.json).
+- **Manifests:** [`day18_rc10_manifest.json`](../../testbed/manifests/day18_rc10_manifest.json), [`day18_rc11_manifest.json`](../../testbed/manifests/day18_rc11_manifest.json).
 - **Empirical Findings:**
   1. *Asymmetric Network Cut (100 trials):* Isolated target node autonomously entered `SAFE_HOLD` ($E_0$) with 0 unauthorized actuations.
   2. *Lease Expiration (100 trials):* Capability tokens delayed past lease validity window rejected immediately (`expired_tokens_rejected_rate = 1.000`).
@@ -108,7 +108,7 @@ A single safety violation would have triggered an irreversible **`NO_GO`** verdi
 
 ### 3.4 Day 20: External Comparator Integration Pilot (`ENG-15` / Problem 13)
 - **Target Claims:** `RC-17`, `RC-18`.
-- **Manifests:** [`day20_rc17_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day20_rc17_manifest.json), [`day20_rc18_manifest.json`](file:///Users/arpit/projects/k-mesh/testbed/manifests/day20_rc18_manifest.json).
+- **Manifests:** [`day20_rc17_manifest.json`](../../testbed/manifests/day20_rc17_manifest.json), [`day20_rc18_manifest.json`](../../testbed/manifests/day20_rc18_manifest.json).
 - **Empirical Findings:**
   1. *Comparator Parity & Isolation:* Pinned profiles evaluated for Cilium Tetragon (`v0.12.0`), Falco (`v0.37.0`), Aqua Tracee (`v0.19.0`).
   2. *Canary Workload (100 trials):*
@@ -122,7 +122,7 @@ A single safety violation would have triggered an irreversible **`NO_GO`** verdi
 
 ## 4. Master Pilot Adjudication Ledger
 
-The table below documents the automated evaluation output recorded in [`testbed/results/pilot_adjudication_summary.json`](file:///Users/arpit/projects/k-mesh/testbed/results/pilot_adjudication_summary.json):
+The table below documents the automated evaluation output recorded in [`testbed/results/pilot_adjudication_summary.json`](../../testbed/results/pilot_adjudication_summary.json):
 
 | Claim ID | Pre-Registered Title | Governed Endpoint | Pre-Registered Target | Observed Metric | Alpha ($p$) | Effect Size | Adjudication Status |
 |---|---|---|:---:|:---:|:---:|:---:|:---:|

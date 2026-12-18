@@ -4,7 +4,7 @@
 **Specification Version:** `2.1.0` (Authoritative Hybrid Assurance & Continuous Redundancy Formulation)  
 **Status:** **FROZEN / FULLY RESOLVED**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md`  
-**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md)  
+**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
 
 ---

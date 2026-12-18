@@ -5,10 +5,10 @@
 **Status:** **RESOLVED & FROZEN**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md`  
 **Dependencies:** 
-- [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, $O_2$ evidence)
-- [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md) (Independence assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
-- [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, failure diversity $N_{\text{div}}^{\text{fail}}$)
-- [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md) (Dynamic state $S_t$, counterfactual evaluation, runtime safety shielding, $O_4$ action proposals)
+- [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, $O_2$ evidence)
+- [02_Problem_2_Independence_Definition.md](02_Problem_2_Independence_Definition.md) (Independence assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
+- [03_Problem_3_Dependency_Metric_Projection.md](03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, failure diversity $N_{\text{div}}^{\text{fail}}$)
+- [04_Problem_4_Counterfactual_Action_Evaluation.md](04_Problem_4_Counterfactual_Action_Evaluation.md) (Dynamic state $S_t$, counterfactual evaluation, runtime safety shielding, $O_4$ action proposals)
 
 ---
 

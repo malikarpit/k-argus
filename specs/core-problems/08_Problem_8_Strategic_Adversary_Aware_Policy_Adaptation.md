@@ -5,13 +5,13 @@
 **Status:** 🟡 **DIRECTION-FROZEN / ACTIVE RESEARCH SPECIFICATION**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/08_Problem_8_Strategic_Adversary_Aware_Policy_Adaptation.md`  
 **Dependencies:** 
-- [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, $O_2$ evidence)
-- [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md) (Independence assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
-- [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, failure diversity $N_{\text{div}}^{\text{fail}}$)
-- [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md) (State $S_t$, scenario uncertainty $\Omega_t(A)$, LMORL action selection, CRHC supervisor)
-- [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md) (Capability tokens $O_5$, Target PEP admission $\Phi_{\text{admit}}$, Zero-TOCTOU kernel anchors)
-- [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) (4-plane state $\mathcal{S}_t$, Delta-CRDT $\sqcup_{\delta\text{-EMVR}}$, 7D freshness $\vec{\Phi}$, paraconsistent conflict)
-- [07_Problem_7_End_to_End_Safety_Composition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_End_to_End_Safety_Composition.md) / [Master Spec](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_Master_Specification.md) (Refinement $\sqsubseteq_K$, runtime assurance $AS_t$, accountability $DAR_t$, Target PEP sovereignty $\Phi_{\text{admit}}$)
+- [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, $O_2$ evidence)
+- [02_Problem_2_Independence_Definition.md](02_Problem_2_Independence_Definition.md) (Independence assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
+- [03_Problem_3_Dependency_Metric_Projection.md](03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, failure diversity $N_{\text{div}}^{\text{fail}}$)
+- [04_Problem_4_Counterfactual_Action_Evaluation.md](04_Problem_4_Counterfactual_Action_Evaluation.md) (State $S_t$, scenario uncertainty $\Omega_t(A)$, LMORL action selection, CRHC supervisor)
+- [05_Problem_5_Capability_Bounded_Authorization.md](05_Problem_5_Capability_Bounded_Authorization.md) (Capability tokens $O_5$, Target PEP admission $\Phi_{\text{admit}}$, Zero-TOCTOU kernel anchors)
+- [06_Problem_6_Distributed_Security_State_Reconstruction.md](06_Problem_6_Distributed_Security_State_Reconstruction.md) (4-plane state $\mathcal{S}_t$, Delta-CRDT $\sqcup_{\delta\text{-EMVR}}$, 7D freshness $\vec{\Phi}$, paraconsistent conflict)
+- [07_Problem_7_End_to_End_Safety_Composition.md](07_Problem_7_End_to_End_Safety_Composition.md) / [Master Spec](07_Problem_7_Master_Specification.md) (Refinement $\sqsubseteq_K$, runtime assurance $AS_t$, accountability $DAR_t$, Target PEP sovereignty $\Phi_{\text{admit}}$)
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
 
 ---

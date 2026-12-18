@@ -4,7 +4,7 @@
 **Specification Version:** `2.0.0` (Hostile-Audited, Tripartite Projection, Certified Bounds & Dual-Diversity Formulation)  
 **Status:** **FROZEN / FULLY RESOLVED**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md`  
-**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md)  
+**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](02_Problem_2_Independence_Definition.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
 
 ---
@@ -487,4 +487,4 @@ $$\boxed{\text{PROBLEM 3 IS FULLY RESOLVED, HOSTILE-AUDITED, AND FROZEN.}}$$
 
 There are **zero unwanted gaps**. The mathematical contract of the projection function is frozen.
 
-We can now advance cleanly to **Problem 4 ([04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md))**: *Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection.*
+We can now advance cleanly to **Problem 4 ([04_Problem_4_Counterfactual_Action_Evaluation.md](04_Problem_4_Counterfactual_Action_Evaluation.md))**: *Dependency-Aware Counterfactual Action Evaluation and Bounded Autonomous Selection.*

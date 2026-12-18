@@ -4,7 +4,7 @@
 **Specification Version:** `2.1.0` (Reconciled, Adversarially Audited & Frozen)  
 **Status:** **FROZEN / RESOLVED**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md`  
-**Dependencies:** [specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md](file:///Users/arpit/projects/k-mesh/specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md)  
+**Dependencies:** [specs/archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md](../archaeology/synthesis-dossiers/PROJECT_ARCHAEOLOGY_SYNTHESIS_AND_CORE_DOSSIER.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
 
 ---
@@ -17,7 +17,7 @@ Before any mathematical clustering ($N_{\text{eff}}$), belief fusion (Subjective
 
 ### 1.1 Archaeological Evolution Across Generations
 * **Era 1 (K-MeshShield):** Conflated alerts with evidence. An eBPF rule hit was immediately treated as ground truth and submitted to majority voting.
-* **Era 2 (PROJECT-CODENAME):** Introduced the distinction between observation, evidence, claims, and capability tokens in [DOC-01](file:///Users/arpit/projects/k-mesh/specs/foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md) and [DOC-06](file:///Users/arpit/projects/k-mesh/specs/foundation/06_Evidence_Event_and_Protocol_Specification.md), but left the schema and epistemic status abstract. It failed to specify whether "detector confidence" belonged inside the evidence object and allowed self-reported provenance fields to be manipulated by an attacker.
+* **Era 2 (PROJECT-CODENAME):** Introduced the distinction between observation, evidence, claims, and capability tokens in [DOC-01](../foundation/01_Project_Foundation_Problem_Definition_and_System_Vision_v2.md) and [DOC-06](../foundation/06_Evidence_Event_and_Protocol_Specification.md), but left the schema and epistemic status abstract. It failed to specify whether "detector confidence" belonged inside the evidence object and allowed self-reported provenance fields to be manipulated by an attacker.
 * **Era 3 (ARGUS):** Expanded the abstraction to whole-system state disturbances, but left the concrete data contracts underspecified.
 * **Problem 1 v1.0 Draft:** Established the 7-stage pipeline and immutability, but suffered from 15 critical flaws (including circular hash IDs, fake DSSE envelope formatting, scalar authority ladders, and confusing hash lineage with causality).
 * **Problem 1 v2.0 Draft:** Resolved the 15 contradictions, but still subtly conflated receiver properties with intrinsic source properties, used a single enum for verification state, retained an `AssertedClaim` loophole, and lacked a bounded storage guardrail.

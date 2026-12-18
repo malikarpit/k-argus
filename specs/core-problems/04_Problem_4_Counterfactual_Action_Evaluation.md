@@ -4,7 +4,7 @@
 **Specification Version:** `3.0.0` (Master Specification Frozen — Post-P6 Evolution Complete: P4.1 Consequence Semantics, P4.2 Bounded Hybrid Robust Propagation, P4.3 Safety-First Action Selection, and P4.4 Closed-Loop Receding-Horizon Containment Frozen across 68 Post-P6 Invariants + 119 Core Invariants)  
 **Status:** **🟢 FROZEN / PRODUCTION SPECIFICATION (VERSION 3.0.0)**  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md`  
-**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md)  
+**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](03_Problem_3_Dependency_Metric_Projection.md)  
 **Parent Task:** Core Algorithmic & Mathematical Evolution of K-ARGUS  
 
 ---

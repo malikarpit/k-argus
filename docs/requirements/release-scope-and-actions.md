@@ -3,7 +3,7 @@
 **Document Version:** `1.0.0-CANONICAL`  
 **Status:** Canonical Release Scope & Admissible Action Specification (`C00-B04` / `ENG-00-B04`).  
 **Classification:** 🔒 PROPRIETARY & CONFIDENTIAL.  
-**Governing Standard:** Section 9 Batch `C00-B04` of [`12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/docs/architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md) and [`03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md).
+**Governing Standard:** Section 9 Batch `C00-B04` of [`12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md`](../architecture-gap-and-evolution/12_VERIFIED_PROJECT_COMPLETION_ROADMAP.md) and [`03_DECISION_REGISTER.md`](../../specs/engineering-blueprint/03_DECISION_REGISTER.md).
 
 ---
 

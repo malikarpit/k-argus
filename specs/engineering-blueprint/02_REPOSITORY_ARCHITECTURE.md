@@ -4,7 +4,7 @@
 **Classification:** 🔒 **PROPRIETARY & CONFIDENTIAL**  
 **Status:** Canonical Target Architecture, Trust Domain Separation, Process Topology & Crate Layout  
 **Primary Mandate:** High-performance systems architecture engineered for microsecond datapaths ($L_{E2E} \le 10\text{ ms}$), minimal resource footprint ($\le 32\text{ MB}$ RAM, $\le 0.5\%$ CPU), uncompromising 4-zone trust boundaries, and zero telemetry exfiltration.  
-**Related Documents:** [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md), [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md), [`03_DECISION_REGISTER.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/03_DECISION_REGISTER.md), [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`specs/core-problems/README.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/README.md)
+**Related Documents:** [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md), [`AGENTS.md`](../../AGENTS.md), [`03_DECISION_REGISTER.md`](03_DECISION_REGISTER.md), [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md), [`specs/core-problems/README.md`](../core-problems/README.md)
 
 ---
 
@@ -799,7 +799,7 @@ Every crate and directory maps explicitly to Core Problems specifications and fo
 
 ## 11. Staged Execution Plan: What to Build First
 
-To prevent premature sprawl, directory creation is phased strictly according to the maturity increments in [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md):
+To prevent premature sprawl, directory creation is phased strictly according to the maturity increments in [`01_ENGINEERING_ROADMAP.md`](01_ENGINEERING_ROADMAP.md):
 
 1. **Step 1 (ENG-00 / MVP-0):** Close `ADR-0001` (provenance) and freeze initial wire schemas in `contracts/protobuf/`.
 2. **Step 2 (ENG-01 / MVP-0):** Initialize the minimal workspace: `Cargo.toml`, `crates/kargus-common`, `crates/kargus-crypto`, `deploy/systemd/`, and CI baselines.

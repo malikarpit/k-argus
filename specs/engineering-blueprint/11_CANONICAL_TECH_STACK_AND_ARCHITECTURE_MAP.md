@@ -57,7 +57,7 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ## 2. Granular Technology Breakdown by Component
 
 ### 2.1 Zone 0: In-Kernel Datapath
-* **Where It Lives:** [`kernel/bpf/`](file:///Users/arpit/projects/k-mesh/kernel/bpf/)
+* **Where It Lives:** [`kernel/bpf/`](../../kernel/bpf)
 * **Language:** **C (C99 with GNU Extensions for BPF)**
 * **Compiler / Toolchain:** Clang / LLVM 18+, `llvm-strip`, `bpftool`, Linux Kernel Headers.
 * **Core Kernel Subsystems:**
@@ -73,7 +73,7 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ---
 
 ### 2.2 Zone 1: Ingress Observation Broker
-* **Where It Lives:** [`crates/kargus-ebpf`](file:///Users/arpit/projects/k-mesh/crates/kargus-ebpf/), [`crates/kargus-obs`](file:///Users/arpit/projects/k-mesh/crates/kargus-obs/)
+* **Where It Lives:** [`crates/kargus-ebpf`](../../crates/kargus-ebpf), [`crates/kargus-obs`](../../crates/kargus-obs)
 * **Language:** **Rust (Edition 2021, Pinned Toolchain 1.84+)**
 * **Frameworks & Crates:**
   | Crate / Library | Version | Purpose in Project |
@@ -88,12 +88,12 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 * **Privilege & Security Profile:**
   - Runs under dedicated service account (`UID 10001: kargus-obs`).
   - Dropped Linux capabilities: retains only `CAP_BPF` and `CAP_PERFMON`.
-  - Service unit: [`deploy/systemd/kargus-obs.service`](file:///Users/arpit/projects/k-mesh/deploy/systemd/kargus-obs.service).
+  - Service unit: [`deploy/systemd/kargus-obs.service`](../../deploy/systemd/kargus-obs.service).
 
 ---
 
 ### 2.3 Zone 2: Analytical Assessment & DAG Engine
-* **Where It Lives:** `services/kargus-assess/` (C++20 Variant) / [`crates/kargus-assess`](file:///Users/arpit/projects/k-mesh/crates/kargus-assess/) (Rust Variant)
+* **Where It Lives:** `services/kargus-assess/` (C++20 Variant) / [`crates/kargus-assess`](../../crates/kargus-assess) (Rust Variant)
 * **Governing Decision:** **ADR-0002** (Language Compartmentalization Gate — C++20 Analytical Core)
 * **Language & Standard:** **C++20 (`-std=c++20`)** (Clang 18+ / GCC 13+)
 * **Build System:** **CMake 3.28+** with Ninja generator
@@ -115,13 +115,13 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
   - **Plan vs Apply Separation:** Strictly generates unprivileged `ActionProposalObject` (O4); contains **ZERO** execution code or OS mutation APIs.
 * **Privilege & Security Profile:**
   - Runs under unprivileged user (`UID 65534: nobody`).
-  - Strict Linux Seccomp filter ([`deploy/seccomp/kargus-assess.json`](file:///Users/arpit/projects/k-mesh/deploy/seccomp/kargus-assess.json)): blocks `execve`, `socket`, `bind`, `connect`, and all filesystem write syscalls.
-  - Service unit: [`deploy/systemd/kargus-assess.service`](file:///Users/arpit/projects/k-mesh/deploy/systemd/kargus-assess.service).
+  - Strict Linux Seccomp filter ([`deploy/seccomp/kargus-assess.json`](../../deploy/seccomp/kargus-assess.json)): blocks `execve`, `socket`, `bind`, `connect`, and all filesystem write syscalls.
+  - Service unit: [`deploy/systemd/kargus-assess.service`](../../deploy/systemd/kargus-assess.service).
 
 ---
 
 ### 2.4 Zone 3: Capability Authority & Target PEP
-* **Where It Lives:** [`crates/kargus-auth`](file:///Users/arpit/projects/k-mesh/crates/kargus-auth/), [`crates/kargus-pep`](file:///Users/arpit/projects/k-mesh/crates/kargus-pep/)
+* **Where It Lives:** [`crates/kargus-auth`](../../crates/kargus-auth), [`crates/kargus-pep`](../../crates/kargus-pep)
 * **Language:** **Rust (Edition 2021)**
 * **Frameworks & Crates:**
   | Crate / Library | Version | Purpose in Project |
@@ -140,7 +140,7 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ---
 
 ### 2.5 Distributed Mesh Transport & Cryptographic Identity
-* **Where It Lives:** [`proto/kargus/v1/`](file:///Users/arpit/projects/k-mesh/proto/kargus/v1/), [`crates/kargus-obs/src/transport/`](file:///Users/arpit/projects/k-mesh/crates/kargus-obs/src/transport/)
+* **Where It Lives:** [`proto/kargus/v1/`](../../proto/kargus/v1), [`crates/kargus-obs/src/transport/`](../../crates/kargus-obs/src/transport)
 * **Languages & Wire Schemas:**
   - **Protocol Buffers v3 (`.proto`):** Canonical, language-neutral data contracts:
     * `common.proto`: 5-tuple process anchor and identity definitions.
@@ -155,7 +155,7 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ---
 
 ### 2.6 Operator CLI & Inspection Tools
-* **Where It Lives:** [`crates/kargus-cli`](file:///Users/arpit/projects/k-mesh/crates/kargus-cli/)
+* **Where It Lives:** [`crates/kargus-cli`](../../crates/kargus-cli)
 * **Language:** **Rust (Edition 2021)**
 * **Frameworks & Crates:**
   | Crate / Library | Version | Purpose in Project |
@@ -173,13 +173,13 @@ K-ARGUS is an enterprise-grade, zero-trust distributed security mesh engineered 
 ---
 
 ### 2.7 Verification, Testbed & Research Tooling
-* **Where It Lives:** [`tools/`](file:///Users/arpit/projects/k-mesh/tools/), [`testbed/`](file:///Users/arpit/projects/k-mesh/testbed/)
+* **Where It Lives:** [`tools/`](../../tools), [`testbed/`](../../testbed)
 * **Languages:** **Python 3.10+ & POSIX Bash**
 * **Frameworks & Tooling:**
-  - **Verification Suite:** [`tools/verify_project.py`](file:///Users/arpit/projects/k-mesh/tools/verify_project.py) (8-stage automated repository integrity auditor).
-  - **Research Run Recorder:** [`tools/p13_recorder/`](file:///Users/arpit/projects/k-mesh/tools/p13_recorder/) (USENIX empirical trial recorder with SHA-256 manifests and oracle verification).
-  - **Network Namespace Harness:** [`testbed/netns/`](file:///Users/arpit/projects/k-mesh/testbed/netns/) using Linux `iproute2` (`ip netns`, `ip link`, `veth`) and `tc` / `netem` for network latency and packet loss simulation.
-  - **macOS Virtualization:** [`testbed/lima/kargus-vm.yaml`](file:///Users/arpit/projects/k-mesh/testbed/lima/kargus-vm.yaml) using Lima (Apple `Virtualization.framework` + `virtiofs` running Ubuntu 24.04 LTS ARM64).
+  - **Verification Suite:** [`tools/verify_project.py`](../../tools/verify_project.py) (8-stage automated repository integrity auditor).
+  - **Research Run Recorder:** [`tools/p13_recorder/`](../../tools/p13_recorder) (USENIX empirical trial recorder with SHA-256 manifests and oracle verification).
+  - **Network Namespace Harness:** [`testbed/netns/`](../../testbed/netns) using Linux `iproute2` (`ip netns`, `ip link`, `veth`) and `tc` / `netem` for network latency and packet loss simulation.
+  - **macOS Virtualization:** [`testbed/lima/kargus-vm.yaml`](../../testbed/lima/kargus-vm.yaml) using Lima (Apple `Virtualization.framework` + `virtiofs` running Ubuntu 24.04 LTS ARM64).
 
 ---
 

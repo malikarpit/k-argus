@@ -3,15 +3,15 @@
 **Document ID:** PROB-07  
 **Specification Version:** `1.1.0` (Problem 7 Subproblem Foundation: All 7 Subproblems P7.1–P7.7 Officially Proven and Frozen across 170 Formal Invariants)  
 **Status:** **🟢 RESOLVED & OFFICIALLY FROZEN (v1.1.0)**  
-**Canonical Master Specification:** [07_Problem_7_Master_Specification.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_Master_Specification.md) (`v2.0.0` Direction-Frozen Master Specification, 18 Master Invariants, Theorems $T_1$–$T_9, T_{E2E}$)  
+**Canonical Master Specification:** [07_Problem_7_Master_Specification.md](07_Problem_7_Master_Specification.md) (`v2.0.0` Direction-Frozen Master Specification, 18 Master Invariants, Theorems $T_1$–$T_9, T_{E2E}$)  
 **Directory Path:** `/Users/arpit/projects/k-mesh/specs/core-problems/07_Problem_7_End_to_End_Safety_Composition.md`  
 **Dependencies:** 
-- [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, decoupled provenance, $O_2$ evidence objects)
-- [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md) (Scoped Independence Assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
-- [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, sparse identity $Q^+$, failure diversity $N_{\text{div}}^{\text{fail}}$)
-- [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md) (Dynamic state $S_t$, BHRP bound propagation, RMBAS selection, CRHC feedback supervisor)
-- [05_Problem_5_Capability_Bounded_Authorization.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/05_Problem_5_Capability_Bounded_Authorization.md) (Capability tokens $O_5$, attenuation lattice, target PEP admission $\Phi_{\text{admit}}$, recovery $O_6$)
-- [06_Problem_6_Distributed_Security_State_Reconstruction.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/06_Problem_6_Distributed_Security_State_Reconstruction.md) (4 planes, $\sqcup_{\delta\text{-EMVR}}$ join, $\mathcal{S}_t$ admissible state set, $\Omega_t(A)$ action uncertainty set)
+- [01_Problem_1_Evidence_Object_Semantics.md](01_Problem_1_Evidence_Object_Semantics.md) (DSSE envelopes, decoupled provenance, $O_2$ evidence objects)
+- [02_Problem_2_Independence_Definition.md](02_Problem_2_Independence_Definition.md) (Scoped Independence Assurance $\mathcal{I}$, continuous support $N_{\text{eff}}$)
+- [03_Problem_3_Dependency_Metric_Projection.md](03_Problem_3_Dependency_Metric_Projection.md) (Tripartite projection $\Phi(D)$, sparse identity $Q^+$, failure diversity $N_{\text{div}}^{\text{fail}}$)
+- [04_Problem_4_Counterfactual_Action_Evaluation.md](04_Problem_4_Counterfactual_Action_Evaluation.md) (Dynamic state $S_t$, BHRP bound propagation, RMBAS selection, CRHC feedback supervisor)
+- [05_Problem_5_Capability_Bounded_Authorization.md](05_Problem_5_Capability_Bounded_Authorization.md) (Capability tokens $O_5$, attenuation lattice, target PEP admission $\Phi_{\text{admit}}$, recovery $O_6$)
+- [06_Problem_6_Distributed_Security_State_Reconstruction.md](06_Problem_6_Distributed_Security_State_Reconstruction.md) (4 planes, $\sqcup_{\delta\text{-EMVR}}$ join, $\mathcal{S}_t$ admissible state set, $\Omega_t(A)$ action uncertainty set)
 
 ---
 

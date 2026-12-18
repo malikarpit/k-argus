@@ -4,7 +4,7 @@
 **Classification:** PROPRIETARY & CONFIDENTIAL — Architectural Oversight & Code Specification  
 **Document ID:** `DOC-REP-PROD-HARD-2026-10`  
 **Target Systems:** K-ARGUS Linux Node Daemon (`kargus-node`), K-MESH Consensus Gateway (`kargus-mesh`), PEP Actuators (`kargus-pep`)  
-**Baseline Git Commit:** [`3ec0cce`](file:///Users/arpit/projects/k-mesh/crates/kargus-mesh/src/transport.rs) on branch `main`  
+**Baseline Git Commit:** [`3ec0cce`](../../crates/kargus-mesh/src/transport.rs) on branch `main`  
 **Governing Invariants:** `INV-E01..07`, `INV-IND-01..11`, `INV-AUTH-01..25`, `P4-S01..D11`, `P6.1-01..P6.9-18`, ADR-0003, ADR-0015, ADR-0017, ADR-0020, ADR-0024  
 
 ---

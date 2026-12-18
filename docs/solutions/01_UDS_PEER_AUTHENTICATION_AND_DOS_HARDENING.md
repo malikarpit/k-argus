@@ -1,7 +1,7 @@
 # Solution Document: Zone 2 UDS Peer Authentication & DoS Hardening
 
 **Problem Statement:**  
-In [`services/kargus-assess/src/ipc_server.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/ipc_server.cpp), the `UdsStreamListener` manages local IPC on `/run/kargus/assess.sock`. Two significant vulnerabilities were identified during the security audit:
+In [`services/kargus-assess/src/ipc_server.cpp`](../../services/kargus-assess/src/ipc_server.cpp), the `UdsStreamListener` manages local IPC on `/run/kargus/assess.sock`. Two significant vulnerabilities were identified during the security audit:
 1. **Missing Peer Credential Validation:** When a client connects via `::accept()`, the server performs no identity or UID checks, accepting data from any local process with filesystem access to the socket file.
 2. **Single-Client Disconnect Denial-of-Service:** If a second connection arrives while a client is already active, `ipc_server.cpp` unconditionally executes `::close(client_fd_)`, allowing an unprivileged local attacker to continuously disconnect `kargus-obs` and blind Zone 2 from observing kernel events.
 
@@ -59,7 +59,7 @@ When a new connection arrives:
 ---
 
 ## 3. Implementation Plan & Verification Target
-1. Modify [`services/kargus-assess/include/kargus/assess/ipc_server.hpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/include/kargus/assess/ipc_server.hpp) to add `allowed_uid_` configuration and getter/setter.
-2. Update [`services/kargus-assess/src/ipc_server.cpp`](file:///Users/arpit/projects/k-mesh/services/kargus-assess/src/ipc_server.cpp) with credential verification and DoS-resistant connection admission.
+1. Modify [`services/kargus-assess/include/kargus/assess/ipc_server.hpp`](../../services/kargus-assess/include/kargus/assess/ipc_server.hpp) to add `allowed_uid_` configuration and getter/setter.
+2. Update [`services/kargus-assess/src/ipc_server.cpp`](../../services/kargus-assess/src/ipc_server.cpp) with credential verification and DoS-resistant connection admission.
 3. Add a unit test verifying unauthorized UIDs are rejected and active connections are preserved.
 4. Execute `make test-cpp` on host and within `kargus-vm` to verify zero regression.

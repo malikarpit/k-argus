@@ -1,7 +1,7 @@
 # Solution Document: Latency Budget Calibration in Virtualized Test Harnesses
 
 **Problem Statement:**  
-In [`crates/kargus-pep/tests/test_e2e_authorization.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-pep/tests/test_e2e_authorization.rs#L386-L392), `test_performance_latency_budgets` validates the average latency of target admission evaluation $\Phi_{\text{admit}}$ (`L_admit`). The test asserts:
+In [`crates/kargus-pep/tests/test_e2e_authorization.rs`](../../crates/kargus-pep/tests/test_e2e_authorization.rs#L386-L392), `test_performance_latency_budgets` validates the average latency of target admission evaluation $\Phi_{\text{admit}}$ (`L_admit`). The test asserts:
 ```rust
 let budget_admit = if cfg!(debug_assertions) { 1500.0 } else { 150.0 };
 assert!(avg_l_admit_us <= budget_admit);
@@ -13,7 +13,7 @@ During automated testing in the Lima Linux VM, `avg_l_admit_us` measured `227.76
 ## 1. Deep Research & Root Cause Analysis
 
 ### 1.1 Architectural Latency Budget vs. Micro-Benchmark Constants
-The canonical latency budget defined in [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md#03-core-philosophy-2-extreme-systems-performance-microsecond-datapath--scalability) and [`01_ENGINEERING_ROADMAP.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md#14-stagewise-latency-budget) establishes:
+The canonical latency budget defined in [`AGENTS.md`](../../AGENTS.md#03-core-philosophy-2-extreme-systems-performance-microsecond-datapath--scalability) and [`01_ENGINEERING_ROADMAP.md`](../../specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md#14-stagewise-latency-budget) establishes:
 $$L_{\text{act}} \le 2.0\text{ ms} \quad (2000.0\ \mu\text{s})$$
 The complete closed-loop budget is:
 $$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}} + L_{\text{assess}} + L_{\text{auth}} + L_{\text{act}} \le 10.0\text{ ms}$$
@@ -47,7 +47,7 @@ let budget_admit = if cfg!(debug_assertions) { 2500.0 } else { 500.0 };
 ---
 
 ## 3. Implementation Plan & Verification Target
-1. Modify [`crates/kargus-pep/tests/test_e2e_authorization.rs`](file:///Users/arpit/projects/k-mesh/crates/kargus-pep/tests/test_e2e_authorization.rs#L386).
+1. Modify [`crates/kargus-pep/tests/test_e2e_authorization.rs`](../../crates/kargus-pep/tests/test_e2e_authorization.rs#L386).
 2. Run `cargo test -p kargus-pep --test test_e2e_authorization` (debug profile) in `kargus-vm` to verify pass.
 3. Run `cargo test -p kargus-pep --test test_e2e_authorization --release` in `kargus-vm` to verify pass.
 4. Run full `cargo test --workspace --release` to verify 100% green build across the monorepo.

@@ -5,7 +5,7 @@
 **Status:** Master execution plan — dependency-ordered phases, batches, exit gates, and maturity increments.  
 **Planning Method:** Dependency-ordered phases and batches with observable exit gates rather than calendar promises.  
 **Rule:** No phase advances solely because its code compiles; each gate requires the specified observable evidence.  
-**Related Documents:** [`AGENTS.md`](file:///Users/arpit/projects/k-mesh/AGENTS.md), [`specs/core-problems/README.md`](file:///Users/arpit/projects/k-mesh/specs/core-problems/README.md), [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md)
+**Related Documents:** [`AGENTS.md`](../../AGENTS.md), [`specs/core-problems/README.md`](../core-problems/README.md), [`09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md`](09_ULTIMATE_CONTENDER_ARCHITECTURAL_ENHANCEMENTS.md)
 
 ---
 
@@ -237,7 +237,7 @@ The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 cha
 - Add root `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `.gitignore`, `.editorconfig`.
 - Add ADR template, requirements index, licence/provenance decision.
 - Create `docs/project-state/current-status.md` with phase, last validated commit, passing gates, blockers.
-- Create minimal directory tree per [`02_REPOSITORY_ARCHITECTURE.md` §3](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md).
+- Create minimal directory tree per [`02_REPOSITORY_ARCHITECTURE.md` §3](02_REPOSITORY_ARCHITECTURE.md).
 
 **Acceptance Criteria:**
 - [ ] A new developer can locate build steps, active architecture, decisions, tests, and current phase in under 5 minutes.
@@ -296,7 +296,7 @@ The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 cha
 #### ENG-01-B05 — Debug Contract and Observability Foundation
 
 **Work:**
-- Define structured log fields, error categories, request/event correlation IDs per [`04_QUALITY_TESTING_DEBUGGING.md` §4](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md).
+- Define structured log fields, error categories, request/event correlation IDs per [`04_QUALITY_TESTING_DEBUGGING.md` §4](04_QUALITY_TESTING_DEBUGGING.md).
 - Create `crates/observability/` with structured logging conventions and metric primitives.
 - Define artifact capture conventions before the first multi-process boundary.
 
@@ -433,7 +433,7 @@ The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 cha
 
 **Acceptance Criteria:**
 - [ ] `make smoke` on Linux VM runs full ENG-02 pipeline.
-- [ ] Failure produces diagnostic bundle per [`04_QUALITY_TESTING_DEBUGGING.md` §4.4](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md).
+- [ ] Failure produces diagnostic bundle per [`04_QUALITY_TESTING_DEBUGGING.md` §4.4](04_QUALITY_TESTING_DEBUGGING.md).
 
 **Test Layer:** L5, L9  
 **Invariants:** —
@@ -497,7 +497,7 @@ The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 cha
 - Implement size bounds check before deserialization.
 
 **Acceptance Criteria:**
-- [ ] 10+ invalid fixtures are rejected with typed error codes per [`04_QUALITY_TESTING_DEBUGGING.md` §5](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md).
+- [ ] 10+ invalid fixtures are rejected with typed error codes per [`04_QUALITY_TESTING_DEBUGGING.md` §5](04_QUALITY_TESTING_DEBUGGING.md).
 - [ ] No panic or crash on any malformed input.
 - [ ] Rejection reason is machine-parseable.
 
@@ -1107,7 +1107,7 @@ The 32 MB and 0.5% values were previously treated as hard ceilings. ADR-0027 cha
 - Define what "unknown outcome" means per P5.7 `PARTIAL_OR_UNKNOWN_EFFECT`.
 
 **Acceptance Criteria:**
-- [ ] Each failure mode produces typed error per [`04_QUALITY_TESTING_DEBUGGING.md` §5](file:///Users/arpit/projects/k-mesh/specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md).
+- [ ] Each failure mode produces typed error per [`04_QUALITY_TESTING_DEBUGGING.md` §5](04_QUALITY_TESTING_DEBUGGING.md).
 - [ ] Unknown outcome is never collapsed into success or failure.
 
 **Test Layer:** L3, L7 (fault)  

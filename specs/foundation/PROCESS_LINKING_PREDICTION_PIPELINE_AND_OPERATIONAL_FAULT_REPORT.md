@@ -3,7 +3,7 @@
 **Document ID:** SPEC-OP-01  
 **Classification:** Foundational Engineering, Mathematical Formalism & Operational Reliability Architecture  
 **Target Repository:** `/Users/arpit/projects/k-mesh`  
-**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/03_Problem_3_Dependency_Metric_Projection.md), [04_Problem_4_Counterfactual_Action_Evaluation.md](file:///Users/arpit/projects/k-mesh/specs/core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md)
+**Dependencies:** [01_Problem_1_Evidence_Object_Semantics.md](../core-problems/01_Problem_1_Evidence_Object_Semantics.md), [02_Problem_2_Independence_Definition.md](../core-problems/02_Problem_2_Independence_Definition.md), [03_Problem_3_Dependency_Metric_Projection.md](../core-problems/03_Problem_3_Dependency_Metric_Projection.md), [04_Problem_4_Counterfactual_Action_Evaluation.md](../core-problems/04_Problem_4_Counterfactual_Action_Evaluation.md)
 
 ---
 
