@@ -10,7 +10,7 @@
   />
   <meta name="color-scheme" content="light" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23faf9f5'/%3E%3Crect x='2' y='2' width='28' height='28' fill='none' stroke='%23111216' stroke-width='2'/%3E%3Cpath d='M10 8v16M10 16l11-8M14 13l8 11' stroke='%231d4ed8' stroke-width='2.6' stroke-linecap='square' fill='none'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="./styles.css?v=6" />
+  <link rel="stylesheet" href="./styles.css?v=7" />
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to article</a>
@@ -83,6 +83,30 @@
             <span>0 hot-path allocs ↗</span>
           </a>
         </div>
+
+        <!-- Reactive State Link Graph (live cross-section propagation map) -->
+        <nav class="link-graph" aria-label="Interactive state dependency graph">
+          <span class="lg-label mono">LIVE LINK GRAPH</span>
+          <a class="lg-node is-ok" href="#flow" id="lgNodeFlow">
+            <span class="lg-k">01 · Policy &amp; Flow</span>
+            <strong class="mono" id="lgValFlow">ADMIT · Z3E</strong>
+          </a>
+          <span class="lg-edge" aria-hidden="true">→</span>
+          <a class="lg-node is-ok" href="#envelope" id="lgNodeEnv">
+            <span class="lg-k">02 · Envelope</span>
+            <strong class="mono" id="lgValEnv">5/5 intact</strong>
+          </a>
+          <span class="lg-edge" aria-hidden="true">→</span>
+          <a class="lg-node is-ok" href="#memory" id="lgNodeSlab">
+            <span class="lg-k">03 · 640B Slab</span>
+            <strong class="mono" id="lgValSlab">exec · birth OK</strong>
+          </a>
+          <span class="lg-edge" aria-hidden="true">→</span>
+          <a class="lg-node is-ok" href="#telemetry" id="lgNodeTel">
+            <span class="lg-k">04 · Headroom</span>
+            <strong class="mono" id="lgValTel">223.4 µs (4.5×)</strong>
+          </a>
+        </nav>
       </div>
     </section>
 
@@ -285,6 +309,32 @@
             </svg>
           </div>
 
+          <!-- Live Parameter Controls (propagates across Figures 1–4) -->
+          <div class="live-controls" aria-label="Interactive security policy parameters">
+            <label class="lc-item">
+              <span>DSSE Signatures (cap &le;8 @ Z2) <strong class="mono" id="lblSigCount">1</strong></span>
+              <input type="range" id="slSigCount" min="1" max="12" value="1" />
+            </label>
+            <label class="lc-item">
+              <span>O5 Lease Duration (cap &le;10s) <strong class="mono" id="lblLeaseMs">4,000 ms</strong></span>
+              <input type="range" id="slLeaseMs" min="500" max="15000" step="500" value="4000" />
+            </label>
+            <label class="lc-item">
+              <span>DPoP Clock Skew (cap &le;100ms) <strong class="mono" id="lblSkewMs">12 ms</strong></span>
+              <input type="range" id="slSkewMs" min="0" max="250" step="5" value="12" />
+            </label>
+            <label class="lc-item">
+              <span>Policy Epoch Δ (min &ge;0) <strong class="mono" id="lblEpochD">0</strong></span>
+              <input type="range" id="slEpochD" min="-3" max="2" step="1" value="0" />
+            </label>
+            <div class="lc-toggles">
+              <button type="button" id="chkPidReuse" class="t-toggle" aria-pressed="false">PID Recycled</button>
+              <button type="button" id="chkEssential" class="t-toggle" aria-pressed="false">Essential Svc</button>
+              <button type="button" id="chkForgedZ2" class="t-toggle" aria-pressed="false">Forged O2</button>
+              <button type="button" id="chkDryRun" class="t-toggle" aria-pressed="false">Dry-Run</button>
+            </div>
+          </div>
+
           <!-- Compact 10-Gate Optical Indicator Bar (NOT a console table!) -->
           <div class="phi-strip-wrap">
             <div class="phi-head">
@@ -476,15 +526,26 @@
         </div>
 
         <figure class="plate">
+          <div class="live-controls lc-compact" aria-label="Telemetry burst simulator controls">
+            <label class="lc-item">
+              <span>Incoming Event Burst (pool: 2,673.8/s) <strong class="mono" id="lblBurstRate">1,000 ev/s</strong></span>
+              <input type="range" id="slBurstRate" min="200" max="5000" step="100" value="1000" />
+            </label>
+            <div class="lc-summary mono">
+              <span>Est. verify CPU: <strong id="lblCpuUtil">22.3%</strong></span>
+              <span>Pool load: <strong id="lblPoolUtil">37.4%</strong></span>
+              <span id="lblTelemetryMode">Mode: 1-sig baseline (measured)</span>
+            </div>
+          </div>
           <div class="chart-grid">
             <!-- Chart A: Latency Budget & Throughput -->
             <div class="chart-card">
               <div class="cc-head">
                 <div>
                   <span class="mono cc-kicker">CROSS-ABI VERIFICATION</span>
-                  <h3>223.35 µs / call <span class="cc-unit">avg (2,500 calls)</span></h3>
+                  <h3 id="latHeadline">223.35 µs / call <span class="cc-unit">measured (1 sig)</span></h3>
                 </div>
-                <span class="cc-badge mono">4.48× headroom</span>
+                <span id="latBadge" class="cc-badge mono">4.48× headroom</span>
               </div>
               <svg id="latencyChart" viewBox="0 0 520 220" width="520" height="220" role="img" aria-label="Ed25519 verification latency versus 1000 microsecond budget">
                 <line x1="20" y1="54" x2="500" y2="54" stroke="#e2dfd5" />
@@ -503,14 +564,14 @@
                 <rect x="20" y="60" width="480" height="32" rx="3" fill="#f2f0e8" stroke="#cbc6b8" />
                 <text x="490" y="81" text-anchor="end" class="svg-mono" fill="#4b4e57">1,000.00 µs</text>
 
-                <!-- Measured bar (223.35 / 1000 * 480 = 107.2) -->
-                <text x="20" y="108" class="svg-chart-lbl">Measured: OpenSSL 3.x ↔ ed25519-dalek (558.38 ms total)</text>
+                <!-- Measured / scaled bar (223.35 / 1000 * 480 = 107.2) -->
+                <text id="latBarLbl" x="20" y="108" class="svg-chart-lbl">Measured: OpenSSL 3.x ↔ ed25519-dalek (558.38 ms / 2,500)</text>
                 <rect id="latencyBar" x="20" y="122" width="107.2" height="34" rx="3" fill="#1d4ed8" />
-                <text x="137" y="144" class="svg-mono" fill="#1d4ed8" font-weight="700">223.35 µs (~4,477/s)</text>
+                <text id="latBarVal" x="137" y="144" class="svg-mono" fill="#1d4ed8" font-weight="700">223.35 µs (~4,477/s)</text>
               </svg>
               <div class="cc-foot mono">
-                <span><strong>Window pool:</strong> 2,673.8 events/s (374 ms / 1,000)</span>
-                <span><strong>Leaked slots:</strong> 0</span>
+                <span id="latFootLeft"><strong>Window pool:</strong> 2,673.8 events/s (374 ms / 1,000)</span>
+                <span id="latFootRight"><strong>Leaked slots:</strong> 0</span>
               </div>
             </div>
 
@@ -625,6 +686,6 @@ make test-bpf-layout &amp;&amp; cargo test --workspace</pre>
     </div>
   </footer>
 
-  <script src="./app.js?v=6" defer></script>
+  <script src="./app.js?v=7" defer></script>
 </body>
 </html>
