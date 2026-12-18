@@ -2,13 +2,17 @@
 # Unified developer facade for verification, formatting, testing, and builds.
 
 SHELL := /bin/bash
-.PHONY: all verify test test-bpf-layout test-cpp build-cpp lint lint-rust fmt-check test-cpp-asan test-cpp-tsan fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle vm-preflight vm-layout linux-observation-preflight
+.PHONY: all demo verify test test-bpf-layout test-cpp build-cpp lint lint-rust fmt-check test-cpp-asan test-cpp-tsan fmt check help clean vm-start vm-shell vm-smoke vm-test test-obs vm-obs vm-oracle vm-preflight vm-layout linux-observation-preflight
 
 all: verify test test-bpf-layout test-cpp
+
+demo:
+	@bash scripts/demo.sh
 
 help:
 	@echo "K-ARGUS Developer Command Facade"
 	@echo "================================="
+	@echo "make demo            - Run 60-second reproducible CLI, BPF ABI, and core Rust demo"
 	@echo "make verify          - Run the canonical system-wide verification suite"
 	@echo "make test            - Run automated repository unit & integration tests"
 	@echo "make test-bpf-layout - Run in-kernel memory layout and cache alignment tests"
@@ -33,6 +37,7 @@ export LIMA_HOME
 export PATH := /opt/homebrew/bin:$(PATH)
 LIMACTL ?= $(shell command -v limactl 2>/dev/null || echo /opt/homebrew/bin/limactl)
 VM_NAME ?= kargus-vm
+VM_WORKDIR ?= /workspace/k-argus
 
 # Keep C++ checks reproducible from an unrelated out-of-tree build directory.
 CMAKE ?= cmake
@@ -57,31 +62,31 @@ vm-status:
 	$(LIMACTL) list
 
 vm-bpf:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf build-linux"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && make -C kernel/bpf build-linux"
 
 linux-observation-preflight:
 	python3 tools/deployment/linux_observation_preflight.py
 
 vm-preflight:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && python3 tools/deployment/linux_observation_preflight.py"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && python3 tools/deployment/linux_observation_preflight.py"
 
 vm-layout:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make -C kernel/bpf test-layout"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && make -C kernel/bpf test-layout"
 
 # Preserve the old target as a layout-only alias; it does not load/attach BPF.
 vm-smoke: vm-layout
 
 vm-test:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && make test"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && make test"
 
 test-obs:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && cargo test -p kargus-ebpf -p kargus-obs"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && cargo test -p kargus-ebpf -p kargus-obs"
 
 vm-obs:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && sudo ./target/debug/kargus-obs --bpf-obj kernel/bpf/kargus_lsm_exec.bpf.o"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && sudo ./target/debug/kargus-obs --bpf-obj kernel/bpf/kargus_lsm_exec.bpf.o"
 
 vm-oracle:
-	$(LIMACTL) shell $(VM_NAME) bash -c "cd /workspace/k-mesh && sudo python3 tools/oracle/bpf_oracle.py"
+	$(LIMACTL) shell $(VM_NAME) bash -c "cd $(VM_WORKDIR) && sudo python3 tools/oracle/bpf_oracle.py"
 
 verify:
 	python3 tools/verify_project.py

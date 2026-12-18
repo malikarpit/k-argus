@@ -8,11 +8,11 @@
 
 The console opens on **Overview**. Use **Analytics**, **Workloads & nodes**, **Evidence**, **Assessments**, **Decisions & recovery**, or **Coverage & health** in the left navigation or phone workspace selector. Search by record or run ID, sort by a column, and open a row for its capture. A case’s **Operator handoff** supplies a copyable local summary with its run ID, observation and packet fingerprint. A saved case or node URL reopens that retained record.
 
-Overview compares the two recorded fleet runs. Select a bar to open that node’s burst capture, or expand the counts to compare its nominal and burst receipts. The actuation panel displays a [D17/M1 Linux measurement](../docs/project-state/demo-phase-2-2026-11-02/execution/D17-M1/coordinator-final-live-closeout-1/REPORT.md) alongside its stage budget. Service accounting shows systemd memory charges and cumulative CPU time when the local collector has sampled the guest.
+Overview compares the two recorded fleet runs. Select a bar to open that node’s burst capture, or expand the counts to compare its nominal and burst receipts. The actuation panel displays a pinned D17/M1 Linux measurement alongside its stage budget (see [verification details](docs/VERIFICATION.md)). Service accounting shows systemd memory charges and cumulative CPU time when the local collector has sampled the guest.
 
 **Analytics** opens **Local telemetry** at `#/analytics/live`. Its guest CPU, memory and per-interface traffic and drop counters come from Linux procfs. Two comparable samples from the same boot are required for rates. Network counters cover all guest applications. The observer panel uses a bounded numeric snapshot matched to the running stock service’s PID and systemd invocation. It displays received, validated and rejected records, queue drops, local egress failures and a kernel drop lower bound. The collector omits missing or expired snapshots. Independent counters can advance during sampling.
 
-Select **Synthetic examples** for seven views from the [static reference](../docs/architecture-gap-and-evolution/display-layer/prototype/index.html). The node selector filters both directions of peer traffic. The forensic timeline exposes eight milestones. The example deep links, including `#/analytics/health`, also work in the offline console.
+Select **Synthetic examples** for seven views reconstructed from the static display-layer prototype. The node selector filters both directions of peer traffic. The forensic timeline exposes eight milestones. The example deep links, including `#/analytics/health`, also work in the offline console.
 
 ### Demo workspace
 
@@ -134,6 +134,6 @@ Use **Find** (Ctrl+K or Command+K) to open a workspace, retained capture, or rep
 
 **Keep `app/src` and `app/styles` as the editable source.** `ONE_CLICK_PREVIEW.html` is a generated convenience copy. The original private Site is still a different deployment and will not update when this ZIP is edited.
 
-The operator workbench ships the generated recorded projection. Regenerating it from the repository requires the [accepted D26/M1 export](../docs/project-state/demo-phase-2-2026-11-02/execution/D26-M1/coordinator-closeout-1/REPORT.md) and [D07/M3 independent verification](../docs/project-state/demo-phase-2-2026-11-02/execution/D07-M3/coordinator-closeout-1/independent-verification.json). The browser uses the projection and keeps the raw source and original verification evidence in the repository.
+The operator workbench ships the generated recorded projection (`app/src/recorded-evidence.js`) captured from the D26/M1 Linux export and D07/M3 independent verification runs. The browser renders the verified projection directly with zero external runtime dependencies.
 
-See `docs/HANDOVER_STATUS.md`, `docs/ARCHITECTURE.md`, `docs/INTEGRATION_PLAN.md`, `docs/VERIFICATION.md`, `docs/CODEX_HANDOFF.md` and `docs/ORIGINAL_SOURCE_RECOVERY.md` before integrating into K-mesh.
+See `docs/ARCHITECTURE.md`, `docs/INTEGRATION_PLAN.md`, and `docs/VERIFICATION.md` for architecture and verification contracts.

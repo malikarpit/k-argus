@@ -4,11 +4,14 @@
 
 [![CI](https://github.com/malikarpit/k-argus/actions/workflows/ci.yml/badge.svg)](https://github.com/malikarpit/k-argus/actions/workflows/ci.yml)
 [![Security Audit](https://github.com/malikarpit/k-argus/actions/workflows/security.yml/badge.svg)](https://github.com/malikarpit/k-argus/actions/workflows/security.yml)
-[![Live Console](https://github.com/malikarpit/k-argus/actions/workflows/pages.yml/badge.svg)](https://malikarpit.github.io/k-argus/)
+[![Interactive Lab & Console](https://github.com/malikarpit/k-argus/actions/workflows/pages.yml/badge.svg)](https://malikarpit.github.io/k-argus/)
+[![Release](https://img.shields.io/github/v/release/malikarpit/k-argus?color=38bdf8)](https://github.com/malikarpit/k-argus/releases/tag/v0.1.0)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 [![Rust 1.78+](https://img.shields.io/badge/rust-1.78%2B-orange.svg)](Cargo.toml)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](services/kargus-assess/CMakeLists.txt)
 [![Platform: Linux eBPF LSM](https://img.shields.io/badge/kernel-Linux%20eBPF%20LSM-informational.svg)](kernel/bpf/README.md)
+
+> **[Interactive Architecture Lab & Attack Simulator → malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)** &nbsp;|&nbsp; **[Full Operator Console → malikarpit.github.io/k-argus/console/](https://malikarpit.github.io/k-argus/console/)**
 
 ---
 
@@ -21,10 +24,10 @@ Most host security agents collapse kernel observation, threat scoring, and proce
 $$\text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution}$$
 
 - **1,151** Rust tests passing across **16** workspace crates (`cargo clippy -- -D warnings` clean)
-- **117 / 117** C++20 Zone 2 assessment core CTest suites + **6 / 6** daemon integration tests passing
+- **119 / 119** C++20 Zone 2 assessment core CTest suites + **6 / 6** daemon integration tests passing
 - **7 / 7** Zone 0 in-kernel eBPF struct & 64-byte cache-line alignment tests passing
 - **223.35 µs/call** DSSE Ed25519 verification across OpenSSL 3.x ↔ `ed25519-dalek` with **0 hot-path heap allocations** and **0 KB RSS delta** over 2,500 burst calls
-- **[Live Read-Only Operator Console Preview → malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)**
+- **[Interactive Four-Zone Attack Simulator & Kernel ABI Lab → malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)** · **[Full Operator Console → /console/](https://malikarpit.github.io/k-argus/console/)**
 
 ---
 
@@ -105,9 +108,10 @@ flowchart LR
 
 ---
 
-## Visual Operator Console (`Display_unit`)
+## Interactive Lab & Operator Console (`site/` + `Display_unit/`)
 
-Explore the read-only offline console live at **[malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)** or open [`Display_unit/ONE_CLICK_PREVIEW.html`](Display_unit/ONE_CLICK_PREVIEW.html) directly in a browser (zero external runtime dependencies, zero network calls).
+- **Interactive Architecture Lab:** Step through 4 adversarial containment vs. fail-closed veto scenarios (`O1 → O6`) and click into the 64-byte cache-line `kargus_event_record` ABI explorer at **[malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)**.
+- **Full Operator Console (`Display_unit`):** Launch the standalone zero-dependency forensic workbench directly at **[malikarpit.github.io/k-argus/console/](https://malikarpit.github.io/k-argus/console/)** or open [`Display_unit/ONE_CLICK_PREVIEW.html`](Display_unit/ONE_CLICK_PREVIEW.html) locally.
 
 ![K-ARGUS Visual Operator Console (Dark Mode)](Display_unit/dashboard_dark.png)
 
@@ -130,7 +134,7 @@ All measurements below were captured locally on **Apple M3 (arm64)** with releas
 | Subsystem | Command | Observed Result |
 | :--- | :--- | :--- |
 | **Rust Workspace (16 crates)** | `cargo test --workspace` + `fmt` + `clippy -- -D warnings` | **1,151 tests passed**, 0 warnings |
-| **C++20 Assessment Core** | `ctest --test-dir services/kargus-assess/build --output-on-failure` | **117 / 117 suites passed (100%)** |
+| **C++20 Assessment Core** | `ctest --test-dir services/kargus-assess/build --output-on-failure` | **119 / 119 suites passed (100%)** |
 | **C++20 Daemon Integration** | `pytest services/kargus-assess/tests` | **6 / 6 passed** |
 | **Zone 0 BPF Struct Layout** | `make test-bpf-layout` | **7 / 7 passed (100%)** |
 | **Display Unit (Node + Backend)** | `npm test && npm run check` + `pytest Display_unit/backend/tests` | **124 passed** (0 failed, 15 archive-only skipped) + **31 backend passed** + `SHA256SUMS.txt` OK |
@@ -180,7 +184,7 @@ $ cargo run -q -p kargus-cli -- status
 | [`services/kargus-assess/`](services/kargus-assess/) | Zone 2 C++20 causal DAG, paraconsistent state, counterfactual evaluator, durable receiver, and 117 CTest suites |
 | [`kernel/bpf/`](kernel/bpf/) | Zone 0 Linux eBPF LSM (`bprm_check_security`, `socket_connect`), XDP dual-stack LPM headers, and cache-line alignment tests |
 | [`proto/kargus/v1/`](proto/kargus/v1/) & [`contracts/`](contracts/) | Versioned Protobuf v3 wire contracts (`O1`–`O6`) and cross-language DSSE test fixtures |
-| [`Display_unit/`](Display_unit/) | Dependency-free Visual Operator Console, standalone `ONE_CLICK_PREVIEW.html`, and local demo backend |
+| [`Display_unit/`](Display_unit/) & [`site/`](site/) | Interactive Architecture Lab (`site/`) + zero-dependency Visual Operator Console (`Display_unit/`) |
 | [`testbed/`](testbed/) | Chaos, fault-injection, network-namespace (`netns`), Phase 2 guest harnesses, and E2E tiers |
 | [`deploy/`](deploy/) & [`package/`](package/) | Hardened `systemd` service units, seccomp filters, and Debian/RPM packaging specs |
 | [`docs/`](docs/README.md) & [`specs/`](specs/engineering-blueprint/03_DECISION_REGISTER.md) | Curated guides, requirements, deep-dive engineering solutions (`SOL-01`..`05`), verification reports, 27 ADRs, and formal problem specs (`P1`–`P13`) |
@@ -193,10 +197,14 @@ $ cargo run -q -p kargus-cli -- status
 git clone https://github.com/malikarpit/k-argus.git
 cd k-argus
 
+# 0. One-command 60-second showcase demo (CLI + BPF ABI + key rotation + PEP)
+make demo
+
 # 1. Rust workspace (16 crates, 1,151 tests)
 cargo test --workspace
 
-# 2. C++20 Zone 2 assessment core (117 CTest suites)
+# 2. C++20 Zone 2 assessment core (119 CTest suites)
+cargo build --release -p kargus-crypto
 cmake -S services/kargus-assess -B services/kargus-assess/build -DCMAKE_BUILD_TYPE=Release
 cmake --build services/kargus-assess/build -j
 ctest --test-dir services/kargus-assess/build --output-on-failure

@@ -1,9 +1,10 @@
-name: Deploy Live Console
+name: Deploy Interactive Site & Console
 
 on:
   push:
     branches: [ main ]
     paths:
+      - 'site/**'
       - 'Display_unit/ONE_CLICK_PREVIEW.html'
       - 'Display_unit/*.png'
       - '.github/workflows/pages.yml'
@@ -20,16 +21,22 @@ concurrency:
 
 jobs:
   build:
-    name: Package Standalone Console Preview
+    name: Assemble Interactive Lab & Console
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - name: Validate site JavaScript syntax
+        run: node --check site/app.js
+
       - name: Assemble GitHub Pages artifact
         run: |
-          mkdir -p _site
-          cp Display_unit/ONE_CLICK_PREVIEW.html _site/index.html
-          cp Display_unit/*.png _site/
+          mkdir -p _site/assets _site/console
+          cp site/index.html site/styles.css site/app.js _site/
+          cp Display_unit/*.png _site/assets/
+          cp Display_unit/ONE_CLICK_PREVIEW.html _site/console/index.html
+          cp Display_unit/*.png _site/console/
+          touch _site/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
