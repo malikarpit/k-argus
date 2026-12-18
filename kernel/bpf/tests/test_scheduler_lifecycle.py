@@ -42,7 +42,9 @@ static int kargus_sched_process_exit(struct task_struct *t){controlled_current=t
 #include "kargus_bpf_common.h"
 typedef uint64_t __u64;
 typedef uint32_t __u32;
+#ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
+#endif
 #define SEC(x)
 #define BPF_PROG(name, ...) name(__VA_ARGS__)
 #define READ1(s,a) ((s)?(s)->a:(typeof((s)->a))0)

@@ -21,7 +21,7 @@ import hashlib
 import unittest
 
 BOOT_UUID_REGEX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-MIN_DYNAMIC_MNT_NS = 4026531840  # 0xF0000000 Linux dynamic namespace floor
+MIN_DYNAMIC_MNT_NS = 4026531824  # 0xEFFFFFF0 Linux proc_ns init/dynamic namespace floor (PROC_MNT_INIT_INO = 0xEFFFFFF8)
 
 def parse_proc_stat_starttime(pid):
     """

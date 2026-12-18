@@ -115,7 +115,9 @@ typedef uint64_t __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 
+#ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
+#endif
 #define SEC(name)
 
 #define BPF_MAP_TYPE_LPM_TRIE 11

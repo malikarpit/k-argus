@@ -52,7 +52,9 @@ typedef uint16_t __u16;
 typedef uint32_t __u32;
 typedef uint64_t __u64;
 
+#ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
+#endif
 #define SEC(name)
 
 #include "kargus_bpf_common.h"
@@ -605,7 +607,9 @@ typedef uint64_t __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 
+#ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
+#endif
 #define SEC(name)
 #define __uint(name, val) int (*name)[val]
 #define __type(name, val) typeof(val) *name

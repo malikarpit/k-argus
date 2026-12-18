@@ -609,7 +609,9 @@ typedef uint64_t __u64;
 typedef uint16_t __u16;
 typedef uint8_t  __u8;
 #define SEC(name)
+#ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
+#endif
 #define BPF_MAP_TYPE_LPM_TRIE 11
 #define BPF_MAP_TYPE_PERCPU_ARRAY 6
 #define BPF_F_NO_PREALLOC (1U << 0)
