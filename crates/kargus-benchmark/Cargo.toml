@@ -3,7 +3,7 @@ name = "kargus-benchmark"
 version = "0.1.0"
 edition = "2021"
 authors = ["Arpit <malikarpit40@gmail.com>"]
-license = "Proprietary"
+license = "Apache-2.0"
 
 [[bin]]
 name = "kargus-benchmark"

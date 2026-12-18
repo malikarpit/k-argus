@@ -284,6 +284,7 @@ class BundleTests(unittest.TestCase):
                     path.chmod(0o644)
                 bundle.verify_readback(readback, manifest, digest)
 
+    @unittest.skipUnless(ADAPTER.is_file(), "Internal phase-2 build_adapter.py omitted from public export")
     def test_adapter_is_pure_bounded_and_cannot_promote_declared_receipts(self):
         spec = importlib.util.spec_from_file_location('d04_build_adapter', ADAPTER)
         adapter = importlib.util.module_from_spec(spec)
@@ -332,6 +333,7 @@ class BundleTests(unittest.TestCase):
             with self.assertRaises(adapter.Refusal):
                 adapter.plan(dict(request, manifest_sha256='0' * 64))
 
+    @unittest.skipUnless(ADAPTER.is_file(), "Internal phase-2 build_adapter.py omitted from public export")
     def test_adapter_cli_refusals_emit_zero_stdout_and_bounded_codes(self):
         manifest = bundle.inventory(self.root)
         request = {'manifest': manifest, 'manifest_sha256': bundle.manifest_digest(manifest),

@@ -71,7 +71,7 @@ edd52057cbd9cccd94c5f7577f65f00dd7feca462ad3c1e025d0246a078728ce  ./app/styles/l
 f284ad17d61afb3370593a626a1bf6c82896c3986e86575bd0e63c9ca82d64f8  ./app/styles/operator-panels.css
 e6f058e2b74c6ede5abd0d8fba58fae386a75a708ecb2357e948bf7ea548d4fd  ./app/styles/replay.css
 232091e63753cef7cc8e3c1f34cfa56eb8a295a74243a434536368c4c2222bdf  ./app/styles/tokens.css
-d02bc02591e9f2ab4c9cce5e1e5374f458e8031de0b8c971cfc2753239306479  ./app/tests/analytics.test.mjs
+a3e523c59da1d182054ea366c24285b16c50ea954e8018627b65ff484c2e6f13  ./app/tests/analytics.test.mjs
 d556a32e06afad9589912c0868897782f909a88aec8183211440ddb76ad895d4  ./app/tests/backlog.test.mjs
 f43a15f09c1fc6e377fdc70ce4198a7b9172657cbe36239268e5212218de0b84  ./app/tests/browser.mjs
 8b97474a0ea05633922281da05b7a61a53f68f04b1b7522b841402fdbaada13e  ./app/tests/demo-workspace.browser.mjs
@@ -88,7 +88,7 @@ dc42469ff6d85850669d2198ab8f89386dd448319c4a511ab6b88d0a2b86466f  ./app/tests/li
 6ea356354dcba29fb6149c141115071376cbef70d586869474bc361958ab02c2  ./app/tests/m4-hardening.test.mjs
 b9cfae73f47c12164746e1c8f2fbf843c07462b316965001d7a3b513d2db5e00  ./app/tests/node-access.browser.mjs
 35f93168a0123e534666e4e8e41e4c0c9d1f1267202744ea25cb60f06d8e97e7  ./app/tests/observed-analytics.test.mjs
-751f5b91261ced24aa36cea3bb9135dd197d23b45874b72b07136488f7469e99  ./app/tests/recorded.test.mjs
+edbd629aa44b9ff62d7f09c0c4c70b7eb0a26632891a0257879298d2c873e8b2  ./app/tests/recorded.test.mjs
 2661e0a4ce8ae63b3d362962f6f0486eb354746fbc8296f6faa469ca8bf9de20  ./app/tests/render.test.mjs
 4cc50b0d981a5d5587623cba73ad1a9b2ce03f83b015fb8d8be9ef88f63813f5  ./app/tests/replay-flow.browser.mjs
 ee004acc5318b7f488f89f46e14544f39398e05bd507aba75fd5279923afbcf6  ./app/tests/replay-flow.test.mjs
@@ -115,11 +115,7 @@ dca3650e85ac8f130afbde42fc6c0fc9462718ad1d3ef577ccf7fa37f2df2c99  ./dashboard_da
 e6f1eb81e6e70cfe05c8939053396c50c346aec7dbd5153b5a930d13bb02f1ef  ./dashboard_light.png
 b533efe2a7065c49aeaa495a4b728a3ad9eaf95c174f526215063ea5cfd7f2c7  ./dashboard_mobile.png
 71212252de7ff171cd6f4a74b360054ec27bfdaa8b579bbfc1084ce24c3d0cf9  ./docs/ARCHITECTURE.md
-e1e807ccf6372810e5d0b72edfa20ddb13d81e9fd357e891a1035e9d1cf6aee2  ./docs/CODEX_HANDOFF.md
 15217441fd64a33bea53326a4d369f3754f49e54bf51cb60dcaa42b4d6a10c9b  ./docs/CONTRACT_MAPPING.md
-34c30dd569ec523f43a62fab162bc4c5a9805d39bf6f9c211e0fed56719dcacc  ./docs/HANDOVER_STATUS.md
-0fe366d944a5ae0be2ecf0f24d9c158ac1b25e2077b8ba436a8ec4eddb541d41  ./docs/INTEGRATION_PLAN.md
-f6e634305dd7a489b25f49166e05237aafb5095e89133d4bc15355f2dd56ddd3  ./docs/ORIGINAL_SOURCE_RECOVERY.md
 64fd1d96dcc18e01d5d25ee5c8a080c2fcb5be2ec50175660695e01b059a359f  ./docs/VERIFICATION.md
 6eefd86f057ddf1ad0fb9a57e416a7e197605e783b2a7276278be6f97a65816f  ./reference/previous-sites-node-internals.jpg
 448e1f2d3b91d292f650cbf98267be64b7b9099a472482dacb0d731ebf2f67ac  ./trace_theater_light.png

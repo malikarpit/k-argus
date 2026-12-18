@@ -8,7 +8,7 @@
     "architecture": "arm64",
     "git_commit": "833a3aed6fe27abcf6f16497309c19573c810df2",
     "git_branch": "main",
-    "working_dir": "/Users/arpit/projects/k-mesh"
+    "working_dir": "<repo-root>"
   },
   "environment_overrides": {
     "CARGO_BUILD_JOBS": "2",
@@ -46,8 +46,8 @@
   ],
   "kernel_state_audit": {
     "bpf_descriptor_leakage": 0,
-    "pre_prog_snapshot": "/Users/arpit/projects/k-mesh/testbed/receipts/run-inputs/pre-prog.json",
-    "post_prog_snapshot": "/Users/arpit/projects/k-mesh/testbed/receipts/run-inputs/post-prog.json"
+    "pre_prog_snapshot": "<repo-root>/testbed/receipts/run-inputs/pre-prog.json",
+    "post_prog_snapshot": "<repo-root>/testbed/receipts/run-inputs/post-prog.json"
   },
   "execution_outcome": {
     "exit_code": 0,

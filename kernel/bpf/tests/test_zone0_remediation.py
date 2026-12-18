@@ -29,6 +29,7 @@ MAKEFILE = ROOT / "kernel/bpf/Makefile"
 
 
 class Zone0RemediationTests(unittest.TestCase):
+    @unittest.skipUnless(X86_VMLINUX.is_file(), "Generated vmlinux.h not present (Linux BPF build artifact)")
     def test_x86_64_vmlinux_syntax_passes_cleanly(self):
         """Verify x86_64 vmlinux.h compiles cleanly with clang -target bpf with zero errors."""
         clang = shutil.which("clang")

@@ -26,7 +26,7 @@ memory: "4GiB"
 disk: "20GiB"
 
 mounts:
-  - location: "/Users/arpit/projects/k-mesh"
+  - location: "<repo-root>"
     writable: true
     mountPoint: "/workspace/k-mesh"
 
@@ -88,8 +88,8 @@ provision:
       chmod +x /etc/profile.d/kargus-env.sh
 
       # Host path convenience symlink for limactl shell auto-cd
-      mkdir -p /Users/arpit/projects
-      ln -snf /workspace/k-mesh /Users/arpit/projects/k-mesh
+      mkdir -p <workspace-parent>
+      ln -snf /workspace/k-mesh <repo-root>
 
   - mode: user
     script: |

@@ -48,6 +48,7 @@ class TestLiveEbpfFastPath(unittest.TestCase):
         print("  K-ARGUS Zone 0: Live eBPF LSM & Fast-Path Verification (Path D)")
         print("=" * 70)
 
+    @unittest.skipUnless((KERNEL_BPF_DIR / "kargus_lsm_exec.bpf.o").is_file(), "Generated BPF CO-RE objects not built (requires Linux BPF build)")
     def test_01_bpf_bytecode_and_skeleton_artifacts(self):
         """Verifies that BPF CO-RE bytecode and bpftool skeletons exist and are valid."""
         lsm_obj = KERNEL_BPF_DIR / "kargus_lsm_exec.bpf.o"

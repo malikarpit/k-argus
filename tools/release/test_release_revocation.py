@@ -55,6 +55,7 @@ def public_bytes(private_key):
 
 
 class ReleaseRevocationTests(unittest.TestCase):
+    @unittest.skipUnless((REPO_ROOT / "dist/provenance-attestation.json").is_file(), "Historical dist/ attestation omitted from public repository")
     def test_tracked_historical_signature_is_valid_but_retired(self):
         attestation = REPO_ROOT / "dist/provenance-attestation.json"
         envelope = json.loads(attestation.read_text(encoding="utf-8"))
@@ -72,6 +73,7 @@ class ReleaseRevocationTests(unittest.TestCase):
         self.assertEqual(reason, "SIGNER_REVOKED")
         self.assertIsNone(statement)
 
+    @unittest.skipUnless((REPO_ROOT / "dist/provenance-attestation.json").is_file(), "Historical dist/ attestation omitted from public repository")
     def test_package_gate_rejects_historical_identity_normally_and_optimized(self):
         output = StringIO()
         with redirect_stdout(output), self.assertRaisesRegex(

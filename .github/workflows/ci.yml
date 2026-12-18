@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust Workspace (16 Crates)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python (for SPIFFE test cert generator)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip cryptography
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: CLI smoke check
+        run: cargo run -p kargus-cli -- version
+
+  cpp:
+    name: C++20 Assessment Core & Daemon
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libssl-dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Configure & build C++20 service
+        run: |
+          cmake -S services/kargus-assess -B services/kargus-assess/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build services/kargus-assess/build -j
+
+      - name: Run C++20 CTest suite (117 suites)
+        run: ctest --test-dir services/kargus-assess/build --output-on-failure
+
+      - name: Run C++20 daemon integration tests
+        run: pytest services/kargus-assess/tests -v
+
+  bpf-layout:
+    name: Zone 0 BPF Memory Layout & Alignment
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run in-kernel struct & cache-line layout tests
+        run: make test-bpf-layout
+
+  display-unit:
+    name: Display Unit Console & Backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip pytest
+
+      - name: Run Display_unit Node tests & static checks
+        working-directory: Display_unit/app
+        run: |
+          npm test
+          npm run check
+
+      - name: Verify Display_unit SHA-256 checksums
+        working-directory: Display_unit
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Run Display_unit backend tests
+        run: pytest Display_unit/backend/tests -v
+
+  verify-python:
+    name: Canonical Verifier & Crypto Suites
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust (for BPF host control tests)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip cryptography pytest
+
+      - name: Run canonical repository verification suite
+        run: python3 tools/verify_project.py
+
+      - name: Run netns stack bundle tests
+        env:
+          PYTHONPATH: "."
+        run: pytest testbed/netns/test_stack_bundle.py -v

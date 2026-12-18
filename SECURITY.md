@@ -1,19 +1,53 @@
-# Security Policy — K-ARGUS
+# Security Policy
 
-## Classification & Confidentiality
-Project K-ARGUS contains proprietary security architectures, mathematical proofs, and adversarial tradecraft. All vulnerability reports and security communications are treated with strict confidentiality.
+K-ARGUS is a Linux eBPF LSM security mesh and capability-bounded policy enforcement system. We welcome coordinated vulnerability reports and prioritize security fixes across all four trust zones.
 
 ---
 
-## Zero Telemetry & Air-Gapped Integrity Policy
-- **Zero Remote Beacons:** K-ARGUS never contacts third-party analytics endpoints (Google Analytics, Mixpanel, Sentry, Segment, etc.). Any pull request introducing such dependencies will be rejected immediately.
-- **Air-Gapped Operation:** All build, test, and execution harnesses must be capable of running entirely offline in an air-gapped environment.
-- **Strict Secrets Quarantine:** Credentials, private keys, bearer capability tokens, and nonces must never be committed to source control or logged to stdout/stderr in unredacted form.
+## Supported Versions
+
+| Version | Status | Security Fixes |
+| :--- | :--- | :---: |
+| `0.1.x` (`main`) | Active | ✅ |
 
 ---
 
 ## Reporting a Vulnerability
-To report a security vulnerability or trust-boundary violation:
-1. Do not open a public GitHub issue.
-2. Submit a cryptographically signed report to the project security lead.
-3. Include reproduction steps, affected commit SHA, trust zone impact (Zones 0–3), and observed vs expected oracle behavior.
+
+**Please do NOT open a public GitHub issue, pull request, or discussion for security vulnerabilities.**
+
+Submit private vulnerability reports via **GitHub Security Advisories**:
+
+- **Private Advisory Form:** https://github.com/malikarpit/k-argus/security/advisories/new
+
+### What to Include
+1. Affected trust zone / component (e.g., `kernel/bpf`, `kargus-obs`, `services/kargus-assess`, `kargus-auth`, `kargus-pep`, `kargus-mesh`, or `Display_unit`).
+2. Description of the vulnerability and security impact.
+3. Minimal reproduction steps, malformed input vector, or proof-of-concept.
+4. Suggested mitigation or patch (optional).
+
+### Response Timeline
+- **Acknowledgment:** Within **48 hours**.
+- **Initial Triage:** Within **5 business days**.
+- **Coordinated Disclosure:** We validate fixes, publish a patched release, and credit reporters in the advisory unless anonymity is requested.
+
+---
+
+## Security Scope & Threat Boundaries
+
+### In Scope
+- **Authority & Admission Bypasses:** Any path allowing Zone 2 proposals ($O_4$) to actuate without a valid Zone 3A capability token ($O_5$) or bypassing Zone 3E $\Phi_{\text{admit}}$ lease/nonce/blast-radius checks.
+- **Cryptographic & Transport Flaws:** Ed25519 DSSE signature forgery, BLAKE3 digest tampering, replay-window bypass, or SPIFFE X.509 SAN validation bypass in `kargus-mesh` / `kargus-crypto`.
+- **Memory & Parser Safety:** Out-of-bounds reads/writes, integer overflows, or DoS in C++20 `services/kargus-assess` or `kernel/bpf/` structs, or unsafe deserialization across UDS/wire boundaries.
+- **Console & Export Integrity:** XSS, path traversal, CSV formula injection, or tampered packet rendering in `Display_unit/`.
+
+### Out of Scope
+- Compromised host kernels (root/ring-0 attacker already owning the target host before K-ARGUS initialization).
+- Physical hardware attacks or vulnerabilities in unpatched third-party host kernels.
+
+---
+
+## Automated Security Controls
+- Strict `cargo clippy --workspace --all-targets -- -D warnings` enforcement.
+- Dedicated adversarial, chaos, fault-injection, and replay-rollback test suites across Rust and C++20 (`crates/*/tests/`, `services/kargus-assess/tests/`, `testbed/`).
+- Continuous secret-quarantine and zero-telemetry scanning (`tools/test_secret_scan.py` and `.github/workflows/security.yml`).

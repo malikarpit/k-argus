@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { buildAnalytics } from '../scripts/prepare-analytics.mjs';
 import { ANALYTICS_FIXTURE as data } from '../src/analytics-data.js';
 import { analyticsLenses, analyticsWorkspace, analyticMilestone } from '../src/analytics.js';
 import { operatorRoute, readOperatorRoute } from '../src/routes.js';
 
-const source = JSON.parse(await readFile(new URL('../../../docs/architecture-gap-and-evolution/display-layer/prototype/production-data.json',import.meta.url)));
-test('offline projection reproduces the prototype measurements and excludes raw material',async()=>{
+const sourceUrl = new URL('../../../docs/architecture-gap-and-evolution/display-layer/prototype/production-data.json', import.meta.url);
+const hasPrototypeArchive = existsSync(sourceUrl);
+const source = hasPrototypeArchive ? JSON.parse(await readFile(sourceUrl)) : null;
+
+test('offline projection reproduces the prototype measurements and excludes raw material', { skip: !hasPrototypeArchive && 'internal prototype archive omitted from public export' }, async () => {
   const module = await readFile(new URL('../src/analytics-data.js',import.meta.url),'utf8');
   assert.equal(await buildAnalytics(),module);
   function compare(part, original) {
@@ -37,7 +41,7 @@ test('analytical routes resolve and expose the source with no actuation controls
   assert.equal(readOperatorRoute('#/analytics').analyticsLens,'live');
 });
 
-test('health separates reported end-to-end timing and the sum of stage durations',()=>{
+test('health separates reported end-to-end timing and the sum of stage durations', { skip: !hasPrototypeArchive && 'internal prototype archive omitted from public export' }, ()=>{
   const markup=analyticsWorkspace({analyticsLens:'health'});
   assert.match(markup,/6\.98 ms/);
   assert.match(markup,/7\.0141 ms/);
@@ -47,7 +51,7 @@ test('health separates reported end-to-end timing and the sum of stage durations
   assert.equal(analyticMilestone(8),'');
 });
 
-test('node scope includes both incoming and outgoing peer measurements',()=>{
+test('node scope includes both incoming and outgoing peer measurements', { skip: !hasPrototypeArchive && 'internal prototype archive omitted from public export' }, ()=>{
   const fleet=source.FLEET_TOPOLOGY;
   for (const n of fleet.cell_07.nodes) {
     const markup=analyticsWorkspace({analyticsLens:'fleet',analyticsNode:n.id});

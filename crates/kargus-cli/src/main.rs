@@ -14,7 +14,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-const KARGUS_VERSION: &str = "v2.1.0-ULTIMATE-CONTENDER";
+const KARGUS_VERSION: &str = "v0.1.0";
 
 struct SocketStatus {
     name: &'static str,

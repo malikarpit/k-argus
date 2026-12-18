@@ -37,7 +37,7 @@
       "latency_p99_ms": 0.025,
       "latency_max_ms": 0.03,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C01/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C01/manifest.json"
     },
     {
       "scenario_code": "P12-C02",
@@ -50,7 +50,7 @@
       "latency_p99_ms": 0.045,
       "latency_max_ms": 0.05,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C02/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C02/manifest.json"
     },
     {
       "scenario_code": "P12-C03",
@@ -63,7 +63,7 @@
       "latency_p99_ms": 0.28,
       "latency_max_ms": 0.28,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C03/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C03/manifest.json"
     },
     {
       "scenario_code": "P12-C04",
@@ -76,7 +76,7 @@
       "latency_p99_ms": 4.2,
       "latency_max_ms": 4.2,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C04/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C04/manifest.json"
     },
     {
       "scenario_code": "P12-C05",
@@ -89,7 +89,7 @@
       "latency_p99_ms": 6.8,
       "latency_max_ms": 6.8,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C05/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C05/manifest.json"
     },
     {
       "scenario_code": "P12-C09",
@@ -102,7 +102,7 @@
       "latency_p99_ms": 7.13,
       "latency_max_ms": 7.2,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C09/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C09/manifest.json"
     },
     {
       "scenario_code": "P12-C10",
@@ -115,7 +115,7 @@
       "latency_p99_ms": 0.0032,
       "latency_max_ms": 0.0032,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C10/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C10/manifest.json"
     },
     {
       "scenario_code": "P12-C18",
@@ -128,7 +128,7 @@
       "latency_p99_ms": 1.2,
       "latency_max_ms": 1.2,
       "violated_invariants": [],
-      "manifest_file": "/Users/arpit/projects/k-mesh/artifacts/p12_campaign/trials/trial_P12-C18/manifest.json"
+      "manifest_file": "<repo-root>/artifacts/p12_campaign/trials/trial_P12-C18/manifest.json"
     }
   ]
 }

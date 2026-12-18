@@ -99,7 +99,7 @@ fn main() {
                 return;
             }
             "--version" | "-v" => {
-                println!("kargus-assess (Rust Bridge) v2.1.0-ULTIMATE-CONTENDER");
+                println!("kargus-assess (Rust Bridge) v0.1.0");
                 println!("Canonical Zone 2 Engine: C++20 services/kargus-assess (ADR-0002)");
                 return;
             }

@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 async fn main() -> ExitCode {
     println!("================================================================================");
     println!("  K-ARGUS PERFORMANCE BENCHMARK HARNESS — Problem 12 / Phase ENG-14           ");
-    println!("  Classification: PROPRIETARY & CONFIDENTIAL | Standard: Ultimate Contender   ");
+    println!("  License: Apache-2.0 | Reproducible Performance Evaluation Suite               ");
     println!("================================================================================");
 
     let args: Vec<String> = env::args().collect();

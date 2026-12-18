@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { buildRecorded, projectObservationCapture, projectRecorded, projectEvidencePaths, projectArmCustody, projectDecisionReceipts, projectActuationCapture } from '../scripts/prepare-recorded.mjs';
@@ -13,12 +14,13 @@ import { evaluateRecordJoin } from '../src/join-guard.js';
 import { inspector } from '../src/inspector.js';
 
 const execution=new URL('../../../docs/project-state/demo-phase-2-2026-11-02/execution/D26-M1/',import.meta.url);
-const packet=await readFile(new URL('native-export-1/packet/packet.json',execution));
-const manifest=await readFile(new URL('native-export-1/packet/manifest.json',execution));
-const receipt=JSON.parse(await readFile(new URL('coordinator-closeout-1/acceptance-receipt.json',execution)));
+const hasExecutionArchive=existsSync(new URL('native-export-1/packet/packet.json',execution));
+const packet=hasExecutionArchive?await readFile(new URL('native-export-1/packet/packet.json',execution)):null;
+const manifest=hasExecutionArchive?await readFile(new URL('native-export-1/packet/manifest.json',execution)):null;
+const receipt=hasExecutionArchive?JSON.parse(await readFile(new URL('coordinator-closeout-1/acceptance-receipt.json',execution))):null;
 const recorded=transition(initialState(),{type:'SCREEN',value:'recorded'});
 
-test('served data is the exact allowlisted projection of the accepted packet',async()=>{
+test('served data is the exact allowlisted projection of the accepted packet',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   assert.equal(await readFile(new URL('../src/recorded-evidence.js',import.meta.url),'utf8'),await buildRecorded());
   assert.deepEqual(RECORDED_EVIDENCE.topology,{nodes:1,kernels:1});
   assert.equal(RECORDED_EVIDENCE.cases.length,2);
@@ -34,7 +36,7 @@ test('served data is the exact allowlisted projection of the accepted packet',as
   assert.doesNotMatch(values,/boot_sha256|target_anchor_sha256|workload_ack_sha256|raw_manifest_sha256|evidence_sha256/);
 });
 
-test('changed source, changed binding, and unaccepted receipt cannot populate the view',()=>{
+test('changed source, changed binding, and unaccepted receipt cannot populate the view', { skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, ()=>{
   assert.throws(()=>projectRecorded(Buffer.concat([packet,Buffer.from('\n')]),manifest,receipt),/accepted D26/);
   const modified=structuredClone(receipt);
   modified.evidence.find(row=>row.kind==='sanitized_native_packet').sha256='0'.repeat(64);
@@ -74,7 +76,7 @@ test('decision stage display distinguishes a negative witness, commit-only recor
   assert.equal(retainedDecisionFacts({...normal,observation:{...normal.observation,targetReference:'c'.repeat(64)}}).observation,null);
 });
 
-test('the approved handoff binds manifest and packet bytes and rejects tamper and extra fields',()=>{
+test('the approved handoff binds manifest and packet bytes and rejects tamper and extra fields',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, ()=>{
   const hash=value=>createHash('sha256').update(value).digest('hex');
   assert.equal(RECORDED_EVIDENCE.packetSha256,hash(packet));
   assert.equal(RECORDED_EVIDENCE.packetBytes,packet.length);
@@ -95,7 +97,7 @@ test('the approved handoff binds manifest and packet bytes and rejects tamper an
   }
 });
 
-test('each displayed fleet node and kernel reconciles to the independent native verifier',async()=>{
+test('each displayed fleet node and kernel reconciles to the independent native verifier',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const oracle=JSON.parse(await readFile(new URL('../D07-M3/coordinator-closeout-1/independent-verification.json',execution)));
   for(const [mode,source] of Object.entries(oracle)){
     const run=FLEET_CAPTURE.runs[mode];
@@ -131,7 +133,7 @@ test('each displayed fleet node and kernel reconciles to the independent native 
 });
 
 
-test('cross-kernel paths expose only exact scoped references from the accepted verifier', async()=>{
+test('cross-kernel paths expose only exact scoped references from the accepted verifier', { skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const report=await readFile(new URL('../D12-M2/native-projection-verification-3/report.json',execution));
   const acceptance=await readFile(new URL('../D12-M2/coordinator-closeout-1/acceptance-receipt.json',execution));
   const runResult=await readFile(new URL('../D12-M2/native-projection-2/result.json',execution));
@@ -172,7 +174,7 @@ test('cross-kernel paths expose only exact scoped references from the accepted v
   }
 });
 
-test('fresh ARM64 custody displays only the verified checkpoints as retained evidence',async()=>{
+test('fresh ARM64 custody displays only the verified checkpoints as retained evidence',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const pathId='arm64-a-to-b';
   const bytes=await readFile(new URL('../../../docs/architecture-gap-and-evolution/display-layer/verification/2026-11-22-arm64-cross-kernel-custody.json',import.meta.url));
   const path=projectArmCustody(bytes);
@@ -211,7 +213,7 @@ test('retained proof links select the same exact stage in the ladder, table and 
 });
 
 
-test('decision verifier binds receipt and observation to the exact retained run and target',async()=>{
+test('decision verifier binds receipt and observation to the exact retained run and target',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const d25=new URL('../D25-M1/',execution);
   const d25Receipt=await readFile(new URL('coordinator-closeout-1/acceptance-receipt.json',d25));
   const report=await readFile(new URL('live-verification-1/coordinator-distinct-result.json',d25));
@@ -253,7 +255,7 @@ test('decision verifier binds receipt and observation to the exact retained run 
 });
 
 
-test('authorization trace reconciles the same D17 run and rejects changed input bytes',async()=>{
+test('authorization trace reconciles the same D17 run and rejects changed input bytes',{ skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const d17=new URL('../D17-M1/coordinator-final-live-closeout-1/',execution);
   const acceptance=await readFile(new URL('acceptance-receipt.json',d17));
   const report=await readFile(new URL('distinct-final-source-bytes-join.json',d17));
@@ -288,7 +290,7 @@ test('authorization trace reconciles the same D17 run and rejects changed input 
   }
 });
 
-test('node observations project the accepted D06 verifier counts and only hashed event references', async()=>{
+test('node observations project the accepted D06 verifier counts and only hashed event references', { skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, async()=>{
   const base=new URL('../D06-M3/coordinator-closeout-1/',execution);
   const [bytes,acceptance]=await Promise.all([
     readFile(new URL('independent-verification.json',base)),
@@ -377,7 +379,7 @@ test('join guard rejects synthetic prop- prefixes, mismatched scope, and incompl
   assert.doesNotMatch(insp, /Provisional \/ unjoined/);
 });
 
-test('retained routes render verified UTC windows and distinct labeled receipt timestamps', () => {
+test('retained routes render verified UTC windows and distinct labeled receipt timestamps', { skip: !hasExecutionArchive && 'internal execution archive omitted from public export' }, () => {
   const d12Path = render({ ...recorded, evidencePath: 'a-to-b' });
   assert.match(d12Path, /06:19:35–06:20:51 UTC · 2026-11-17/);
   assert.doesNotMatch(d12Path, /Capture UTC unavailable/);

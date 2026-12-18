@@ -1,103 +1,220 @@
-# K-ARGUS: Knowledge-Centric Autonomous Resilient Governance & Unified Security
+# K-ARGUS
 
-[![Security: Zero Trust](https://img.shields.io/badge/Security-Zero%20Trust-red.svg)](https://github.com/k-mesh/k-argus)
-[![Platform: Linux eBPF LSM](https://img.shields.io/badge/Platform-Linux%20eBPF%20LSM-blue.svg)](https://github.com/k-mesh/k-argus)
-[![Verification: 1055 Invariants](https://img.shields.io/badge/Invariants-1055%20Verified-brightgreen.svg)](https://github.com/k-mesh/k-argus)
-[![License: Proprietary](https://img.shields.io/badge/License-Proprietary%20%26%20Confidential-black.svg)](LICENSE)
+**Four-zone Linux eBPF LSM runtime security mesh and capability-bounded containment engine — built in Rust, C++20, and C.**
 
-**K-ARGUS** is an ultra-high-performance, zero-trust distributed security mesh and adaptive policy enforcement platform. Engineered as the **Ultimate Final Contender** alongside world-class systems, it combines:
-- **Terraform / OpenTofu-Grade Declarative Reconciliation & DAG Execution:** Continuous drift detection and strict decoupling of read-only consequence simulation (*Plan*) from capability-bounded enforcement (*Apply*).
-- **Cilium / Tetragon-Grade In-Kernel eBPF LSM Interception:** Sidecar-free node-level architecture intercepting security syscalls in the Linux kernel (`bpf_lsm`) with sub-microsecond latency ($\le 5\ \mu\text{s}$).
-- **SPIFFE / SPIRE & Sigstore-Grade Cryptographic Provenance:** Hardware-rooted ephemeral workload identities and Dead Simple Signing Envelopes (DSSE) conforming to in-toto specifications.
-
----
-
-## 🏛️ Core Doctrine
-
-$$\boxed{ \text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution} }$$
-$$\boxed{ \text{ResearchClaim} \subseteq \text{ObservedEvidence} }$$
-
-> *Single-component compromise must never expand privileged action authority. Every target independently validates capability tokens immediately before actuation ($\Phi_{\text{admit}}$). Failure and network partitions must never relax security invariants.*
+[![CI](https://github.com/malikarpit/k-argus/actions/workflows/ci.yml/badge.svg)](https://github.com/malikarpit/k-argus/actions/workflows/ci.yml)
+[![Security Audit](https://github.com/malikarpit/k-argus/actions/workflows/security.yml/badge.svg)](https://github.com/malikarpit/k-argus/actions/workflows/security.yml)
+[![Live Console](https://github.com/malikarpit/k-argus/actions/workflows/pages.yml/badge.svg)](https://malikarpit.github.io/k-argus/)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![Rust 1.78+](https://img.shields.io/badge/rust-1.78%2B-orange.svg)](Cargo.toml)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg)](services/kargus-assess/CMakeLists.txt)
+[![Platform: Linux eBPF LSM](https://img.shields.io/badge/kernel-Linux%20eBPF%20LSM-informational.svg)](kernel/bpf/README.md)
 
 ---
 
-## ⚡ Performance as a First-Class Security Invariant
+### Why K-ARGUS?
 
-To eliminate timing side-channels and algorithmic denial-of-service, K-ARGUS enforces a strict **Stagewise Latency Budget**:
+Most host security agents collapse kernel observation, threat scoring, and process/network enforcement into a single privileged daemon. A false positive, spoofed telemetry stream, or parser bug inside that daemon can freeze healthy workloads or expand privileged execution authority.
 
-$$L_{E2E} = L_{\text{obs}} + L_{\text{norm}} + L_{\text{evid}} + L_{\text{dist}} + L_{\text{assess}} + L_{\text{auth}} + L_{\text{act}} \le 10\text{ ms}$$
+**K-ARGUS** splits the runtime security loop across **four isolated OS trust zones** with cryptographic handoffs at every boundary:
 
-- $L_{\text{obs}}$ (Kernel LSM observation $\to$ ring buffer): $\le 5\ \mu\text{s}$
-- $L_{\text{norm}}$ (Normalization & process anchoring): $\le 50\ \mu\text{s}$
-- $L_{\text{evid}}$ (DSSE Ed25519 signing + BLAKE3 hash): $\le 200\ \mu\text{s}$
-- $L_{\text{dist}}$ (Peer exchange + receiver validation): $\le 2\text{ ms}$
-- $L_{\text{assess}}$ (DAG query + $N_{\text{eff}}$ independence fusion): $\le 5\text{ ms}$
-- $L_{\text{auth}}$ (Policy evaluation + capability minting): $\le 500\ \mu\text{s}$
-- $L_{\text{act}}$ (Target PEP admission + kernel actuation): $\le 2\text{ ms}$
-- **Host Resource Ceilings:** Resident RSS $\le 32\text{ MB}$; CPU Overhead $\le 0.5\%$; eBPF Stack $\le 512\text{ bytes}$.
+$$\text{Authentication} \ne \text{Trust} \quad\land\quad \text{Evidence} \ne \text{Authority} \quad\land\quad \text{Assessment} \ne \text{Execution}$$
+
+- **1,151** Rust tests passing across **16** workspace crates (`cargo clippy -- -D warnings` clean)
+- **117 / 117** C++20 Zone 2 assessment core CTest suites + **6 / 6** daemon integration tests passing
+- **7 / 7** Zone 0 in-kernel eBPF struct & 64-byte cache-line alignment tests passing
+- **223.35 µs/call** DSSE Ed25519 verification across OpenSSL 3.x ↔ `ed25519-dalek` with **0 hot-path heap allocations** and **0 KB RSS delta** over 2,500 burst calls
+- **[Live Read-Only Operator Console Preview → malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)**
 
 ---
 
-## 🛡️ Four-Zone Trust Architecture
+## Architecture & Four-Zone Trust Boundaries
+
+Single-component compromise must never expand privileged action authority. Zone 2 (`services/kargus-assess`) runs unprivileged and emits pure analytical proposals ($O_4$) carrying **zero execution authority**; Zone 3E (`kargus-pep`) independently verifies every capability token ($\Phi_{\text{admit}}$) immediately before actuation.
+
+```mermaid
+flowchart LR
+    subgraph Z0["Zone 0: Linux Kernel"]
+        direction TB
+        BPF["eBPF LSM & XDP Probes<br/>kernel/bpf/<br/>64B Cache-Line Ring Buffer"]
+    end
+
+    subgraph Z1["Zone 1: Observation & Mesh"]
+        direction TB
+        OBS["kargus-obs · kargus-mesh<br/>5-Tuple Process Anchor<br/>DSSE Ed25519 + BLAKE3<br/>SPIFFE mTLS 1.3"]
+    end
+
+    subgraph Z2["Zone 2: Unprivileged Assessor"]
+        direction TB
+        ASSESS["services/kargus-assess (C++20)<br/>Causal DAG & CRDT State<br/>Counterfactual Evaluation<br/>ZERO Execution Authority"]
+    end
+
+    subgraph Z3A["Zone 3A: Policy Authority"]
+        direction TB
+        AUTH["kargus-auth<br/>Independent Policy Check<br/>Scoped Capability Minting<br/>Lease · Nonce · Blast Cap"]
+    end
+
+    subgraph Z3E["Zone 3E: Target PEP"]
+        direction TB
+        PEP["kargus-pep<br/>Admission Gate Phi_admit<br/>cgroup v2 / LSM / XDP<br/>BLAKE3 Audit Chain"]
+    end
+
+    BPF -- "O1 Raw Event" --> OBS
+    OBS -- "O2 Signed DSSE" --> ASSESS
+    ASSESS -- "O4 Proposal + CC_A" --> AUTH
+    AUTH -- "O5 Capability Token" --> PEP
+    PEP -. "O6 Sealed Audit" .-> OBS
+
+    classDef z0 fill:#3b1219,stroke:#f87171,stroke-width:2px,color:#fecaca
+    classDef z1 fill:#1e1b4b,stroke:#818cf8,stroke-width:2px,color:#e0e7ff
+    classDef z2 fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#d1fae5
+    classDef z3a fill:#451a03,stroke:#f59e0b,stroke-width:2px,color:#fef3c7
+    classDef z3e fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe
+
+    class BPF z0
+    class OBS z1
+    class ASSESS z2
+    class AUTH z3a
+    class PEP z3e
+```
+
+### Cryptographic Object Pipeline ($O_1 \to O_6$)
+
+```mermaid
+flowchart LR
+    O1["O1 Observation<br/>5-Tuple ProcessAnchor<br/>512B Modality Payload"]
+    O2["O2 Signed Evidence<br/>DSSE Ed25519 Envelope<br/>BLAKE3 Content Digest"]
+    O4["O4 Action Proposal<br/>Consequence Certificate<br/>No Execution Privilege"]
+    O5["O5 Capability Token<br/>Scoped Target + Lease<br/>Anti-Replay Nonce"]
+    O6["O6 Audit Record<br/>Post-Actuation Proof<br/>BLAKE3 Hash Chain"]
+
+    O1 --> O2 --> O4 --> O5 --> O6
+
+    classDef obj1 fill:#1e293b,stroke:#94a3b8,stroke-width:1.5px,color:#f1f5f9
+    classDef obj2 fill:#1e1b4b,stroke:#818cf8,stroke-width:1.5px,color:#e0e7ff
+    classDef obj4 fill:#064e3b,stroke:#34d399,stroke-width:1.5px,color:#d1fae5
+    classDef obj5 fill:#451a03,stroke:#f59e0b,stroke-width:1.5px,color:#fef3c7
+    classDef obj6 fill:#0c4a6e,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe
+
+    class O1 obj1
+    class O2 obj2
+    class O4 obj4
+    class O5 obj5
+    class O6 obj6
+```
+
+---
+
+## Visual Operator Console (`Display_unit`)
+
+Explore the read-only offline console live at **[malikarpit.github.io/k-argus](https://malikarpit.github.io/k-argus/)** or open [`Display_unit/ONE_CLICK_PREVIEW.html`](Display_unit/ONE_CLICK_PREVIEW.html) directly in a browser (zero external runtime dependencies, zero network calls).
+
+![K-ARGUS Visual Operator Console (Dark Mode)](Display_unit/dashboard_dark.png)
+
+---
+
+## Measured Benchmarks & Verification Results
+
+All measurements below were captured locally on **Apple M3 (arm64)** with release builds (`clang++`, `rustc`, `Python 3.14`, `Node 22`):
+
+### 1. Measured Runtime & Memory Microbenchmarks
+
+| Benchmark / Binary | Workload | Measured Result | Memory / Allocation Behavior |
+| :--- | :--- | :--- | :--- |
+| `kargus_d07_adversarial_stress` (C++20 ↔ Rust C ABI) | 2,500 DSSE Ed25519 verifications (OpenSSL 3.x ↔ `ed25519-dalek`) | **558.38 ms total** (**223.35 µs/call**, ~4,477/sec) | **0** hot-path heap allocations across 100 calls; RSS `14,448 KB → 14,448 KB` (**0 KB delta**) |
+| `kargus_f7_adversarial_stress` (C++20 Window Pool) | 1,000-event sustained analytical stream + expiry prune | **374 ms total** (**2,673.8 events/sec**) | **0** leaked slots; **0 bytes** retained after window prune |
+| `make test-bpf-layout` (Zone 0 Kernel ABI) | Static `sizeof` / `offsetof` verification | **7 / 7 passed (100%)** | `kargus_process_anchor_raw` = **56 B**, `kargus_event_record` = **640 B** (`anchor` @ offset **64**, `payload` @ offset **128**) |
+
+### 2. Automated Verification Suite Summary
+
+| Subsystem | Command | Observed Result |
+| :--- | :--- | :--- |
+| **Rust Workspace (16 crates)** | `cargo test --workspace` + `fmt` + `clippy -- -D warnings` | **1,151 tests passed**, 0 warnings |
+| **C++20 Assessment Core** | `ctest --test-dir services/kargus-assess/build --output-on-failure` | **117 / 117 suites passed (100%)** |
+| **C++20 Daemon Integration** | `pytest services/kargus-assess/tests` | **6 / 6 passed** |
+| **Zone 0 BPF Struct Layout** | `make test-bpf-layout` | **7 / 7 passed (100%)** |
+| **Display Unit (Node + Backend)** | `npm test && npm run check` + `pytest Display_unit/backend/tests` | **124 passed** (0 failed, 15 archive-only skipped) + **31 backend passed** + `SHA256SUMS.txt` OK |
+| **Canonical Verifier & Crypto** | `python3 tools/verify_project.py` + `tools/p13_recorder` | **All 8 stages passed**, **61 / 61** P13 crypto tests, secret/telemetry quarantine clean |
+
+---
+
+## CLI & Kernel ABI Verification Output
 
 ```text
-Zone 0: Linux Kernel / eBPF LSM (bprm_check_security / socket_connect)
-   │ (Zero-copy lock-free ring buffer; L_obs ≤ 5 μs)
-   ▼
-Zone 1: Observation Broker & Normalization (CAP_NET_ADMIN / minimal privilege)
-   │ (Process 5-tuple anchor; DSSE Ed25519 envelope; L_norm ≤ 50 μs, L_evid ≤ 200 μs)
-   ▼
-Cross-Node Peer Exchange (mTLS 1.3 / WireGuard with anti-replay nonces; L_dist ≤ 2 ms)
-   │ (Validation: schema, version, signature, freshness, independence Neff)
-   ▼
-Zone 2: Distributed Security State Reconstruction (Epistemic Plane, unprivileged nobody)
-   │ (Causal DAG projection, paraconsistent join ⊔, counterfactual CRHC; L_assess ≤ 5 ms)
-   ▼
-Action Proposal Object (Pure analytical proposal O4; ZERO execution authority)
-   │ (Safety Shield: Gate 1 Hard Shield → Gate 2 Robust Chance → Gate 3 LMORL)
-   ▼
-Zone 3: Capability Minting & Policy Authority Service (Independent policy evaluation; L_auth ≤ 500 μs)
-   │ (Scoped Capability Token O5: target, action, lease, nonce, signature, blast_radius)
-   ▼
-Target PEP Enforcement (Local Target Admission Gate Φ_admit; L_act ≤ 2 ms)
-   │ (Local validation: signature, lease, freshness, blast radius, local policy)
-   ▼
-Enforcement Execution (eBPF LSM hook drop / cgroup v2 freeze / network isolate)
-   │ (Cryptographically sealed audit trail O6 & post-action accountability record)
-   ▼
-Feedback to CRHC Receding Horizon Controller & Policy Adaptation Engine
+$ cargo run -q -p kargus-cli -- version
+kargus-cli v0.1.0
+Architecture: Zero-Trust Defense Mesh (ADR-0001 to ADR-0026)
+Provenance: Signed SLSA v1.0 Provenance
+
+$ cargo run -q -p kargus-cli -- status
+================================================================================
+  K-ARGUS System IPC & Trust Zone Topology Status (v0.1.0)
+================================================================================
+  [OFFLINE] Observation Broker       Zone 1 Ingress         /run/kargus-obs/events.sock
+  [OFFLINE] Assessor DAG Ingress     Zone 2 Analytics (C++) /run/kargus-assess/obs.sock
+  [OFFLINE] Authority Proposal       Zone 3A Auth           /run/kargus-auth/proposals.sock
+  [OFFLINE] Target PEP Actuator      Zone 3E Target PEP     /run/kargus/pep.sock
+  [OFFLINE] Privileged Loader        Zone 0 Loader          /run/kargus/loader.sock
 ```
 
 ---
 
-## 🧭 Repository Navigation
+## Threat Model & Honest Platform Scope
 
-- **Agent Operating Contract:** [`AGENTS.md`](AGENTS.md) — Mandatory operating contract for all AI and human developers.
-- **Engineering Roadmap (Master):** [`specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md`](specs/engineering-blueprint/01_ENGINEERING_ROADMAP.md) — 4 increments, 18 phases, 97 batches, 10 exit gates.
-- **MVP Showcase Execution Roadmap (8-Week Action Plan):** [`specs/engineering-blueprint/10_MVP_SHOWCASE_EXECUTION_ROADMAP.md`](specs/engineering-blueprint/10_MVP_SHOWCASE_EXECUTION_ROADMAP.md) — Dedicated minute work plan and live showcase runbook for 3 engineers (ENG-01 through ENG-11).
-- **Canonical Technology Stack:** [`specs/engineering-blueprint/11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md`](specs/engineering-blueprint/11_CANONICAL_TECH_STACK_AND_ARCHITECTURE_MAP.md) — Definitive map of languages (Rust, C, Python), frameworks (Aya, Tokio, petgraph, ring), and kernel subsystems.
-- **Repository Architecture:** [`specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md`](specs/engineering-blueprint/02_REPOSITORY_ARCHITECTURE.md) — Crate layout, process isolation, seccomp filters, and IPC datapath.
-- **Architecture Decisions:** [`specs/engineering-blueprint/03_DECISION_REGISTER.md`](specs/engineering-blueprint/03_DECISION_REGISTER.md) — ADR-0001 through ADR-0016.
-- **Quality & Testing:** [`specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md`](specs/engineering-blueprint/04_QUALITY_TESTING_DEBUGGING.md) — Test layers L0–L9 and evidence levels E1–E5.
-- **Mathematical Invariants (Tier 1: Problems 1–9):** [`specs/core-problems/README.md`](specs/core-problems/README.md) — 1,055 formal system invariants.
-- **Empirical Research Suite (Tier 2: Problems 10–13):** [`specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md`](specs/core-problems/13_Problem_13_Empirical_Research_Evaluation.md) — Gates 1–5, falsification, and claim ledger.
+| Threat / Scenario | K-ARGUS Guarantee |
+| :--- | :--- |
+| **Compromised Zone 2 analyzer / spoofed proposal** | **Defended:** Zone 2 runs unprivileged with zero actuation sockets; Zone 3A (`kargus-auth`) and Zone 3E (`kargus-pep`) independently re-verify policy, leases, nonces, and blast-radius bounds. |
+| **Cross-node DSSE tampering, replay, or multisig DoS** | **Defended:** Fail-closed Ed25519 + BLAKE3 verification, persistent anti-replay epoch stores, strict single-URI SPIFFE SAN validation, and bounded signature fan-out (`>8` signatures rejected). |
+| **Unbounded state / memory exhaustion in assessor** | **Defended:** Bounded analytical window pools, deterministic target/byte saturation rejection before WAL writes, and bounded LRU eviction. |
+| **Already-compromised host kernel (ring-0 rootkit)** | **Explicit Non-Goal:** Live eBPF LSM enforcement assumes kernel integrity at boot (pair with Secure Boot / IMA / TPM attestation). |
+
+**Platform Scope:** All Rust crates, C++20 assessment tests, portable Zone 0 BPF struct alignment tests, Python verifiers, and the `Display_unit` console build and pass on **Linux and macOS**. Live eBPF LSM/XDP program compilation and kernel attachment require **Linux `>= 5.15`** with `CONFIG_BPF_LSM=y`, `CONFIG_DEBUG_INFO_BTF=y`, and `libbpf-dev`.
 
 ---
 
-## 🚀 Repeated Project Verification
+## Repository Layout
 
-All work in this repository is verified continuously using the automated verification suite:
+| Path | Contents |
+| :--- | :--- |
+| [`crates/`](crates/) | 12 core Rust crates (`kargus-common`, `kargus-protocol`, `kargus-crypto`, `kargus-ebpf`, `kargus-loader`, `kargus-obs`, `kargus-mesh`, `kargus-assess`, `kargus-auth`, `kargus-pep`, `kargus-cli`, `kargus-benchmark`) |
+| [`services/kargus-assess/`](services/kargus-assess/) | Zone 2 C++20 causal DAG, paraconsistent state, counterfactual evaluator, durable receiver, and 117 CTest suites |
+| [`kernel/bpf/`](kernel/bpf/) | Zone 0 Linux eBPF LSM (`bprm_check_security`, `socket_connect`), XDP dual-stack LPM headers, and cache-line alignment tests |
+| [`proto/kargus/v1/`](proto/kargus/v1/) & [`contracts/`](contracts/) | Versioned Protobuf v3 wire contracts (`O1`–`O6`) and cross-language DSSE test fixtures |
+| [`Display_unit/`](Display_unit/) | Dependency-free Visual Operator Console, standalone `ONE_CLICK_PREVIEW.html`, and local demo backend |
+| [`testbed/`](testbed/) | Chaos, fault-injection, network-namespace (`netns`), Phase 2 guest harnesses, and E2E tiers |
+| [`deploy/`](deploy/) & [`package/`](package/) | Hardened `systemd` service units, seccomp filters, and Debian/RPM packaging specs |
+| [`docs/`](docs/README.md) & [`specs/`](specs/engineering-blueprint/03_DECISION_REGISTER.md) | Curated guides, requirements, deep-dive engineering solutions (`SOL-01`..`05`), verification reports, 27 ADRs, and formal problem specs (`P1`–`P13`) |
+
+---
+
+## Quick Start
 
 ```bash
-# Run complete system verification (invariants, blueprints, ADRs, zero-telemetry scan)
-python3 tools/verify_project.py
+git clone https://github.com/malikarpit/k-argus.git
+cd k-argus
 
-# Run cryptographic research recorder unit tests
-python3 -m unittest discover tools/p13_recorder -v
+# 1. Rust workspace (16 crates, 1,151 tests)
+cargo test --workspace
+
+# 2. C++20 Zone 2 assessment core (117 CTest suites)
+cmake -S services/kargus-assess -B services/kargus-assess/build -DCMAKE_BUILD_TYPE=Release
+cmake --build services/kargus-assess/build -j
+ctest --test-dir services/kargus-assess/build --output-on-failure
+
+# 3. Zone 0 BPF struct alignment tests
+make test-bpf-layout
+
+# 4. Operator console tests & canonical verifier
+(cd Display_unit/app && npm test && npm run check)
+python3 tools/verify_project.py
 ```
+
+See [`docs/getting-started/quickstart.md`](docs/getting-started/quickstart.md) and [`docs/README.md`](docs/README.md) for full build instructions, macOS VM workflows, and protocol references.
 
 ---
 
-## 🔒 Confidentiality & Telemetry Quarantine
+## Security, Contributing & License
 
-This repository contains proprietary security algorithms, formal proofs, and adversarial tradecraft. External telemetry SDKs, unapproved remote endpoints, tracking packages, and automated phone-home beacons are **strictly prohibited**.
+- **Security:** See [`SECURITY.md`](SECURITY.md) to report vulnerabilities privately via GitHub Security Advisories.
+- **Contributing:** See [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), and [`SUPPORT.md`](SUPPORT.md).
+- **License:** Released under the [Apache License 2.0](LICENSE).

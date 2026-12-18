@@ -6,7 +6,7 @@ ADR-0010's acceptance platform is Linux x86_64 >=5.15. ARM64 diagnostic results 
 
 ## Scope of the existing configuration
 
-The template mounts `/Users/arpit/projects/k-mesh` at `/workspace/k-mesh` with `writable: true`. It does not request a whole-home mount, but this is not a guarantee that all host data is inaccessible. The mounted project includes ignored state and may contain sensitive files; guest writes can alter current source and unrelated user work. Do not run destructive/fault campaigns against this writable checkout. A disposable test copy with explicitly scoped mounts/state and cleanup is a prerequisite for those campaigns.
+The template mounts `<repo-root>` at `/workspace/k-mesh` with `writable: true`. It does not request a whole-home mount, but this is not a guarantee that all host data is inaccessible. The mounted project includes ignored state and may contain sensitive files; guest writes can alter current source and unrelated user work. Do not run destructive/fault campaigns against this writable checkout. A disposable test copy with explicitly scoped mounts/state and cleanup is a prerequisite for those campaigns.
 
 Guest kernel BPF executes against the guest kernel; that fact does not establish every filesystem/network/credential boundary. NAT is not an air gap. The current template has network provisioning (unpinned apt packages and rustup stable) and no image digest, so startup/provisioning is not an offline reproducibility result. Template edits do not update an already-created instance's stored configuration. Inspect both before choosing a migration; preserve the current VM and user work.
 
@@ -15,7 +15,7 @@ Guest kernel BPF executes against the guest kernel; that fact does not establish
 From the host, list state only:
 
 ```bash
-env LIMA_HOME=/Users/arpit/projects/k-mesh/.lima /opt/homebrew/bin/limactl list kargus-vm --format '{{.Name}} {{.Status}} {{.Arch}} {{.VMType}}'
+env LIMA_HOME=<repo-root>/.lima /opt/homebrew/bin/limactl list kargus-vm --format '{{.Name}} {{.Status}} {{.Arch}} {{.VMType}}'
 ```
 
 If an independently prepared, supported disposable Linux testbed is running, execute from its copied project root:

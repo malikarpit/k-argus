@@ -5,7 +5,7 @@ syntax = "proto3";
 
 package kargus.v1;
 
-option go_package = "github.com/k-mesh/kargus/v1/failure";
+option go_package = "github.com/malikarpit/k-argus/v1/failure";
 
 // Epistemic state markers under distributed failure and partition.
 // Conforms to Problem 11 §4 and Invariant INV-P11-03.

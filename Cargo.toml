@@ -22,9 +22,9 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-authors = ["Arpit <malikarpit40@gmail.com>"]
-license = "Proprietary"
-repository = "https://github.com/malikarpit/k-mesh"
+authors = ["Arpit"]
+license = "Apache-2.0"
+repository = "https://github.com/malikarpit/k-argus"
 
 [workspace.dependencies]
 ed25519-dalek = { version = "2.1", default-features = false, features = ["alloc", "rand_core", "fast", "zeroize"] }

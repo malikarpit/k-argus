@@ -26,6 +26,7 @@ class InvariantCrosswalkConsistency(unittest.TestCase):
         for cells in rows:
             self.assertIn(SOURCE, cells[2])
 
+    @unittest.skipUnless((ROOT / "AGENTS.md").is_file(), "Internal AGENTS.md omitted from public repository")
     def test_operating_summary_keeps_canonical_id_meanings(self):
         agents = (ROOT / "AGENTS.md").read_text()
         section = agents.split("### Problem 1:", 1)[1].split("### Problem 2:", 1)[0]
