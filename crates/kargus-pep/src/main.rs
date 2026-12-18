@@ -1454,7 +1454,6 @@ fn exchange_frame_with_owner(
     read_bounded_frame(&mut owner)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[allow(dead_code)]
 fn relay_to_owner(
     client: &mut UnixStream,

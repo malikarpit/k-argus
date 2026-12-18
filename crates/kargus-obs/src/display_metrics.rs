@@ -370,13 +370,15 @@ mod tests {
             "safe snapshot\n"
         );
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+        #[allow(clippy::unnecessary_cast)]
+        let expected_mode = FILE_MODE as u32;
         assert_eq!(
             fs::metadata(directory.0.join(METRICS_FILE))
                 .unwrap()
                 .permissions()
                 .mode()
                 & 0o777,
-            FILE_MODE as u32
+            expected_mode
         );
     }
 

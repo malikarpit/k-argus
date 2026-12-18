@@ -215,9 +215,10 @@ TargetProcessAnchorInfo pin_and_inspect_target_process(
     info.comm = std::move(comm);
 
     // Read mount namespace: /proc/<pid>/ns/mnt
+    // Linux 6.11+ defines PROC_MNT_INIT_INO = 0xEFFFFFF8 (4026531832), below legacy PROC_DYNAMIC_FIRST (0xF0000000).
     std::string ns_path = root_dir + "/" + std::to_string(pid) + "/ns/mnt";
     struct stat ns_st;
-    if (::stat(ns_path.c_str(), &ns_st) == 0 && static_cast<uint64_t>(ns_st.st_ino) >= 4026531840ULL) {
+    if (::stat(ns_path.c_str(), &ns_st) == 0 && static_cast<uint64_t>(ns_st.st_ino) >= 4026531824ULL) {
         info.mnt_ns_id = static_cast<uint64_t>(ns_st.st_ino);
     } else {
         // In synthetic test environments where ns/mnt might be a mock regular file
