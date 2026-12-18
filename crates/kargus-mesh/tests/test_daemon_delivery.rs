@@ -520,10 +520,19 @@ async fn exchange_exact(
             )),
         )
         .unwrap();
+        let stream = loop {
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(stream) => break stream,
+                Err(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(err) => panic!("unexpected TCP connect error to {addr}: {err}"),
+            }
+        };
         let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
             .connect(
                 rustls::pki_types::ServerName::try_from("kargus.mesh".to_owned()).unwrap(),
-                tokio::net::TcpStream::connect(addr).await.unwrap(),
+                stream,
             )
             .await
             .unwrap();
